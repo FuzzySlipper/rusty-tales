@@ -19,7 +19,7 @@ namespace RustyTales.Tests;
 /// - Multi-room grid generation (<c>step: "room_grid"</c>) with rooms, doorways, loops, and locked branch doors.
 /// - Weighted, budgeted, constrained pool placement (<c>step: "populate"</c>) with required minimums,
 ///   per-region &amp; distinct-type caps, multi-cell footprints, adjacency rules, and <c>gen.spent.&lt;layer&gt;</c>.
-/// - Feature-driven emission (<c>emit.objects</c>, <c>emit.actors</c>, overhead <c>emit.doors</c>).
+/// - Feature-driven emission (<c>emit.objects</c>, <c>emit.characters</c>, overhead <c>emit.doors</c>).
 /// - Seeded lock/key reachability (<c>cell.reachable.&lt;feature&gt;</c>, <c>require[].key_group</c> with
 ///   <c>spread_regions</c> and <c>behind_lock</c>) with deterministic retries and over-budget diagnostics.
 /// - Runtime generation via <c>teleport</c>, save/load continuity, and byte-identical <c>tales gen sample</c>.
@@ -221,8 +221,8 @@ public sealed class PuzzleWorldGenerationTests
                     "boulder": { "name": "Wide Boulder", "kind": "boulder", "footprint": [2, 1], "blocking": true, "movable": false, "tags": ["rock"], "sprite": "pgen-art:piece" },
                     "sapling": { "name": "Sapling", "kind": "sapling", "blocking": true, "movable": true, "tags": ["plant"], "sprite": "pgen-art:piece" }
                   },
-                  "actors": {
-                    "critter": { "name": "Forest Critter", "sprite": "pgen-art:critter", "movement": "script", "acts_every_turns": 2, "initial_state": "foraging" }
+                  "characters": {
+                    "critter": { "name": "Forest Critter", "look": { "sprite": "pgen-art:critter" }, "behavior": { "movement": "script", "acts_every_turns": 2, "initial_state": "foraging" } }
                   }
                 }
               },

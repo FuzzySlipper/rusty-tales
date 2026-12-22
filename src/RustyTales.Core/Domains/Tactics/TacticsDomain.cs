@@ -1108,7 +1108,7 @@ public sealed class TacticsDomain : ITalesDomain
                 JsonObject obj = new()
                 {
                     ["id"] = entry.Who.Id,
-                    ["place"] = Conditions.EntityPlace.PartyMember(entry.Who.Id).Key,
+                    ["place"] = Conditions.EntityPlace.Character(entry.Who.Id).Key,
                     ["body"] = entry.Body.Body.Id,
                     ["name"] = entry.Body.NameOf(entry.Who),
                     ["x"] = at.X,

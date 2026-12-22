@@ -222,7 +222,7 @@ internal sealed partial class TacticalWorld
             {
                 if (placement.ActorId is string linkedActor && by is not null && PlacementOf(by.Body).Party)
                 {
-                    _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"actor:{linkedActor}", linkedActor, []));
+                    _context.Emit(new FaultFact("attack", Area.QualifiedId, struck.X, struck.Y, $"character:{linkedActor}", linkedActor, []));
                 }
 
                 ProvokeAround(struck, by);
@@ -531,7 +531,7 @@ internal sealed partial class TacticalWorld
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
         if (partyInArea && placement.ActorId is string defeatedActor)
         {
-            _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"actor:{defeatedActor}", defeatedActor, []));
+            _context.Emit(new FaultFact("kill", Area.QualifiedId, body.X, body.Y, $"character:{defeatedActor}", defeatedActor, []));
         }
         int ttlMs = placement.CorpseTtlMs ?? Setup.CorpseTtlMs;
         PayFor(body, placement, searchable: ttlMs > 0);

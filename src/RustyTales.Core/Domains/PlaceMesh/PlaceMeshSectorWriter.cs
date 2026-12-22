@@ -90,11 +90,11 @@ public static class PlaceMeshSectorWriter
         }
 
         Dictionary<(int Sx, int Sy), int> actorsBySector = [];
-        if (area.Json.TryGetProperty("actors", out JsonElement actorsEl) && actorsEl.ValueKind == JsonValueKind.Array)
+        if (area.Json.TryGetProperty("characters", out JsonElement actorsEl) && actorsEl.ValueKind == JsonValueKind.Array)
         {
             foreach (JsonElement actor in actorsEl.EnumerateArray())
             {
-                if (!actor.TryGetProperty("at", out JsonElement atEl) || atEl.GetArrayLength() < 2)
+                if (!actor.TryGetProperty("position", out JsonElement position) || !position.TryGetProperty("at", out JsonElement atEl) || atEl.GetArrayLength() < 2)
                 {
                     continue;
                 }

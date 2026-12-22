@@ -196,7 +196,7 @@ public static class ModuleLoader
         };
         if (set.IsValid)
         {
-            Characters.CharacterDefinitions.Check(set, diagnostics);
+            Characters.CharacterDefinitions.Check(set.Rules!, set.Rules!.Definitions, diagnostics);
         }
 
         return set;

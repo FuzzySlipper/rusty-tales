@@ -65,7 +65,7 @@ internal static class WorldScriptQueries
             new("party", ExprType.Boolean, "True when the party stands on the cell."),
             new("object", ExprType.Text, "The board object on the cell (the blocking one first), or null.", Nullable: true),
             new("object_blocks", ExprType.Boolean, "True when a blocking board object covers the cell."),
-            new("actor", ExprType.Text, "The area actor standing on the cell, or null.", Nullable: true),
+            new("character", ExprType.Text, "The ID of whoever stands on the cell by themselves (a character, or a roaming party), or null.", Nullable: true),
         ]);
 
     public static ScriptRecord PathInfo { get; } = new(
@@ -166,8 +166,8 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "nearby",
-            "Lists live spatial targets from registered domain providers (objects, actors, tactical bodies, characters, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (default: object, actor, body, door, light, plus custom domain kinds; pass explicit kinds to also query character or item), in_sight (only those in line of sight), area (default the party's).",
-            "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"actor\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
+            "Lists live spatial targets from registered domain providers (objects, characters, tactical bodies, custom domain targets), doors and lights (where they are now) within radius of a point (using 3D target bounds distance in continuous areas and straight-line distance on grids), sorted by (distance, kind, id). filter: kinds (object, character, body, door, light, item or a custom domain kind; without it, all but item and the party), in_sight (only those in line of sight), area (default the party's).",
+            "for (const t of world.nearby([2, 2], 3, { kinds: [\"object\", \"character\"], in_sight: true })) say(`${t.kind} ${t.id} at ${t.distance}`);",
             [
                 new("pos", PointType),
                 new("radius", ScriptPrimitiveType.Number),
@@ -228,7 +228,7 @@ internal static class WorldScriptQueries
             ("party", ScriptArg.Of(here && campaign.Campaign.Party.Count > 0 && campaign.Campaign.X == x && campaign.Campaign.Y == y)),
             ("object", obj is null ? ScriptArg.Null : ScriptArg.Of(obj.Id)),
             ("object_blocks", ScriptArg.Of(obj?.Blocking == true)),
-            ("actor", actor is null ? ScriptArg.Null : ScriptArg.Of(actor.Id)));
+            ("character", actor is null ? ScriptArg.Null : ScriptArg.Of(actor.Id)));
     }
 
     private static ScriptArg Edge(CampaignRunner runner, AreaGrid grid, AreaMap map, int x, int y, Facing facing)
@@ -341,15 +341,17 @@ internal static class WorldScriptQueries
         List<(string Kind, string Id, string Name, string? Place, double X, double Y, double Z, WorldTarget? Target)> candidates = [];
 
         bool Wants(string kind) => kinds is null || kinds.Contains(kind);
-        bool WantsSpatialTarget(string kind) => kinds is not null
-            ? kinds.Contains(kind)
-            : kind is not (Systemic.CharacterTargetProvider.Kind or "item");
 
-        // Shared spatial lookup across every registered IWorldTargetProvider (objects, live actors, tactical bodies, characters,
+        // Unasked, the party isn't something nearby, nor is what lies on the floor.
+        bool WantsSpatialTarget(WorldTarget target) => kinds is not null
+            ? kinds.Contains(target.Kind)
+            : target.Kind != "item" && !campaign.Campaign.Party.Any(member => Conditions.EntityPlace.Character(member.Id).Key == target.Place);
+
+        // Shared spatial lookup across every registered IWorldTargetProvider (objects, characters, tactical bodies,
         // continuous interactables, door surfaces, dropped pickups, and custom SDK targets like beacons).
         foreach (WorldTarget spatialTarget in runner.Rules.Domains.EnumerateSpatialTargets(campaign, area.QualifiedId))
         {
-            if (spatialTarget.Concealed || spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget.Kind))
+            if (spatialTarget.Concealed || spatialTarget.Position is not WorldPoint pt || !WantsSpatialTarget(spatialTarget))
             {
                 continue;
             }

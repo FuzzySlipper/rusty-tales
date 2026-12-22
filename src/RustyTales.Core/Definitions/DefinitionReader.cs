@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using RustyTales.Core.Modules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -24,7 +25,8 @@ public static partial class DefinitionReader
         string rootPath = "$",
         IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins = null,
         IReadOnlyDictionary<string, FieldOrigin>? removedOrigins = null,
-        IReadOnlyDictionary<string, ScriptSchemaType>? schemas = null)
+        IReadOnlyDictionary<string, ScriptSchemaType>? schemas = null,
+        bool inArea = false)
     {
         DefinitionType? type = ReadType(root, module, file, rootPath, diagnostics, domains);
         if (type is null)
@@ -32,7 +34,7 @@ public static partial class DefinitionReader
             return null;
         }
 
-        Reader reader = new(type, domains, module, file, rootPath, fieldOrigins, removedOrigins, schemas, diagnostics);
+        Reader reader = new(type, domains, module, file, rootPath, fieldOrigins, removedOrigins, schemas, inArea, diagnostics);
         return reader.Read(root);
     }
 
@@ -69,6 +71,12 @@ public static partial class DefinitionReader
         if (kinds.Count > 0 && kindField >= 0)
         {
             fields[kindField] = fields[kindField] with { Kind = new EnumKind(kinds.Select(kind => kind.Name).ToList()) };
+        }
+
+        if (type == DefinitionTypes.Character)
+        {
+            fields.AddRange(domains.CharacterCapabilities.Select(capability =>
+                new Field(capability.Id, new ObjectKind(capability.Shape.Fields), false, capability.Shape.Description)));
         }
 
         return fields;
@@ -113,15 +121,6 @@ public static partial class DefinitionReader
         return type;
     }
 
-    /// <summary>The fields a hostile area actor had; area actors are characters now, and creatures that fight are tactics bodies.</summary>
-    private static readonly string[] HostileActorFields = ["character", "count", "combat", "aggro_range", "on_defeat"];
-
-    [GeneratedRegex(@"^\$\.actors\[\d+\]$")]
-    private static partial Regex AreaActorPath();
-
-    private static string HostileActorMessage(string field) =>
-        $"Area actors don't fight, so an actor has no \"{field}\". Make the creature a body of the area's tactics definition instead: a \"bodies\" entry with \"id\", \"body\" and \"at\", its characters in \"members\" and \"on_defeat\" there (run `tales schema tactics`), with the area's clock {{ \"mode\": \"stepped\" }} to fight turn by turn, or \"real_time\".";
-
     private static string TypeList(DomainRegistry domains) => string.Join(", ", AllTypes(domains).Select(type => type.Name));
 
     private sealed class Reader(
@@ -133,6 +132,7 @@ public static partial class DefinitionReader
         IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins,
         IReadOnlyDictionary<string, FieldOrigin>? removedOrigins,
         IReadOnlyDictionary<string, ScriptSchemaType>? schemas,
+        bool inArea,
         List<ModuleDiagnostic> diagnostics)
     {
         private readonly int _errorsBefore = diagnostics.Count;
@@ -161,7 +161,7 @@ public static partial class DefinitionReader
             string? id = root.TryGetProperty("id", out JsonElement idElement) && idElement.ValueKind == JsonValueKind.String
                 ? idElement.GetString()
                 : null;
-            if (id is not null && !DefinitionIds.IsValid(id))
+            if (id is not null && !(inArea ? AreaCharacters.IsWrittenId(id) : DefinitionIds.IsValid(id)))
             {
                 Error("definition.id", "$.id", $"'{id}' is not a valid definition ID. Use {DefinitionIds.FormatDescription}.");
             }
@@ -394,6 +394,17 @@ public static partial class DefinitionReader
             }
 
             Definition definition = new(type, id!, module, file, normalizedRoot ?? root.Clone(), _expressions, _references, rootPath, fieldOrigins);
+            if (type == DefinitionTypes.Character)
+            {
+                foreach (ICharacterCapability capability in domains.CharacterCapabilities)
+                {
+                    if (definition.TryGet(capability.Id, out JsonElement block))
+                    {
+                        capability.CheckDefinition(definition, block, (path, message) => Error($"character.{capability.Id}", $"$.{capability.Id}{path[1..]}", message));
+                    }
+                }
+            }
+
             foreach (DefinitionReadHook hook in domains.ReadHooks.Where(hook => hook.Type == type.Name && (hook.Kind is null || hook.Kind == kindName)))
             {
                 hook.Check(definition, (path, message) => Error(hook.Rule, path, message));
@@ -417,15 +428,9 @@ public static partial class DefinitionReader
                     continue;
                 }
 
-                if (type == DefinitionTypes.Area && AreaActorPath().IsMatch(path) && HostileActorFields.Contains(property.Name))
-                {
-                    Error("area.actor-hostile", $"{path}.{property.Name}", HostileActorMessage(property.Name));
-                }
-                else
-                {
-                    Error("definition.unknown-field", $"{path}.{property.Name}",
-                        $"'{property.Name}' is not a field of {what}. Fields: {string.Join(", ", fields.Select(field => field.Name))}.");
-                }
+                Error("definition.unknown-field", $"{path}.{property.Name}", type == DefinitionTypes.Area && path == "$" && property.Name == "actors"
+                    ? "An area writes who lives in it in \"characters\", as characters. Run `node scripts/convert-characters.mjs --write <module folder>` from the Tales repository; docs/migrations/area-characters.md says what it changes."
+                    : $"'{property.Name}' is not a field of {what}. Fields: {string.Join(", ", fields.Select(field => field.Name))}.");
             }
 
             foreach (Field field in fields)
@@ -1405,62 +1410,6 @@ public static partial class DefinitionReader
                 }
             }
 
-            if (root.TryGetProperty("actors", out JsonElement actors))
-            {
-                int index = 0;
-                HashSet<string> actorIds = new(StringComparer.Ordinal);
-                foreach (JsonElement actor in actors.EnumerateArray())
-                {
-                    string actorId = actor.GetProperty("id").GetString()!;
-                    if (!DefinitionIds.IsValid(actorId))
-                    {
-                        Error("area.actor", $"$.actors[{index}].id", $"'{actorId}' is not a valid actor ID. Use {DefinitionIds.FormatDescription}.");
-                    }
-                    else if (!actorIds.Add(actorId))
-                    {
-                        Error("area.actor", $"$.actors[{index}].id", $"Actor '{actorId}' is declared more than once in this area.");
-                    }
-
-                    (int ax, int ay) = (actor.GetProperty("at")[0].GetInt32(), actor.GetProperty("at")[1].GetInt32());
-                    CheckInside(width, height, ax, ay, $"$.actors[{index}].at");
-
-                    string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";
-                    bool hasEvent = actor.TryGetProperty("event", out _);
-                    bool hasScene = actor.TryGetProperty("scene", out _);
-                    if ((hasEvent && hasScene) || (!hasEvent && !hasScene && baseMovement != "script"))
-                    {
-                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\": what runs when the party talks to it (optional for movement: \"script\").");
-                    }
-
-                    bool hasBaseWaypoints = CheckActorMovementFields(actor, actorId, $"$.actors[{index}]", baseMovement, hasInheritedWaypoints: false, width, height);
-
-                    if (actor.TryGetProperty("schedule", out JsonElement schedule))
-                    {
-                        int slotIndex = 0;
-                        foreach (JsonElement slot in schedule.EnumerateArray())
-                        {
-                            string slotPath = $"$.actors[{index}].schedule[{slotIndex}]";
-                            if (slot.TryGetProperty("event", out _) && slot.TryGetProperty("scene", out _))
-                            {
-                                Error("area.actor", slotPath, $"Schedule slot {slotIndex} on actor '{actorId}' cannot set both \"event\" and \"scene\"; give at most one.");
-                            }
-
-                            bool hasTargetArea = slot.TryGetProperty("area", out _);
-                            if (!hasTargetArea && slot.TryGetProperty("at", out JsonElement slotAt))
-                            {
-                                CheckInside(width, height, slotAt[0].GetInt32(), slotAt[1].GetInt32(), $"{slotPath}.at");
-                            }
-
-                            string slotMovement = slot.TryGetProperty("movement", out JsonElement slotMoveEl) ? slotMoveEl.GetString()! : baseMovement;
-                            CheckActorMovementFields(slot, actorId, slotPath, slotMovement, hasBaseWaypoints, width, height, checkBounds: !hasTargetArea);
-                            slotIndex++;
-                        }
-                    }
-
-                    index++;
-                }
-            }
-
             if (root.TryGetProperty("step_events", out JsonElement areaStepEvents))
             {
                 CheckStepEvents(areaStepEvents, "area.step-event");
@@ -1715,56 +1664,6 @@ public static partial class DefinitionReader
             {
                 Error(rule, "$.clock.superhot_action_ms", "Clock superhot_action_ms must be at least 0 ms.");
             }
-        }
-
-        private bool CheckActorMovementFields(
-            JsonElement container,
-            string actorId,
-            string path,
-            string effectiveMovement,
-            bool hasInheritedWaypoints,
-            int width,
-            int height,
-            bool checkBounds = true)
-        {
-            if (container.TryGetProperty("radius", out JsonElement radiusEl) && radiusEl.GetInt32() < 0)
-            {
-                Error("area.actor", $"{path}.radius", $"Actor '{actorId}' wander radius must be at least 0.");
-            }
-
-            if (container.TryGetProperty("chase_range", out JsonElement rangeEl) && rangeEl.GetInt32() < 1)
-            {
-                Error("area.actor", $"{path}.chase_range", $"Actor '{actorId}' chase_range must be at least 1.");
-            }
-
-            bool hasLocalWaypoints = false;
-            if (container.TryGetProperty("waypoints", out JsonElement waypoints))
-            {
-                int count = waypoints.GetArrayLength();
-                if (count == 0)
-                {
-                    Error("area.actor", $"{path}.waypoints", $"Actor '{actorId}' waypoints list cannot be empty.");
-                }
-                else
-                {
-                    hasLocalWaypoints = true;
-                    if (checkBounds)
-                    {
-                        for (int wpIdx = 0; wpIdx < count; wpIdx++)
-                        {
-                            JsonElement pt = waypoints[wpIdx];
-                            CheckInside(width, height, pt[0].GetInt32(), pt[1].GetInt32(), $"{path}.waypoints[{wpIdx}]");
-                        }
-                    }
-                }
-            }
-
-            if (effectiveMovement == "patrol" && !hasLocalWaypoints && !hasInheritedWaypoints)
-            {
-                Error("area.actor", $"{path}.waypoints", $"Actor '{actorId}' uses movement \"patrol\" and needs at least one waypoint in \"waypoints\".");
-            }
-
-            return hasLocalWaypoints;
         }
 
         private void CheckStepEvents(JsonElement stepEvents, string rule)

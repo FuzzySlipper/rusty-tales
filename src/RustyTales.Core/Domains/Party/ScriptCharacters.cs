@@ -323,8 +323,9 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             throw new ScriptValueException($"create_character: {string.Join(" ", problems)}");
         }
 
-        CharacterPosition? position = Placing.Written(campaign.Rules, definition);
-        if (json.TryGetProperty("position", out JsonElement place))
+        CharacterPosition? position = null;
+        bool placed = json.TryGetProperty("position", out JsonElement place);
+        if (placed)
         {
             position = place.ValueKind == JsonValueKind.Null ? null
                 : Placing.Resolve(campaign, place, area => Placing.AreaNamed(campaign, "create_character", area), out string? nowhere) ?? throw new ScriptRefusedException($"create_character: {nowhere}");
@@ -338,7 +339,15 @@ internal sealed class ScriptCharacters : ICharacterDirectory
         }
 
         CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign.Seed);
-        campaign.Campaign.Characters.AllCharacters.Place(character, position);
+        if (placed)
+        {
+            Whereabouts.Set(campaign.Runner, character, position);
+        }
+        else
+        {
+            campaign.Runner.Actors.SendHome(character);
+        }
+
         ScriptState state = context.State.Get(ScriptsSection.Instance);
         foreach ((string name, JsonElement value) in data)
         {

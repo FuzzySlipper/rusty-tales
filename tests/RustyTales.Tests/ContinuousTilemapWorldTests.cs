@@ -101,7 +101,7 @@ public sealed class ContinuousTilemapWorldTests
         Assert.Equal((259, 250), (runner.State.X, runner.State.Y));
 
         // 3. Courier actor patrolling across x=256 moved smoothly across the old sector seam!
-        ActiveActor courier = runner.Actors.InArea(worldArea).Single(a => a.Id == "courier");
+        ActiveActor courier = runner.Actors.InArea(worldArea).Single(a => a.ShortName == "courier");
         Assert.True(courier.X >= 256, $"Expected patrolling courier to cross x=256 seam, got [{courier.X}, {courier.Y}]");
 
         // 4. East Gate shares the 'D' glyph with West Gate, yet stays closed until interacted with.
@@ -135,7 +135,7 @@ public sealed class ContinuousTilemapWorldTests
         Assert.Contains(">>", asciiMap, StringComparison.Ordinal);
 
         // 6. Save & load restores position, explored cells across both sides of x=256, doors, and courier position.
-        ActiveActor courierBeforeSave = runner.Actors.InArea(worldArea).Single(a => a.Id == "courier");
+        ActiveActor courierBeforeSave = runner.Actors.InArea(worldArea).Single(a => a.ShortName == "courier");
         Assert.True(courierBeforeSave.X >= 256, $"Expected courier across x=256 before save, got [{courierBeforeSave.X}, {courierBeforeSave.Y}]");
         (int courierX, int courierY) = (courierBeforeSave.X, courierBeforeSave.Y);
         string savedJson = SaveFile.ToJson(runner.State, set);
@@ -151,7 +151,7 @@ public sealed class ContinuousTilemapWorldTests
         CampaignRunner restored = new(rules, restoredState);
         Assert.True(restored.State.Variables["west_gate_open"].Boolean);
         Assert.True(restored.State.Variables["east_gate_open"].Boolean);
-        ActiveActor restoredCourier = restored.Actors.InArea(worldArea).Single(a => a.Id == "courier");
+        ActiveActor restoredCourier = restored.Actors.InArea(worldArea).Single(a => a.ShortName == "courier");
         Assert.Equal((courierX, courierY), (restoredCourier.X, restoredCourier.Y));
 
         // 7. Chunk region geometry stays small and bounded (32x32 chunk, not 1024x1024).
@@ -511,15 +511,14 @@ public sealed class ContinuousTilemapWorldTests
               { "at": [800, 800], "event": "far_shrine_evt", "once": true },
               { "at": [900, 900], "event": "sealed_vault_evt", "once": true }
             ],
-            "actors": [
+            "characters": [
               {
                 "id": "courier",
                 "name": "Road Courier",
-                "at": [254, 252],
-                "sprite": "w1024-art:npc_fig",
-                "movement": "patrol",
-                "waypoints": [[254, 252], [264, 252]],
-                "event": "courier_talk"
+                "position": { "at": [254, 252] },
+                "look": { "sprite": "w1024-art:npc_fig" },
+                "behavior": { "movement": "patrol", "waypoints": [[254, 252], [264, 252]] },
+                "services": { "talk": "courier_talk" }
               }
             ],
             "entries": { "start": { "at": [251, 250], "facing": "east" } }

@@ -40,19 +40,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckActors()
-    {
-        if (RustyTales.Core.Domains.ActorsDomain.IsIn(_rules.Domains))
-        {
-            return;
-        }
-
-        foreach (Definition area in _rules.OfType(DefinitionTypes.Area).Where(area => area.Json.TryGetProperty("actors", out _)))
-        {
-            Error(area, "area.actors", "$.actors", "Area actors stand, move and talk through the actors domain, and this module set leaves it out; remove them or add the domain.");
-        }
-    }
-
     private void CheckChoices()
     {
         if (RustyTales.Core.Domains.ChoicesDomain.IsIn(_rules.Domains))
@@ -280,8 +267,6 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
-            CheckRealTimeAreaHasNoActors(area);
-            CheckAreaActors(area);
             CheckAreaAtmosphere(area);
             CheckAreaAudio(area);
             CheckAreaExits(area);
@@ -2659,160 +2644,6 @@ public sealed partial class RuleSetBuilder
         foreach (string field in turnEffects)
         {
             CheckNonCombatOperations(condition, "condition.outside-combat", $"$.{field}", condition.Json.GetProperty(field), "the turn effects of a condition that continues outside combat");
-        }
-    }
-
-    /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors are characters who move only in turns.</summary>
-    private void CheckRealTimeAreaHasNoActors(Definition area)
-    {
-        if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.GetArrayLength() == 0)
-        {
-            return;
-        }
-
-        JsonElement clock;
-        bool hasClock = area.Json.TryGetProperty("clock", out clock);
-        if (!hasClock)
-        {
-            Definition? campaign = _rules.OfType(DefinitionTypes.Campaign).FirstOrDefault(definition => definition.Module == area.Module);
-            hasClock = campaign is not null && campaign.Json.TryGetProperty("clock", out clock);
-        }
-
-        if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is AreaClock.RealTime or AreaClock.Stepped or AreaClock.Superhot)
-        {
-            Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors are characters who move only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
-        }
-    }
-
-    private void CheckAreaActors(Definition area)
-    {
-        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
-        {
-            return;
-        }
-
-        ResolvedTilemap? homeTilemap = !area.Json.TryGetProperty("map", out _) && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolved)
-            ? resolved
-            : null;
-
-        int index = 0;
-        foreach (JsonElement actor in actors.EnumerateArray())
-        {
-            string path = $"$.actors[{index}]";
-            string id = actor.GetProperty("id").GetString()!;
-            if (homeTilemap is not null)
-            {
-                CheckActorTilePassable(area, id, actor.GetProperty("at"), $"{path}.at", homeTilemap);
-                CheckActorWaypointsPassable(area, id, actor, path, homeTilemap);
-            }
-
-            if (actor.TryGetProperty("schedule", out JsonElement schedule))
-            {
-                int slotIdx = 0;
-                foreach (JsonElement slot in schedule.EnumerateArray())
-                {
-                    string slotPath = $"{path}.schedule[{slotIdx}]";
-                    bool hasArea = slot.TryGetProperty("area", out _);
-                    bool hasEntry = slot.TryGetProperty("entry", out JsonElement entryEl);
-                    bool isAbsent = slot.TryGetProperty("present", out JsonElement presentEl) && !presentEl.GetBoolean();
-                    if (hasEntry && !hasArea)
-                    {
-                        Error(area, "area.actor", $"{slotPath}.entry", $"Actor '{id}' schedule slot specifies \"entry\" without \"area\".");
-                    }
-
-                    Definition? targetArea = area;
-                    if (hasArea)
-                    {
-                        if (!_rules.References.TryGetValue((area, $"{slotPath}.area"), out targetArea))
-                        {
-                            slotIdx++;
-                            continue;
-                        }
-
-                        if (hasEntry)
-                        {
-                            CheckEntry(area, $"{slotPath}.area", entryEl.GetString()!, $"{slotPath}.entry");
-                        }
-
-                        if (targetArea != area && !isAbsent && !slot.TryGetProperty("at", out _) && !hasEntry)
-                        {
-                            Error(area, "area.actor", slotPath, $"Actor '{id}' schedule slot targets another area '{targetArea.QualifiedId}' and must specify \"at\" or \"entry\".");
-                        }
-                    }
-
-                    AreaMap? targetMap = hasArea && HasMap(targetArea!) ? AutoTiler.MapOf(_rules, targetArea!) : null;
-                    ResolvedTilemap? targetTilemap = !targetArea!.Json.TryGetProperty("map", out _) && _rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tMap)
-                        ? tMap
-                        : null;
-
-                    if (slot.TryGetProperty("at", out JsonElement slotAt))
-                    {
-                        bool inBounds = targetMap is null || CheckActorPointInMap(area, slotAt, $"{slotPath}.at", targetMap);
-                        if (inBounds && targetTilemap is not null)
-                        {
-                            CheckActorTilePassable(area, id, slotAt, $"{slotPath}.at", targetTilemap);
-                        }
-                    }
-
-                    if (slot.TryGetProperty("waypoints", out JsonElement slotWaypoints))
-                    {
-                        int wpIdx = 0;
-                        foreach (JsonElement point in slotWaypoints.EnumerateArray())
-                        {
-                            string wpPath = $"{slotPath}.waypoints[{wpIdx}]";
-                            bool inBounds = targetMap is null || CheckActorPointInMap(area, point, wpPath, targetMap);
-                            if (inBounds && targetTilemap is not null)
-                            {
-                                CheckActorTilePassable(area, id, point, wpPath, targetTilemap);
-                            }
-
-                            wpIdx++;
-                        }
-                    }
-
-                    slotIdx++;
-                }
-            }
-
-            index++;
-        }
-    }
-
-    private bool CheckActorPointInMap(Definition area, JsonElement at, string path, AreaMap map)
-    {
-        int x = at[0].GetInt32();
-        int y = at[1].GetInt32();
-        if (map.Contains(x, y))
-        {
-            return true;
-        }
-
-        Error(area, "area.cell", path, $"[{x}, {y}] is outside the map, which is {map.Width} wide and {map.Height} high (x 0 to {map.Width - 1}, y 0 to {map.Height - 1}).");
-        return false;
-    }
-
-    private void CheckActorWaypointsPassable(Definition area, string actorId, JsonElement container, string path, ResolvedTilemap resolvedTilemap)
-    {
-        if (!container.TryGetProperty("waypoints", out JsonElement waypoints))
-        {
-            return;
-        }
-
-        int wpIdx = 0;
-        foreach (JsonElement point in waypoints.EnumerateArray())
-        {
-            CheckActorTilePassable(area, actorId, point, $"{path}.waypoints[{wpIdx}]", resolvedTilemap);
-            wpIdx++;
-        }
-    }
-
-    private void CheckActorTilePassable(Definition area, string actorId, JsonElement at, string path, ResolvedTilemap resolvedTilemap)
-    {
-        int x = at[0].GetInt32();
-        int y = at[1].GetInt32();
-        if (!resolvedTilemap.IsPotentiallyPassable(x, y))
-        {
-            Error(area, "area.actor", path, $"Actor '{actorId}' at [{x}, {y}] lands on an impassable tile. Place actors on passable tiles.");
         }
     }
 

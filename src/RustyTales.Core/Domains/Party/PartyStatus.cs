@@ -148,7 +148,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         foreach (Character character in left)
         {
             State.Stranded.Add(character);
-            Whereabouts.Set(State, character, new CharacterPosition(strandedArea, sx, sy));
+            Whereabouts.Set(runner, character, new CharacterPosition(strandedArea, sx, sy));
             fallen.Add(character.Name);
         }
         Systemic.SystemicDomain.MarkClockIndexDirty(State);

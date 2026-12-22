@@ -569,11 +569,11 @@ public static class OperationTypes
 
     public static DefinitionType TransferItem { get; } = new(
         "transfer_item",
-        "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), map actors (\"actor:<id>\" or targeted spell creature), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
+        "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), another character's pack (\"character:<id>\", or a targeted spell's creature), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
         [
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) naming the exact item copy to move. Overrides \"from\" and \"item\"."),
-            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
-            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
+            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
             new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it (and without \"place\"), takes the first available item."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1; ignored when \"place\" targets a single copy)."),
             new("policy", new EnumKind(["default", "allow", "refuse", "ignore_owner"]), false, "Ownership check policy when taking from an owned source: \"default\" (source object's theft_policy), \"allow\", \"refuse\", or \"ignore_owner\"."),
@@ -828,22 +828,21 @@ public static class OperationTypes
         ],
         """{ "op": "teleport_party", "destination": "parent", "failed_text": "There is nowhere to exit to from here." }""");
 
-    public static DefinitionType MoveActor { get; } = new(
-        "move_actor",
-        "Moves a present area actor to explicit [x, y] coordinates or along a direction (north, east, south, west, toward_party, away_from_party), respecting walls, tilemap passability, party, other actors, and blocking board objects when check_collision is true.",
+    public static DefinitionType MoveCharacter { get; } = new(
+        "move_character",
+        "Moves someone standing on a map by themselves to a cell of the area they are in, or some steps in a direction. Walls, tiles, the party, other people and blocking objects stop them while check_collision is true. set_position puts anyone anywhere instead.",
         [
-            new("actor", new TextKind(), true, "The area actor ID to move."),
-            new("area", new TextKind(), false, "Optional target area ID (defaults to the current area)."),
-            new("at", new ListKind(new IntegerKind(), 2), false, "Optional explicit destination [x, y]."),
-            new("direction", new EnumKind(["north", "east", "south", "west", "toward_party", "away_from_party"]), false, "Direction to step when \"at\" is omitted."),
-            new("steps", new IntegerKind(), false, "Number of cells to step along direction (default 1)."),
-            new("check_collision", new BooleanKind(), false, "Whether to enforce walls, closed doors, tilemap passability, party, actors, and blocking board objects (default true)."),
+            new("character", new TextKind(), true, "The character's ID."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "The cell to go to, as [x, y]."),
+            new("direction", new EnumKind(["north", "east", "south", "west", "toward_party", "away_from_party"]), false, "The direction to step in when there is no at."),
+            new("steps", new IntegerKind(), false, "How many cells to step (default 1)."),
+            new("check_collision", new BooleanKind(), false, "Whether anything in the way stops them (default true)."),
         ],
-        """{ "op": "move_actor", "actor": "wolf", "direction": "toward_party", "steps": 1 }""");
+        """{ "op": "move_character", "character": "wild.forest.wolf", "direction": "toward_party", "steps": 1 }""");
 
     public static DefinitionType PushParty { get; } = new(
         "push_party",
-        "Pushes the party across grid cells in a cardinal or relative direction, respecting walls, closed doors, map bounds, blocking actors, blocking board objects, and carried board object attachments.",
+        "Pushes the party across grid cells in a cardinal or relative direction, respecting walls, closed doors, map bounds, people in the way, blocking board objects, and carried board object attachments.",
         [
             new("direction", new EnumKind(["north", "east", "south", "west", "facing", "back", "left", "right"]), true, "Direction to push the party."),
             new("distance", new IntegerKind(), false, "Maximum cells to push the party (default 1)."),
@@ -851,24 +850,22 @@ public static class OperationTypes
         ],
         """{ "op": "push_party", "direction": "south", "distance": 1 }""");
 
-    public static DefinitionType SetActorState { get; } = new(
-        "set_actor_state",
-        "Updates an area actor's persisted behavior state (for example \"larva\" -> \"adult\"), optional live sprite asset override, and/or acts_every_turns cadence; automatically swaps the actor's rendered sprite via state_sprites or sprite override.",
+    public static DefinitionType SetBehavior { get; } = new(
+        "set_behavior",
+        "Changes what a character is doing (for example \"larva\" to \"adult\"), the figure it is drawn with, or how often it acts. Its behavior's state_sprites give the figure for each state.",
         [
-            new("actor", new TextKind(), true, "The area actor ID."),
-            new("area", new TextKind(), false, "Optional target area ID (defaults to the current area)."),
-            new("state", new TextKind(), false, "Optional new behavior state name (readable via actor_behavior_state(...) and resolved against area.actors[].state_sprites)."),
-            new("sprite", new TextKind(), false, "Optional asset qualified ID (module:id) overriding the actor's sprite directly, or \"\" to clear an existing override."),
-            new("acts_every_turns", new IntegerKind(), false, "Optional new turn cadence (>= 1) resetting the actor's turn countdown."),
-            new("add_tag", new TextKind(), false, "Optional general-purpose tag to add to this actor (persisted across saves)."),
-            new("remove_tag", new TextKind(), false, "Optional general-purpose tag to remove from this actor (persisted across saves)."),
+            new("character", new TextKind(), true, "The character's ID."),
+            new("state", new TextKind(), false, "The name of what it does now, which behavior_state(id) reads."),
+            new("sprite", new TextKind(), false, "The asset (module:id) it is drawn with whatever its state, or \"\" to go back to what its definition says."),
+            new("acts_every_turns", new IntegerKind(), false, "It acts once every this many turns from now on (at least 1)."),
         ],
-        """{ "op": "set_actor_state", "actor": "cocoon", "state": "adult", "add_tag": "awakened" }""");
+        """{ "op": "set_behavior", "character": "wild.cave.cocoon", "state": "adult" }""");
 
     public static DefinitionType SetCharacterTag { get; } = new(
         "set_character_tag",
-        "Adds or removes a general-purpose persisted tag on a character/party member (readable via self.tag.<tag>, party_count(self.tag.<tag>), and character(id).tags in scripts).",
+        "Adds or removes a tag on a character. Expressions read it with self.tag.<tag>, party_count(self.tag.<tag>) and character_has_tag(id, tag), scripts with character(id).tags.",
         [
+            new("character", new TextKind(), false, "The ID of the character it is for, wherever that one is, instead of to."),
             new("add_tag", new TextKind(), false, "Optional tag to add to the recipient character."),
             new("remove_tag", new TextKind(), false, "Optional tag to remove from the recipient character."),
             To,
@@ -1001,9 +998,9 @@ public static class OperationTypes
         (SetTile, OperationScope.World),
         (MoveParty, OperationScope.World),
         (TeleportParty, OperationScope.World),
-        (MoveActor, OperationScope.World),
+        (MoveCharacter, OperationScope.World),
         (PushParty, OperationScope.World),
-        (SetActorState, OperationScope.World),
+        (SetBehavior, OperationScope.World),
         (SetCharacterTag, OperationScope.Creature),
         (InscribeSpell, OperationScope.Creature),
         (SetPalette, OperationScope.World),

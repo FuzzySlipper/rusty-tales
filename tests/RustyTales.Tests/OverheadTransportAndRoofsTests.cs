@@ -379,13 +379,13 @@ public sealed class OverheadTransportAndRoofsTests
                   { "id": "building_a", "rect": [1, 1, 3, 3] },
                   { "id": "building_b", "rect": [5, 1, 3, 3] }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "innkeeper",
                     "name": "Innkeeper",
-                    "at": [2, 2],
-                    "sprite": "ov-art:npc_fig",
-                    "event": "guard_talk"
+                    "position": { "at": [2, 2] },
+                    "look": { "sprite": "ov-art:npc_fig" },
+                    "services": { "talk": "guard_talk" }
                   }
                 ],
                 "entries": { "start": { "at": [2, 4], "facing": "north" } }

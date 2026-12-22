@@ -51,7 +51,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             else if (State.Characters.AllCharacters.Find(new CharacterSource(definition.QualifiedId).Id) is Character resident)
             {
                 character = resident;
-                Whereabouts.Set(State, character, null);
+                Whereabouts.Set(runner, character, null);
             }
             else
             {
@@ -74,6 +74,7 @@ public sealed class PartyMembers(CampaignRunner runner)
             State.Party.Remove(character);
             Systemic.SystemicDomain.MarkClockIndexDirty(State);
             State.Dismissed.Add(character);
+            runner.Actors.SendHome(character);
             if (ReferenceEquals(State.ViewedCharacter, character))
             {
                 State.ViewedCharacter = null;

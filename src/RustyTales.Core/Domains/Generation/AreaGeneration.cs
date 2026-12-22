@@ -45,6 +45,7 @@ public sealed class AreaGeneration(CampaignRunner runner)
         made = CampaignRunner.Located(evt, "$.generator", () => GeneratedAreas.Make(Rules, generator, State.Seed, instance, parameters));
         State.Generated.Add(made);
         runner.UseGeneratedAreas();
+        Placing.Settle(Rules, State);
         InitializeArea(Rules, State, made.Area);
         return made.Area;
     }

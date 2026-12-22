@@ -1013,7 +1013,7 @@ that already answer them, with no spatial state of their own: `world.cell`
 occupants), `world.path` (a deterministic cheapest path over the edges,
 doors, tile passability and one-way cells, avoiding occupants by default),
 `world.raycast` and `world.in_sight` (the spatial world's traced line and
-sight), and `world.nearby` (objects, actors, tactical bodies, doors and
+sight), and `world.nearby` (objects, characters, tactical bodies, doors and
 lights within a radius, optionally only those in sight; a continuous door is
 seen up to its own surface, as targeting sees it). They are safe in
 read-only hooks and decide phases.
@@ -1171,24 +1171,18 @@ shop does.
   props from `Look()`, `SessionProjection` and `SceneView`, while the Game
   drives hemisphere ambient/tint, an overhead party torch point light, and a
   batched per-tile shadow mask mesh.
-- **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Turn-based areas may declare named interactive
-  people, patrolling guards, stalking callers, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
-  `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
-  `chase_sight`, `on_contact`, `when`, `event` or `scene`, and optional `schedule`). Active actors render on
-  the map, block stepping onto their cell (or trigger their event directly when `on_contact: true`), respond
-  to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist where they stand,
-  patrol progress and settled stations in the actors domain's `actors` section. Area actors
-  never fight: a creature that fights is a body of the area's tactics definition, and an actor that sets
-  `character`, `count`, `combat`, `aggro_range` or `on_defeat` is refused (`area.actor-hostile`), naming the
-  body to use instead. A real-time or stepped area lists no actors (`area.real-time-actors`): its creatures
-  are all tactics bodies. Optional `schedule` entries
-  (`{ "when": expr, "present"?, "at"?, "movement"?, "radius"?, "waypoints"?, "chase_range"?, "chase_sight"?, "sprite"?, "event"?|"scene"?, "on_contact"? }`)
-  evaluate first-match boolean expressions with zero hardcoded clock authority: scheduled actors snap cleanly
-  to their active slot's `at` cell on area entry (zero off-screen simulation) and walk 1 cell per party step
-  toward their new station or patrol/chase goal via `GridSearch` while the party is present, live-swapping
-  their rendered sprite when overridden. A `move_actor` event (`actor`, optional `area`, optional `at: [x, y]`,
-  `next`?) moves or parks a declared actor at explicit coordinates or at the party's current cell, enabling
-  park-anywhere ships, mounts, or people on the move purely in data.
+- **People of an area (`characters`, `behavior`, `services`).** An area writes the people who live in it under
+  `characters`, each an ordinary `character` definition with the ID `<area>.<id>` and a `position` there; one written on
+  its own names the area in its `position`. All of them are characters of the campaign from its start
+  (`<module>.<area>.<id>`), so they keep one state wherever they go, can be changed where the party has never been, and
+  can join it. `behavior` is what one does by itself: `movement: "still" | "wander" | "patrol" | "chase" | "script"`,
+  `on_contact`, `when`, and a `schedule` whose first part with a true `when` runs, with no clock authority of its own.
+  Someone scheduled is simply at their place on area entry (no off-screen simulation) and walks there one cell a turn
+  while the party is present. `services.talk` answers `talk [direction|name]`. They block stepping onto their cell.
+  `set_position` puts anyone anywhere, or where the party stands, which makes ships and mounts data; `set_behavior`
+  changes what they are doing and `set_memory` what they remember. In a turn-based area they don't fight on the map: a
+  fight there is a combat event. In a real-time or stepped area only tactics bodies move by themselves, so someone who
+  lives there can't have `movement` (`character.behavior`).
 - **Declarative campaign HUD, actions, and Codex (`hud`, `actions`, `codex`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and
@@ -1405,7 +1399,7 @@ There is one on-map combat system: tactics bodies in a tactical area, on the
 campaign's game clock, in either of two clock modes. In real time the clock
 runs on its own; stepped, it runs only after each of the party's commands, so
 the fight goes turn by turn. Turn-based exploration (the default clock mode)
-has no on-map fighting; its area actors never fight, and a fight there is a
+has no on-map fighting; its people never fight on the map, and a fight there is a
 turn-based combat event.
 
 Time is separate from commands. A turn-based area (the default) passes time

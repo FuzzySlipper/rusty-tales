@@ -9,7 +9,7 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// Where a character is: the one answer sight, targets, reach, effects and scripts all use. It is that of the party
-/// or tactics body they travel in, else their own <see cref="Character.Position"/>, else nowhere. Only one of these
+/// or tactics body they travel in, else their own <see cref="Character.Position"/> as their schedule has it, else nowhere. Only one of these
 /// is ever stored.
 /// </summary>
 /// <param name="Area">The area's qualified ID.</param>
@@ -42,7 +42,7 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
             }
         }
 
-        return character.Position is CharacterPosition own ? Of(context.Runner, own) : null;
+        return context.Runner.Actors.GoingOf(character) is Going going ? Of(context.Runner, going.At) : null;
     }
 
     /// <summary>Where the player's party's <paramref name="member"/> (from 0) is; its things are there too. -1 is the party itself.</summary>
@@ -53,7 +53,7 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
         return new Whereabouts(state.Area.QualifiedId, cellX, cellY, x, y, z, state.Facing);
     }
 
-    private static Whereabouts Of(CampaignRunner runner, CharacterPosition own)
+    internal static Whereabouts Of(CampaignRunner runner, CharacterPosition own)
     {
         string area = own.Area.QualifiedId;
         if (!ContinuousAreaConfig.IsContinuous(own.Area))
@@ -76,13 +76,13 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
     /// Everyone standing in <paramref name="area"/> by themselves, in ID order: not the party, nor anyone in a tactics
     /// body. Nobody elsewhere is looked at.
     /// </summary>
-    internal static IEnumerable<Character> StandingIn(CampaignState state, string area) => state.Characters.AllCharacters.PlacedIn(area);
+    internal static IEnumerable<Character> StandingIn(CampaignRunner runner, string area) => runner.Actors.GoingAbout(area).Select(going => going.Character);
 
     /// <summary>The IDs of everyone in <paramref name="area"/>, in ID order.</summary>
     internal static IEnumerable<string> IdsIn(CampaignContext context, string area)
     {
         CampaignState state = context.Campaign;
-        SortedSet<string> ids = new(StandingIn(state, area).Select(character => character.Id), StringComparer.Ordinal);
+        SortedSet<string> ids = new(StandingIn(context.Runner, area).Select(character => character.Id), StringComparer.Ordinal);
         if (area == state.Area.QualifiedId && !context.Runner.PartyAway)
         {
             ids.UnionWith(state.Party.Select(member => member.Id));
@@ -101,12 +101,14 @@ public readonly record struct Whereabouts(string Area, int CellX, int CellY, dou
 
     /// <summary>
     /// Stands <paramref name="character"/> somewhere by themselves, or takes them off the map for null. They leave the
-    /// tactics body they were in; nothing else about them changes.
+    /// tactics body they were in, and stay there until their schedule moves on; nothing else about them changes.
     /// </summary>
-    internal static void Set(CampaignState state, Character character, CharacterPosition? position)
+    internal static void Set(CampaignRunner runner, Character character, CharacterPosition? position)
     {
+        CampaignState state = runner.State;
         TacticsDomain.Find(state.Domains)?.TakeOut(character.Id);
         state.Characters.AllCharacters.Place(character, position);
+        runner.Actors.Hold(character);
         SystemicDomain.MarkClockIndexDirty(state);
     }
 }

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Generation;
@@ -82,7 +83,7 @@ public static class GenEmitter
 
         ApplyEmittedVoxels(emit, canvas, area);
         ApplyEmittedObjects(emit, canvas, area);
-        ApplyEmittedActors(emit, canvas, area);
+        ApplyEmittedCharacters(emit, canvas, area);
         ApplyEmittedInteractables(emit, canvas, area);
         ApplyEmittedLights(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
@@ -708,9 +709,9 @@ public static class GenEmitter
         }
     }
 
-    private static void ApplyEmittedActors(JsonElement emit, GenCanvas canvas, JsonObject area)
+    private static void ApplyEmittedCharacters(JsonElement emit, GenCanvas canvas, JsonObject area)
     {
-        if (!emit.TryGetProperty("actors", out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
+        if (!emit.TryGetProperty(AreaCharacters.FieldName, out JsonElement byFeature) || byFeature.ValueKind != JsonValueKind.Object)
         {
             return;
         }
@@ -722,7 +723,7 @@ public static class GenEmitter
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         Dictionary<string, int> counts = new(StringComparer.Ordinal);
 
-        JsonArray list = area["actors"] as JsonArray ?? [];
+        JsonArray list = area[AreaCharacters.FieldName] as JsonArray ?? [];
         HashSet<string> usedIds = new(StringComparer.Ordinal);
         foreach (JsonNode? existing in list)
         {
@@ -744,15 +745,15 @@ public static class GenEmitter
             string baseId = template.TryGetProperty("id", out JsonElement customId) && customId.ValueKind == JsonValueKind.String
                 ? customId.GetString()!
                 : feature.Kind;
-            string actorId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
+            string ownId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _) && usedIds.Add(baseId)
                 ? baseId
                 : NextUniqueId(baseId, usedIds, ref ordinal);
             counts[feature.Kind] = Math.Max(counts[feature.Kind], ordinal - 1);
 
-            JsonObject entry = new() { ["id"] = actorId };
+            JsonObject entry = new() { ["id"] = ownId };
             foreach (JsonProperty prop in template.EnumerateObject())
             {
-                if (prop.Name is "id" or "at")
+                if (prop.Name is "id")
                 {
                     continue;
                 }
@@ -760,13 +761,15 @@ public static class GenEmitter
                 entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
             }
 
-            entry["at"] = new JsonArray(feature.X, feature.Y);
+            JsonObject position = entry["position"] as JsonObject ?? [];
+            position["at"] = new JsonArray(feature.X, feature.Y);
+            entry["position"] = position;
             list.Add((JsonNode?)entry);
         }
 
         if (list.Count > 0)
         {
-            area["actors"] = list;
+            area[AreaCharacters.FieldName] = list;
         }
     }
 

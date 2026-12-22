@@ -58,7 +58,7 @@ public sealed partial class Asking(CampaignRunner runner)
 
     private readonly record struct ResolvedTopic(Definition Owner, string BasePath, JsonElement Json, string PrimaryKeyword);
 
-    /// <summary>Records the active speaker context when talking to an area actor or roaming party.</summary>
+    /// <summary>Records the active speaker context when talking to someone or a roaming party.</summary>
     internal void SetActiveSpeaker(string id, string name, string? faction, string? roamingPartyId, Definition area, long step)
     {
         Ask.ActiveSpeakerId = id;

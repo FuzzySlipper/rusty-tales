@@ -139,15 +139,15 @@ internal static class LoadExpansion
         int read = diagnostics.Count;
         using JsonDocument document = JsonDocument.Parse(emitted.ToJsonString());
         Definition? definition = DefinitionReader.Read(document.RootElement, area.Module, area.File, diagnostics, rules.Domains, area.RootPath, area.Origins, area.Removed);
-        for (int index = read; index < diagnostics.Count; index++)
-        {
-            ModuleDiagnostic problem = diagnostics[index];
-            diagnostics[index] = problem with { Message = $"In the area {generator.QualifiedId} generates for it (seed {seed}, instance '{instance}'): {problem.Message}" };
-        }
+        Said(read, "In the area");
 
         if (definition is not null)
         {
             expanded.Add(definition);
+            int readPeople = diagnostics.Count;
+            expanded.AddRange(DefinitionComposer.ReadWritten(
+                AreaCharacters.Of(definition.Json, area.Module, area.File, area.RootPath, area.Origins?.GetValueOrDefault(AreaCharacters.FieldName), diagnostics), rules, diagnostics));
+            Said(readPeople, "In the people");
         }
 
         if (emittedTactics is not null)
@@ -155,15 +155,20 @@ internal static class LoadExpansion
             int readTactics = diagnostics.Count;
             using JsonDocument tacticsDoc = JsonDocument.Parse(emittedTactics.ToJsonString());
             Definition? tactics = DefinitionReader.Read(tacticsDoc.RootElement, area.Module, area.File, diagnostics, rules.Domains, area.RootPath);
-            for (int index = readTactics; index < diagnostics.Count; index++)
-            {
-                ModuleDiagnostic problem = diagnostics[index];
-                diagnostics[index] = problem with { Message = $"In the tactics {generator.QualifiedId} generates for it (seed {seed}, instance '{instance}'): {problem.Message}" };
-            }
+            Said(readTactics, "In the tactics");
 
             if (tactics is not null)
             {
                 expanded.Add(tactics);
+            }
+        }
+
+        void Said(int from, string where)
+        {
+            for (int index = from; index < diagnostics.Count; index++)
+            {
+                ModuleDiagnostic problem = diagnostics[index];
+                diagnostics[index] = problem with { Message = $"{where} {generator.QualifiedId} generates for it (seed {seed}, instance '{instance}'): {problem.Message}" };
             }
         }
 

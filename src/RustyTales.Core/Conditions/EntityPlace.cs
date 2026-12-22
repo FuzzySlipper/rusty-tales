@@ -5,24 +5,22 @@ namespace RustyTales.Core.Conditions;
 /// <summary>The kind of entity holder addressed by an <see cref="EntityPlace"/>.</summary>
 public enum EntityPlaceKind
 {
-    PartyMember = 0,
+    Character = 0,
     WornItem = 1,
     PackItem = 2,
     AreaObject = 3,
     ObjectItem = 4,
     FloorItem = 5,
-    AreaActor = 6,
     Tile = 7,
     VaultItem = 8,
-    ActorItem = 9,
     Custom = 10,
     DroppedPickup = 11,
 }
 
 /// <summary>
 /// Normalized, deterministic place address for every condition/interaction holder in a campaign:
-/// party members, worn equipment, pack items (shared or member-owned, including nested containers),
-/// area objects, items inside object containers, floor items, area actors, and map tiles.
+/// characters, worn equipment, pack items (shared or a character's own, including nested containers),
+/// area objects, items inside object containers, floor items, and map tiles.
 /// Comparable by canonical <see cref="Key"/> so cross-area clock tie-breaks are deterministic.
 /// </summary>
 public sealed record EntityPlace : IComparable<EntityPlace>
@@ -74,10 +72,10 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     /// <summary>0-based position within <see cref="Slot"/> for <see cref="EntityPlaceKind.WornItem"/>.</summary>
     public int SlotPosition { get; }
 
-    /// <summary>Qualified area ID for world holders (objects, actors, floor items, tiles).</summary>
+    /// <summary>Qualified area ID for world holders (objects, floor items, tiles).</summary>
     public string? AreaId { get; }
 
-    /// <summary>Object or actor local ID for <see cref="EntityPlaceKind.AreaObject"/>, <see cref="EntityPlaceKind.ObjectItem"/>, and <see cref="EntityPlaceKind.AreaActor"/>.</summary>
+    /// <summary>Object local ID for <see cref="EntityPlaceKind.AreaObject"/> and <see cref="EntityPlaceKind.ObjectItem"/>.</summary>
     public string? TargetId { get; }
 
     public int X { get; }
@@ -90,8 +88,8 @@ public sealed record EntityPlace : IComparable<EntityPlace>
     /// <summary>Optional nested container slot path inside the top-level item copy.</summary>
     public IReadOnlyList<int> ContainerPath { get; }
 
-    public static EntityPlace PartyMember(string characterId) =>
-        new(EntityPlaceKind.PartyMember, $"character:{characterId}", characterId: characterId);
+    public static EntityPlace Character(string characterId) =>
+        new(EntityPlaceKind.Character, $"character:{characterId}", characterId: characterId);
 
     public static EntityPlace WornItem(string characterId, string slot, int slotPosition, IReadOnlyList<int>? containerPath = null) =>
         new(EntityPlaceKind.WornItem, $"worn:{characterId}:{slot}:{slotPosition}{FormatPath(containerPath)}",
@@ -116,19 +114,12 @@ public sealed record EntityPlace : IComparable<EntityPlace>
         new(EntityPlaceKind.FloorItem, $"floor:{areaId}@{x},{y}:{itemIndex}{FormatPath(containerPath)}",
             areaId: areaId, x: x, y: y, index: itemIndex, containerPath: containerPath);
 
-    public static EntityPlace AreaActor(string areaId, string actorId) =>
-        new(EntityPlaceKind.AreaActor, $"actor:{areaId}@{actorId}", areaId: areaId, targetId: actorId);
-
     public static EntityPlace Tile(string areaId, int x, int y) =>
         new(EntityPlaceKind.Tile, $"tile:{areaId}@{x},{y}", areaId: areaId, x: x, y: y);
 
     public static EntityPlace VaultItem(int cell, IReadOnlyList<int>? containerPath = null) =>
         new(EntityPlaceKind.VaultItem, $"vault:{cell}{FormatPath(containerPath)}",
             index: cell, containerPath: containerPath);
-
-    public static EntityPlace ActorItem(string areaId, string actorId, int itemIndex, IReadOnlyList<int>? containerPath = null) =>
-        new(EntityPlaceKind.ActorItem, $"actoritem:{areaId}@{actorId}:{itemIndex}{FormatPath(containerPath)}",
-            areaId: areaId, targetId: actorId, index: itemIndex, containerPath: containerPath);
 
     public static EntityPlace DroppedPickup(string areaId, string pickupId, IReadOnlyList<int>? containerPath = null) =>
         new(EntityPlaceKind.DroppedPickup, $"pickup:{areaId}@{pickupId}{FormatPath(containerPath)}",
@@ -188,7 +179,7 @@ public sealed record EntityPlace : IComparable<EntityPlace>
 
                 if (IsIdentity(body))
                 {
-                    place = PartyMember(body);
+                    place = Character(body);
                     return true;
                 }
 
@@ -278,21 +269,6 @@ public sealed record EntityPlace : IComparable<EntityPlace>
                 return false;
             }
 
-            case "actoritem":
-            {
-                int at = body.IndexOf('@', StringComparison.Ordinal);
-                int lastColon = body.LastIndexOf(':');
-                if (at > 0 && lastColon > at + 1 && lastColon < body.Length - 1
-                    && int.TryParse(body[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
-                    && idx >= 0)
-                {
-                    place = ActorItem(body[..at], body[(at + 1)..lastColon], idx, containerPath);
-                    return true;
-                }
-
-                return false;
-            }
-
             case "pickup":
             {
                 int at = body.IndexOf('@', StringComparison.Ordinal);
@@ -322,23 +298,6 @@ public sealed record EntityPlace : IComparable<EntityPlace>
                         place = FloorItem(body[..at], x, y, idx, containerPath);
                         return true;
                     }
-                }
-
-                return false;
-            }
-
-            case "actor":
-            {
-                if (containerPath is not null)
-                {
-                    return false;
-                }
-
-                int at = body.IndexOf('@', StringComparison.Ordinal);
-                if (at > 0 && at < body.Length - 1)
-                {
-                    place = AreaActor(body[..at], body[(at + 1)..]);
-                    return true;
                 }
 
                 return false;

@@ -1835,7 +1835,7 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "variable", "id": "guard2_here", "value_type": "boolean", "initial": "true" },
               { "type": "variable", "id": "visitor_guard_here", "value_type": "boolean", "initial": "false" },
               { "type": "event", "id": "trip_plate", "kind": "set", "variable": "plate_tripped", "value": "true" },
-              { "type": "event", "id": "park_guard2", "kind": "move_actor", "actor": "guard2", "at": [4, 0] },
+              { "type": "event", "id": "park_guard2", "kind": "set_position", "character": "nm-camp.dock.guard2", "position": { "at": [4, 0] } },
               { "type": "event", "id": "halt_choice", "kind": "prompt", "text": "Halt!", "answers": [ "stay" ] },
               {
                 "type": "event",
@@ -1885,10 +1885,10 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "exits": { "west": { "area": "plate_room", "entry": "enter" } },
                 "step_events": [ { "every": 1, "event": "upkeep_tick" } ],
                 "wandering": { "every": 1, "chance": 1, "combat": "nm-rules:std_combat", "encounters": [ { "encounter": "nm-rules:stray", "weight": 1 } ] },
-                "actors": [
-                  { "id": "ferryman", "name": "Ferryman", "at": [5, 4], "sprite": "nm-art:npc_fig", "movement": "still", "event": "talk_noop" },
-                  { "id": "guard", "name": "Guard", "at": [2, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [2, 2], [2, 1], [3, 1] ], "event": "talk_noop" },
-                  { "id": "guard2", "name": "Guard Two", "at": [4, 2], "sprite": "nm-art:npc_fig", "movement": "patrol", "waypoints": [ [4, 2], [4, 1], [4, 2] ], "when": "campaign.var.guard2_here", "event": "talk_noop" }
+                "characters": [
+                  { "id": "ferryman", "name": "Ferryman", "position": { "at": [5, 4] }, "look": { "sprite": "nm-art:npc_fig" }, "behavior": { "movement": "still" }, "services": { "talk": "talk_noop" } },
+                  { "id": "guard", "name": "Guard", "position": { "at": [2, 2] }, "look": { "sprite": "nm-art:npc_fig" }, "behavior": { "movement": "patrol", "waypoints": [ [2, 2], [2, 1], [3, 1] ] }, "services": { "talk": "talk_noop" } },
+                  { "id": "guard2", "name": "Guard Two", "position": { "at": [4, 2] }, "look": { "sprite": "nm-art:npc_fig" }, "behavior": { "movement": "patrol", "waypoints": [ [4, 2], [4, 1], [4, 2] ], "when": "campaign.var.guard2_here" }, "services": { "talk": "talk_noop" } }
                 ]
               },
               {
@@ -1904,17 +1904,19 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "triggers": [
                   { "id": "entry_plate", "at": [0, 0], "weight_triggered": true, "event": "trip_plate" }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "guard",
                     "name": "Visiting Guard",
-                    "at": [1, 0],
-                    "sprite": "nm-art:npc_fig",
-                    "movement": "still",
-                    "event": "talk_noop",
-                    "schedule": [
-                      { "when": "campaign.var.visitor_guard_here", "area": "dock", "at": [1, 1], "movement": "still" }
-                    ]
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "nm-art:npc_fig" },
+                    "behavior": {
+                      "movement": "still",
+                      "schedule": [
+                        { "when": "campaign.var.visitor_guard_here", "area": "dock", "at": [1, 1], "movement": "still" }
+                      ]
+                    },
+                    "services": { "talk": "talk_noop" }
                   }
                 ]
               },
@@ -2033,16 +2035,16 @@ public sealed class SharedWorldSimulationFollowUpTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "ops.ts"), """
             command("row-north", () => {
-                op({ op: "move_actor", actor: "ferryman", direction: "north", steps: 1 });
+                op({ op: "move_character", character: "nm-camp.dock.ferryman", direction: "north", steps: 1 });
             });
             command("row-north2", () => {
-                op({ op: "move_actor", actor: "ferryman", direction: "north", steps: 2 });
+                op({ op: "move_character", character: "nm-camp.dock.ferryman", direction: "north", steps: 2 });
             });
             command("row-same", () => {
-                op({ op: "move_actor", actor: "ferryman", at: [5, 0] });
+                op({ op: "move_character", character: "nm-camp.dock.ferryman", at: [5, 0] });
             });
             command("row-raider", () => {
-                op({ op: "move_actor", actor: "raiders", at: [1, 2] });
+                op({ op: "move_character", character: "raiders", at: [1, 2] });
             });
             command("tp-on-guard", () => {
                 set("teleport_on_guard", true);
@@ -2071,16 +2073,16 @@ public sealed class SharedWorldSimulationFollowUpTests
             });
             on("movement.committed", (ev, state) => {
                 const cells = ev.crossed_cells.map(c => `${c.x},${c.y}`).join(";");
-                const liveActor = ev.mover.startsWith("actor:") ? area_actors().find(a => `actor:${a.id}` === ev.mover) : undefined;
+                const liveActor = ev.mover.startsWith("character:") ? area_actors().find(a => `character:${a.id}` === ev.mover) : undefined;
                 const livePos = liveActor ? `${liveActor.x},${liveActor.y}` : "";
                 const line = `${ev.mover}|${ev.cause}|${ev.area}|${ev.from.x},${ev.from.y}->${ev.to.x},${ev.to.y}|live=${livePos}|d=${ev.distance}|s=${ev.steps}|c=${cells}|i=${ev.interrupted}`;
                 set("log", state.log ? `${state.log}\n${line}` : line);
                 set("count", state.count + 1);
-                if (state.dismiss_guard2_on_guard && ev.mover === "actor:guard") {
+                if (state.dismiss_guard2_on_guard && ev.mover === "character:nm-camp.dock.guard") {
                     set("dismiss_guard2_on_guard", false);
                     op({ op: "set_variable", variable: "nm-camp:guard2_here", value: false });
                 }
-                if (state.teleport_on_guard && ev.mover === "actor:guard") {
+                if (state.teleport_on_guard && ev.mover === "character:nm-camp.dock.guard") {
                     set("teleport_on_guard", false);
                     op({ op: "run_event", event: "nm-camp:to_tactics" });
                 }
@@ -2090,7 +2092,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 }
             });
             project("diag", (state) => {
-                const ferry = area_actors().find(a => a.id === "ferryman");
+                const ferry = area_actors().find(a => a.id === "nm-camp.dock.ferryman");
                 const ferryPos = ferry ? `${ferry.x},${ferry.y}` : "none";
                 return `n=${state.count}|ferry=${ferryPos}\n${state.log}`;
             });
@@ -2117,7 +2119,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("row-north", DeterministicRandom.Shared);
         string afterOne = Diag(runner);
         Assert.Contains("n=1|ferry=5,3", afterOne, StringComparison.Ordinal);
-        Assert.Contains("actor:ferryman|character|nm-camp:dock|5,4->5,3|live=5,3|d=1|s=0|c=5,3|i=false", afterOne, StringComparison.Ordinal);
+        Assert.Contains("character:nm-camp.dock.ferryman|character|nm-camp:dock|5,4->5,3|live=5,3|d=1|s=0|c=5,3|i=false", afterOne, StringComparison.Ordinal);
         Assert.Equal(0, runner.State.ElapsedSteps);
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
@@ -2127,7 +2129,7 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("row-north2", DeterministicRandom.Shared);
         string afterTwo = Diag(runner);
         Assert.Contains("n=1|ferry=5,1", afterTwo, StringComparison.Ordinal);
-        Assert.Contains("actor:ferryman|character|nm-camp:dock|5,3->5,1|live=5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
+        Assert.Contains("character:nm-camp.dock.ferryman|character|nm-camp:dock|5,3->5,1|live=5,1|d=2|s=0|c=5,2;5,1|i=false", afterTwo, StringComparison.Ordinal);
 
         // Move one more north to (5,0), then blocked north into wall, zero-displacement explicit at, and roaming party move_actor MUST emit ZERO events:
         runner.Execute("clear-log", DeterministicRandom.Shared);
@@ -2137,17 +2139,17 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("row-north", DeterministicRandom.Shared); // blocked at top wall!
         runner.Execute("row-same", DeterministicRandom.Shared);  // zero-displacement at [5,0]!
-        List<PlayFact> raiderRefused = runner.Execute("row-raider", DeterministicRandom.Shared); // R12016-3: roaming party declined before emitting!
+        List<PlayFact> raiderRefused = runner.Execute("row-raider", DeterministicRandom.Shared); // A roaming party isn't a character.
         Assert.Contains("n=0|ferry=5,0", Diag(runner), StringComparison.Ordinal);
-        Assert.Contains(raiderRefused, f => f.Describe().Contains("roaming party", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(raiderRefused, f => f.Describe().Contains("no character has the ID 'raiders'", StringComparison.Ordinal));
 
         // 3. Autonomous patrol move via `tick 1`: guard moves (2,2)->(2,1), guard2 moves (4,2)->(4,1), emits once each, zero party costs!
         runner.Execute("clear-log", DeterministicRandom.Shared);
         runner.Execute("tick 1", DeterministicRandom.Shared);
         string afterPatrol = Diag(runner);
         Assert.Contains("n=2|ferry=5,0", afterPatrol, StringComparison.Ordinal);
-        Assert.Contains("actor:guard|character|nm-camp:dock|2,2->2,1|live=2,1|d=1|s=0|c=2,1|i=false", afterPatrol, StringComparison.Ordinal);
-        Assert.Contains("actor:guard2|character|nm-camp:dock|4,2->4,1|live=4,1|d=1|s=0|c=4,1|i=false", afterPatrol, StringComparison.Ordinal);
+        Assert.Contains("character:nm-camp.dock.guard|character|nm-camp:dock|2,2->2,1|live=2,1|d=1|s=0|c=2,1|i=false", afterPatrol, StringComparison.Ordinal);
+        Assert.Contains("character:nm-camp.dock.guard2|character|nm-camp:dock|4,2->4,1|live=4,1|d=1|s=0|c=4,1|i=false", afterPatrol, StringComparison.Ordinal);
         Assert.Equal(0, runner.State.ElapsedSteps);
         Assert.Equal(3, runner.State.Party[0].Pack.Count);
         Assert.Null(runner.State.PendingCombat);
@@ -2176,23 +2178,22 @@ public sealed class SharedWorldSimulationFollowUpTests
             dismissRunner.Execute("tick 1", DeterministicRandom.Shared);
             string afterDismiss = Diag(dismissRunner);
             Assert.Contains("n=1|", afterDismiss, StringComparison.Ordinal);
-            Assert.Contains("actor:guard|character|nm-camp:dock|2,2->2,1|live=2,1|", afterDismiss, StringComparison.Ordinal);
-            Assert.DoesNotContain("actor:guard2", afterDismiss, StringComparison.Ordinal);
-            Assert.False(RustyTales.Core.Domains.ActorsDomain.StateOf(dismissRunner.State.Domains).Positions.TryGetValue("nm-camp:dock", out var dPos) && dPos.ContainsKey("guard2"));
+            Assert.Contains("character:nm-camp.dock.guard|character|nm-camp:dock|2,2->2,1|live=2,1|", afterDismiss, StringComparison.Ordinal);
+            Assert.DoesNotContain("character:nm-camp.dock.guard2", afterDismiss, StringComparison.Ordinal);
+            Assert.True(dismissRunner.State.Characters.AllCharacters.Find("nm-camp.dock.guard2")!.Position is { X: 4, Y: 2 });
 
             // R12016-6: Authored move_actor while guard2 is absent updates parking cell silently (0 events):
             dismissRunner.Execute("clear-log", DeterministicRandom.Shared);
             dismissRunner.Execute("park-g2", DeterministicRandom.Shared);
             Assert.Contains("n=0|", Diag(dismissRunner), StringComparison.Ordinal);
             dismissRunner.Execute("restore-g2", DeterministicRandom.Shared);
-            RustyTales.Core.Domains.ActiveActor? returnedGuard2 = dismissRunner.Actors.InArea(dismissRunner.State.Area).FirstOrDefault(a => a.Id == "guard2");
+            RustyTales.Core.Domains.ActiveActor? returnedGuard2 = dismissRunner.Actors.InArea(dismissRunner.State.Area).FirstOrDefault(a => a.Id == "nm-camp.dock.guard2");
             Assert.NotNull(returnedGuard2);
             Assert.Equal((4, 0), (returnedGuard2!.X, returnedGuard2.Y));
 
-            // R12016-8: A scheduled visitor sharing an area-local ID (`guard` from `plate_room` visiting `dock`)
-            // MUST NOT throw ArgumentException on an ordinary actor turn!
+            // R12016-8: someone visiting from plate_room with the same short name as someone here is another person.
             dismissRunner.State.Variables["visitor_guard_here"] = RustyTales.Kernel.Expressions.Value.Of(true);
-            Assert.Equal(2, dismissRunner.Actors.InArea(dismissRunner.State.Area).Count(a => a.Id == "guard"));
+            Assert.Equal(2, dismissRunner.Actors.InArea(dismissRunner.State.Area).Count(a => a.ShortName == "guard"));
             dismissRunner.Execute("tick 1", DeterministicRandom.Shared);
         }
 
@@ -2214,9 +2215,9 @@ public sealed class SharedWorldSimulationFollowUpTests
         runner.Execute("tick 1", DeterministicRandom.Shared);
         string afterTpPatrol = Diag(runner);
         Assert.Equal("nm-camp:yard", runner.State.Area.QualifiedId);
-        Assert.Contains("actor:guard|character|nm-camp:dock|2,1->3,1|live=3,1|d=1|s=0|c=3,1|i=false", afterTpPatrol, StringComparison.Ordinal);
-        Assert.DoesNotContain("actor:guard2", afterTpPatrol, StringComparison.Ordinal);
-        Assert.False(RustyTales.Core.Domains.ActorsDomain.StateOf(runner.State.Domains).Positions.TryGetValue("nm-camp:yard", out var yardPos) && yardPos.ContainsKey("guard2"));
+        Assert.Contains("character:nm-camp.dock.guard|character|nm-camp:dock|2,1->3,1|live=3,1|d=1|s=0|c=3,1|i=false", afterTpPatrol, StringComparison.Ordinal);
+        Assert.DoesNotContain("character:nm-camp.dock.guard2", afterTpPatrol, StringComparison.Ordinal);
+        Assert.Equal("nm-camp:dock", runner.State.Characters.AllCharacters.Find("nm-camp.dock.guard2")!.Position?.Area.QualifiedId);
 
         // 4. Existing grid tactical NPC move (`body:patrol_orc` route west (3,0)->(2,0)): preserves zero party costs & exact event fields!
         runner.Execute("clear-log", DeterministicRandom.Shared);

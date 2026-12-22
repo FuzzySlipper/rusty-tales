@@ -204,7 +204,7 @@ public sealed class WorldSpellOperationsTests
 
         CampaignRunner reloaded = SaveAndReload(runner, set);
         List<PlayFact> secondSteal = reloaded.Execute("cast 1 pickpocket at merchant", DeterministicRandom.Shared);
-        Assert.Contains(secondSteal, f => f is TextFact t && t.Text.Contains("no matching item left", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(secondSteal, f => f is TextFact t && t.Text.Contains("no matching item to transfer", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(1, reloaded.State.CarriedItems.Count(item => item.Id == "silver_ring"));
 
         // 2. Clone copies the carried Silver Ring!
@@ -408,7 +408,7 @@ public sealed class WorldSpellOperationsTests
               {
                 "type": "spell", "id": "pickpocket", "name": "Pickpocket", "lists": { "mage": 1 },
                 "range": "2", "duration": "instant", "area": "1 actor", "casting_time": "1",
-                "field": { "target": "actor", "range": "2", "operations": [ { "op": "transfer_item" } ] },
+                "field": { "target": "character", "range": "2", "operations": [ { "op": "transfer_item" } ] },
                 "description": "Lifts an item from a creature."
               },
               {
@@ -523,14 +523,14 @@ public sealed class WorldSpellOperationsTests
                     "lit": false
                   }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "merchant",
                     "name": "Merchant",
-                    "at": [0, 0],
-                    "sprite": "world-art:npc_sprite",
-                    "event": "greet",
-                    "items": [ "world-rules:silver_ring" ]
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "world-art:npc_sprite" },
+                    "services": { "talk": "greet" },
+                    "belongings": { "pack": [ "world-rules:silver_ring" ] }
                   }
                 ]
               }

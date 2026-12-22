@@ -631,7 +631,7 @@ public sealed class ClockJumpDeathTests
                 timer("first", () => { observe("first"); after(9000, "third"); });
                 timer("second", () => observe("second"));
                 timer("third", () => observe("third"));
-                timer("actor", () => { const actor = area_actors().find(item => item.id === "watcher"); say(`actor:${read("campaign.now_ms")}:${actor?.x}:${actor?.y}`); });
+                timer("actor", () => { const actor = area_actors().find(item => item.id === "jr-camp.room.watcher"); say(`actor:${read("campaign.now_ms")}:${actor?.x}:${actor?.y}`); });
                 timer("pair", () => { say(`pair:${read("campaign.now_ms")}:${slice("calendar").game_ms}`); });
                 """);
         }
@@ -703,9 +703,9 @@ public sealed class ClockJumpDeathTests
             if (scheduleProbe)
             {
                 JsonNode area = definitions.Single(node => node?["type"]?.GetValue<string>() == "area")!;
-                area["actors"] = JsonNode.Parse("""
-                    [{ "id": "watcher", "name": "Watcher", "at": [1, 1], "sprite": "jr-art:watcher", "movement": "script", "event": "greet",
-                       "schedule": [{ "when": "campaign.hour >= 9.005", "at": [4, 1], "movement": "still" }] }]
+                area["characters"] = JsonNode.Parse("""
+                    [{ "id": "watcher", "name": "Watcher", "position": { "at": [1, 1] }, "look": { "sprite": "jr-art:watcher" }, "services": { "talk": "greet" },
+                       "behavior": { "movement": "script", "schedule": [{ "when": "campaign.hour >= 9.005", "at": [4, 1], "movement": "still" }] } }]
                     """);
                 definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "greet", "kind": "text", "text": "Hello." }"""));
                 scratch.Write("jr-art/watcher.json", """

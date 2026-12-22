@@ -20,9 +20,9 @@ A packed module can't be converted in place: convert its source and release it a
 
 ## Who is who
 
-An area actor will become a character too, so each one is either someone of its own or a person a `character`
-definition makes, whom events have join or leave. The converter works out which, before or after it has converted the
-module, and changes nothing for it:
+An area's `actors` become characters as well ([area-characters.md](area-characters.md)), so each one is either someone
+of its own or a person a `character` definition makes, whom events have join or leave. The converter works out which and
+gives the second kind a position in their own definition. To see what it finds without changing anything:
 
 ```bash
 node scripts/convert-characters.mjs --json <module folder>... > report.json
@@ -45,8 +45,7 @@ converted, and `look` for you to check), and:
 For example, in Ultima IV Unified the actor `u4_britain_30` opens the scene `talk_britain_1`, where `join` runs
 `join_iolo`, which names `u4-unified:iolo`. So the actor is that Iolo. Sentri stands in three places, so it asks which.
 
-Keep the report: the next step of the change gives an actor a reference to its character, and these are the actors
-that get one. For now, settle the ambiguous ones. Remove an extra placement, or give a different person their own name.
+Settle the ambiguous ones by hand. Remove an extra placement, or give a different person their own name.
 
 ## Generated workspaces
 

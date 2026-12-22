@@ -109,3 +109,51 @@ test("factions that are hostile in one direction only are listed", context => {
   assert.equal(look.length, 1);
   assert.match(look[0], /\$\[0\]\.factions\.goblins\.hostile_to: goblins is hostile to party/);
 });
+
+const MARKET = {
+  "people.json": [{ type: "npc", id: "iolo", character: { name: "Iolo" } }],
+  "events.json": [
+    { type: "scene", id: "talk_iolo", start: "a", nodes: { a: { ask: { keywords: { join: { event: "join_iolo" } } } } } },
+    { type: "event", id: "join_iolo", kind: "join", npc: "iolo" },
+    { type: "event", id: "halt", kind: "text", text: "Halt.", when: "actor_present('guard') and actor_state('guard', 'mood') == 'calm'" },
+    { type: "event", id: "send", kind: "move_actor", actor: "guard", area: "market", at: [3, 1] },
+    { type: "event", id: "park", kind: "move_actor", actor: "guard" },
+    { type: "event", id: "calm", kind: "set_actor_state", actor: "guard", key: "mood", value: "'calm'" },
+    { type: "event", id: "theft", kind: "observe", fault: "theft", owner: "actor:guard", actor: "guard" },
+    { type: "event", id: "wake", kind: "operations", operations: [{ op: "set_actor_state", actor: "guard", state: "awake", add_tag: "alert" }] },
+  ],
+  "market.json": [{
+    type: "area", id: "market", name: "Market",
+    actors: [
+      { id: "guard", name: "Guard", at: [1, 1], sprite: "art:guard", event: "halt", movement: "patrol", waypoints: [[1, 1], [2, 1]], owner: "faction:watch", schedule: [{ when: "true", scene: "talk_iolo" }] },
+      { id: "bard", name: "Iolo", at: [2, 2], sprite: "art:bard", scene: "talk_iolo", movement: "wander", radius: 1 },
+    ],
+  }],
+};
+
+test("an area's actors become its characters, and a resident gets the place and manner of the actor that stood for it", context => {
+  const { read } = convert(context, MARKET, "--write");
+  assert.deepEqual(read("market.json")[0].characters, [{
+    id: "guard", name: "Guard", position: { at: [1, 1] }, look: { sprite: "art:guard" }, services: { talk: "halt" },
+    behavior: { movement: "patrol", waypoints: [[1, 1], [2, 1]], schedule: [{ when: "true", talk: "talk_iolo" }] }, faction: { id: "watch" },
+  }]);
+  assert.equal(read("market.json")[0].actors, undefined);
+  const iolo = read("people.json")[0];
+  assert.equal(iolo.type, "character");
+  assert.deepEqual(iolo.position, { area: "town:market", at: [2, 2] });
+  assert.deepEqual([iolo.look, iolo.services, iolo.behavior], [{ sprite: "art:bard" }, { talk: "town:talk_iolo" }, { movement: "wander", radius: 1 }]);
+});
+
+test("what named an actor names the character", context => {
+  const events = Object.fromEntries(convert(context, MARKET, "--write").read("events.json").map(event => [event.id, event]));
+  const guard = "town.market.guard";
+  assert.equal(events.halt.when, `character_present('${guard}') and memory('${guard}', 'mood') == 'calm'`);
+  assert.deepEqual(events.send, { type: "event", id: "send", kind: "set_position", character: guard, position: { area: "market", at: [3, 1] } });
+  assert.deepEqual(events.park, { type: "event", id: "park", kind: "set_position", character: guard, position: {} });
+  assert.deepEqual(events.calm, { type: "event", id: "calm", kind: "set_memory", who: guard, key: "mood", value: "'calm'" });
+  assert.deepEqual([events.theft.owner, events.theft.subject, events.theft.actor], [`character:${guard}`, guard, undefined]);
+  assert.deepEqual(events.wake.operations, [
+    { op: "set_behavior", character: guard, state: "awake" },
+    { op: "set_character_tag", character: guard, add_tag: "alert" },
+  ]);
+});

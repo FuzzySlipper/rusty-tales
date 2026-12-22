@@ -103,7 +103,7 @@ public sealed class WorldQueriesAndModifiersTests
                 "entries": { "start": { "at": [0, 1], "facing": "east" } },
                 "doors": [{ "id": "gate", "at": [1, 1], "facing": "east", "locked": true, "pick": "wq-rules:sneak" }],
                 "objects": [{ "id": "statue", "name": "Statue", "at": [2, 2], "blocking": true }],
-                "actors": [{ "id": "guard", "name": "Guard", "at": [4, 2], "sprite": "wq-art:npc", "movement": "still", "event": "greet" }]
+                "characters": [{ "id": "guard", "name": "Guard", "position": { "at": [4, 2] }, "look": { "sprite": "wq-art:npc" }, "behavior": { "movement": "still" }, "services": { "talk": "greet" } }]
               },
               { "type": "event", "id": "greet", "kind": "text", "text": "Halt." },
               { "type": "event", "id": "chest", "kind": "treasure", "currency": "wq-rules:gold", "amount": "100", "loot_table": "wq-rules:pouch" },
@@ -163,7 +163,7 @@ public sealed class WorldQueriesAndModifiersTests
           const c = world.cell(1, 1)!;
           say(`cell ${c.x},${c.y} party=${c.party} east=${c.edges.east.kind} locked=${c.edges.east.locked} cross=${c.edges.east.crossable} north=${c.edges.north.kind} pass=${c.passable} lit=${c.light !== null}`);
           const s = world.cell(2, 2, "wq-camp:hall")!;
-          say(`statue ${s.object} blocks=${s.object_blocks} guard=${world.cell(4, 2)!.actor} outside=${world.cell(9, 9) === null}`);
+          say(`statue ${s.object} blocks=${s.object_blocks} guard=${world.cell(4, 2)!.character} outside=${world.cell(9, 9) === null}`);
           const p = world.path([0, 1], [3, 1]);
           say(`path ${p ? p.cost + ":" + p.steps.map(step => step.x + "," + step.y).join(" ") : "none"}`);
           const through = world.path([0, 1], [3, 1], { avoid_occupied: false });
@@ -175,7 +175,8 @@ public sealed class WorldQueriesAndModifiersTests
           say(`ray blocked=${ray.blocked} reached=${ray.points.map(pt => pt.x).join(",")}`);
           say(`sight row2=${world.in_sight([0, 2], [4, 2])} door=${world.in_sight([0, 1], [3, 1])}`);
           for (const t of world.nearby([0, 1], 3)) say(`near ${t.kind} ${t.id} d=${t.distance} v=${t.visible}`);
-          say(`seen ${world.nearby([0, 2], 10, { kinds: ["actor", "object"], in_sight: true }).map(t => t.id).join(",")}`);
+          say(`all ${world.nearby([0, 2], 10, { in_sight: true }).map(t => t.id).join(",")}`);
+          say(`seen ${world.nearby([0, 2], 10, { kinds: ["character", "object"], in_sight: true }).map(t => t.id).join(",")}`);
         });
         command("peek", () => { say(`peek ${world.cell(0, 1)!.party}`); });
         """;
@@ -190,7 +191,7 @@ public sealed class WorldQueriesAndModifiersTests
         string[] expected =
         [
             "cell 1,1 party=false east=door locked=true cross=false north=open pass=true lit=true",
-            "statue statue blocks=true guard=guard outside=true",
+            "statue statue blocks=true guard=wq-camp.hall.guard outside=true",
 
             // The locked door and the blocking statue seal the east side: no path avoiding occupants...
             "path none",
@@ -206,7 +207,8 @@ public sealed class WorldQueriesAndModifiersTests
             // The door's canonical edge is (2,1)'s west side, behind itself; the guard at (4,2) is beyond 3.
             "near door 2,1,west d=2 v=false",
             "near object statue d=2.236 v=true",
-            "seen statue,guard",
+            "all statue,wq-camp.hall.guard",
+            "seen wq-camp.roland,statue,wq-camp.hall.guard",
         ];
         Assert.Equal(expected, Said(runner.Execute("probe", DeterministicRandom.Shared)));
         Assert.Equal(["peek true"], Said(runner.Execute("peek", DeterministicRandom.Shared)));

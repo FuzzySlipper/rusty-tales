@@ -9,7 +9,7 @@ using RustyTales.Sdk.Scripts;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// The operations on board objects and area actors, and pushing the party. An operation list in data
+/// The operations on board objects and the people on a map, and pushing the party. An operation list in data
 /// (<see cref="SceneOperations"/>) and a script's <c>op(...)</c> both run them here, so each means the same in either.
 /// </summary>
 internal static class BoardOperations
@@ -41,9 +41,8 @@ internal static class BoardOperations
             "attach_object" => campaign.Runner.Board.Attach(area, Id(fields), fields.OptionalInt32("dx"), fields.OptionalInt32("dy"), campaign.FactSink),
             "detach_object" => Detach(campaign, fields, area),
             "set_object_state" => SetState(operation, area),
-            "move_actor" => campaign.Runner.Actors.MoveActor(
-                area,
-                fields.GetProperty("actor").GetString()!,
+            "move_character" => campaign.Runner.Actors.MoveCharacter(
+                fields.GetProperty("character").GetString()!,
                 Cell(fields, "at"),
                 fields.OptionalText("direction"),
                 Math.Max(1, fields.OptionalInt32("steps") ?? 1),
@@ -51,15 +50,12 @@ internal static class BoardOperations
                 campaign.Dice,
                 campaign.FactSink),
             "push_party" => PushParty(campaign, fields),
-            "set_actor_state" => campaign.Runner.Actors.SetActorBehaviorState(
-                area,
-                fields.GetProperty("actor").GetString()!,
+            "set_behavior" => campaign.Runner.Actors.SetBehavior(
+                fields.GetProperty("character").GetString()!,
                 fields.OptionalText("state"),
                 fields.OptionalText("sprite"),
                 fields.OptionalInt32("acts_every_turns"),
-                campaign.FactSink,
-                fields.OptionalText("add_tag"),
-                fields.OptionalText("remove_tag")),
+                campaign.FactSink),
             _ => throw new InvalidOperationException($"{name} isn't a board operation."),
         };
     }

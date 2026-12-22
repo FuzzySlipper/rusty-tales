@@ -98,17 +98,16 @@ public static class CharacterDefinitions
         return definition.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
 
-    /// <summary>Reads every character definition into the character its own start as, reporting what is wrong at the definition's own paths.</summary>
-    internal static void Check(ModuleSet set, List<ModuleDiagnostic> problems)
+    /// <summary>Reads character definitions into the characters their own start as, reporting what is wrong at the definition's own paths.</summary>
+    internal static void Check(RuleSet rules, IEnumerable<Definition> definitions, List<ModuleDiagnostic> problems)
     {
-        RuleSet rules = set.Rules!;
-        foreach (Definition definition in rules.OfType(DefinitionTypes.Character))
+        foreach (Definition definition in definitions.Where(definition => definition.Type == DefinitionTypes.Character))
         {
             JsonObject data = DataOf(rules, definition);
-            data["modules"] = new JsonArray(set.LoadOrder.Where(module => rules.VisibleModules[definition.Module].Contains(module.Manifest.Id))
+            data["modules"] = new JsonArray(rules.ModuleRules.Modules.Where(module => rules.VisibleModules[definition.Module].Contains(module.Manifest.Id))
                 .Select(module => (JsonNode)new JsonObject { ["id"] = module.Manifest.Id, ["version"] = module.Manifest.Version.ToString() }).ToArray());
             using JsonDocument document = JsonDocument.Parse(data.ToJsonString());
-            Character? character = CharacterFile.ReadDefined(document.RootElement, set, (path, message) =>
+            Character? character = CharacterFile.ReadDefined(document.RootElement, rules, (path, message) =>
             {
                 (string module, string file, string at) = definition.DiagnosticLocation(PathIn(path));
                 problems.Add(new ModuleDiagnostic("character.definition", message, module, file, at));

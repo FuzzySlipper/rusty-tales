@@ -193,7 +193,7 @@ internal sealed class GenerationDomain : ITalesDomain
                 if (rules.Find(DefinitionTypes.Area, areaId, out string? problem) is Definition area)
                 {
                     Definition? tactics = rules.Find(TacticsTypes.Tactics, areaId, out _);
-                    state.Areas.Add(new GeneratedArea(generator, instance, parameters, area, tactics));
+                    state.Areas.Add(new GeneratedArea(generator, instance, parameters, area, tactics, GeneratedAreas.PeopleOf(rules, area)));
                 }
                 else
                 {

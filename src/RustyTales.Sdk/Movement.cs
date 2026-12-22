@@ -132,7 +132,7 @@ public static class MovementHooks
         "movement.committed",
         "A mover committed a resolved move (grid step, stepped tactics step, continuous travel, sector exit, forced move, or character move): raised after ordered movement consequences complete or halt on interruption.",
         [
-            new("mover", ExprType.Text, "Who moved: \"party\", \"body:<id>\", or \"actor:<id>\"."),
+            new("mover", ExprType.Text, "Who moved: \"party\", \"body:<id>\", \"character:<id>\", or \"roaming:<id>\"."),
             new("cause", ExprType.Text, "Why the move occurred: \"walk\", \"continuous\", \"tactics\", \"sector_exit\", \"forced\", \"teleport\", or \"character\"."),
             new("area", ExprType.Text, "The area where the move started (module:id).", "area"),
             ScriptField.RecordOf("from", TacticsHooks.Point3D, "Starting position before the move."),

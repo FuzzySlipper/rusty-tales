@@ -614,8 +614,8 @@ public sealed class UltimaVisualHooksTests
                   "cottage": { "at": [2, 2], "facing": "north" },
                   "gatehouse": { "at": [4, 4], "facing": "south" }
                 },
-                "actors": [
-                  { "id": "tilda", "name": "Tilda", "at": [3, 2], "sprite": "tp-art:townsfolk_sheet", "event": "tp-camp:talk_tilda" }
+                "characters": [
+                  { "id": "tilda", "name": "Tilda", "position": { "at": [3, 2] }, "look": { "sprite": "tp-art:townsfolk_sheet" }, "services": { "talk": "tp-camp:talk_tilda" } }
                 ]
               },
               {
@@ -654,7 +654,7 @@ public sealed class UltimaVisualHooksTests
             JsonObject initialMap = Assert.IsType<JsonObject>(initial["continuousMap"]);
             JsonArray initialActors = Assert.IsType<JsonArray>(initialMap["actors"]);
             JsonObject tildaInitial = Assert.IsType<JsonObject>(Assert.Single(initialActors));
-            Assert.Equal("tilda", tildaInitial["id"]!.GetValue<string>());
+            Assert.Equal("tp-camp.cove.tilda", tildaInitial["id"]!.GetValue<string>());
             Assert.Equal(3.0, tildaInitial["x"]!.GetValue<double>(), 3);
             Assert.Equal(2.0, tildaInitial["y"]!.GetValue<double>(), 3);
 

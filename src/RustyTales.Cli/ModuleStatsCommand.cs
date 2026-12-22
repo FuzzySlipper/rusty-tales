@@ -371,7 +371,7 @@ internal static class ModuleStatsCommand
             }
         }
 
-        int actors = area.Json.TryGetProperty("actors", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array ? aEl.GetArrayLength() : 0;
+        int actors = area.Json.TryGetProperty("characters", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array ? aEl.GetArrayLength() : 0;
         int objects = area.Json.TryGetProperty("objects", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.Array ? oEl.GetArrayLength() : 0;
         int cells = area.Json.TryGetProperty("cells", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Array ? cEl.GetArrayLength() : 0;
 

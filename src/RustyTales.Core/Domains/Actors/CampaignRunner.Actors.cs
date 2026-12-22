@@ -2,7 +2,7 @@ using RustyTales.Core.Domains;
 
 namespace RustyTales.Core.Campaigns;
 
-/// <summary>Area actors (<see cref="ActorsDomain"/>) over this runner.</summary>
+/// <summary>The people standing on its maps by themselves (<see cref="ActorsDomain"/>) over this runner.</summary>
 public sealed partial class CampaignRunner
 {
     private AreaActors? _actors;

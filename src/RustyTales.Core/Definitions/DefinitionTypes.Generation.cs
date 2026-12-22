@@ -116,11 +116,6 @@ public static partial class DefinitionTypes
             .Where(field => field.Name != "at")
             .Select(field => field.Name == "id" ? field with { Required = false } : field)
             .ToList());
-        ObjectKind areaActor = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "actors").Kind).Item;
-        ObjectKind emittedActor = new(areaActor.Fields
-            .Where(field => field.Name != "at")
-            .Select(field => field.Name == "id" ? field with { Required = false } : field)
-            .ToList());
         ObjectKind areaInteractable = (ObjectKind)WorldInteractionDomain.AreaInteractablesFieldKind.Item;
         ObjectKind emittedInteractable = new(
         [
@@ -207,7 +202,7 @@ public static partial class DefinitionTypes
                     new("entries", new MapKind(new TextKind(), new TextKind()), false, "Area entry names to the feature each stands on, such as { \"stairs_down\": \"entry\" }; it faces its first open side."),
                     new("cells", new MapKind(new TextKind(), EmittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
                     new("objects", new MapKind(new TextKind(), emittedObject), false, "Feature names to the area.objects entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
-                    new("actors", new MapKind(new TextKind(), emittedActor), false, "Feature names to the area.actors entry emitted at every feature of that kind (IDs auto-numbered deterministically when more than one is placed)."),
+                    new(Modules.AreaCharacters.FieldName, new MapKind(new TextKind(), new JsonObjectKind()), false, "Feature names to the area.characters entry emitted at every feature of that kind, standing on it (IDs auto-numbered deterministically when more than one is placed)."),
                     new("mesh_kit_cells", new MapKind(new TextKind(), emittedMeshKitCell), false, "With emit.area.mesh_kit: feature names to area.mesh_kit.cells overrides ({ floor?, ceiling?, overlay?, yaw?, elevation? }), merged cleanly with any explicit area.mesh_kit.cells."),
                     new("voxels", emittedVoxels, false, "With emit.area.renderer = \"voxels\": maps terrain, features, and numeric floor/ceiling channels into area.voxels.profiles and area.voxels.cells."),
                     new("interactables", new MapKind(new TextKind(), emittedInteractable), false, "Feature names to area.interactables entries emitted at each feature's 3D world position (ground-snapped at [x + 0.5, y + 0.5, floor_z + z_offset] by default, or wall-snapped with mount: \"wall\")."),

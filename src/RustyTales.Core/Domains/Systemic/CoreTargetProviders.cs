@@ -86,36 +86,6 @@ internal static class CoreTargetHelpers
         return (wx, wy, wz, radius, height);
     }
 
-    public static (double X, double Y, double Z) ResolveActorWorldPose(
-        CampaignRunner runner,
-        Definition area,
-        string actorId,
-        int ax,
-        int ay)
-    {
-        if (StimulusEngine.TryFindAreaActor(area, actorId, out JsonElement actorJson)
-            && actorJson.TryGetProperty("pos", out JsonElement posEl)
-            && posEl.ValueKind == JsonValueKind.Array
-            && posEl.GetArrayLength() == 3)
-        {
-            int anchorX = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2
-                ? atEl[0].GetInt32()
-                : (int)Math.Floor(posEl[0].GetDouble());
-            int anchorY = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2
-                ? atEl2[1].GetInt32()
-                : (int)Math.Floor(posEl[1].GetDouble());
-            if (ax == anchorX && ay == anchorY)
-            {
-                return (posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
-            }
-        }
-
-        double wx = ax + 0.5;
-        double wy = ay + 0.5;
-        double wz = runner.World.Ground(new WorldPoint(area.QualifiedId, wx, wy));
-        return (wx, wy, wz);
-    }
-
     public static IEnumerable<string> EnumerateNestedItemPlaces(EntityPlace parent, ItemCopy copy)
     {
         for (int i = 0; i < copy.Contents.Count; i++)
@@ -230,7 +200,7 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
 
     public WorldTarget? Resolve(DomainContext context, string place)
     {
-        if (!EntityPlace.TryParse(place, out EntityPlace? parsed) || parsed?.Kind != EntityPlaceKind.PartyMember)
+        if (!EntityPlace.TryParse(place, out EntityPlace? parsed) || parsed?.Kind != EntityPlaceKind.Character)
         {
             return null;
         }
@@ -261,7 +231,7 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
             Name = name,
             Kind = Kind,
             DisplayToken = name,
-            LocalId = memberIndex >= 0 ? (memberIndex + 1).ToString() : member.Id,
+            LocalId = member.Id,
             Character = member,
             Creature = creature,
             Tags = tags,
@@ -284,7 +254,14 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
             extents = (cfg.BodyRadius, cfg.BodyRadius, cfg.BodyHeight);
         }
 
-        return CoreTargetHelpers.WrapResolved(resolved, extents: extents);
+        // Someone in the party goes by its number there as well.
+        List<string> aliases = member.Template is Definition template ? [ActiveActor.ShortNameOf(template)] : [];
+        if (memberIndex >= 0)
+        {
+            aliases.Add((memberIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return CoreTargetHelpers.WrapResolved(resolved, aliases: aliases, extents: extents);
     }
 
     /// <summary>Damages <paramref name="member"/> where it stands in the tactical area <paramref name="areaId"/>, as a hit there would.</summary>
@@ -303,9 +280,9 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
 
         // Those in a tactics body are its provider's.
         IEnumerable<Character> party = string.Equals(state.Area.QualifiedId, areaId, StringComparison.Ordinal) ? state.Party : [];
-        foreach (Character character in party.Concat(Whereabouts.StandingIn(state, areaId)).ToList())
+        foreach (Character character in party.Concat(Whereabouts.StandingIn(campaign.Runner, areaId)).ToList())
         {
-            if (!Combat.DefeatedRule.Holds(campaign.Rules, character) && Resolve(context, EntityPlace.PartyMember(character.Id).Key) is WorldTarget target)
+            if (!Combat.DefeatedRule.Holds(campaign.Rules, character) && Resolve(context, EntityPlace.Character(character.Id).Key) is WorldTarget target)
             {
                 yield return target;
             }
@@ -319,19 +296,19 @@ internal sealed class CharacterTargetProvider : IWorldTargetProvider
         {
             if (character.ActiveConditions.Count > 0)
             {
-                yield return EntityPlace.PartyMember(character.Id).Key;
+                yield return EntityPlace.Character(character.Id).Key;
             }
         }
     }
 
-    /// <summary>What someone lying in a defeated body wears and carries, which anyone can reach.</summary>
+    /// <summary>What someone wears and carries, which a rule reaches with <c>"to": "contents"</c>.</summary>
     public IEnumerable<string> EnumerateChildren(DomainContext context, string place)
     {
         CampaignContext campaign = CampaignContext.Of(context);
         return EntityPlace.TryParse(place, out EntityPlace? parsed)
             && parsed?.CharacterId is string id
-            && Tactics.TacticsDomain.Find(context.State)?.Lying(campaign.Campaign).FirstOrDefault(lying => lying.Who.Id == id).Who is Character fallen
-                ? ItemPlaceResolver.EnumerateCarried(campaign.Rules, fallen).Select(item => item.Place.Key)
+            && campaign.Campaign.Characters.AllCharacters.Find(id) is Character holder
+                ? ItemPlaceResolver.EnumerateCarried(campaign.Rules, holder).Select(item => item.Place.Key)
                 : [];
     }
 }
@@ -449,7 +426,7 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
 
     public string? HolderOf(DomainContext context, string place) =>
         EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.WornItem && ep.CharacterId is string id
-            ? EntityPlace.PartyMember(id).Key
+            ? EntityPlace.Character(id).Key
             : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
@@ -579,7 +556,7 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
 
     public string? HolderOf(DomainContext context, string place) =>
         EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.PackItem && ep.CharacterId is string id
-            ? EntityPlace.PartyMember(id).Key
+            ? EntityPlace.Character(id).Key
             : null;
 
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
@@ -1113,11 +1090,6 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
         CampaignState state = CampaignContext.Of(context).Campaign;
         foreach ((string key, WorldObjectState objState) in state.Features.ObjectStates)
         {
-            if (key.StartsWith("actor:", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             string effectiveKey = key;
             if (key.StartsWith("dyn:", StringComparison.Ordinal))
             {
@@ -1298,315 +1270,6 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
                 path => EntityPlace.FloorItem(stack.Area.QualifiedId, stack.X, stack.Y, capturedIdx, path)))
             {
                 yield return key;
-            }
-        }
-    }
-}
-
-/// <summary>Registered by <see cref="ActorsDomain"/> for <c>actor:&lt;area&gt;@&lt;id&gt;</c> and <c>actoritem:&lt;area&gt;@&lt;id&gt;:&lt;idx&gt;[/...]</c>.</summary>
-internal sealed class AreaActorTargetProvider : IWorldTargetProvider
-{
-    public string Id => "actors.world";
-
-    public IReadOnlyList<string> Prefixes => ["actor", "actoritem"];
-
-    public WorldTarget? Resolve(DomainContext context, string place)
-    {
-        if (!EntityPlace.TryParse(place, out EntityPlace? parsed) || parsed is null || parsed.AreaId is null || parsed.TargetId is null)
-        {
-            return null;
-        }
-
-        CampaignRunner runner = CampaignContext.Of(context).Runner;
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        if (rules.Find(DefinitionTypes.Area, parsed.AreaId, out _) is not Definition area)
-        {
-            return null;
-        }
-
-        if (parsed.Kind == EntityPlaceKind.AreaActor)
-        {
-            ActiveActor? liveActor = runner.Actors.InArea(area)
-                .FirstOrDefault(a => string.Equals(a.Id, parsed.TargetId, StringComparison.OrdinalIgnoreCase));
-            string resolvedId;
-            string name;
-            int ax;
-            int ay;
-            HashSet<string> tags;
-            if (liveActor is not null)
-            {
-                resolvedId = liveActor.Id;
-                name = liveActor.Name;
-                ax = liveActor.X;
-                ay = liveActor.Y;
-                tags = new HashSet<string>(liveActor.Tags ?? [], StringComparer.OrdinalIgnoreCase);
-            }
-            else if (StimulusEngine.TryFindAreaActor(area, parsed.TargetId, out JsonElement actorJson))
-            {
-                resolvedId = actorJson.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString()! : parsed.TargetId;
-                name = actorJson.TryGetProperty("name", out JsonElement nEl) ? nEl.GetString()! : resolvedId;
-                ax = actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2 ? atEl[0].GetInt32() : 0;
-                ay = actorJson.TryGetProperty("at", out JsonElement atEl2) && atEl2.GetArrayLength() >= 2 ? atEl2[1].GetInt32() : 0;
-                tags = new HashSet<string>(runner.Actors.TagsOf(area, resolvedId), StringComparer.OrdinalIgnoreCase);
-            }
-            else
-            {
-                return null;
-            }
-
-            string key = StimulusEngine.ObjectKey(area.QualifiedId, resolvedId);
-            ConditionSet conds = state.Features.ActorConditions.TryGetValue(key, out ConditionSet? existingConds)
-                ? existingConds
-                : new ConditionSet();
-
-            double? actorWx = null;
-            double? actorWy = null;
-            double? actorWz = null;
-            (double HalfX, double HalfY, double Height)? actorExtents = null;
-            if (ContinuousAreaConfig.IsContinuous(area))
-            {
-                (double rx, double ry, double rz) = CoreTargetHelpers.ResolveActorWorldPose(runner, area, resolvedId, ax, ay);
-                actorWx = rx;
-                actorWy = ry;
-                actorWz = rz;
-                ax = (int)Math.Floor(rx);
-                ay = (int)Math.Floor(ry);
-                actorExtents = (0.45, 0.45, 1.8);
-            }
-
-            ResolvedEntity resolved = new()
-            {
-                Place = parsed,
-                Name = name,
-                Kind = "actor",
-                DisplayToken = resolvedId,
-                DefinitionId = key,
-                LocalId = resolvedId,
-                Tags = tags,
-                Conditions = conds,
-                AreaId = area.QualifiedId,
-                X = ax,
-                Y = ay,
-                WorldX = actorWx,
-                WorldY = actorWy,
-                WorldZ = actorWz,
-                CommitConditions = updated =>
-                {
-                    if (updated.Count > 0)
-                    {
-                        state.Features.ActorConditions[key] = updated;
-                    }
-                    else
-                    {
-                        state.Features.ActorConditions.Remove(key);
-                    }
-                },
-            };
-            return CoreTargetHelpers.WrapResolved(resolved, extents: actorExtents);
-        }
-
-        if (parsed.Kind == EntityPlaceKind.ActorItem)
-        {
-            string actorOwner = runner.AreaObjects.OwnerOfActor(area, parsed.TargetId);
-            string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
-                ? $"actor:{parsed.TargetId}"
-                : actorOwner;
-            bool readOnly = context.DiceOrNull is null;
-            List<ItemCopy>? contents = readOnly
-                ? WorldSpellOperations.PeekActorContainer(runner, area, parsed.TargetId, effectiveOwner)
-                : WorldSpellOperations.GetOrInitActorContainer(runner, area, parsed.TargetId, effectiveOwner);
-            if (contents is null || parsed.Index < 0 || parsed.Index >= contents.Count)
-            {
-                return null;
-            }
-
-            ItemCopy root = contents[parsed.Index];
-            ItemCopy? leaf = StimulusEngine.FollowContainerPath(root, parsed.ContainerPath);
-            if (leaf is null)
-            {
-                return null;
-            }
-
-            ActiveActor? liveActor = runner.Actors.InArea(area)
-                .FirstOrDefault(a => string.Equals(a.Id, parsed.TargetId, StringComparison.OrdinalIgnoreCase));
-            int? ax = liveActor?.X;
-            int? ay = liveActor?.Y;
-            if (ax is null && StimulusEngine.TryFindAreaActor(area, parsed.TargetId, out JsonElement actorJson)
-                && actorJson.TryGetProperty("at", out JsonElement atEl) && atEl.GetArrayLength() >= 2)
-            {
-                ax = atEl[0].GetInt32();
-                ay = atEl[1].GetInt32();
-            }
-
-            double? itemWx = null;
-            double? itemWy = null;
-            double? itemWz = null;
-            if (ContinuousAreaConfig.IsContinuous(area) && ax is int iax && ay is int iay)
-            {
-                (double awx, double awy, double awz) = CoreTargetHelpers.ResolveActorWorldPose(runner, area, parsed.TargetId, iax, iay);
-                itemWx = awx;
-                itemWy = awy;
-                itemWz = awz;
-                ax = (int)Math.Floor(awx);
-                ay = (int)Math.Floor(awy);
-            }
-
-            ResolvedEntity resolved = new()
-            {
-                Place = parsed,
-                Name = leaf.DisplayName,
-                Kind = "item",
-                DisplayToken = leaf.DisplayName,
-                DefinitionId = leaf.Item.QualifiedId,
-                LocalId = leaf.Item.Id,
-                Definition = leaf.Item,
-                ItemCopy = leaf,
-                Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                Conditions = leaf.CopyConditionSet(),
-                AreaId = area.QualifiedId,
-                X = ax,
-                Y = ay,
-                WorldX = itemWx,
-                WorldY = itemWy,
-                WorldZ = itemWz,
-                CommitConditions = updated =>
-                {
-                    if (parsed.Index < contents.Count)
-                    {
-                        ItemCopy currentRoot = contents[parsed.Index];
-                        contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                    }
-                },
-                UpdateItemCopy = updater =>
-                {
-                    if (parsed.Index >= contents.Count)
-                    {
-                        return false;
-                    }
-
-                    ItemCopy currentRoot = contents[parsed.Index];
-                    contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, updater);
-                    return true;
-                },
-                TransformInto = targetId =>
-                {
-                    if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || parsed.Index >= contents.Count)
-                    {
-                        return false;
-                    }
-
-                    ItemCopy currentRoot = contents[parsed.Index];
-                    contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                    return true;
-                },
-            };
-            return CoreTargetHelpers.WrapResolved(resolved);
-        }
-
-        return null;
-    }
-
-    public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
-    {
-        CampaignContext campaign = CampaignContext.Of(context);
-        if (campaign.Rules.Find(DefinitionTypes.Area, areaId, out _) is not Definition area)
-        {
-            yield break;
-        }
-
-        // Uses live runner.Actors.InArea(area) positions (moved & visiting actors included).
-        foreach (ActiveActor actor in campaign.Runner.Actors.InArea(area))
-        {
-            if (Resolve(context, EntityPlace.AreaActor(areaId, actor.Id).Key) is WorldTarget target)
-            {
-                yield return target;
-            }
-        }
-    }
-
-    public IEnumerable<string> EnumerateChildren(DomainContext context, string place)
-    {
-        if (Resolve(context, place)?.OwnerPayload is not ResolvedEntity resolved)
-        {
-            yield break;
-        }
-
-        if (resolved.Place.Kind == EntityPlaceKind.AreaActor
-            && resolved.Place.AreaId is string areaId
-            && resolved.Place.TargetId is string actorId)
-        {
-            CampaignRunner runner = CampaignContext.Of(context).Runner;
-            if (runner.Rules.Find(DefinitionTypes.Area, areaId, out _) is Definition area)
-            {
-                string actorOwner = runner.AreaObjects.OwnerOfActor(area, actorId);
-                string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
-                    ? $"actor:{actorId}"
-                    : actorOwner;
-                bool readOnly = context.DiceOrNull is null;
-                List<ItemCopy>? items = readOnly
-                    ? WorldSpellOperations.PeekActorContainer(runner, area, actorId, effectiveOwner)
-                    : WorldSpellOperations.GetOrInitActorContainer(runner, area, actorId, effectiveOwner);
-                if (items is not null)
-                {
-                    for (int i = 0; i < items.Count; i++)
-                    {
-                        yield return EntityPlace.ActorItem(areaId, actorId, i).Key;
-                    }
-                }
-            }
-        }
-        else if (resolved.ItemCopy is ItemCopy copy && copy.Contents.Count > 0)
-        {
-            foreach (string child in CoreTargetHelpers.EnumerateNestedItemPlaces(resolved.Place, copy))
-            {
-                yield return child;
-            }
-        }
-    }
-
-    public string? ParentOf(DomainContext context, string place) =>
-        EntityPlace.TryParse(place, out EntityPlace? ep) && ep is not null
-            ? StimulusEngine.ParentContainerPlace(ep)?.Key
-            : null;
-
-    public string? HolderOf(DomainContext context, string place) =>
-        EntityPlace.TryParse(place, out EntityPlace? ep) && ep?.Kind == EntityPlaceKind.ActorItem
-            ? EntityPlace.AreaActor(ep.AreaId!, ep.TargetId!).Key
-            : null;
-
-    public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
-    {
-        CampaignState state = CampaignContext.Of(context).Campaign;
-        foreach ((string key, ConditionSet conds) in state.Features.ActorConditions)
-        {
-            if (conds.Count > 0
-                && !key.StartsWith("body:", StringComparison.Ordinal)
-                && StimulusEngine.TrySplitObjectKey(key, out string areaId, out string actorId))
-            {
-                yield return EntityPlace.AreaActor(areaId, actorId).Key;
-            }
-        }
-
-        foreach ((string key, WorldObjectState objState) in state.Features.ObjectStates)
-        {
-            if (objState.Removed || !key.StartsWith("actor:", StringComparison.Ordinal) || objState.Contents is null)
-            {
-                continue;
-            }
-
-            if (StimulusEngine.TrySplitObjectKey(key[6..], out string actorAreaId, out string actorId))
-            {
-                for (int idx = 0; idx < objState.Contents.Count; idx++)
-                {
-                    int capturedIdx = idx;
-                    foreach (string itemPlace in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(
-                        objState.Contents[idx],
-                        path => EntityPlace.ActorItem(actorAreaId, actorId, capturedIdx, path)))
-                    {
-                        yield return itemPlace;
-                    }
-                }
             }
         }
     }

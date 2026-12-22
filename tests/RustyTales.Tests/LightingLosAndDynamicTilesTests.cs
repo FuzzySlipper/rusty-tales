@@ -170,27 +170,27 @@ public sealed class LightingLosAndDynamicTilesTests
                   "torch_radius": "if campaign.var.time_of_day == 'night' then 5 else 0",
                   "los": true
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "behind_wall",
                     "name": "Hidden Guard",
-                    "at": [4, 1],
-                    "sprite": "lantern-art:npc_sheet",
-                    "event": "talk_hidden"
+                    "position": { "at": [4, 1] },
+                    "look": { "sprite": "lantern-art:npc_sheet" },
+                    "services": { "talk": "talk_hidden" }
                   },
                   {
                     "id": "across_moat",
                     "name": "Moat Sentry",
-                    "at": [4, 2],
-                    "sprite": "lantern-art:npc_sheet",
-                    "event": "talk_visible"
+                    "position": { "at": [4, 2] },
+                    "look": { "sprite": "lantern-art:npc_sheet" },
+                    "services": { "talk": "talk_visible" }
                   },
                   {
                     "id": "far_scout",
                     "name": "Far Scout",
-                    "at": [7, 2],
-                    "sprite": "lantern-art:npc_sheet",
-                    "event": "talk_visible"
+                    "position": { "at": [7, 2] },
+                    "look": { "sprite": "lantern-art:npc_sheet" },
+                    "services": { "talk": "talk_visible" }
                   }
                 ],
                 "entries": { "start": { "at": [2, 1], "facing": "east" } }
@@ -286,8 +286,8 @@ public sealed class LightingLosAndDynamicTilesTests
             Assert.Equal(2, lightNode["radius"]!.GetValue<int>());
             Assert.True(lightNode["los"]!.GetValue<bool>());
             JsonArray actorsNode = projected["actors"]!.AsArray();
-            Assert.DoesNotContain(actorsNode, node => node!["id"]!.GetValue<string>() == "behind_wall");
-            Assert.DoesNotContain(actorsNode, node => node!["id"]!.GetValue<string>() == "far_scout");
+            Assert.DoesNotContain(actorsNode, node => node!["id"]!.GetValue<string>().EndsWith(".behind_wall", StringComparison.Ordinal));
+            Assert.DoesNotContain(actorsNode, node => node!["id"]!.GetValue<string>().EndsWith(".far_scout", StringComparison.Ordinal));
         });
     }
 

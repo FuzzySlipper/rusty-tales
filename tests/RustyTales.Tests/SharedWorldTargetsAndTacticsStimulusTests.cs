@@ -62,7 +62,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             runner.Begin(DeterministicRandom.Shared);
 
             string nearOut = string.Join("\n", runner.Execute("probe-nearby", DeterministicRandom.Shared).Select(f => f.Describe()));
-            Assert.Contains("near=character:uw-camp.hero,character:uw-camp.floor_a.scout_a", nearOut, StringComparison.Ordinal);
+            Assert.Contains("near=character:uw-camp.floor_a.scout_a,character:uw-camp.hero", nearOut, StringComparison.Ordinal);
 
             runner.Execute("light crate", DeterministicRandom.Shared);
             string waitOut = string.Join("\n", runner.Execute("wait 3s", DeterministicRandom.Shared).Select(f => f.Describe()));
@@ -212,15 +212,13 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         // Part 2: Move a turn-based area actor off its authored spawn [1, 1] to [4, 3] beside village_crate -> receives fire at its live position!
         runner.Execute("go-village", DeterministicRandom.Shared);
         runner.Execute("move-hermit", DeterministicRandom.Shared);
-        ActiveActor moved = Assert.Single(runner.Actors.InArea(runner.State.Area), a => a.Id == "hermit");
+        ActiveActor moved = Assert.Single(runner.Actors.InArea(runner.State.Area), a => a.Id == "uw-camp.village.hermit");
         Assert.Equal((4, 3), (moved.X, moved.Y));
 
         runner.Execute("ignite village_crate", DeterministicRandom.Shared);
         runner.Execute("wait 1m", DeterministicRandom.Shared);
 
-        string hermitKey = "uw-camp:village@hermit";
-        Assert.True(runner.State.Features.ActorConditions.TryGetValue(hermitKey, out var hermitConds));
-        Assert.Contains(hermitConds.Entries, e => e.Condition.QualifiedId == "uw-rules:burning");
+        Assert.Contains(moved.Character!.Conditions, e => e.QualifiedId == "uw-rules:burning");
     }
 
     [Fact]
@@ -303,7 +301,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         Assert.Contains(waxState.ActiveConditions.Entries, c => c.Condition.Id == "melted");
         // +4s more (total 7s > 6s): short_burning on barrel expires cleanly!
         resumed.Execute("wait 4s", DeterministicRandom.Shared);
-        Assert.False(resumed.State.Features.ActorConditions.TryGetValue("body:uw-camp:floor_a@barrel", out var barrelConds) && barrelConds.Count > 0);
+        Assert.False(resumed.State.Features.BodyConditions.TryGetValue("body:uw-camp:floor_a@barrel", out var barrelConds) && barrelConds.Count > 0);
 
         // R11995-1: scheduled actor away from its authored area agrees across world.nearby and authored verbs.
         resumed.Execute("go-village", DeterministicRandom.Shared);
@@ -751,10 +749,10 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
         {
             string villageActors = includeScheduledAwayActor
                 ? """
-                  { "id": "nomad", "name": "Nomad", "at": [3, 3], "sprite": "tiny-art:token", "movement": "script", "tags": ["wood"], "schedule": [{ "when": "campaign.var.nomad_away", "area": "outpost", "at": [1, 1], "movement": "still" }] }
+                  { "id": "nomad", "name": "Nomad", "position": { "at": [3, 3] }, "look": { "sprite": "tiny-art:token" }, "tags": ["wood"], "behavior": { "movement": "script", "schedule": [{ "when": "campaign.var.nomad_away", "area": "outpost", "at": [1, 1], "movement": "still" }] } }
                   """
                 : """
-                  { "id": "hermit", "name": "Timber Hermit", "at": [1, 1], "sprite": "tiny-art:token", "movement": "script", "tags": ["wood"] }
+                  { "id": "hermit", "name": "Timber Hermit", "position": { "at": [1, 1] }, "look": { "sprite": "tiny-art:token" }, "tags": ["wood"], "behavior": { "movement": "script" } }
                   """;
             if (includeScheduledAwayActor)
             {
@@ -789,7 +787,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
                 "objects": [
                   { "id": "village_crate", "name": "Village Crate", "kind": "prop", "at": [3, 3], "tags": ["wood"] }
                 ],
-                "actors": [
+                "characters": [
                   {{villageActors}}
                 ],
                 "entries": { "start": { "at": [2, 3], "facing": "east" } }
@@ -799,7 +797,7 @@ public sealed class SharedWorldTargetsAndTacticsStimulusTests
             if (includeMovedActor)
             {
                 extraDefs += """
-                  { "type": "event", "id": "move_hermit_evt", "kind": "move_actor", "actor": "hermit", "at": [4, 3] },
+                  { "type": "event", "id": "move_hermit_evt", "kind": "set_position", "character": "uw-camp.village.hermit", "position": { "at": [4, 3] } },
                 """;
             }
         }

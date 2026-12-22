@@ -867,15 +867,14 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "exits": {
                   "west": { "area": "west_field", "preserve": true }
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "border_scout",
                     "name": "Border Scout",
-                    "sprite": "sky-art:sign_sprite",
-                    "at": [2, 1],
-                    "movement": "chase",
-                    "on_contact": true,
-                    "event": "guard_contact"
+                    "position": { "at": [2, 1] },
+                    "look": { "sprite": "sky-art:sign_sprite" },
+                    "behavior": { "movement": "chase", "on_contact": true },
+                    "services": { "talk": "guard_contact" }
                   }
                 ],
                 "entries": { "from_west": { "at": [0, 1], "facing": "east" } }
@@ -916,15 +915,14 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "cells": [
                   { "at": [1, 0], "event": "landing_menu" }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "checkpoint_guard",
                     "name": "Checkpoint Guard",
-                    "sprite": "sky-art:sign_sprite",
-                    "at": [2, 0],
-                    "movement": "chase",
-                    "on_contact": true,
-                    "event": "guard_contact"
+                    "position": { "at": [2, 0] },
+                    "look": { "sprite": "sky-art:sign_sprite" },
+                    "behavior": { "movement": "chase", "on_contact": true },
+                    "services": { "talk": "guard_contact" }
                   }
                 ],
                 "wandering": {

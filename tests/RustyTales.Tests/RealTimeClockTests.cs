@@ -371,34 +371,25 @@ public sealed class RealTimeClockTests
     }
 
     [Fact]
-    public void ARealTimeAreasCreaturesAreItsTacticsBodiesNotAreaActors()
+    public void InARealTimeAreaWhoMovesByThemselvesIsATacticsBody()
     {
-        const string Goblin = """ "actors": [ { "id": "gob", "name": "Goblin", "at": [3, 0], "sprite": "phased-art:mob_sprite", "event": "gob_talk" } ] """;
+        const string Goblin = """ "characters": [ { "id": "gob", "name": "Goblin", "position": { "at": [3, 0] }, "look": { "sprite": "phased-art:mob_sprite" }, "behavior": { "movement": "wander" }, "services": { "talk": "gob_talk" } } ] """;
 
-        // The campaign's clock makes the area real-time, so its actor is refused, where it stands.
+        // The campaign's clock makes the area real-time, where someone who moves alone has to be a tactics body.
         using TempModules realTime = new();
         WriteFixture(realTime.Root, campaignExtra: """ "clock": { "mode": "real_time" } """, areaExtra: Goblin);
         AddGoblinTalk(realTime.Root);
         ModuleSet refused = ModuleLoader.Load(Path.Combine(realTime.Root, "phased-camp"), [realTime.Root]);
-        ModuleDiagnostic problem = Assert.Single(refused.Diagnostics, d => d.Rule == "area.real-time-actors");
-        Assert.Equal("$[5].actors", problem.JsonPath);
+        ModuleDiagnostic problem = Assert.Single(refused.Diagnostics, d => d.Rule == "character.behavior");
+        Assert.Equal("$[5].characters[0].behavior.movement", problem.JsonPath);
         Assert.Contains("tactics definition", problem.Message, StringComparison.Ordinal);
 
-        // The area's own turn clock keeps area actors, though the campaign runs in real time.
+        // The area's own turn clock lets them move in turns, though the campaign runs in real time.
         using TempModules turn = new();
         WriteFixture(turn.Root, campaignExtra: """ "clock": { "mode": "real_time" } """, areaExtra: """ "clock": { "mode": "turn" }, """ + Goblin);
         AddGoblinTalk(turn.Root);
         ModuleSet kept = ModuleLoader.Load(Path.Combine(turn.Root, "phased-camp"), [turn.Root]);
-        Assert.DoesNotContain(kept.Diagnostics, d => d.Rule is "area.real-time-actors" or "area.actor" or "definition.reference");
-
-        // An area actor that would fight is refused in any clock, naming the tactics body to use instead.
-        using TempModules hostile = new();
-        WriteFixture(hostile.Root, areaExtra: """ "actors": [ { "id": "gob", "name": "Goblin", "at": [3, 0], "sprite": "phased-art:mob_sprite", "character": "phased-rules:goblin" } ] """);
-        ModuleSet fights = ModuleLoader.Load(Path.Combine(hostile.Root, "phased-camp"), [hostile.Root]);
-        ModuleDiagnostic monster = Assert.Single(fights.Diagnostics, d => d.Rule == "area.actor-hostile");
-        Assert.Equal("$[5].actors[0].character", monster.JsonPath);
-        Assert.Contains("body of the area's tactics definition", monster.Message, StringComparison.Ordinal);
-        Assert.Contains("\"stepped\"", monster.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(kept.Diagnostics, d => d.Rule is "character.behavior" or "definition.reference");
     }
 
     /// <summary>Adds the goblin's talk event to the fixture's campaign.</summary>

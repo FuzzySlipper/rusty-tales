@@ -750,8 +750,8 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
                 "id": "inn",
                 "name": "Inn",
                 "map": ["+--+--+", "|     |", "+--+--+"],
-                "actors": [
-                  { "id": "tracie", "name": "Tracie", "at": [1, 0], "sprite": "ux-art:npc_img", "movement": "still", "event": "tracie_ask" }
+                "characters": [
+                  { "id": "tracie", "name": "Tracie", "position": { "at": [1, 0] }, "look": { "sprite": "ux-art:npc_img" }, "behavior": { "movement": "still" }, "services": { "talk": "tracie_ask" } }
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },

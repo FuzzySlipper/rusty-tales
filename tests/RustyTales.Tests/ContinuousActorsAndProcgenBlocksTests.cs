@@ -96,8 +96,8 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
                 "name": "Courtyard",
                 "clock": { "mode": "turn" },
                 "continuous": { "bounds": { "min": [0, 0, 0], "max": [12, 12, 4] }, "controls": "fps", "step_stride": 1.0 },
-                "actors": [
-                  { "id": "mischief", "name": "Mischief", "at": [3, 3], "sprite": "cont-art:npc_img", "movement": "still", "event": "mischief_ask" }
+                "characters": [
+                  { "id": "mischief", "name": "Mischief", "position": { "at": [3, 3] }, "look": { "sprite": "cont-art:npc_img" }, "behavior": { "movement": "still" }, "services": { "talk": "mischief_ask" } }
                 ],
                 "entries": { "start": { "at": [3, 3], "facing": "north", "pos": [3.23, 3.14, 0.0], "yaw": 0 } }
               },

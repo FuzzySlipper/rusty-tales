@@ -1417,7 +1417,7 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             if (actor.Event is not null)
             {
-                entries.Add($"{actor.Name} [{actor.Id}] (actor)");
+                entries.Add($"{actor.Name} [{actor.Id}] (character)");
             }
             else
             {

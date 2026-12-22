@@ -177,7 +177,6 @@ internal static class ItemPlaceResolver
         EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.CharacterId!, parent.Slot!, parent.SlotPosition, childPath),
         EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, childPath),
         EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
-        EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, childPath),
         EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, childPath),
         EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, childPath),
         _ => parent,
@@ -196,27 +195,6 @@ internal static class ItemPlaceResolver
         {
             yield return new EnumeratedItemCopy(
                 EntityPlace.ObjectItem(area.QualifiedId, objectId, i),
-                contents[i],
-                DisplayCell: i + 1,
-                DisplayMember: null,
-                DisplaySlot: null);
-        }
-    }
-
-    public static IEnumerable<EnumeratedItemCopy> EnumerateActor(CampaignRunner runner, Definition area, string actorId)
-    {
-        string actorOwner = runner.AreaObjects.OwnerOfActor(area, actorId);
-        string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase) ? $"actor:{actorId}" : actorOwner;
-        List<ItemCopy>? contents = WorldSpellOperations.GetOrInitActorContainer(runner, area, actorId, effectiveOwner);
-        if (contents is null)
-        {
-            yield break;
-        }
-
-        for (int i = 0; i < contents.Count; i++)
-        {
-            yield return new EnumeratedItemCopy(
-                EntityPlace.ActorItem(area.QualifiedId, actorId, i),
                 contents[i],
                 DisplayCell: i + 1,
                 DisplayMember: null,
@@ -286,6 +264,9 @@ internal static class ItemPlaceResolver
     {
         CampaignState state = runner.State;
         bool fallen = IsOnTheFallen(runner, place);
+        Character? carrier = place.CharacterId is string carrierId ? state.Characters.AllCharacters.Find(carrierId) : null;
+        bool stranger = carrier is not null && !fallen && !state.Party.Contains(carrier);
+        string goodsOwner = fallen ? "none" : stranger ? runner.AreaObjects.GoodsOwner(carrier!) : "party";
         switch (place.Kind)
         {
             case EntityPlaceKind.PackItem:
@@ -340,9 +321,9 @@ internal static class ItemPlaceResolver
                         DirtySystemicClock(runner);
                     },
                     holderLabel: label,
-                    sourceKind: fallen ? "corpse" : "pack",
-                    sourceId: fallen ? place.CharacterId! : memberName ?? "pack",
-                    sourceOwner: fallen ? "none" : "party",
+                    sourceKind: fallen ? "corpse" : stranger ? "character" : "pack",
+                    sourceId: fallen || stranger ? place.CharacterId! : memberName ?? "pack",
+                    sourceOwner: goodsOwner,
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: place.ContainerPath.Count == 0 ? cell + 1 : null,
@@ -403,9 +384,9 @@ internal static class ItemPlaceResolver
                         }
                     },
                     holderLabel: $"{member.Name}'s {displaySlot}",
-                    sourceKind: fallen ? "corpse" : "worn",
-                    sourceId: fallen ? member.Id : $"{member.Name}:{displaySlot}",
-                    sourceOwner: fallen ? "none" : "party",
+                    sourceKind: fallen ? "corpse" : stranger ? "character" : "worn",
+                    sourceId: fallen || stranger ? member.Id : $"{member.Name}:{displaySlot}",
+                    sourceOwner: goodsOwner,
                     theftPolicy: "allow",
                     onTheft: null,
                     displayCell: null,
@@ -529,71 +510,6 @@ internal static class ItemPlaceResolver
                     sourceOwner: container.Value.Owner,
                     theftPolicy: container.Value.TheftPolicy,
                     onTheft: container.Value.OnTheft,
-                    displayCell: place.ContainerPath.Count == 0 ? idx + 1 : null,
-                    displayMember: null,
-                    displaySlot: null);
-            }
-
-            case EntityPlaceKind.ActorItem:
-            {
-                if (string.IsNullOrEmpty(place.AreaId) || string.IsNullOrEmpty(place.TargetId))
-                {
-                    return null;
-                }
-
-                Definition? area = runner.Rules.Find(DefinitionTypes.Area, place.AreaId, out _);
-                if (area is null)
-                {
-                    return null;
-                }
-
-                string actorOwner = runner.AreaObjects.OwnerOfActor(area, place.TargetId);
-                string effectiveOwner = string.Equals(actorOwner, "none", StringComparison.OrdinalIgnoreCase)
-                    ? $"actor:{place.TargetId}"
-                    : actorOwner;
-                List<ItemCopy>? contents = WorldSpellOperations.GetOrInitActorContainer(runner, area, place.TargetId, effectiveOwner);
-                if (contents is null || place.Index < 0 || place.Index >= contents.Count)
-                {
-                    return null;
-                }
-
-                int idx = place.Index;
-                ItemCopy rootCopy = contents[idx];
-                return WrapNested(
-                    runner,
-                    place,
-                    rootCopy,
-                    readRoot: () => idx < contents.Count ? contents[idx] : null,
-                    takeRootWithUndo: () =>
-                    {
-                        if (idx >= contents.Count)
-                        {
-                            return static () => { };
-                        }
-
-                        ItemCopy removed = contents[idx];
-                        contents.RemoveAt(idx);
-                        DirtySystemicClock(runner);
-                        return () =>
-                        {
-                            contents.Insert(Math.Min(idx, contents.Count), removed);
-                            DirtySystemicClock(runner);
-                        };
-                    },
-                    replaceRoot: updated =>
-                    {
-                        if (idx < contents.Count)
-                        {
-                            contents[idx] = updated;
-                            DirtySystemicClock(runner);
-                        }
-                    },
-                    holderLabel: place.TargetId,
-                    sourceKind: "actor",
-                    sourceId: place.TargetId,
-                    sourceOwner: effectiveOwner,
-                    theftPolicy: "allow",
-                    onTheft: null,
                     displayCell: place.ContainerPath.Count == 0 ? idx + 1 : null,
                     displayMember: null,
                     displaySlot: null);

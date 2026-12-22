@@ -304,25 +304,6 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), true, "Event (or lowered scene) to run when the step interval matches."),
     ]));
 
-    internal static readonly ObjectKind ActorScheduleEntryKind = new(
-    [
-        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression for this schedule slot; the first matching slot wins."),
-        new("present", new BooleanKind(), false, "If false, the actor is absent/indoors during this slot (default true)."),
-        new("area", new ReferenceKind("area"), false, "Optional target area for this schedule slot. While active, the actor is absent from its declaring area and present in the target area."),
-        new("entry", new TextKind(), false, "Optional entry point name in the target area whose cell is used as the anchor when at is omitted (requires area)."),
-        new("at", new ListKind(new IntegerKind(), 2), false, "Target anchor cell [x, y] during this slot (overrides the base actor's at)."),
-        new("movement", new EnumKind(["still", "wander", "patrol", "chase"]), false, "Movement mode during this slot: \"still\", \"wander\", \"patrol\", or \"chase\"."),
-        new("radius", new IntegerKind(), false, "Optional Manhattan wander radius (>= 0) around the active at cell when movement is \"wander\"."),
-        new("waypoints", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Patrol waypoint cells [[x, y], ...] cycled in order when movement is \"patrol\"."),
-        new("chase_range", new IntegerKind(), false, "Optional maximum Manhattan distance (>= 1) within which a \"chase\" actor pursues the party."),
-        new("chase_sight", new BooleanKind(), false, "If true, a \"chase\" actor pursues only while it has line of sight to the party."),
-        new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet asset override during this slot (for example a sleeping or alerted sprite)."),
-        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene ID) override when interacting during this slot (give at most one of event or scene)."),
-        new("scene", new ReferenceKind("event"), false, "Optional scene ID override during this slot (alias for event; give at most one of event or scene)."),
-        new("on_contact", new BooleanKind(), false, "If true, automatically fires this slot's event when the actor ends a step adjacent to the party or the party bumps into it."),
-        new("awareness_radius", new IntegerKind(), false, "Optional perception radius in cells during this slot (0 means asleep/unaware and cannot witness acts; defaults to the actor's awareness_radius or 8)."),
-    ]);
-
     internal static readonly ListKind HudFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional stable identifier for this HUD readout (defaults to hud_<index>)."),
@@ -410,7 +391,7 @@ public static partial class DefinitionTypes
         new("lit", new BooleanKind(), false, "Optional initial lit/burning state (for example torches, braziers, campfires)."),
         new("hidden", new BooleanKind(), false, "If true, this object is concealed until revealed by a spell or search."),
         new("movable", new BooleanKind(), false, "Whether move_object (telekinesis) may move this object (default true)."),
-        new("owner", new TextKind(), false, "Optional owner of this world object: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+        new("owner", new TextKind(), false, "Optional owner of this world object: \"party\", \"none\", \"character:<id>\", or \"faction:<id>\"."),
         new("theft_policy", new EnumKind(["allow", "refuse"]), false, "Policy when taking items from this owned object: \"allow\" (default: moves the item and emits a TheftFact / runs on_theft) or \"refuse\" (blocks taking and emits TheftFact + RefusedFact)."),
         new("on_theft", new ReferenceKind("event"), false, "Optional event run when the party takes (or attempts to take) from this owned object."),
         new("container", new ObjectKind(
@@ -492,7 +473,7 @@ public static partial class DefinitionTypes
         new("item", new ReferenceKind("item"), true, "Item definition resting on the floor."),
         new("count", new IntegerKind(), false, "Number of copies in this floor stack (>= 1, defaults to 1)."),
         new("identified", new BooleanKind(), false, "Whether the item starts identified (defaults to true)."),
-        new("owner", new TextKind(), false, "Optional owner of this floor item stack: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+        new("owner", new TextKind(), false, "Optional owner of this floor item stack: \"party\", \"none\", \"character:<id>\", or \"faction:<id>\"."),
     ]));
 
     internal static readonly ObjectKind CellPitFieldKind = new(
@@ -998,7 +979,7 @@ public static partial class DefinitionTypes
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell; x west to east and y north to south, from 0."),
                 new("zone", new TextKind(), false, "A zone tag for the cell."),
-                new("owner", new TextKind(), false, "Optional owner of this cell/property: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+                new("owner", new TextKind(), false, "Optional owner of this cell/property: \"party\", \"none\", \"character:<id>\", or \"faction:<id>\"."),
                 new("darkness", new BooleanKind(), false, "If true, this cell is pitch dark: distant walls, props and automap are obscured unless any party member has a condition or equipped item tagged \"light\"."),
                 new("antimagic", new BooleanKind(), false, "If true, entering this cell dispels step-timed and \"magic\"-tagged conditions and blocks spellcasting while here."),
                 new("spinner", new BooleanKind(), false, "If true, entering this cell silently randomizes the party's facing."),
@@ -1028,32 +1009,7 @@ public static partial class DefinitionTypes
                 new("label", new TextKind(), false, "Optional short player-facing action label shown in `look` and the Context panel when interact is true (for example \"Read Sign\" or \"Drink from Well\")."),
                 new("once", new BooleanKind(), false, "If true, the event runs only the first time."),
             ])), false, "Cells with features."),
-            new("actors", new ListKind(new ObjectKind(
-            [
-                new("id", new TextKind(), true, "Unique local actor ID within this area."),
-                new("name", new TextKind(), true, "Display name shown when talking or looking."),
-                new("at", new ListKind(new IntegerKind(), 2), true, "Starting anchor cell [x, y] in this area."),
-                new("pos", new ListKind(new NumberKind(), 3), false, "Optional exact continuous 3D world base position [x, y, z] in Tales coordinates (X east, Y south, Z up) for multi-level continuous areas."),
-                new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn for this actor."),
-                new("movement", new EnumKind(["still", "wander", "patrol", "chase", "script"]), false, "How this actor moves when the party steps or turns: \"still\" (default), \"wander\" (one deterministic cardinal step, optionally bounded by radius), \"patrol\" (cycles through waypoints), \"chase\" (pursues the party within chase_range), or \"script\" (delegates its turn entirely to the actor.turn script hook)."),
-                new("acts_every_turns", new IntegerKind(), false, "Optional cadence (>= 1, default 1): this actor only takes its exploration turn (and raises actor.turn) once every N turns; countdown persists across saves."),
-                new("initial_state", new TextKind(), false, "Optional initial persisted behavior state name for this actor (default \"default\"), readable in expressions and actor.turn and mutable via set_actor_state."),
-                new("state_sprites", new MapKind(new TextKind(), new ReferenceKind("asset", "figure")), false, "Optional mapping from actor behavior state names to figure/sprite assets; swapped automatically in SceneView when the actor's state changes."),
-                new("radius", new IntegerKind(), false, "Optional Manhattan wander radius (>= 0) around at when movement is \"wander\"."),
-                new("waypoints", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Patrol waypoint cells [[x, y], ...] cycled in order when movement is \"patrol\"."),
-                new("chase_range", new IntegerKind(), false, "Optional maximum Manhattan distance (>= 1) within which a \"chase\" actor pursues the party."),
-                new("chase_sight", new BooleanKind(), false, "If true, a \"chase\" actor pursues only while it has line of sight to the party."),
-                new("on_contact", new BooleanKind(), false, "If true, automatically fires the actor's event when it ends a step adjacent to the party or the party bumps into it."),
-                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the actor is present and talkable only while true."),
-                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party talks to this actor (give exactly one of event or scene)."),
-                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
-                new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
-                new("items", new ListKind(new ReferenceKind("item")), false, "Optional items carried by this actor that may be transferred (for example pickpocketed)."),
-                new("owner", new TextKind(), false, "Optional owner or allegiance of this actor: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
-                new("awareness_radius", new IntegerKind(), false, "Optional witness perception radius in Manhattan cells (default 8; 0 means unaware/cannot witness acts)."),
-                new("on_witness", new ReferenceKind("event"), false, "Optional event run when this actor personally witnesses a fault (observe event, theft, or owned-door breach)."),
-                new("tags", new ListKind(new TextKind()), false, "Optional general-purpose string tags on this actor (for example \"merchant\", \"guard\", \"keyholder\"), readable in expressions via actor_has_tag(...) and in TypeScript scripts via area_actors() / slice(\"board\").actors; runtime changes persist across saves."),
-            ])), false, "Interactive named characters standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
+            new(Modules.AreaCharacters.FieldName, new ListKind(new JsonObjectKind()), false, "The people and creatures who live here, each written as a character definition without its type (see `tales schema character`): { \"id\": \"smith\", \"name\": \"Hild\", \"position\": { \"at\": [4, 2] }, \"behavior\": { \"movement\": \"wander\" }, \"services\": { \"talk\": \"smith_talk\" } }. The area is filled in, and each has the ID <area>.<id>, by which others extend, patch or refer to it. An entry can extend a character, so several people can share one."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [
@@ -1067,7 +1023,7 @@ public static partial class DefinitionTypes
                 new("force", new ReferenceKind("check"), false, "A check any party member may succeed at to force the door."),
                 new("event", new ReferenceKind("event"), false, "An event chain that may unlock the door; an open event names this door."),
                 new("opening_hours", Domains.ClockDomain.OpeningHoursFieldKind, false, "Optional calendar schedule gating this door or residence."),
-                new("owner", new TextKind(), false, "Optional owner of this door: \"party\", \"none\", \"actor:<id>\", or \"faction:<id>\"."),
+                new("owner", new TextKind(), false, "Optional owner of this door: \"party\", \"none\", \"character:<id>\", or \"faction:<id>\"."),
                 new("trap", new ObjectKind(
                 [
                     new("damage", new TextKind(), false, "Damage expression rolled when the trap springs (default \"1d6\")."),

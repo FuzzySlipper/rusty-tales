@@ -73,6 +73,14 @@ internal static class CharacterMaker
             StartTracks(rules, definition, creature, evaluator);
         }
 
+        foreach (Sdk.ICharacterCapability capability in rules.Domains.CharacterCapabilities)
+        {
+            if (!character.Capabilities.Has(capability.Id) && definition.TryGet(capability.Id, out JsonElement block))
+            {
+                capability.CreateInto(definition, block, rules, evaluator.Dice!, character.Capabilities);
+            }
+        }
+
         if (definition.TryGet("combat.spells", out JsonElement spells))
         {
             for (int index = 0; index < spells.GetArrayLength(); index++)

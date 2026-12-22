@@ -532,7 +532,7 @@ public sealed class PartyDomain : ITalesDomain
                 state.Roster.Remove(target);
                 state.Characters.Dismissed.Remove(target);
                 state.Stranded.Remove(target);
-                Whereabouts.Set(state, target, null);
+                Whereabouts.Set(campaign.Runner, target, null);
 
                 if (state.Characters.SelectedId == target.Id)
                 {

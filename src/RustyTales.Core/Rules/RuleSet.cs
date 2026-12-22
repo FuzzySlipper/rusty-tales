@@ -86,7 +86,8 @@ public sealed class RuleSet : IDefinitionLookup
             rules.Prototypes[definition] = character;
         }
 
-        return rules;
+        Characters.CharacterDefinitions.Check(rules, added, diagnostics);
+        return diagnostics.Count == 0 ? rules : throw new RuleFailure(diagnostics[0]);
     }
 
     /// <summary>The tactics read for each area asked about (null for an area without any), by qualified area ID.</summary>

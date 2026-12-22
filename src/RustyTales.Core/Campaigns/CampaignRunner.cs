@@ -6,6 +6,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Grids;
+using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Expressions;
@@ -638,7 +639,7 @@ public sealed partial class CampaignRunner
     /// <summary>Raw unparsed command text currently executing, preserved for typed dialogue input hooks (R12008-1).</summary>
     internal string? CurrentRawCommand { get; private set; }
 
-    /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (ticking area actors on every world-mutating action rather than only on movement steps).</summary>
+    /// <summary>Whether the active area (or campaign default) opts into per-action exploration turns (where the people on the map take a turn on every world-mutating action rather than only on movement steps).</summary>
     internal bool IsPerActionTurnMode()
     {
         if (_state.Area.Json.TryGetProperty("turn_mode", out JsonElement areaMode) && areaMode.ValueKind == JsonValueKind.String)
@@ -779,11 +780,11 @@ public sealed partial class CampaignRunner
         }
     }
 
-    /// <summary>Raises <see cref="RpgHooks.ActorTurn"/> for one present area actor whose exploration turn has arrived.</summary>
-    internal void RaiseActorTurn(Domains.ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>Raises <see cref="RpgHooks.CharacterTurn"/> for someone whose turn it is.</summary>
+    internal void RaiseCharacterTurn(Domains.ActiveActor actor, DiceRoller dice, List<PlayFact> facts)
     {
         int distance = Math.Abs(actor.X - _state.X) + Math.Abs(actor.Y - _state.Y);
-        Context(dice, facts).Raise(RpgHooks.ActorTurn, new ActorTurnRaised(
+        Context(dice, facts).Raise(RpgHooks.CharacterTurn, new CharacterTurnRaised(
             actor.Id,
             actor.Name,
             _state.Area.QualifiedId,
@@ -1603,7 +1604,7 @@ public sealed partial class CampaignRunner
         bool hasItems = rules.OfType(DefinitionTypes.Item).Any();
         bool hasRecipes = rules.OfType(CraftingDomain.Recipe).Any();
         bool hasClassesOrAdvancement = hasParty && (rules.OfType(DefinitionTypes.Class).Any() || rules.OfType(DefinitionTypes.Advancement).Any());
-        bool hasActors = areas.Any(a => a.Json.TryGetProperty("actors", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0)
+        bool hasActors = rules.OfType(DefinitionTypes.Character).Any(character => character.TryGet("position", out _))
             || (campaign?.Json.TryGetProperty("roaming_parties", out JsonElement rp) == true && rp.ValueKind == JsonValueKind.Array && rp.GetArrayLength() > 0);
         bool hasObjects = areas.Any(a => a.Json.TryGetProperty("objects", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
         bool hasInteractables = areas.Any(a => a.Json.TryGetProperty("interactables", out JsonElement el) && el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0);
@@ -1737,7 +1738,7 @@ public sealed partial class CampaignRunner
         bool hasItems = _rules.OfType(DefinitionTypes.Item).Any() || _state.Inventory.Copies.Any() || _state.FloorItems.Count > 0;
         bool hasRecipes = _rules.OfType(CraftingDomain.Recipe).Any();
         bool hasClassesOrAdvancement = hasParty && (_rules.OfType(DefinitionTypes.Class).Any() || _rules.OfType(DefinitionTypes.Advancement).Any());
-        bool hasActors = (_state.Area.Json.TryGetProperty("actors", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Array && aEl.GetArrayLength() > 0)
+        bool hasActors = (_state.Area.Json.TryGetProperty(AreaCharacters.FieldName, out JsonElement written) && written.GetArrayLength() > 0)
             || Actors.InArea(_state.Area).Count > 0;
         bool hasObjects = (_state.Area.Json.TryGetProperty("objects", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.Array && oEl.GetArrayLength() > 0)
             || Board.AllInArea(_state.Area).Count > 0;

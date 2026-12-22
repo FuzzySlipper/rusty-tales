@@ -313,7 +313,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
         foreach (ActiveActor actor in runner.Actors.InArea(area))
         {
-            (double ax, double ay, double az) = Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
+            (double ax, double ay, double az) = runner.Actors.PoseOf(area, actor);
             occupants.Add(new WorldOccupant(actor.Id, new WorldPose(new WorldPoint(area.QualifiedId, ax, ay, az), 0)));
         }
 

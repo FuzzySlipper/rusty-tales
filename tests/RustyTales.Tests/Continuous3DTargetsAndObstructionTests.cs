@@ -257,7 +257,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
             Assert.Contains("Hall herald greets you.", talkSameFloor, StringComparison.Ordinal);
             string talkSouth = string.Join("\n", runner.Execute("talk south", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("Hall herald greets you.", talkSouth, StringComparison.Ordinal);
-            string talkCanonical = string.Join("\n", runner.Execute("talk actor:c3d-camp:keep@hall_herald", DeterministicRandom.Shared).Select(f => f.Describe()));
+            string talkCanonical = string.Join("\n", runner.Execute("talk character:c3d-camp.keep.hall_herald", DeterministicRandom.Shared).Select(f => f.Describe()));
             Assert.Contains("Hall herald greets you.", talkCanonical, StringComparison.Ordinal);
 
             // R11997-5: Sprite-backed area.objects and area.actors on the same `at` cell with different `pos.z`
@@ -270,10 +270,10 @@ public sealed class Continuous3DTargetsAndObstructionTests
             (_, _, double highZ, _, _) = runner.AreaObjects.ResolveContinuousPose(keep, "upper_switch", upperObjJson);
             Assert.Equal(0.0, lowZ, 3);
             Assert.Equal(3.5, highZ, 3);
-            ActiveActor balconyActor = runner.Actors.InArea(keep).Single(a => a.Id == "balcony_herald");
-            ActiveActor hallActor = runner.Actors.InArea(keep).Single(a => a.Id == "hall_herald");
-            Assert.Equal(3.5, runner.Actors.ResolveContinuousPose(keep, balconyActor).Z, 3);
-            Assert.Equal(0.0, runner.Actors.ResolveContinuousPose(keep, hallActor).Z, 3);
+            ActiveActor balconyActor = runner.Actors.InArea(keep).Single(a => a.ShortName == "balcony_herald");
+            ActiveActor hallActor = runner.Actors.InArea(keep).Single(a => a.ShortName == "hall_herald");
+            Assert.Equal(3.5, runner.Actors.PoseOf(keep, balconyActor).Z, 3);
+            Assert.Equal(0.0, runner.Actors.PoseOf(keep, hallActor).Z, 3);
 
             // R11997-3: Emitting condition on an upper-floor area.actors NPC's carried item emits at the NPC's Z (3.5),
             // hitting upper_herald_crate on the upper floor while NOT hitting lower_herald_crate below the solid floor!
@@ -298,8 +298,8 @@ public sealed class Continuous3DTargetsAndObstructionTests
             string savedJson = SaveFile.ToJson(runner.State, set);
             List<ModuleDiagnostic> loadProblems = [];
             CampaignState? reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "brazier-reload.json", set, loadProblems);
-            Assert.NotNull(reloadedState);
             Assert.Empty(loadProblems);
+            Assert.NotNull(reloadedState);
             CampaignRunner reloaded = new(rules, reloadedState!)
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
@@ -579,23 +579,21 @@ public sealed class Continuous3DTargetsAndObstructionTests
             : "";
         string extraActors = includeReviewCases
             ? """
-                "actors": [
+                "characters": [
                   {
                     "id": "balcony_herald",
                     "name": "Balcony Herald",
-                    "sprite": "tiny-art:sprite",
-                    "at": [8, 2],
-                    "pos": [8.0, 2.0, 3.5],
-                    "event": "balcony_herald_talk",
-                    "items": ["c3d-rules:ember_charm"]
+                    "position": { "at": [8, 2], "pos": [8.0, 2.0, 3.5] },
+                    "look": { "sprite": "tiny-art:sprite" },
+                    "services": { "talk": "balcony_herald_talk" },
+                    "belongings": { "pack": ["c3d-rules:ember_charm"] }
                   },
                   {
                     "id": "hall_herald",
                     "name": "Hall Herald",
-                    "sprite": "tiny-art:sprite",
-                    "at": [8, 6],
-                    "pos": [8.0, 6.5, 0.0],
-                    "event": "hall_herald_talk"
+                    "position": { "at": [8, 6], "pos": [8.0, 6.5, 0.0] },
+                    "look": { "sprite": "tiny-art:sprite" },
+                    "services": { "talk": "hall_herald_talk" }
                   }
                 ],
               """
@@ -784,7 +782,7 @@ public sealed class Continuous3DTargetsAndObstructionTests
             }, { costs_time: false });
 
             command("ignite-herald-item", () => {
-              op({ op: "deliver_stimulus", stimulus: "c3d-rules:fire", target: "actoritem:c3d-camp:keep@balcony_herald:0", amount: 2 });
+              op({ op: "deliver_stimulus", stimulus: "c3d-rules:fire", target: "pack:c3d-camp.keep.balcony_herald:0", amount: 2 });
             });
 
             command("ignite-shaft", () => {

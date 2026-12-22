@@ -406,7 +406,7 @@ public sealed class ClockDomain : ITalesDomain
     /// <summary>Script operation <c>{ "op": "advance_turn", "action"?: "custom", "cost"?: 1 }</c>.</summary>
     public static DefinitionType AdvanceTurnOp { get; } = new(
         "advance_turn",
-        "Explicitly advances the persisted exploration action-turn counter by cost (default 1), runs per-turn condition/item upkeep and per_action area actors, and raises turn.after once (guarded against re-entrancy inside turn.after).",
+        "Explicitly advances the persisted exploration action-turn counter by cost (default 1), runs per-turn condition/item upkeep and the turns of the people on a per_action map, and raises turn.after once (guarded against re-entrancy inside turn.after).",
         [
             new("action", new TextKind(), false, "Optional action category recorded on turn.after (default \"script\")."),
             new("cost", new IntegerKind(), false, "Positive number of turns to advance (default 1)."),
@@ -620,7 +620,7 @@ public sealed class ClockDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["pass"];
 
-        public override string Description => "Waits in place for one exploration action turn, advancing campaign.turns, running per-turn upkeep, ticking turn-based area actors, and firing turn.after.";
+        public override string Description => "Waits in place for one exploration action turn, advancing campaign.turns, running per-turn upkeep, giving the people on the map their turns, and firing turn.after.";
 
         public override bool CostsTime(IReadOnlyList<string> words) => true;
 

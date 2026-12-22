@@ -204,8 +204,8 @@ public sealed class ItemPlaceAndShopOfferTests
                 "objects": [
                   { "id": "puzzle_box", "name": "Puzzle Box", "at": [1, 0], "container": { "spaces": 4 } }
                 ],
-                "actors": [
-                  { "id": "smith", "name": "Smith", "at": [2, 1], "sprite": "place-art:smith_sprite", "event": "guarded_shop", "items": ["place-rules:wrench"] }
+                "characters": [
+                  { "id": "smith", "name": "Smith", "position": { "at": [2, 1] }, "look": { "sprite": "place-art:smith_sprite" }, "services": { "talk": "guarded_shop" }, "belongings": { "pack": ["place-rules:wrench"] } }
                 ]
               },
               {
@@ -279,7 +279,7 @@ public sealed class ItemPlaceAndShopOfferTests
     {
         EntityPlace[] samples =
         [
-            EntityPlace.PartyMember("tale.ada"),
+            EntityPlace.Character("tale.ada"),
             EntityPlace.StashItem("party.1", 2),
             EntityPlace.PackItem("tale.borin", 3, [0, 2]),
             EntityPlace.WornItem("tale.ada", "hand", 1),
@@ -289,11 +289,11 @@ public sealed class ItemPlaceAndShopOfferTests
             EntityPlace.AreaObject("camp:hall", "puzzle_box"),
             EntityPlace.ObjectItem("camp:hall", "puzzle_box", 1),
             EntityPlace.ObjectItem("camp:hall", "puzzle_box", 0, [3]),
-            EntityPlace.ActorItem("camp:hall", "smith", 0),
-            EntityPlace.ActorItem("camp:hall", "smith", 2, [0, 1]),
+            EntityPlace.PackItem("camp.hall.smith", 0),
+            EntityPlace.PackItem("camp.hall.smith", 2, [0, 1]),
             EntityPlace.FloorItem("camp:hall", 3, 5, 1),
             EntityPlace.FloorItem("camp:hall", 0, 0, 0, [2]),
-            EntityPlace.AreaActor("camp:hall", "smith"),
+            EntityPlace.Character("camp.hall.smith"),
             EntityPlace.Tile("camp:hall", 2, 4),
         ];
 
@@ -335,7 +335,7 @@ public sealed class ItemPlaceAndShopOfferTests
         campaign["inventory"]!["shared"] = false;
         var hall = campaignDefinitions.Single(node => node!["type"]!.GetValue<string>() == "area")!;
         hall["clock"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "real_time" };
-        hall.AsObject().Remove("actors");
+        hall.AsObject().Remove("characters");
         campaignDefinitions.Add(System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "event", "id": "dismiss_ada", "kind": "dismiss", "character": "ada" }"""));
         File.WriteAllText(campaignPath, campaignDefinitions.ToJsonString());
 
@@ -368,7 +368,7 @@ public sealed class ItemPlaceAndShopOfferTests
 
         string firstPack = EntityPlace.PackItem(firstId, 0).Key;
         string firstWorn = EntityPlace.WornItem(firstId, "hand", 0).Key;
-        string firstCharacter = EntityPlace.PartyMember(firstId).Key;
+        string firstCharacter = EntityPlace.Character(firstId).Key;
         string stash = EntityPlace.StashItem(runner.State.Characters.Id, 0).Key;
         Assert.NotEqual(firstPack, stash);
         Assert.DoesNotContain(Exec(runner, "reorder 1 2"), fact => fact is RefusedFact);
@@ -667,7 +667,7 @@ public sealed class ItemPlaceAndShopOfferTests
             });
 
             command("actor-roundtrip", () => {
-              const first = items_in("actor:smith")[0];
+              const first = items_in("character:place-camp.hall.smith")[0];
               if (!first) return "smith empty";
               say(`smith:${first.cell}|${first.place}|${first.id}`);
               op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack", policy: "ignore_owner" } });
@@ -700,9 +700,9 @@ public sealed class ItemPlaceAndShopOfferTests
         Assert.Contains("vault:1|vault:0|27|spark-B", vaultOut);
         Assert.Single(runner.State.Inventory.Copies, c => c.Charges == 27 && c.State["engraving"].Text == "spark-B");
 
-        // Actor inventory inspect & transfer by `actoritem:...` place.
+        // Actor inventory inspect & transfer by place.
         string actorOut = string.Join("\n", Exec(runner, "actor-roundtrip").Select(f => f.Describe()));
-        Assert.Contains("smith:1|actoritem:place-camp:hall@smith:0|place-rules:wrench", actorOut);
+        Assert.Contains("smith:1|pack:place-camp.hall.smith:0|place-rules:wrench", actorOut);
         Assert.Contains(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
     }
 
@@ -1085,18 +1085,18 @@ public sealed class ItemPlaceAndShopOfferTests
     }
 
     [Fact]
-    public void Review_R11983_6_Legacy_actor_pickpocket_spell_and_actoritem_place_share_one_live_inventory()
+    public void Review_R11983_6_A_pickpocket_spell_and_a_place_take_from_one_pack()
     {
         using TempModules scratch = new();
         (_, string campDir) = WriteWandAndShopFixture(scratch, """
             command("steal-by-place", () => {
-              const first = items_in("actor:smith")[0];
+              const first = items_in("character:place-camp.hall.smith")[0];
               if (!first) return "empty";
               op({ op: "apply", do: { op: "transfer_item", place: first.place, to: "pack", policy: "ignore_owner" } });
               return undefined;
             });
 
-            command("smith-count", () => say("smith=" + items_in("actor:smith").length));
+            command("smith-count", () => say("smith=" + items_in("character:place-camp.hall.smith").length));
             """);
 
         string rulesPath = Path.Combine(scratch.Root, "place-rules", "rules.json");
@@ -1114,7 +1114,7 @@ public sealed class ItemPlaceAndShopOfferTests
                 "area": "1 actor",
                 "casting_time": "1",
                 "field": {
-                  "target": "actor",
+                  "target": "character",
                   "range": "3",
                   "operations": [
                     { "op": "transfer_item", "from": "target", "to": "pack", "policy": "ignore_owner" }
@@ -1137,7 +1137,7 @@ public sealed class ItemPlaceAndShopOfferTests
             Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "wrench");
         }
 
-        // Direction 2: legacy spell first -> items_in("actor:smith") sees empty inventory!
+        // Direction 2: legacy spell first -> items_in("character:place-camp.hall.smith") sees empty inventory!
         {
             (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);
             runner.State.Party[0].Spells.Add(runner.Rules.Find(DefinitionTypes.Spell, "place-rules:filch", out _)!);
@@ -1429,7 +1429,7 @@ public sealed class ItemPlaceAndShopOfferTests
         var campArr = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(campPath))!.AsArray();
         var hallObj = campArr.Select(n => n!.AsObject()).Single(o => o["id"]?.GetValue<string>() == "hall");
         hallObj["clock"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "real_time" };
-        hallObj.Remove("actors");
+        hallObj.Remove("characters");
         File.WriteAllText(campPath, campArr.ToJsonString());
 
         (_, CampaignRunner runner) = LoadValidatedRunner(scratch, campDir);

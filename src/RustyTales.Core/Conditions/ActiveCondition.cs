@@ -45,7 +45,7 @@ public readonly record struct ConditionExpiry(ConditionExpiryKind Kind, decimal 
 }
 
 /// <summary>
-/// One active condition instance held by a creature, world object, item copy, area actor, or tile.
+/// One active condition instance held by a creature, world object, item copy, or tile.
 /// Carries its bound numeric values, single-unit expiry, and optional periodic emission tick time.
 /// </summary>
 public sealed class ActiveCondition : IEquatable<ActiveCondition>
@@ -157,7 +157,7 @@ public sealed class ActiveCondition : IEquatable<ActiveCondition>
 
 /// <summary>
 /// Single-owner collection of <see cref="ActiveCondition"/> instances on any holder
-/// (creature, world object, item copy, area actor, or tile). Enforces one entry per
+/// (creature, world object, item copy, or tile). Enforces one entry per
 /// condition definition, exclusive <c>slot</c> replacement, and one expiry unit per entry.
 /// </summary>
 public sealed class ConditionSet

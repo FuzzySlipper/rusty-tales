@@ -444,7 +444,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             runner,
                             stimDef,
                             rawAmount,
-                            Conditions.EntityPlace.PartyMember(affectedCharacter.Id),
+                            Conditions.EntityPlace.Character(affectedCharacter.Id),
                             null,
                             nowMs,
                             dice,
@@ -1316,7 +1316,22 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "set_character_tag":
                 {
-                    (Character? taggedChar, _, Creature taggedCreature) = ResolveRecipient(operation);
+                    Character? taggedChar;
+                    Creature? taggedCreature = null;
+                    if (operation.TryGetProperty("character", out JsonElement named))
+                    {
+                        taggedChar = runner.State.Characters.AllCharacters.Find(named.GetString()!);
+                        if (taggedChar is null)
+                        {
+                            facts.Add(new RefusedFact($"no character has the ID '{named.GetString()}'."));
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        (taggedChar, _, taggedCreature) = ResolveRecipient(operation);
+                    }
+
                     string? addTag = operation.TryGetProperty("add_tag", out JsonElement addTagEl) && addTagEl.ValueKind == JsonValueKind.String
                         ? addTagEl.GetString()?.Trim()
                         : null;
@@ -1326,13 +1341,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                     if (!string.IsNullOrEmpty(addTag))
                     {
                         taggedChar?.Tags.Add(addTag);
-                        taggedCreature.Tags.Add(addTag);
+                        taggedCreature?.Tags.Add(addTag);
                     }
 
                     if (!string.IsNullOrEmpty(removeTag))
                     {
                         taggedChar?.Tags.Remove(removeTag);
-                        taggedCreature.Tags.Remove(removeTag);
+                        taggedCreature?.Tags.Remove(removeTag);
                     }
 
                     break;
@@ -1342,9 +1357,9 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "slide_object":
                 case "attach_object":
                 case "detach_object":
-                case "move_actor":
+                case "move_character":
                 case "push_party":
-                case "set_actor_state":
+                case "set_behavior":
                 case "move_object":
                 case "set_object_state":
                 {
@@ -1817,11 +1832,11 @@ public sealed class SceneOperations(CampaignRunner runner)
             AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,
             ActionHeldMs: tactics?.ActiveActionHeldMs ?? 0,
-            LocateActor: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea),
+            LocateCharacter: (id, areaFilter) => runner.Actors.LocateForExpression(id, areaFilter, activeArea),
             OwnerOf: target => runner.AreaObjects.OwnerOf(activeArea, target),
             CountWitnesses: (radius, los) => runner.Actors.WitnessesAt(activeArea, State.X, State.Y, radius, los).Count,
-            ActorInSight: actorId => runner.Actors.IsInSightOfParty(activeArea, actorId),
-            ActorMemory: (entity, key) => Domains.ActorsDomain.StateOf(State.Domains).GetMemory(entity, key),
+            CharacterInSight: id => runner.Actors.IsInSightOfParty(activeArea, id),
+            Memory: runner.Actors.Memory,
             FaultCount: filter => Domains.ActorsDomain.StateOf(State.Domains).CountFaults(filter),
             SpeakerId: runner.Asking.ResolveSpeakerId(State.PendingAsk) ?? "",
             SpeakerFaction: State.Ask.ActiveSpeakerFaction ?? "",
@@ -1833,13 +1848,13 @@ public sealed class SceneOperations(CampaignRunner runner)
             TileAtDir: (dir, dist) => ResolveTileInfoDir(activeArea, dir, dist),
             ObjectAt: (x, y, areaFilter) => ResolveBoardObjectAt(activeArea, x, y, areaFilter),
             ObjectHasTag: (id, tag, areaFilter) => ResolveBoardObjectHasTag(activeArea, id, tag, areaFilter),
-            ActorHasTag: (id, tag, areaFilter) => runner.Actors.HasTag(ResolveBoardArea(activeArea, areaFilter), id, tag),
+            CharacterHasTag: (id, tag) => State.Characters.AllCharacters.Find(id)?.Tags.Contains(tag) == true,
             ObjectStateValue: (id, key, areaFilter) => ResolveBoardObjectState(activeArea, id, key, areaFilter),
             AttachedCount: () => runner.Board.AttachedIdsIn(activeArea).Count,
             IsAttached: id => runner.Board.AttachedIdsIn(activeArea).Contains(id),
             BoardGroupCount: (filter, minSize, areaFilter) => runner.Board.GroupCount(ResolveBoardArea(activeArea, areaFilter), filter, minSize),
             BoardLargestGroup: (filter, areaFilter) => runner.Board.LargestGroup(ResolveBoardArea(activeArea, areaFilter), filter),
-            ActorBehaviorState: (actorId, areaFilter) => runner.Actors.BehaviorStateOf(ResolveBoardArea(activeArea, areaFilter), actorId),
+            BehaviorState: runner.Actors.BehaviorStateOf,
             ScriptState: ResolveScriptState,
             KeyedMapGet: (scope, map, key, defVal, selfId) => Domains.KeyedState.GetMapValue(Rules, State, scope, map, key, defVal, selfId, activeArea),
             KeyedMapHas: (scope, map, key, selfId) => Domains.KeyedState.HasMapKey(Rules, State, scope, map, key, selfId, activeArea),

@@ -549,9 +549,9 @@ public sealed class CommandFormsAndExtensibleByDefaultTests
             { "type": "event", "id": "maren_chat", "kind": "text", "text": "Healer Maren greets you warmly." }
             """)!);
         var hallObj = campArr.Select(n => n!.AsObject()).Single(o => o["id"]?.GetValue<string>() == "hall");
-        hallObj["actors"] = System.Text.Json.Nodes.JsonNode.Parse("""
+        hallObj["characters"] = System.Text.Json.Nodes.JsonNode.Parse("""
             [
-              { "id": "maren", "name": "Healer Maren", "at": [1, 0], "sprite": "cf-art:hero_fig", "event": "maren_chat" }
+              { "id": "maren", "name": "Healer Maren", "position": { "at": [1, 0] }, "look": { "sprite": "cf-art:hero_fig" }, "services": { "talk": "maren_chat" } }
             ]
             """)!;
         File.WriteAllText(campPath, campArr.ToJsonString());

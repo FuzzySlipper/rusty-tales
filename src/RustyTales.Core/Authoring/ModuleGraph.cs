@@ -714,7 +714,13 @@ public static partial class ModuleGraphBuilder
                     continue;
                 }
 
-                if (forArea is not null)
+                if (def.Type == DefinitionTypes.Character && LivesIn(rules, def, site) is { } lives)
+                {
+                    eventsInArea[lives.Area].Add(site);
+                    string kind = site.TopField == "behavior" && site.Field == "talk" ? "character_schedule" : $"character_{WithoutOn(site.Field)}";
+                    triggersByEvent[site.Target.QualifiedId].Add(new GraphEventTrigger(kind, lives.Area, lives.Cell?.X, lives.Cell?.Y, def.Id, site.Guard, site.Once(false)));
+                }
+                else if (forArea is not null)
                 {
                     eventsInArea[forArea].Add(site);
                     AddAreaTrigger(triggersByEvent, forArea, $"{def.Type.Name}_{WithoutOn(site.Field)}", site);
@@ -2303,15 +2309,27 @@ public static partial class ModuleGraphBuilder
     /// <summary>What an area's or a campaign's site is called as a trigger: a known name, or its field.</summary>
     private static string TriggerKind(GraphSite site) => site.TopField switch
     {
-        "actors" when site.Path.Contains(".schedule[", StringComparison.Ordinal) => "actor_schedule",
-        "actors" when site.Field is "event" or "scene" => "actor",
-        "actors" => $"actor_{WithoutOn(site.Field)}",
         "step_events" => "step_event",
         "actions" => "action",
         "triggers" => "trigger",
         "objects" => "object",
         string field => field,
     };
+
+    /// <summary>Where <paramref name="character"/> is when <paramref name="site"/> applies: its part of the schedule's area and cell, or its position. Null for someone with neither.</summary>
+    private static (string Area, (int X, int Y)? Cell)? LivesIn(RuleSet rules, Definition character, GraphSite site)
+    {
+        string within = site.Path[..site.Path.LastIndexOf('.')];
+        Definition? home = TryRef(rules, character, "$.position.area");
+        if ((TryRef(rules, character, $"{within}.area") ?? home) is not Definition area)
+        {
+            return null;
+        }
+
+        (int X, int Y)? cell = site.Cell
+            ?? (area == home && Domains.Placing.Written(rules, character) is Characters.CharacterPosition position ? (position.X, position.Y) : null);
+        return (area.QualifiedId, cell);
+    }
 
     private static void AddAreaTrigger(
         Dictionary<string, List<GraphEventTrigger>> triggersByEvent,

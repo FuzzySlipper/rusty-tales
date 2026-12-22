@@ -135,7 +135,7 @@ export function people(definitions) {
       }
       actors.push({
         module: area.module, file: area.file, path: `${area.path}.actors[${index}]`, actor: `${qualified(area)}/${actor.id}`,
-        name: actor.name ?? null, links: reached(area.module, starts),
+        name: actor.name ?? null, visits: (actor.schedule ?? []).flatMap(slot => slot.area ? [slot.area.slice(slot.area.indexOf(":") + 1)] : []), links: reached(area.module, starts),
       });
     }
   }

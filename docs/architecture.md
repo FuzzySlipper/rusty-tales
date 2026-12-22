@@ -413,7 +413,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `modules/ultima-vale/` | Mixed-mode 2D/3D showcase campaign (`classic` + `placeholder-art` + auto-tiled 16×16 `oakvale_tiles`): Ultima-style 2D overhead village (`view: "overhead"`) with auto-tiled roads, river, 3/4 cottages and overlay pines transitioning into a 3D first-person dungeon (`barrow`) and an auto-tiled tactical bridge ambush (`meadow_ambush`) |
 | `tests/RustyTales.Tests/` | Core and CLI checks against temporary module directories, golden transcripts (`Golden/`), and original fixture rulesets shaped like other systems (`Fixtures/ascend`: ascending AC, criticals, standard and move budget, multiclass levels, feats, point buy; `Fixtures/degrees`: ancestry, heritage, background, boosts, proficiency ranks, three actions, four degrees of success, basic saves; `Fixtures/lifepath`: original term-career data shape; `Fixtures/percentile`: d100 roll-under, specials, fumbles, active parry; `Fixtures/pools`: d10 success pools with rerolls, cancelling ones and botches, open-ended damage; `Fixtures/degrees-trial`: a one-room campaign on degrees for making characters in the Game; `Fixtures/ascend-trial`: a one-room campaign opening with a fight on ascend's field) |
 | `scripts/workbench-service.sh` | Installs and runs the Workbench as the `rusty-tales-workbench` systemd user service over `modules/` (publishes the CLI to its own folder, then serves; `restart` after code changes) |
-| `scripts/convert-characters.mjs` and `character-people.mjs` | Converts a module to `character` definitions ([migrations/one-character-definition.md](migrations/one-character-definition.md)), and reports which area actors are people a definition makes, for `tests/scripts/` |
+| `scripts/convert-characters.mjs`, `area-people.mjs` and `character-people.mjs` | Converts a module to `character` definitions ([migrations/one-character-definition.md](migrations/one-character-definition.md)) and its areas' `actors` to `characters` ([migrations/area-characters.md](migrations/area-characters.md)), and reports which old area actors are people a definition makes, for `tests/scripts/` |
 | `scripts/playtest-clip.sh` | Records an exact-step MP4 from a crew playtest session of the Game (held time, advance, capture, ffmpeg) for Workbench-feed examples |
 | `scripts/pi-playtest-compact.ts` | Opt-in `pi` extension for long solo playtest runs: monitors active context between tool rounds, nudges the agent to checkpoint into `tales notes`, exposes notebook-gated `playtest_compact` with in-line `turn_end` compaction + auto-resume (`--no-session` compatible), and enforces a hard token safety valve |
 | Engine SDK/runtime | Generated interop, update/input admission, UI transport, host, renderer and browser shell |
@@ -520,20 +520,17 @@ by `on`. Stat and check modifiers go on each party character
 copies to the creature for the `Evaluator`'s stat and check sums.
 `clear_modifier` removes a source's entries from both.
 
-`ActorsDomain` (`Domains/Actors/`) is the area actors: the people a turn-based
-area declares under `actors`, which stand, wander, patrol, chase the party or
-keep a schedule, are talked to, run their event `on_contact`, and are moved
-by the `move_actor` event kind it registers (with its `event.move-actor`
-check). `AreaActors` (`runner.Actors`) works them over the runner: who is
-present and where (`InArea`, `At`, `Adjacent`), snapping scheduled actors on
-arrival, their step after each party step or `tick`, and `talk`. Its
-`actors` save section (version 1: area, then actor, then `at`, `waypoint`
-and `station`, each left out when unsaved) drops an entry whose area or
-actor is gone, whose cell is off the map or that isn't in that shape, with
-a warning, and that actor stands at its authored place. Without the domain
-an area may not have `actors` (`area.actors`). Area actors never fight: the
-reader refuses an actor's `character`, `count`, `combat`, `aggro_range` or
-`on_defeat` (`area.actor-hostile`), naming the tactics body to use instead.
+`ActorsDomain` (`Domains/Actors/`) is the people who stand on a map by themselves. `Modules/AreaCharacters.cs` turns an
+area's `characters` into `character` definitions `<area>.<id>` while the module set is composed (areas are inherited and
+patched first, so other definitions can extend and patch its people), and `GeneratedAreas` does it for a generated area
+when it is made. `Placing.Settle` makes everyone with a `position` once, at the start of a campaign, on loading a save
+whose modules have gained someone, and when an area is generated. The domain registers the `behavior` capability
+(`BehaviorCapability`: its `CharacterBehavior` state is what someone is doing, their part of the schedule, waypoint and
+memory, saved with the character), its checks (`BehaviorChecks`, rule `character.behavior`), and the `set_memory`
+event, `move_character` and `set_behavior`. `AreaActors` (`runner.Actors`) works them over the runner: who is present
+and where (`InArea`, `At`, `Adjacent`), `Routine` for the part of the schedule that runs, their step after each party
+step or `tick`, and `talk`. Its `actors` save section (version 3) holds what factions remember, faults and roaming
+parties. Without the domain an area may not have `characters`.
 
 There is one on-map combat system: the tactics domain's bodies, in a
 real-time or stepped area. What a creature carries between fights and
@@ -1233,7 +1230,7 @@ simulation milliseconds, systemic pulses and `SystemicGameMs` expiries use
 calendar milliseconds, ordinary `GameMs` condition expiries use simulation
 milliseconds, and calendar periods use calendar milliseconds. Scheduled dice are scoped by the work's
 identity and due time. `ClockPassageObserver` lets a domain update derived
-state between discrete deadlines; scheduled area actors use it when time
+state between discrete deadlines; scheduled people use it when time
 jumps.
 
 A separate-screen fight uses the same routine. `CombatRunner.Time.cs` works out
@@ -1457,7 +1454,7 @@ cell-snapping when a continuous area is active.
 The built-in `GridWorld` reads a space as an area's qualified ID, a
 point as a whole cell, a step as one cell across an open edge, and answers
 sight with `GridSearch.CanSee` over the area's live doors and sight-blocking
-cells; area actors' chase and tactics sight checks go through it.
+cells; the chase of people on the map and tactics sight checks go through it.
 Doors, secrets, illusions, tile passability and triggers stay the runner's
 rules, which the grid world reads. `Ground` is the height of the ground under
 a point, in the world's units: the grid world takes fractional points between
@@ -1486,7 +1483,7 @@ its cell is off the map. `GridPosition.Pose` is the party's world pose; the
 spatial world's occupants report it. A world that isn't a grid would own
 its own position section and report its own pose; `CampaignState.Area`, `X`,
 `Y` and `Facing` forward to the grid position, and much outside the domain
-still reads them as cells: area actors, interaction, doors, puzzles, lighting and fights, the HUD, step
+still reads them as cells: the people on a map, interaction, doors, puzzles, lighting and fights, the HUD, step
 events and event kinds, tactics sight and formations, and the Game's
 projection, scene, recorder and debug module.
 

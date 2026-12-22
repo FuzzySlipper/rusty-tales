@@ -1155,7 +1155,7 @@ public static class WorldInteraction
             return;
         }
 
-        // 1b-actors. Standard area.actors characters in continuous 3D areas (e.g. towns/overworlds).
+        // 1b. Someone standing in a continuous area by themselves.
         if (target.AreaActor is ActiveActor areaActor)
         {
             string normalizedActorVerb = verb.ToLowerInvariant();
@@ -1449,7 +1449,7 @@ public static class WorldInteraction
     private static readonly HashSet<string> KnownPrefixes = new(
         [
             "interactable", "door", "place_door", "place_switch", "body", "tactics",
-            "actor", "object", "pickup", "floor", "character", "tile",
+            "object", "pickup", "floor", "character", "tile",
         ],
         StringComparer.OrdinalIgnoreCase);
 
@@ -1480,11 +1480,11 @@ public static class WorldInteraction
             AddBodies(context, area, reticle, tactics, byPrefix["body"], result);
         }
 
-        // An interactable, body or door that already has the ID stands for the actor, object or pickup that shares it.
+        // An interactable, body or door that already has the ID stands for the character, object or pickup that shares it.
         HashSet<string> seen = new(result.Select(candidate => candidate.Id), StringComparer.OrdinalIgnoreCase);
         double actorReach = Math.Max(reticle.Reach, 2.75);
-        Dictionary<string, ActiveActor> actors = byPrefix["actor"].Any() ? ById(runner.Actors.InArea(area), actor => actor.Id) : [];
-        foreach (WorldTarget target in byPrefix["actor"])
+        Dictionary<string, ActiveActor> actors = byPrefix["character"].Any() ? ById(runner.Actors.InArea(area), actor => actor.Id) : [];
+        foreach (WorldTarget target in byPrefix["character"])
         {
             if (!target.Concealed && actors.TryGetValue(target.LocalId ?? "", out ActiveActor? actor) && seen.Add(actor.Id))
             {
@@ -1684,7 +1684,7 @@ public static class WorldInteraction
                         "companion",
                         reticle.Reach,
                         $"Revive {fallen}",
-                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.PartyMember(companion.Id).Key)!,
+                        runner.Rules.Domains.ResolveTarget(context, Conditions.EntityPlace.Character(companion.Id).Key)!,
                         Description: $"{fallen} is down.",
                         DownedCompanion: companion));
                 }

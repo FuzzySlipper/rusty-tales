@@ -288,7 +288,7 @@ public sealed class Spells(CampaignRunner runner)
                 }
                 case "object":
                 case "door":
-                case "actor":
+                case "character":
                 case "item":
                 case "world":
                 {

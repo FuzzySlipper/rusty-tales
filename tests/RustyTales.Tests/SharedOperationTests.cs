@@ -21,7 +21,7 @@ public sealed class SharedOperationTests
             { "id": "crate", "name": "Crate", "kind": "crate", "at": [3, 1], "blocking": true, "movable": true },
             { "id": "rock", "name": "Rock", "kind": "rock", "at": [0, 0], "blocking": true, "movable": false }
           ],
-          "actors": [ { "id": "guard", "name": "Guard", "at": [5, 2], "sprite": "art:figure", "movement": "script", "initial_state": "calm" } ]
+          "characters": [ { "id": "guard", "name": "Guard", "position": { "at": [5, 2] }, "look": { "sprite": "art:figure" }, "behavior": { "movement": "script", "initial_state": "calm" } } ]
         },
         { "type": "variable", "id": "mood", "value_type": "text", "initial": "'calm'" }
         """;
@@ -48,9 +48,9 @@ public sealed class SharedOperationTests
         { """{ op: "set_object_state", id: "crate", state: "open", value: "yes", add_tag: "looted" }""", """{ op: "set_object_state", id: "crate", state: "open", value: "'yes'", add_tag: "looted" }""", false },
         { """{ op: "set_object_state", id: "crate", state: "locked", value: true }""", """{ op: "set_object_state", id: "crate", state: "locked", value: "true" }""", false },
         { """{ op: "set_object_state", id: "nothing", state: "open", value: "yes" }""", """{ op: "set_object_state", id: "nothing", state: "open", value: "'yes'" }""", true },
-        { """{ op: "move_actor", actor: "guard", direction: "west", steps: 2 }""", "", false },
-        { """{ op: "move_actor", actor: "nobody", direction: "west" }""", "", true },
-        { """{ op: "set_actor_state", actor: "guard", state: "angry", add_tag: "alert" }""", "", false },
+        { """{ op: "move_character", character: "camp.arena.guard", direction: "west", steps: 2 }""", "", false },
+        { """{ op: "move_character", character: "nobody", direction: "west" }""", "", true },
+        { """{ op: "set_behavior", character: "camp.arena.guard", state: "angry" }""", "", false },
         { """{ op: "push_party", direction: "west", distance: 2 }""", "", false },
         { """{ op: "push_party", direction: "east" }""", "", true },
         { """{ op: "push_party", direction: "east", failed_text: "You brace." }""", "", false },

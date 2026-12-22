@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Rewrites a module's `monster` and `npc` definitions as `character` definitions, and everything that names one.
-// See docs/migrations/one-character-definition.md. Gives combat definitions their `dead` rule too (docs/migrations/down-and-dead.md).
+// See docs/migrations/one-character-definition.md. Turns the `actors` of areas into their `characters` and what names one
+// into the character's ID (docs/migrations/area-characters.md): one who is a resident defined elsewhere gets a position
+// there instead. Gives combat definitions their `dead` rule too (docs/migrations/down-and-dead.md).
 //
 //   node scripts/convert-characters.mjs [--write] [--json] <file or folder>...
 //
@@ -9,6 +11,7 @@
 // It also says who the people in the areas of those modules are (character-people.mjs); --json lists every one.
 import { readFileSync, writeFileSync, readdirSync, statSync, lstatSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { ACTOR_WORDS, ActorIds, actorFields, renameWords } from "./area-people.mjs";
 import { moduleFolder, people, readDefinitions } from "./character-people.mjs";
 
 const VITALS = [
@@ -160,8 +163,10 @@ class Reader {
 }
 
 class Converter {
-  constructor(reader, report) {
+  constructor(reader, report, module = null) {
     this.reader = reader;
+    this.module = module;
+    this.area = null;
     this.report = report;
     this.text = reader.text;
     this.changes = 0;
@@ -179,7 +184,71 @@ class Converter {
     const type = get("type")?.value;
     if (type === "monster" || type === "npc") return this.definition(node, type);
     if (type === "patch" && ["monster", "npc"].includes(get("target_type")?.value)) return this.patch(node, get("target_type").value);
+    if (type === "area") return this.areaOf(node, get("id")?.value);
+    if (get("kind")?.value === "move_actor") return this.moveActor(node);
+    if (get("op")?.value === "set_actor_state") return this.setActorState(node);
     return this.splice(node, node.members.map(member => [member.start, member.end, this.member(member, node)]));
+  }
+
+  /** An area: its people are written as characters, except residents defined elsewhere, who get a position there. */
+  areaOf(node, id) {
+    this.area = id;
+    const text = this.splice(node, node.members.map(member => [member.start, member.end, this.member(member, node)]));
+    this.area = null;
+    return text;
+  }
+
+  /** The one an old actor ID means here, or the ID as it was if that isn't clear. */
+  who(value, area = this.area) {
+    if (value.kind !== "string" || value.value.startsWith("faction:")) return this.text.slice(value.start, value.end);
+    const found = ids.find(value.value, this.module, area);
+    if (found === null) this.report.look.push(`${this.where(value)}: which character is '${value.value}'? Write the character's ID there`);
+    return this.q(found ?? value.value);
+  }
+
+  moveActor(node) {
+    this.changes++;
+    const area = node.members.find(member => member.key === "area")?.value.value;
+    return this.layout(node, node.members.map(member => {
+      const own = this.text.slice(member.value.start, member.value.end);
+      if (member.key === "kind") return { path: "kind", text: this.q("set_position"), from: member };
+      if (member.key === "actor") return { path: "character", text: this.who(member.value, area ?? this.area), from: member };
+      return { path: member.key === "area" || member.key === "at" ? `position.${member.key}` : member.key, text: own, from: member };
+    }).concat(node.members.some(member => ["area", "at"].includes(member.key)) ? [] : [{ path: "position", text: this.reader.open + this.reader.close, from: null }]), false);
+  }
+
+  setActorState(node) {
+    this.changes++;
+    const tag = member => ["add_tag", "remove_tag"].includes(member.key);
+    const rest = node.members.filter(member => !tag(member));
+    const write = (op, members) => this.layout(node, members.map(member => member.key === "op" ? { path: "op", text: this.q(op), from: member }
+      : member.key === "actor" ? { path: "character", text: this.who(member.value), from: member }
+      : { path: member.key, text: this.write(member.value), from: member }), false);
+    const parts = [];
+    if (rest.some(member => ["state", "sprite", "acts_every_turns"].includes(member.key))) parts.push(write("set_behavior", rest.filter(member => member.key !== "area")));
+    if (node.members.some(tag)) parts.push(write("set_character_tag", node.members.filter(member => ["op", "actor"].includes(member.key) || tag(member))));
+    return parts.join(", ");
+  }
+
+  /** An area's or a generated area's people. */
+  people(list) {
+    const kept = [];
+    for (const item of list.items) {
+      if (item.kind !== "object") { kept.push([item, this.write(item)]); continue; }
+      const id = item.members.find(member => member.key === "id")?.value.value;
+      if (this.area && ids.residents.has(`${this.module}:${this.area}/${id}`)) continue;
+      const slots = value => value.kind !== "array" ? this.write(value) : this.splice(value, value.items.map(slot => [slot.start, slot.end,
+        slot.kind !== "object" ? this.write(slot) : this.splice(slot, slot.members.map(member => [member.start, member.end,
+          member.key === "event" || member.key === "scene" ? `${this.q("talk")}${this.text.slice(member.keyEnd, member.value.end)}` : this.text.slice(member.start, member.end)]))]));
+      const fields = actorFields(item, (member, why) => this.report.look.push(`${this.where(member)}: ${why}`), null, name => this.q(name), slots)
+        .map(([path, from, text]) => ({ path, text: text ?? (from.kind === "hole" ? this.text.slice(from.start, from.end) : this.write(from.value)), from }));
+      kept.push([item, this.layout(item, fields, false)]);
+      this.report.people = (this.report.people ?? 0) + 1;
+    }
+    if (kept.length === list.items.length) return this.splice(list, kept.map(([item, text]) => [item.start, item.end, text]));
+    if (kept.length === 0) return "[]";
+    const gap = this.text.slice(list.start + 1, list.items[0].start);
+    return `[${gap}${kept.map(([, text]) => text).join(`,${gap}`)}${this.text.slice(list.items.at(-1).end, list.end)}`;
   }
 
   splice(node, parts) {
@@ -202,6 +271,15 @@ class Converter {
       return this.q(name) + between + text;
     };
     const reference = value.kind === "string" || value.kind === "hole";
+    const kind = parent.members.find(other => other.key === "kind")?.value.value;
+    if (key === "actors" && value.kind === "array" && value.items.every(item => item.kind !== "string")) return renamed("characters", this.people(value));
+    if (key === "kind" && value.value === "set_actor_state") return renamed("kind", this.q("set_memory"));
+    if (key === "actor" && kind === "set_actor_state") return renamed("who", this.who(value));
+    if (key === "actor" && kind === "observe") return renamed("subject", this.who(value));
+    if (key === "actor" && parent.members.some(other => other.key === "op" && other.value.value === "move_actor")) return renamed("character", this.who(value));
+    if (key === "op" && value.value === "move_actor") return renamed("op", this.q("move_character"));
+    if ((key === "target" || key === "stopped_by") && value.value === "actor") return renamed(key, this.q("character"));
+    if (key === "kind" && value.value === "actor" && parent.members.some(other => ["reach", "tags", "id"].includes(other.key))) return renamed("kind", this.q("character"));
     const type = parent.members.find(other => other.key === "type")?.value.value;
     if ((key === "monster" || key === "npc") && reference) return renamed("character");
     if (key === "monsters" && (type === "encounter" || value.kind === "array" && value.items.some(item => item.kind === "object"))) return renamed("members");
@@ -432,24 +510,33 @@ function oneWay(definitions, path, report) {
 
 function convertFile(path) {
   const text = readFileSync(path, "utf8");
-  if (!/monster|npc|\bdefeated\\?"|"hostile_to"|"allies"/.test(text)) return null;
+  if (!/monster|npc|\bdefeated\\?"|"hostile_to"|"allies"/.test(text) && !ACTOR_WORDS.test(text)) return null;
   const report = { file: path, converted: [], look: [], changes: 0 };
   const kind = extname(path);
+  const module = moduleOf(path) ?? (kind === ".cs" ? /"id\\?"\s*:\s*\\?"([a-z0-9-]+)\\?"\s*,\s*\\?"kind\\?"\s*:\s*\\?"campaign/.exec(text)?.[1] ?? null : null);
   const spans = kind === ".json" ? [[0, text.length, false, 0]]
     : [...(kind === ".cs" ? csharpStrings(text) : kind === ".md" ? fences(text) : scriptStrings(text))];
   let out = "";
   let at = 0;
   for (const [start, end, esc, dollars] of spans) {
     const inside = text.slice(start, end);
-    if (!/monster|npc|\bdefeated\\?"/.test(inside)) continue;
+    if (!/monster|npc|\bdefeated\\?"/.test(inside) && !ACTOR_WORDS.test(inside)) continue;
     report.lineAt = offset => text.slice(0, start + offset).split("\n").length;
-    const converter = new Converter(new Reader(inside, esc, dollars), report);
+    const converter = new Converter(new Reader(inside, esc, dollars), report, module);
     out += text.slice(at, start) + converter.run();
     at = end;
     report.changes += converter.changes;
   }
   out += text.slice(at);
   delete report.lineAt;
+  if (ACTOR_WORDS.test(out)) {
+    // An expression in an area means that area's people first.
+    const areas = kind === ".json" ? areaSpans(out) : [];
+    const words = renameWords(out, ids, module, offset => areas.findLast(area => area.start <= offset && offset < area.end)?.id,
+      (offset, why) => report.look.push(`${path}:${out.slice(0, offset).split("\n").length}: ${why}`));
+    out = words.text;
+    report.changes += words.changes;
+  }
   if (kind === ".json") {
     oneWay(JSON.parse(out), path, report);
   }
@@ -458,6 +545,88 @@ function convertFile(path) {
     if (leftover.test(line)) report.look.push(`${path}:${index + 1}: still says ${line.trim().slice(0, 140)}`);
   });
   return { report, text, out };
+}
+
+function areaSpans(text) {
+  const found = [];
+  const root = new Reader(text).value(new Reader(text).space(0));
+  for (const node of root?.kind === "array" ? root.items : root ? [root] : []) {
+    const of = key => node.members?.find(member => member.key === key)?.value.value;
+    if (of("type") === "area") found.push({ start: node.start, end: node.end, id: of("id") });
+  }
+  return found;
+}
+
+/** What a resident's own definition gains from the actor that stood for it: its look, place, conversation and behavior. */
+function additionsOf(resident) {
+  const { json, area, module } = resident;
+  const own = reference => typeof reference === "string" && !reference.includes(":") ? `${module}:${reference}` : reference;
+  const add = { look: { sprite: own(json.sprite) }, position: { area: own(area), ...(json.pos ? { pos: json.pos } : { at: json.at }) } };
+  if (json.event ?? json.scene) add.services = { talk: own(json.event ?? json.scene) };
+  const behavior = {};
+  for (const [key, value] of Object.entries(json)) {
+    if (["id", "name", "at", "pos", "sprite", "event", "scene", "owner", "items", "tags"].includes(key)) continue;
+    behavior[key] = key === "on_witness" ? own(value)
+      : key === "state_sprites" ? Object.fromEntries(Object.entries(value).map(([state, sprite]) => [state, own(sprite)]))
+      : key !== "schedule" ? value
+      : value.map(({ event, scene, ...slot }) => ({
+        ...slot,
+        ...(slot.area ? { area: own(slot.area) } : {}),
+        ...(slot.sprite ? { sprite: own(slot.sprite) } : {}),
+        ...(event ?? scene ? { talk: own(event ?? scene) } : {}),
+      }));
+  }
+  if (Object.keys(behavior).length > 0) add.behavior = behavior;
+  if (json.owner?.startsWith("faction:")) add.faction = { id: json.owner.slice("faction:".length) };
+  if (json.items) add.belongings = { pack: json.items.map(own) };
+  if (json.tags) add.tags = json.tags;
+  return add;
+}
+
+/** Writes `add` into the character definition `id` of a converted file; what it says already stays. */
+function addTo(text, id, add, look) {
+  const reader = new Reader(text);
+  const root = reader.value(reader.space(0));
+  const node = (root.kind === "array" ? root.items : [root]).find(item => item.members?.some(member => member.key === "id" && member.value.value === id)
+    && item.members.some(member => member.key === "type" && ["character", "npc", "monster"].includes(member.value.value)));
+  if (!node) return null;
+  // Drawn one way in fights and another on the map: it keeps the one it had on the map.
+  const drawn = node.members.find(member => member.key === "look")?.value.members?.find(member => member.key === "sprite")?.value;
+  if (drawn && drawn.value !== add.look.sprite && !add.behavior?.state_sprites && !add.behavior?.schedule?.some(slot => slot.sprite)) {
+    const { look: map, ...rest } = add;
+    add = { ...rest, behavior: { ...rest.behavior, state_sprites: { [rest.behavior?.initial_state ?? "default"]: map.sprite } } };
+  }
+  const edits = [];
+  const insert = (into, key, value) => {
+    const last = into.members.at(-1);
+    const line = /\n([ \t]*)$/.exec(text.slice(0, last.start));
+    const written = `"${key}": ${compact(value, line ? line[1] : null)}`;
+    edits.push([last.end, `,${line ? `\n${line[1]}` : " "}${written}`]);
+  };
+  for (const [key, value] of Object.entries(add)) {
+    const block = node.members.find(member => member.key === key)?.value;
+    if (!block) { insert(node, key, value); continue; }
+    if (block.kind !== "object" || Array.isArray(value)) { look(`${id} has ${key} of its own; add ${JSON.stringify(value)} to it if it should`); continue; }
+    for (const [field, held] of Object.entries(value)) {
+      const there = block.members.find(member => member.key === field);
+      if (there) {
+        if (text.slice(there.value.start, there.value.end) !== JSON.stringify(held)) look(`${id} has ${key}.${field} of its own; the actor had ${JSON.stringify(held)}`);
+      } else if (block.members.length > 0) insert(block, field, held);
+      else edits.push([block.end - 1, ` "${field}": ${compact(held, null)} `]);
+    }
+  }
+  for (const [at, more] of edits.map((edit, order) => [...edit, order]).sort((a, b) => b[0] - a[0] || b[2] - a[2])) text = text.slice(0, at) + more + text.slice(at);
+  return text;
+}
+
+/** JSON on one line where it fits, and otherwise indented from `indent`. */
+function compact(value, indent) {
+  const line = JSON.stringify(value, null, 1).replace(/\n\s*/g, " ");
+  if (indent === null || line.length + indent.length < 140 || typeof value !== "object") return line;
+  const inside = `${indent}  `;
+  const parts = Array.isArray(value) ? value.map(one => compact(one, inside)) : Object.entries(value).map(([key, one]) => `"${key}": ${compact(one, inside)}`);
+  const [open, close] = Array.isArray(value) ? "[]" : "{}";
+  return `${open}\n${parts.map(part => inside + part).join(",\n")}\n${indent}${close}`;
 }
 
 function* files(path) {
@@ -492,17 +661,28 @@ for (const path of paths) {
   if (folder !== null) found.add(folder);
   else for (const file of files(path)) if (basename(file) === "module.json") found.add(moduleFolder(file));
 }
-const { actors, uses } = people(readDefinitions(found));
+const definitions = readDefinitions(found);
+const { actors, uses } = people(definitions);
+const ids = new ActorIds(actors);
+ids.residents = new Map(actors.filter(actor => actor.is === "resident").map(actor => [actor.actor, actor.character]));
+const additions = [];
+for (const area of definitions.filter(definition => definition.json.type === "area")) {
+  for (const json of area.json.actors ?? []) {
+    const character = ids.residents.get(`${area.module}:${area.json.id}/${json.id}`);
+    if (character) additions.push({ character, add: additionsOf({ json, area: area.json.id, module: area.module }) });
+  }
+}
 
 const reports = [];
 /** Old definitions by the module they are in: the folder with the nearest module.json. */
-const ids = new Map();
+const known = new Map();
 const moduleOf = file => {
   const folder = moduleFolder(file);
   return folder === null ? null : basename(folder);
 };
 for (const path of paths) {
   for (const file of files(path)) {
+    const module = extname(file) === ".json" ? moduleOf(file) : null;
     let done;
     try {
       done = convertFile(file);
@@ -510,17 +690,30 @@ for (const path of paths) {
       reports.push({ file, converted: [], look: [`${file}: ${problem.message}`], changes: 0 });
       continue;
     }
+    for (const one of module ? additions.filter(one => !one.done && one.character.startsWith(`${module}:`)) : []) {
+      const text = done?.out ?? readFileSync(file, "utf8");
+      const id = one.character.slice(module.length + 1);
+      if (!text.includes(`"${id}"`)) continue;
+      done ??= { report: { file, converted: [], look: [], changes: 0 }, text, out: text };
+      const added = addTo(text, id, one.add, why => done.report.look.push(`${file}: ${why}`));
+      if (added === null) continue;
+      one.done = true;
+      done.out = added;
+      done.report.changes++;
+    }
     if (!done || done.report.changes === 0 && done.report.look.length === 0) continue;
-    const module = extname(file) === ".json" ? moduleOf(file) : null;
     for (const { was, id } of module ? done.report.converted : []) {
       const key = `${module}:${id}`;
-      const other = ids.get(key);
+      const other = known.get(key);
       if (other && other.was !== was) done.report.look.push(`${file}: ${key} is both a monster (or NPC) here and an ${other.was} in ${other.file}; give one another ID`);
-      ids.set(key, { was, file });
+      known.set(key, { was, file });
     }
     if (write && done.out !== done.text) writeFileSync(file, done.out);
     reports.push(done.report);
   }
+}
+for (const { character, add } of additions.filter(one => !one.done)) {
+  reports.push({ file: character, converted: [], look: [`${character}: its definition isn't in the folders given; add ${JSON.stringify(add)} to it`], changes: 0 });
 }
 
 if (args.includes("--json")) {

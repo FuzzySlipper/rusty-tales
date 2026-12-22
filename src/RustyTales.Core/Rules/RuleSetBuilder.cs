@@ -105,7 +105,6 @@ public sealed partial class RuleSetBuilder
         builder.CheckCreationStartingKits();
         builder.CheckChoices();
         builder.CheckInteraction();
-        builder.CheckActors();
         builder.CheckVariables();
         builder.CheckRenderers();
         builder.CheckGenerators();

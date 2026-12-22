@@ -412,12 +412,12 @@ public sealed class AreaAwareStimulusAndPlaceTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
-        // Move to town where merchant actor stands with oil_flask at actoritem:uw-camp:town@merchant:0.
+        // Move to town where merchant actor stands with oil_flask at pack:uw-camp.town.merchant:0.
         runner.Execute("go-town", DeterministicRandom.Shared);
         string before = string.Join("\n", runner.Execute("probe-actor-item", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("actor_item_exists=true", before, StringComparison.Ordinal);
 
-        string pourOut = string.Join("\n", runner.Execute("pour actoritem:uw-camp:town@merchant:0 on town_crate", DeterministicRandom.Shared).Select(f => f.Describe()));
+        string pourOut = string.Join("\n", runner.Execute("pour pack:uw-camp.town.merchant:0 on town_crate", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("burning", pourOut, StringComparison.OrdinalIgnoreCase);
 
         string after = string.Join("\n", runner.Execute("probe-actor-item", DeterministicRandom.Shared).Select(f => f.Describe()));
@@ -458,13 +458,10 @@ public sealed class AreaAwareStimulusAndPlaceTests
         vault.Stored.Add(pouchWithTorch());
         runner.State.Domains.Find(RustyTales.Core.Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
-        // 2. Place pouch-with-torch in Merchant actor's inventory (actoritem:uw-camp:town@merchant:1, inner at .../0)
-        // First trigger lazy init of merchant's inventory via probe, then append the pouch-with-torch.
-        runner.Execute("probe-actor-item", DeterministicRandom.Shared);
-        WorldObjectState merchantState = runner.State.Features.ObjectStates["actor:uw-camp:town@merchant"];
-        Assert.NotNull(merchantState.Contents);
-        int actorPouchIndex = merchantState.Contents!.Count;
-        merchantState.Contents.Add(pouchWithTorch());
+        // 2. Place pouch-with-torch in Merchant actor's inventory (pack:uw-camp.town.merchant:1, inner at .../0)
+        var merchantPack = runner.State.Characters.AllCharacters.Find("uw-camp.town.merchant")!.Pack;
+        int actorPouchIndex = merchantPack.Copies.Count();
+        merchantPack.Add(pouchWithTorch());
         runner.State.Domains.Find(RustyTales.Core.Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
 
         // Apply `smoldering_inside` (emits fire to: "contents" every 2s) on both pouches -> inner torches catch `lit`!
@@ -996,8 +993,8 @@ public sealed class AreaAwareStimulusAndPlaceTests
                 "objects": [
                   { "id": "town_crate", "name": "Town Crate", "kind": "prop", "at": [3, 2], "tags": ["wood"] }
                 ],
-                "actors": [
-                  { "id": "merchant", "name": "Camp Merchant", "at": [2, 2], "sprite": "tiny-art:token", "movement": "script", "items": ["uw-rules:oil_flask"] }
+                "characters": [
+                  { "id": "merchant", "name": "Camp Merchant", "position": { "at": [2, 2] }, "look": { "sprite": "tiny-art:token" }, "behavior": { "movement": "script" }, "belongings": { "pack": ["uw-rules:oil_flask"] } }
                 ],
                 "entries": { "start": { "at": [2, 2], "facing": "east" } }
               },
@@ -1132,25 +1129,25 @@ public sealed class AreaAwareStimulusAndPlaceTests
             });
 
             command("probe-actor-item", () => {
-              const items = items_in("actor:merchant", "uw-camp:town");
+              const items = items_in("character:uw-camp.town.merchant", "uw-camp:town");
               say("actor_item_exists=" + (items.length > 0) + "|count=" + items.length);
             }, { costs_time: false });
 
             command("smolder-containers", () => {
               op({ op: "apply_systemic_condition", condition: "uw-rules:smoldering_inside", target: "vault:0" });
-              op({ op: "apply_systemic_condition", condition: "uw-rules:smoldering_inside", target: "actoritem:uw-camp:town@merchant:1" });
+              op({ op: "apply_systemic_condition", condition: "uw-rules:smoldering_inside", target: "pack:uw-camp.town.merchant:1" });
             });
 
             command("flare-inner-torches", () => {
               op({ op: "apply_systemic_condition", condition: "uw-rules:flaring_outward", target: "vault:0/0" });
-              op({ op: "apply_systemic_condition", condition: "uw-rules:flaring_outward", target: "actoritem:uw-camp:town@merchant:1/0" });
+              op({ op: "apply_systemic_condition", condition: "uw-rules:flaring_outward", target: "pack:uw-camp.town.merchant:1/0" });
             });
 
             command("probe-nested-containers", () => {
               const vi = systemic_conditions("vault:0/0").map(x => x.id).join(",");
-              const ai = systemic_conditions("actoritem:uw-camp:town@merchant:1/0").map(x => x.id).join(",");
+              const ai = systemic_conditions("pack:uw-camp.town.merchant:1/0").map(x => x.id).join(",");
               const vo = systemic_conditions("vault:0").map(x => x.id).join(",");
-              const ao = systemic_conditions("actoritem:uw-camp:town@merchant:1").map(x => x.id).join(",");
+              const ao = systemic_conditions("pack:uw-camp.town.merchant:1").map(x => x.id).join(",");
               say("vault_inner=" + vi + "|actor_inner=" + ai + "|vault_outer=" + vo + "|actor_outer=" + ao);
             }, { costs_time: false });
 

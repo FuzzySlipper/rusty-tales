@@ -229,38 +229,38 @@ public sealed class MinimapMobIconsTests
                   "+--+--+--+--+"
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
+                "characters": [
                   {
                     "id": "goblin_pack",
                     "name": "Goblin Raiders",
-                    "at": [1, 0],
-                    "sprite": "icon-art:mob_sprite",
-                    "movement": "still",
-                    "event": "guide_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "icon-art:mob_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guide_talk" }
                   },
                   {
                     "id": "orc_guard",
                     "name": "Orc Guard",
-                    "at": [1, 0],
-                    "sprite": "icon-art:mob_sprite",
-                    "movement": "still",
-                    "event": "guide_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "icon-art:mob_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guide_talk" }
                   },
                   {
                     "id": "guide",
                     "name": "Scout Mira",
-                    "at": [1, 0],
-                    "sprite": "icon-art:npc_sprite",
-                    "movement": "still",
-                    "event": "guide_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "icon-art:npc_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guide_talk" }
                   },
                   {
                     "id": "far_lurker",
                     "name": "Shadow Lurker",
-                    "at": [3, 0],
-                    "sprite": "icon-art:mob_sprite",
-                    "movement": "still",
-                    "event": "guide_talk"
+                    "position": { "at": [3, 0] },
+                    "look": { "sprite": "icon-art:mob_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guide_talk" }
                   }
                 ]
               }
@@ -288,9 +288,9 @@ public sealed class MinimapMobIconsTests
             TextFact fact = Assert.Single(runner.Execute(cmd, DeterministicRandom.Shared).OfType<TextFact>());
             Assert.Contains("[1, 0]", fact.Text, StringComparison.Ordinal);
             Assert.Contains("3 occupants", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Goblin Raiders [goblin_pack] (actor)", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Orc Guard [orc_guard] (actor)", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Scout Mira [guide] (actor)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Goblin Raiders [icon-camp.hall.goblin_pack] (character)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Orc Guard [icon-camp.hall.orc_guard] (character)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Scout Mira [icon-camp.hall.guide] (character)", fact.Text, StringComparison.Ordinal);
         }
 
         // Own cell, clear visible cell, and out-of-bounds cell.
@@ -311,7 +311,7 @@ public sealed class MinimapMobIconsTests
         runner.Execute("east", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
         TextFact revealed = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());
-        Assert.Contains("Shadow Lurker [far_lurker]", revealed.Text, StringComparison.Ordinal);
+        Assert.Contains("Shadow Lurker [icon-camp.hall.far_lurker]", revealed.Text, StringComparison.Ordinal);
 
         // Retreat back to [0, 0]: [3, 0] is now explored ('e') but NOT visible ('v') -> must not disclose mob!
         runner.Execute("west", DeterministicRandom.Shared);
@@ -350,9 +350,9 @@ public sealed class MinimapMobIconsTests
             JsonObject projection = SessionProjection.Build(session, (_, asset) => $"/assets/{asset.Id}.png");
             JsonArray actors = Assert.IsType<JsonArray>(projection["actors"]);
             Assert.Equal(3, actors.Count);
-            Assert.DoesNotContain(actors, a => a!["id"]!.GetValue<string>() == "far_lurker");
+            Assert.DoesNotContain(actors, a => a!["id"]!.GetValue<string>().EndsWith(".far_lurker", StringComparison.Ordinal));
 
-            JsonObject pack = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>() == "goblin_pack"));
+            JsonObject pack = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>() == "icon-camp.hall.goblin_pack"));
             Assert.Equal("friendly", pack["disposition"]!.GetValue<string>());
             Assert.Equal(1, pack["distance"]!.GetValue<int>());
             Assert.Equal("east", pack["bearing"]!.GetValue<string>());
@@ -361,7 +361,7 @@ public sealed class MinimapMobIconsTests
             Assert.Equal(64, packPic["width"]!.GetValue<int>());
             Assert.Equal(32, packPic["height"]!.GetValue<int>());
 
-            JsonObject guide = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>() == "guide"));
+            JsonObject guide = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>().EndsWith(".guide", StringComparison.Ordinal)));
             Assert.Equal("friendly", guide["disposition"]!.GetValue<string>());
             Assert.True(guide["talkable"]!.GetValue<bool>());
             JsonObject guidePic = Assert.IsType<JsonObject>(guide["iconPicture"]);
@@ -444,30 +444,30 @@ public sealed class MinimapMobIconsTests
                   "+--+--+--+--+"
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
+                "characters": [
                   {
                     "id": "clerk",
                     "name": "Quartermaster",
-                    "at": [1, 0],
-                    "sprite": "icon-art:npc_sprite",
-                    "movement": "still",
-                    "event": "clerk_menu"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "icon-art:npc_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "clerk_menu" }
                   },
                   {
                     "id": "distant_sage",
                     "name": "Distant Sage",
-                    "at": [2, 0],
-                    "sprite": "icon-art:npc_sprite",
-                    "movement": "still",
-                    "event": "sage_talk"
+                    "position": { "at": [2, 0] },
+                    "look": { "sprite": "icon-art:npc_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "sage_talk" }
                   },
                   {
                     "id": "far_lurker",
                     "name": "Shadow Lurker",
-                    "at": [3, 0],
-                    "sprite": "icon-art:mob_sprite",
-                    "movement": "still",
-                    "event": "sage_talk"
+                    "position": { "at": [3, 0] },
+                    "look": { "sprite": "icon-art:mob_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "sage_talk" }
                   }
                 ]
               }
@@ -491,7 +491,7 @@ public sealed class MinimapMobIconsTests
         IReadOnlyList<PlayFact> duringMenu = runner.Execute("inspect 2 0", DeterministicRandom.Shared);
         Assert.DoesNotContain(duringMenu, f => f is RefusedFact);
         TextFact sageFact = Assert.Single(duringMenu.OfType<TextFact>());
-        Assert.Contains("Distant Sage [distant_sage] (actor)", sageFact.Text, StringComparison.Ordinal);
+        Assert.Contains("Distant Sage [icon-camp.hall.distant_sage] (character)", sageFact.Text, StringComparison.Ordinal);
         Assert.Equal(2, runner.Choices.Options().Count);
 
         // Inspecting unseen [3, 0] during the pending menu still obeys FoW.
@@ -503,7 +503,7 @@ public sealed class MinimapMobIconsTests
         runner.Execute("choose 1", DeterministicRandom.Shared);
         Assert.NotNull(runner.Asking.AskPrompt());
         TextFact duringAsk = Assert.Single(runner.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
-        Assert.Contains("Distant Sage [distant_sage] (actor)", duringAsk.Text, StringComparison.Ordinal);
+        Assert.Contains("Distant Sage [icon-camp.hall.distant_sage] (character)", duringAsk.Text, StringComparison.Ordinal);
         Assert.NotNull(runner.Asking.AskPrompt());
 
         // Pending conversation still resolves normally afterwards.

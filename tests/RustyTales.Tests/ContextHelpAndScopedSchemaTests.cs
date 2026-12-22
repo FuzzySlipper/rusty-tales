@@ -556,8 +556,8 @@ public sealed class ContextHelpAndScopedSchemaTests
                 "cells": [
                   { "at": [1, 0], "event": "harbor_ferry" }
                 ],
-                "actors": [
-                  { "id": "healer", "name": "Healer", "at": [0, 0], "sprite": "tiny-art:npc_fig", "movement": "still", "event": "healer_talk" }
+                "characters": [
+                  { "id": "healer", "name": "Healer", "position": { "at": [0, 0] }, "look": { "sprite": "tiny-art:npc_fig" }, "behavior": { "movement": "still" }, "services": { "talk": "healer_talk" } }
                 ]
               },
               {

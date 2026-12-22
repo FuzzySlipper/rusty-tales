@@ -49,7 +49,7 @@ internal static class RpgScriptReads
             new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
             new("count", ExprType.Number, "Stack count of this copy (1 for non-stackable items)."),
             new("level", ExprType.Number, "Per-copy numeric level state, or null when not declared.", Nullable: true),
-            new("owner", ExprType.Text, "Owner stamp on this copy (for example \"party\", \"actor:smith\"), or null.", Nullable: true),
+            new("owner", ExprType.Text, "Owner stamp on this copy (for example \"party\", \"character:camp.hall.smith\"), or null.", Nullable: true),
             new("is_container", ExprType.Boolean, "True when this copy is an item container whose nested copies can be queried with items_in(\"inside:\" + place) or items_in(place)."),
             new("contents_count", ExprType.Number, "Number of nested item copies currently inside this container copy (0 for non-containers)."),
             new("tags", ExprType.Text, "Tags declared on the item.", List: true),
@@ -264,7 +264,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "expr",
-            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, actor_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, actor_behavior_state). Pass an optional member (character ID) for self.* stats.",
+            "Evaluates any campaign/character expression (including all registered expression functions such as carried, balance, skill_level, character_present, owner_of, witnesses, fault_count, in_sight, has_condition, has_group, group_count, largest_group, behavior_state). Pass an optional member (character ID) for self.* stats.",
             [("expression", ExprType.Text), ("member", ExprType.Text)],
             new ScriptField("value", ExprType.Text, "Resulting number, boolean, or string value.", Scalar: true),
             (context, args) => QueryExpr(CampaignContext.Of(context), args),
@@ -319,7 +319,7 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "items_in",
-            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\", \"actor:<id>\", \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
+            "Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: \"pack\" (shared or active party packs), \"shared\", \"member:<character id>\", \"equipment:<character id>\", \"object:<id>\", \"character:<id>\" (what it wears and carries), \"floor:<x>,<y>\", \"vault\", or \"inside:<container_place>\" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area.",
             [("holder", ExprType.Text), ("area", ExprType.Text)],
             ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
             (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
@@ -753,7 +753,7 @@ internal static class RpgScriptReads
         }
         else if (holder.StartsWith("member:", StringComparison.OrdinalIgnoreCase))
         {
-            if (ScriptMembers.Find(campaign.Campaign.Party, holder[7..].Trim()) is not Character m)
+            if (campaign.Campaign.Characters.AllCharacters.Find(holder[7..].Trim()) is not Character m)
             {
                 return ScriptArg.Records([]);
             }
@@ -762,7 +762,7 @@ internal static class RpgScriptReads
         }
         else if (holder.StartsWith("equipment:", StringComparison.OrdinalIgnoreCase))
         {
-            if (ScriptMembers.Find(campaign.Campaign.Party, holder[10..].Trim()) is not Character m)
+            if (campaign.Campaign.Characters.AllCharacters.Find(holder[10..].Trim()) is not Character m)
             {
                 return ScriptArg.Records([]);
             }
@@ -773,9 +773,11 @@ internal static class RpgScriptReads
         {
             copies = ItemPlaceResolver.EnumerateObject(campaign.Runner, area, holder[7..].Trim());
         }
-        else if (holder.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        else if (holder.StartsWith("character:", StringComparison.OrdinalIgnoreCase))
         {
-            copies = ItemPlaceResolver.EnumerateActor(campaign.Runner, area, holder[6..].Trim());
+            copies = campaign.Campaign.Characters.AllCharacters.Find(holder["character:".Length..].Trim()) is Character carrier
+                ? ItemPlaceResolver.EnumerateCarried(campaign.Rules, carrier)
+                : [];
         }
         else if (holder.StartsWith("inside:", StringComparison.OrdinalIgnoreCase))
         {
@@ -799,7 +801,7 @@ internal static class RpgScriptReads
         }
         else
         {
-            throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<name|n>, equipment:<name|n>, object:<id>, actor:<id>, floor:<x>,<y>, or inside:<container_place>.");
+            throw new Kernel.Scripts.ScriptValueException($"items_in(\"{holder}\"): unknown holder. Expected pack, shared, vault, member:<character id>, equipment:<character id>, object:<id>, character:<id>, floor:<x>,<y>, or inside:<container_place>.");
         }
 
         return ItemCopies(campaign, copies);

@@ -346,12 +346,12 @@ public sealed class BoardGroupsAndActorTurnTests
               op({ op: "run_event", event: "act-camp:probe_mutator" });
             });
 
-            on("actor.turn", (e, state) => {
+            on("character.turn", (e, state) => {
               const board = slice("board");
               if (!board) return;
 
               // 1. Eater/producer: eats adjacent 'food' piece, digests for 1 turn, then produces a 'gem'.
-              if (e.actor === "eater") {
+              if (e.character === "act-camp.meadow.eater") {
                 if (e.state === "digesting") {
                   if (state.eater_digest <= 1) {
                     const gx = e.x + 1;
@@ -368,7 +368,7 @@ public sealed class BoardGroupsAndActorTurnTests
                     });
                     set("gems", state.gems + 1);
                     set("eater_digest", 0);
-                    op({ op: "set_actor_state", actor: "eater", state: "hungry" });
+                    op({ op: "set_behavior", character: "act-camp.meadow.eater", state: "hungry" });
                   } else {
                     set("eater_digest", state.eater_digest - 1);
                   }
@@ -379,14 +379,14 @@ public sealed class BoardGroupsAndActorTurnTests
                   o.tags.includes("food") && Math.abs(o.x - e.x) + Math.abs(o.y - e.y) === 1);
                 if (food) {
                   op({ op: "destroy_object", id: food.id });
-                  op({ op: "set_actor_state", actor: "eater", state: "digesting" });
+                  op({ op: "set_behavior", character: "act-camp.meadow.eater", state: "digesting" });
                   set("eater_digest", 1);
                 }
                 return;
               }
 
               // 2. Pusher: when adjacent to party, pushes party 1 cell away from pusher.
-              if (e.actor === "pusher" && e.distance === 1) {
+              if (e.character === "act-camp.meadow.pusher" && e.distance === 1) {
                 const dx = e.party_x - e.x;
                 const dy = e.party_y - e.y;
                 const dir = dx > 0 ? "east" : dx < 0 ? "west" : dy > 0 ? "south" : "north";
@@ -395,17 +395,17 @@ public sealed class BoardGroupsAndActorTurnTests
               }
 
               // 3. Mutator (acts_every_turns: 2): hatches from larva -> adult on its first scheduled turn.
-              if (e.actor === "mutator") {
+              if (e.character === "act-camp.meadow.mutator") {
                 set("mutator_turns", state.mutator_turns + 1);
                 if (e.state === "larva") {
-                  op({ op: "set_actor_state", actor: "mutator", state: "adult" });
+                  op({ op: "set_behavior", character: "act-camp.meadow.mutator", state: "adult" });
                 }
                 return;
               }
 
               // 4. Follower: steps toward the party each turn, respecting walls and blocking pieces.
-              if (e.actor === "follower" && e.distance > 1) {
-                op({ op: "move_actor", actor: "follower", direction: "toward_party", steps: 1 });
+              if (e.character === "act-camp.meadow.follower" && e.distance > 1) {
+                op({ op: "move_character", character: "act-camp.meadow.follower", direction: "toward_party", steps: 1 });
               }
             });
             """);
@@ -426,7 +426,7 @@ public sealed class BoardGroupsAndActorTurnTests
                 "id": "probe_mutator",
                 "kind": "set",
                 "variable": "mutator_stage",
-                "value": "actor_behavior_state('mutator')"
+                "value": "behavior_state('act-camp.meadow.mutator')"
               },
               {
                 "type": "area",
@@ -453,23 +453,25 @@ public sealed class BoardGroupsAndActorTurnTests
                   { "id": "berry", "name": "Berry", "kind": "berry", "at": [1, 1], "blocking": true, "movable": true, "tags": ["food"], "sprite": "act-art:piece" },
                   { "id": "boulder", "name": "Boulder", "kind": "boulder", "at": [6, 3], "blocking": true, "movable": false, "tags": ["rock"], "sprite": "act-art:piece" }
                 ],
-                "actors": [
-                  { "id": "eater", "name": "Nibbler", "at": [0, 1], "sprite": "act-art:larva", "movement": "script", "initial_state": "hungry", "acts_every_turns": 1 },
-                  { "id": "pusher", "name": "Bumper", "at": [3, 3], "sprite": "act-art:adult", "movement": "script", "acts_every_turns": 1 },
+                "characters": [
+                  { "id": "eater", "name": "Nibbler", "position": { "at": [0, 1] }, "look": { "sprite": "act-art:larva" }, "behavior": { "movement": "script", "initial_state": "hungry", "acts_every_turns": 1 } },
+                  { "id": "pusher", "name": "Bumper", "position": { "at": [3, 3] }, "look": { "sprite": "act-art:adult" }, "behavior": { "movement": "script", "acts_every_turns": 1 } },
                   {
                     "id": "mutator",
                     "name": "Chrysalis",
-                    "at": [0, 5],
-                    "sprite": "act-art:larva",
-                    "movement": "script",
-                    "acts_every_turns": 2,
-                    "initial_state": "larva",
-                    "state_sprites": {
-                      "larva": "act-art:larva",
-                      "adult": "act-art:adult"
+                    "position": { "at": [0, 5] },
+                    "look": { "sprite": "act-art:larva" },
+                    "behavior": {
+                      "movement": "script",
+                      "acts_every_turns": 2,
+                      "initial_state": "larva",
+                      "state_sprites": {
+                        "larva": "act-art:larva",
+                        "adult": "act-art:adult"
+                      }
                     }
                   },
-                  { "id": "follower", "name": "Pup", "at": [7, 5], "sprite": "act-art:larva", "movement": "script", "acts_every_turns": 1 }
+                  { "id": "follower", "name": "Pup", "position": { "at": [7, 5] }, "look": { "sprite": "act-art:larva" }, "behavior": { "movement": "script", "acts_every_turns": 1 } }
                 ],
                 "entries": {
                   "start": { "at": [4, 3], "facing": "west" }
@@ -494,9 +496,9 @@ public sealed class BoardGroupsAndActorTurnTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Initial checks: mutator is in larva state with larva sprite and countdown 2.
-        ActiveActor initialMutator = runner.Actors.InArea().Single(a => a.Id == "mutator");
+        ActiveActor initialMutator = runner.Actors.InArea().Single(a => a.Id == "act-camp.meadow.mutator");
         Assert.Equal("larva", initialMutator.BehaviorState);
-        Assert.Equal("act-art:larva", initialMutator.Sprite.QualifiedId);
+        Assert.Equal("act-art:larva", initialMutator.Sprite!.QualifiedId);
         Assert.Equal(2, initialMutator.ActsEveryTurns);
         Assert.Equal(2, initialMutator.TurnsUntilAct);
 
@@ -507,15 +509,15 @@ public sealed class BoardGroupsAndActorTurnTests
         // - Follower at [7,5] steps 1 cell closer to party at [5,3].
         List<PlayFact> turn1 = runner.Execute("pass", DeterministicRandom.Shared);
         Assert.Null(runner.Board.Find(runner.State.Area, "berry"));
-        Assert.Equal("digesting", runner.Actors.BehaviorStateOf(runner.State.Area, "eater"));
+        Assert.Equal("digesting", runner.Actors.BehaviorStateOf("act-camp.meadow.eater"));
         Assert.Contains(turn1, f => f is PartyPushedFact pushed && pushed.Direction == "east" && pushed.ToX == 5 && pushed.ToY == 3);
         Assert.Equal((5, 3), (runner.State.X, runner.State.Y));
 
-        ActiveActor midMutator = runner.Actors.InArea().Single(a => a.Id == "mutator");
+        ActiveActor midMutator = runner.Actors.InArea().Single(a => a.Id == "act-camp.meadow.mutator");
         Assert.Equal("larva", midMutator.BehaviorState);
         Assert.Equal(1, midMutator.TurnsUntilAct);
 
-        ActiveActor follower1 = runner.Actors.InArea().Single(a => a.Id == "follower");
+        ActiveActor follower1 = runner.Actors.InArea().Single(a => a.Id == "act-camp.meadow.follower");
         Assert.Equal(3, Math.Abs(follower1.X - 5) + Math.Abs(follower1.Y - 3));
 
         // Save and reload mid-cadence (while mutator's countdown is 1 and eater is digesting)!
@@ -526,10 +528,10 @@ public sealed class BoardGroupsAndActorTurnTests
         Assert.Empty(problems);
         CampaignRunner reloaded = new(rules, reloadedState!);
 
-        ActiveActor reloadedMutator = reloaded.Actors.InArea().Single(a => a.Id == "mutator");
+        ActiveActor reloadedMutator = reloaded.Actors.InArea().Single(a => a.Id == "act-camp.meadow.mutator");
         Assert.Equal("larva", reloadedMutator.BehaviorState);
         Assert.Equal(1, reloadedMutator.TurnsUntilAct);
-        Assert.Equal("digesting", reloaded.Actors.BehaviorStateOf(reloaded.State.Area, "eater"));
+        Assert.Equal("digesting", reloaded.Actors.BehaviorStateOf("act-camp.meadow.eater"));
 
         // Turn 2 (after reload):
         // - Eater finishes digesting, spawns gem_1 at [1,1], returns to 'hungry'
@@ -537,25 +539,25 @@ public sealed class BoardGroupsAndActorTurnTests
         // - Follower steps 1 cell closer to party at [5,3] (never stepping onto boulder at [6,3]!).
         reloaded.Execute("pass", DeterministicRandom.Shared);
         Assert.NotNull(reloaded.Board.Find(reloaded.State.Area, "gem_1"));
-        Assert.Equal("hungry", reloaded.Actors.BehaviorStateOf(reloaded.State.Area, "eater"));
+        Assert.Equal("hungry", reloaded.Actors.BehaviorStateOf("act-camp.meadow.eater"));
 
-        ActiveActor adultMutator = reloaded.Actors.InArea().Single(a => a.Id == "mutator");
+        ActiveActor adultMutator = reloaded.Actors.InArea().Single(a => a.Id == "act-camp.meadow.mutator");
         Assert.Equal("adult", adultMutator.BehaviorState);
-        Assert.Equal("act-art:adult", adultMutator.Sprite.QualifiedId);
+        Assert.Equal("act-art:adult", adultMutator.Sprite!.QualifiedId);
         Assert.Equal(2, adultMutator.TurnsUntilAct);
 
-        // Verify actor_behavior_state('mutator') expression evaluates to "adult".
+        // Verify behavior_state('act-camp.meadow.mutator') expression evaluates to "adult".
         reloaded.Execute("probe-mutator", DeterministicRandom.Shared);
         Assert.Equal("adult", reloaded.State.Variables["mutator_stage"].Text);
 
-        ActiveActor follower2 = reloaded.Actors.InArea().Single(a => a.Id == "follower");
+        ActiveActor follower2 = reloaded.Actors.InArea().Single(a => a.Id == "act-camp.meadow.follower");
         Assert.NotEqual((6, 3), (follower2.X, follower2.Y)); // Boulder blocked [6,3]
         Assert.Equal(1, Math.Abs(follower2.X - 5) + Math.Abs(follower2.Y - 3)); // 2 turns after turn1 (pass + probe-mutator): dist 3 -> 2 -> 1!
 
         // Verify slice("board").actors carries live behavior state, sprite, and cadence fields.
         JsonObject boardSlice = reloaded.Board.ProjectBoardSlice(reloaded.State.Area);
         JsonArray actorsArr = boardSlice["actors"]!.AsArray();
-        JsonNode? mutatorNode = actorsArr.Single(a => a!["id"]!.GetValue<string>() == "mutator");
+        JsonNode? mutatorNode = actorsArr.Single(a => a!["id"]!.GetValue<string>().EndsWith(".mutator", StringComparison.Ordinal));
         Assert.Equal("adult", mutatorNode!["state"]!.GetValue<string>());
         Assert.Equal("act-art:adult", mutatorNode["sprite"]!.GetValue<string>());
         Assert.Equal(2, mutatorNode["acts_every_turns"]!.GetValue<int>());
@@ -563,7 +565,7 @@ public sealed class BoardGroupsAndActorTurnTests
 
         // On another pass, follower stays adjacent (does not overwrite party) and eater stays idle (no food left).
         reloaded.Execute("pass", DeterministicRandom.Shared);
-        ActiveActor follower3 = reloaded.Actors.InArea().Single(a => a.Id == "follower");
+        ActiveActor follower3 = reloaded.Actors.InArea().Single(a => a.Id == "act-camp.meadow.follower");
         Assert.Equal((follower2.X, follower2.Y), (follower3.X, follower3.Y));
         Assert.NotEqual((5, 3), (follower3.X, follower3.Y));
         Assert.Null(reloaded.Board.Find(reloaded.State.Area, "gem_2"));

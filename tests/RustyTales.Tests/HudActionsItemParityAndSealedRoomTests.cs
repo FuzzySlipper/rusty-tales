@@ -761,9 +761,10 @@ public sealed class HudActionsItemParityAndSealedRoomTests
               {
                 "type": "event",
                 "id": "disembark_park",
-                "kind": "move_actor",
-                "actor": "frigate",
-                "next": "disembark_flag"
+                "kind": "set_position",
+                "character": "hud-camp.coast.frigate",
+                "next": "disembark_flag",
+                "position": {}
               },
               {
                 "type": "event",
@@ -782,10 +783,9 @@ public sealed class HudActionsItemParityAndSealedRoomTests
               {
                 "type": "event",
                 "id": "recall_harbor",
-                "kind": "move_actor",
-                "actor": "frigate",
-                "area": "coast",
-                "at": [0, 0],
+                "kind": "set_position",
+                "character": "hud-camp.coast.frigate",
+                "position": { "area": "coast", "at": [0, 0] },
                 "next": "recall_msg"
               },
               {
@@ -809,14 +809,14 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "frigate",
                     "name": "Parked Frigate",
-                    "at": [0, 0],
-                    "sprite": "voyage-art:ship_sheet",
-                    "when": "not campaign.var.sailing",
-                    "event": "board_ship"
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "voyage-art:ship_sheet" },
+                    "behavior": { "when": "not campaign.var.sailing" },
+                    "services": { "talk": "board_ship" }
                   }
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
@@ -866,7 +866,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         Assert.Contains(disembarkFacts.OfType<TextFact>(), t => t.Text.Contains("anchor the frigate"));
 
         ActiveActor parked = Assert.Single(runner.Actors.InArea());
-        Assert.Equal("frigate", parked.Id);
+        Assert.Equal("hud-camp.coast.frigate", parked.Id);
         Assert.Equal((2, 1), (parked.X, parked.Y));
         Assert.DoesNotContain(runner.EvaluateHud(), h => h.Id == "at_sea");
         Assert.Equal(["harbor"], runner.AvailableCampaignActions().Select(a => a.Id));
@@ -945,7 +945,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         File.WriteAllText(Path.Combine(badCampDir, "campaign.json"), """
             [
               { "type": "event", "id": "noop", "kind": "text", "text": "Hi." },
-              { "type": "event", "id": "bad_move", "kind": "move_actor", "actor": "missing", "area": "room", "at": [9, 9] },
+              { "type": "event", "id": "bad_move", "kind": "set_position", "character": "missing", "position": { "area": "room", "at": [9, 9] } },
               {
                 "type": "area",
                 "id": "room",
@@ -979,13 +979,13 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.actions" && d.JsonPath!.EndsWith(".actions[0].id"));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.actions" && d.JsonPath!.EndsWith(".actions[2].id"));
 
-        // The actors domain checks move_actor once the rest of the set holds.
+        // The place set_position names is checked once the rest of the set holds.
         string badMoveDir = Path.Combine(scratch.Root, "bad-move-camp");
         Directory.CreateDirectory(badMoveDir);
         File.WriteAllText(Path.Combine(badMoveDir, "module.json"), File.ReadAllText(Path.Combine(badCampDir, "module.json")).Replace("bad-hud-camp", "bad-move-camp", StringComparison.Ordinal));
         File.WriteAllText(Path.Combine(badMoveDir, "campaign.json"), """
             [
-              { "type": "event", "id": "bad_move", "kind": "move_actor", "actor": "missing", "area": "room", "at": [9, 9] },
+              { "type": "event", "id": "bad_move", "kind": "set_position", "character": "missing", "position": { "area": "room", "at": [9, 9] } },
               {
                 "type": "area",
                 "id": "room",
@@ -1003,8 +1003,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
             ]
             """);
         ModuleSet badMoveSet = ModuleLoader.Load(badMoveDir, [scratch.Root]);
-        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
-        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".at"));
+        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "character.position" && d.JsonPath!.EndsWith(".position"));
     }
 
     [Fact]
@@ -1024,6 +1023,6 @@ public sealed class HudActionsItemParityAndSealedRoomTests
 
         StringWriter eventsOut = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "events", "--json"], eventsOut, scratch.Root));
-        Assert.Contains("\"move_actor\"", eventsOut.ToString());
+        Assert.Contains("\"set_position\"", eventsOut.ToString());
     }
 }

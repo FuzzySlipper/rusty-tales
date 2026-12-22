@@ -355,8 +355,8 @@ public sealed class TypedPromptTests
                   { "at": [1, 0], "event": "riddle_door" },
                   { "at": [2, 0], "event": "vault_lock" }
                 ],
-                "actors": [
-                  { "id": "sphinx", "name": "Stone Sphinx", "at": [0, 1], "sprite": "prompt-art:sphinx_fig", "scene": "sphinx_scene" }
+                "characters": [
+                  { "id": "sphinx", "name": "Stone Sphinx", "position": { "at": [0, 1] }, "look": { "sprite": "prompt-art:sphinx_fig" }, "services": { "talk": "sphinx_scene" } }
                 ]
               },
               {

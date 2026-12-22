@@ -62,5 +62,5 @@ public static class DefeatedRule
 
     /// <summary>Whether <paramref name="member"/> is out of the fight, by the ruleset's first combat; read without dice.</summary>
     public static bool Holds(RuleSet rules, Character member) =>
-        member.Durable.Dead || Holds(rules, member.ToLiveCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
+        member.Durable.Dead || member.HasVitals && Holds(rules, member.ToLiveCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
 }

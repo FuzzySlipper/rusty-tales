@@ -586,26 +586,26 @@ public static class RpgHooks
             ("steps", ScriptArg.Of(raised.Steps)),
         ]);
 
-    /// <summary>Raised when a present area actor's turn arrives during exploration stepping (respecting acts_every_turns).</summary>
-    public static EventPoint<ActorTurnRaised> ActorTurn { get; } = new(
-        "actor.turn",
-        "Raised once per present area actor whose turn arrives during exploration stepping (respecting acts_every_turns). Use with movement: \"script\" (or alongside built-in movement) to drive custom turn-based actor behavior via move_actor, push_party, set_actor_state, and board operations.",
+    /// <summary>Raised when it is the turn of someone standing by themselves in the party's area.</summary>
+    public static EventPoint<CharacterTurnRaised> CharacterTurn { get; } = new(
+        "character.turn",
+        "Raised for each character standing by themselves in the party's area when their turn comes as the party explores (every acts_every_turns turns). Use it with behavior.movement \"script\", or alongside the other movements, to decide what they do with move_character, push_party, set_behavior and other operations.",
         [
-            new("actor", ExprType.Text, "The acting actor's ID."),
-            new("name", ExprType.Text, "The acting actor's display name."),
+            new("character", ExprType.Text, "The character's ID.", "character"),
+            new("name", ExprType.Text, "The character's display name."),
             new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
-            new("x", ExprType.Number, "Actor's current X coordinate."),
-            new("y", ExprType.Number, "Actor's current Y coordinate."),
-            new("state", ExprType.Text, "Actor's current persisted behavior state (initial_state or \"default\")."),
-            new("movement", ExprType.Text, "Actor's declared movement mode (still, wander, patrol, chase, script)."),
+            new("x", ExprType.Number, "Its current X coordinate."),
+            new("y", ExprType.Number, "Its current Y coordinate."),
+            new("state", ExprType.Text, "Its current behavior state."),
+            new("movement", ExprType.Text, "How it moves now (still, wander, patrol, chase, script)."),
             new("turn", ExprType.Number, "Current persisted exploration action-turn counter (campaign.turns)."),
             new("party_x", ExprType.Number, "Party's current X coordinate."),
             new("party_y", ExprType.Number, "Party's current Y coordinate."),
-            new("distance", ExprType.Number, "Manhattan distance from the actor to the party."),
+            new("distance", ExprType.Number, "Manhattan distance to the party."),
         ],
         raised =>
         [
-            ("actor", ScriptArg.Of(raised.Actor)),
+            ("character", ScriptArg.Of(raised.Character)),
             ("name", ScriptArg.Of(raised.Name)),
             ("area", ScriptArg.Of(raised.Area)),
             ("x", ScriptArg.Of(raised.X)),
@@ -840,7 +840,7 @@ public static class RpgHooks
             ScriptField.RecordOf("from", FormationHooks.Point, "Starting grid cell { x, y } before sliding."),
             ScriptField.RecordOf("to", FormationHooks.Point, "Resting grid cell { x, y } after sliding."),
             new("distance", ExprType.Number, "Number of grid cells moved (0 when immediately blocked)."),
-            new("stopped_by", ExprType.Text, "What stopped the slide: \"wall\", \"edge\", \"terrain\", \"object\", \"actor\", \"party\", or \"distance\"."),
+            new("stopped_by", ExprType.Text, "What stopped the slide: \"wall\", \"edge\", \"terrain\", \"object\", \"character\", \"party\", or \"distance\"."),
             new("blocker", ExprType.Text, "ID of the blocking board object or actor, or \"\" when stopped by a wall, edge, terrain, party, or max distance."),
         ],
         raised =>
@@ -868,7 +868,7 @@ public static class RpgHooks
             new("party_y", ExprType.Number, "Current party cell Y coordinate."),
             new("distance", ExprType.Number, "Manhattan distance from the party cell to the clicked cell."),
             new("object_id", ExprType.Text, "ID of the board object occupying the clicked cell, or empty string."),
-            new("actor_id", ExprType.Text, "ID of the active actor occupying the clicked cell, or empty string."),
+            new("actor_id", ExprType.Text, "ID of whoever stands by themselves in the clicked cell (a character, or a roaming party), or empty string."),
             new("passable", ExprType.Boolean, "True when the clicked cell is orthogonally adjacent and passable for stepping."),
         ],
         query =>
@@ -1822,9 +1822,9 @@ public sealed record RestCompletedRaised(string Area, decimal Hours, bool Interr
 /// <summary>Raised once after every successful exploration action that consumes a turn.</summary>
 public sealed record TurnAfterRaised(long Turn, string Action, string Verb, int Cost, string Area, long Steps);
 
-/// <summary>Raised when a present area actor's turn arrives during exploration stepping.</summary>
-public sealed record ActorTurnRaised(
-    string Actor,
+/// <summary>Raised when it is the turn of someone standing by themselves in the party's area.</summary>
+public sealed record CharacterTurnRaised(
+    string Character,
     string Name,
     string Area,
     int X,

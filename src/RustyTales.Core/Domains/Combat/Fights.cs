@@ -897,7 +897,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 foreach (Character character in left)
                 {
                     State.Stranded.Add(character);
-                    Whereabouts.Set(State, character, new CharacterPosition(strandedArea, sx, sy));
+                    Whereabouts.Set(runner, character, new CharacterPosition(strandedArea, sx, sy));
                     fallen.Add(character.Name);
                 }
                 facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));

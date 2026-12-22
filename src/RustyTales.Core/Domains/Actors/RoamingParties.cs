@@ -250,7 +250,6 @@ public sealed partial class AreaActors
                 Sprite: sprite,
                 Movement: "still",
                 Event: talkEvent,
-                Index: -1 - i,
                 HomeX: rp.X,
                 HomeY: rp.Y,
                 OnContact: onContact,

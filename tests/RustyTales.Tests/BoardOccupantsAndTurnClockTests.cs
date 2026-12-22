@@ -158,15 +158,14 @@ public sealed class BoardOccupantsAndTurnClockTests
                     "verbs": [{ "verb": "ring", "text": "The brass bell chimes." }]
                   }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "scout",
                     "name": "Patrol Scout",
-                    "at": [4, 1],
-                    "sprite": "turn-art:critter",
-                    "event": "scout_hi",
-                    "movement": "patrol",
-                    "waypoints": [[4, 1], [3, 1], [2, 1], [1, 1], [0, 1]]
+                    "position": { "at": [4, 1] },
+                    "look": { "sprite": "turn-art:critter" },
+                    "services": { "talk": "scout_hi" },
+                    "behavior": { "movement": "patrol", "waypoints": [[4, 1], [3, 1], [2, 1], [1, 1], [0, 1]] }
                   }
                 ]
               },
@@ -405,8 +404,8 @@ public sealed class BoardOccupantsAndTurnClockTests
                   { "id": "tree_w", "kind": "sapling", "name": "West Sapling", "at": [3, 4], "tags": ["liftable", "plant"] },
                   { "id": "pillar", "kind": "pillar", "name": "Stone Pillar", "at": [1, 6], "blocking": true, "movable": false }
                 ],
-                "actors": [
-                  { "id": "deer", "name": "White Deer", "at": [8, 6], "sprite": "pz-art:sheet", "event": "deer_hi", "movement": "still" }
+                "characters": [
+                  { "id": "deer", "name": "White Deer", "position": { "at": [8, 6] }, "look": { "sprite": "pz-art:sheet" }, "services": { "talk": "deer_hi" }, "behavior": { "movement": "still" } }
                 ]
               },
               {

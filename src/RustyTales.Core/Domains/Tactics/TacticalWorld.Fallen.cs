@@ -214,7 +214,7 @@ internal sealed partial class TacticalWorld
             return $"{body.NameOf(who)}'s corpse is too far away to search.";
         }
 
-        if (IsContinuous && _context.Rules.Domains.ResolveTarget(_context, Conditions.EntityPlace.PartyMember(who.Id).Key) is WorldTarget target)
+        if (IsContinuous && _context.Rules.Domains.ResolveTarget(_context, Conditions.EntityPlace.Character(who.Id).Key) is WorldTarget target)
         {
             SpatialVec3 party = PartyPosition();
             SpatialVec3 eye = new(party.X, party.Y, party.Z + ContinuousAreaConfig.Read(Area).EyeHeight);

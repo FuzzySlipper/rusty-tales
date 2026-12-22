@@ -70,11 +70,11 @@ public sealed record Scope(
     Func<string, Campaigns.Edge?>? AreaEdge = null,
     decimal ActionCharge = 0m,
     long ActionHeldMs = 0,
-    Func<string, string?, (string AreaId, int X, int Y)?>? LocateActor = null,
+    Func<string, string?, (string AreaId, int X, int Y)?>? LocateCharacter = null,
     Func<string, string>? OwnerOf = null,
     Func<int, bool, int>? CountWitnesses = null,
-    Func<string, bool>? ActorInSight = null,
-    Func<string, string, Value?>? ActorMemory = null,
+    Func<string, bool>? CharacterInSight = null,
+    Func<string, string, Value?>? Memory = null,
     Func<string?, int>? FaultCount = null,
     string? SpeakerId = null,
     string? SpeakerFaction = null,
@@ -86,13 +86,13 @@ public sealed record Scope(
     Func<string, int, (char Glyph, string Name)?>? TileAtDir = null,
     Func<int, int, string?, (string Id, string Kind)?>? ObjectAt = null,
     Func<string, string, string?, bool>? ObjectHasTag = null,
-    Func<string, string, string?, bool>? ActorHasTag = null,
+    Func<string, string, bool>? CharacterHasTag = null,
     Func<string, string, string?, string>? ObjectStateValue = null,
     Func<int>? AttachedCount = null,
     Func<string, bool>? IsAttached = null,
     Func<string, int, string?, int>? BoardGroupCount = null,
     Func<string, string?, int>? BoardLargestGroup = null,
-    Func<string, string?, string>? ActorBehaviorState = null,
+    Func<string, string>? BehaviorState = null,
     Func<string, string, Value?>? ScriptState = null,
     Func<string, string, string, decimal, string?, decimal>? KeyedMapGet = null,
     Func<string, string, string, string?, bool>? KeyedMapHas = null,
@@ -114,7 +114,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
     private readonly HashSet<(Creature, string)> _computing = [];
     private readonly List<string> _trail = [];
 
-    private DiceRoller? Dice => dice;
+    /// <summary>What it rolls with, or null.</summary>
+    internal DiceRoller? Dice => dice;
 
     internal RuleSet Rules => rules;
 
@@ -1179,23 +1180,23 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     : throw new ExpressionException("party_facing() needs a running campaign, but no facing was given.", call.Column);
             }
 
-            if (call.Function is "actor_present" or "actor_area" or "actor_position" or "actor_x" or "actor_y")
+            if (call.Function is "character_present" or "character_area" or "character_position" or "character_x" or "character_y")
             {
-                Func<string, string?, (string AreaId, int X, int Y)?> locate = scope.LocateActor
-                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no actor lookup was given.", call.Column);
-                string actorId = Evaluate(call.Arguments[0]).Text;
-                if (call.Function == "actor_present")
+                Func<string, string?, (string AreaId, int X, int Y)?> locate = scope.LocateCharacter
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no character lookup was given.", call.Column);
+                string id = Evaluate(call.Arguments[0]).Text;
+                if (call.Function == "character_present")
                 {
                     string areaFilter = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : "";
-                    return Value.Of(locate(actorId, areaFilter) is not null);
+                    return Value.Of(locate(id, areaFilter) is not null);
                 }
 
-                (string AreaId, int X, int Y)? located = locate(actorId, null);
+                (string AreaId, int X, int Y)? located = locate(id, null);
                 return call.Function switch
                 {
-                    "actor_area" => Value.Of(located?.AreaId ?? ""),
-                    "actor_position" => Value.Of(located is (string _, int x, int y) ? $"{x},{y}" : ""),
-                    "actor_x" => Value.Of(located is (string _, int ax, int _) ? ax : -1),
+                    "character_area" => Value.Of(located?.AreaId ?? ""),
+                    "character_position" => Value.Of(located is (string _, int x, int y) ? $"{x},{y}" : ""),
+                    "character_x" => Value.Of(located is (string _, int ax, int _) ? ax : -1),
                     _ => Value.Of(located is (string _, int _, int ay) ? ay : -1),
                 };
             }
@@ -1233,20 +1234,20 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (call.Function == "in_sight")
             {
-                Func<string, bool> inSight = scope.ActorInSight
+                Func<string, bool> inSight = scope.CharacterInSight
                     ?? throw new ExpressionException("in_sight() needs a running campaign, but no sight lookup was given.", call.Column);
                 return Value.Of(inSight(Evaluate(call.Arguments[0]).Text));
             }
 
-            if (call.Function is "actor_state" or "actor_flag" or "actor_note")
+            if (call.Function is "memory" or "memory_flag" or "memory_note")
             {
-                Func<string, string, Value?> memory = scope.ActorMemory
-                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no actor memory lookup was given.", call.Column);
+                Func<string, string, Value?> memory = scope.Memory
+                    ?? throw new ExpressionException($"{call.Function}() needs a running campaign, but no memory lookup was given.", call.Column);
                 Value? found = memory(Evaluate(call.Arguments[0]).Text, Evaluate(call.Arguments[1]).Text);
                 return call.Function switch
                 {
-                    "actor_state" => Value.Of(found is { Type: ExprType.Number } n ? n.Number : 0m),
-                    "actor_flag" => Value.Of(found is { Type: ExprType.Boolean } b && b.Boolean),
+                    "memory" => Value.Of(found is { Type: ExprType.Number } n ? n.Number : 0m),
+                    "memory_flag" => Value.Of(found is { Type: ExprType.Boolean } b && b.Boolean),
                     _ => Value.Of(found is { Type: ExprType.Text } t ? t.Text : ""),
                 };
             }
@@ -1400,14 +1401,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(lookup(id, tag, areaId));
             }
 
-            if (call.Function == "actor_has_tag")
+            if (call.Function == "character_has_tag")
             {
-                Func<string, string, string?, bool> lookup = scope.ActorHasTag
-                    ?? throw new ExpressionException("actor_has_tag() needs a running campaign, but no actor lookup was given.", call.Column);
+                Func<string, string, bool> lookup = scope.CharacterHasTag
+                    ?? throw new ExpressionException("character_has_tag() needs a running campaign, but no character lookup was given.", call.Column);
                 string id = Evaluate(call.Arguments[0]).Text;
                 string tag = Evaluate(call.Arguments[1]).Text;
-                string? areaId = call.Arguments.Count == 3 ? Evaluate(call.Arguments[2]).Text : null;
-                return Value.Of(lookup(id, tag, areaId));
+                return Value.Of(lookup(id, tag));
             }
 
             if (call.Function == "object_state")
@@ -1463,13 +1463,11 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of((decimal)lookup(filter, areaId));
             }
 
-            if (call.Function == "actor_behavior_state")
+            if (call.Function == "behavior_state")
             {
-                Func<string, string?, string> lookup = scope.ActorBehaviorState
-                    ?? throw new ExpressionException("actor_behavior_state() needs a running campaign, but no actor state lookup was given.", call.Column);
-                string actorId = Evaluate(call.Arguments[0]).Text;
-                string? areaId = call.Arguments.Count == 2 ? Evaluate(call.Arguments[1]).Text : null;
-                return Value.Of(lookup(actorId, areaId));
+                Func<string, string> lookup = scope.BehaviorState
+                    ?? throw new ExpressionException("behavior_state() needs a running campaign, but no character lookup was given.", call.Column);
+                return Value.Of(lookup(Evaluate(call.Arguments[0]).Text));
             }
 
             if (call.Function == "spell_slots")

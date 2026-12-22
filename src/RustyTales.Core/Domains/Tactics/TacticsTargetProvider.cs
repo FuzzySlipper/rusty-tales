@@ -104,8 +104,8 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
     public IEnumerable<string> EnumerateAllPlaces(DomainContext context)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        // Include memberless tactical body props carrying persisted conditions under ActorConditions.
-        foreach ((string key, ConditionSet conds) in campaign.Campaign.Features.ActorConditions)
+        // Include memberless tactical body props carrying persisted conditions under BodyConditions.
+        foreach ((string key, ConditionSet conds) in campaign.Campaign.Features.BodyConditions)
         {
             if (conds.Count > 0 && key.StartsWith("body:", StringComparison.Ordinal))
             {
@@ -183,7 +183,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
         ResolvedEntity resolved = new()
         {
-            Place = EntityPlace.PartyMember(member.Id),
+            Place = EntityPlace.Character(member.Id),
             Name = member.Name,
             Kind = CharacterTargetProvider.Kind,
             DisplayToken = actor.Local,
@@ -225,7 +225,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
 
         HashSet<string> tags = SystemicDefinitions.ReadTags(placement.Body.Json);
         string condKey = $"body:{areaId}@{body.Id}";
-        ConditionSet conds = campaign.Campaign.Features.ActorConditions.TryGetValue(condKey, out ConditionSet? existingBodyConds)
+        ConditionSet conds = campaign.Campaign.Features.BodyConditions.TryGetValue(condKey, out ConditionSet? existingBodyConds)
             ? existingBodyConds
             : new ConditionSet();
 
@@ -252,11 +252,11 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
             {
                 if (updated.Count > 0)
                 {
-                    campaign.Campaign.Features.ActorConditions[condKey] = updated;
+                    campaign.Campaign.Features.BodyConditions[condKey] = updated;
                 }
                 else
                 {
-                    campaign.Campaign.Features.ActorConditions.Remove(condKey);
+                    campaign.Campaign.Features.BodyConditions.Remove(condKey);
                 }
             },
         };
@@ -288,7 +288,7 @@ internal sealed class TacticsTargetProvider : IWorldTargetProvider
         Creature creature = who.ToLiveCreature(who.Name);
         ResolvedEntity resolved = new()
         {
-            Place = EntityPlace.PartyMember(who.Id),
+            Place = EntityPlace.Character(who.Id),
             Name = fallen.NameOf(who),
             Kind = CorpseKind,
             DisplayToken = who.Id,

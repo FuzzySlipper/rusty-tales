@@ -2508,7 +2508,7 @@ public static class InteractionEngine
             || string.Equals(token, "me", StringComparison.OrdinalIgnoreCase)
             || string.Equals(token, "party", StringComparison.OrdinalIgnoreCase))
         {
-            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.PartyMember(runner.State.Party[0].Id).Key, allowDice) : null;
+            return runner.State.Party.Count > 0 ? StimulusEngine.Resolve(runner, EntityPlace.Character(runner.State.Party[0].Id).Key, allowDice) : null;
         }
 
         if (preferInventory)
@@ -2520,8 +2520,8 @@ public static class InteractionEngine
         }
 
         // Unified spatial lookup across all registered IWorldTargetProviders in the active area:
-        // objects, live actors (including moved/visiting), tactical bodies/members, floor items, and SDK targets (e.g. beacons).
-        // Precedence: object > character (the party first, being nearest) > actor > body > other > floor item; within each group exact ID wins immediately,
+        // objects, characters, tactical bodies/members, floor items, and SDK targets (e.g. beacons).
+        // Precedence: object > character (the party first, being nearest) > body > other > floor item; within each group exact ID wins immediately,
         // and shared names/aliases break ties by nearest distance to the party.
         Definition area = runner.State.Area;
         bool continuous = ContinuousWorldDomain.IsActive(runner.State);
@@ -2558,10 +2558,9 @@ public static class InteractionEngine
         {
             "object" => 0,
             CharacterTargetProvider.Kind => 1,
-            "actor" => 2,
-            "body" => 4,
-            "item" => 6,
-            _ => 5,
+            "body" => 3,
+            "item" => 5,
+            _ => 4,
         };
 
         WorldTarget? best = null;
@@ -2807,7 +2806,7 @@ public static class InteractionEngine
     private static List<EntityPlace> ResolveOpRecipients(CampaignRunner runner, string to, ResolvedEntity? subject, ResolvedEntity target, bool allowDice = true) => to switch
     {
         "subject" => subject is not null ? [subject.Place] : [],
-        "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.PartyMember(runner.State.Party[0].Id)] : [],
+        "actor" or "self" => runner.State.Party.Count > 0 ? [EntityPlace.Character(runner.State.Party[0].Id)] : [],
         "contents" => StimulusEngine.ResolveEmissionTargets(runner, target, "contents", allowDice: allowDice),
         "cell" => StimulusEngine.ResolveEmissionTargets(runner, target, "cell", allowDice: allowDice),
         "adjacent" => StimulusEngine.ResolveEmissionTargets(runner, target, "adjacent", allowDice: allowDice),
@@ -3226,15 +3225,11 @@ public static class InteractionEngine
                     entities.Add(("object", iid, $"{area.QualifiedId}@{iid}", SystemicDefinitions.ReadTags(inter)));
                 }
             }
+        }
 
-            if (area.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement actor in actors.EnumerateArray())
-                {
-                    string aid = actor.GetProperty("id").GetString()!;
-                    entities.Add(("actor", aid, $"{area.QualifiedId}@{aid}", SystemicDefinitions.ReadTags(actor)));
-                }
-            }
+        foreach (Definition character in rules.OfType(DefinitionTypes.Character))
+        {
+            entities.Add((CharacterTargetProvider.Kind, character.Id, character.QualifiedId, SystemicDefinitions.ReadTags(character.Json)));
         }
 
         return entities;

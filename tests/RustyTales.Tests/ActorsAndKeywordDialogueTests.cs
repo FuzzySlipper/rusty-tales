@@ -263,39 +263,38 @@ public sealed class ActorsAndKeywordDialogueTests
                 "cells": [
                   { "at": [0, 4], "event": "exit_town" }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "talin",
                     "name": "Talin the Bard",
-                    "at": [1, 0],
-                    "sprite": "town-art:bard_sprite",
-                    "movement": "still",
-                    "scene": "bard_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "town-art:bard_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "bard_talk" }
                   },
                   {
                     "id": "watchman",
                     "name": "Watchman",
-                    "at": [0, 1],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "still",
-                    "scene": "guard_talk"
+                    "position": { "at": [0, 1] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guard_talk" }
                   },
                   {
                     "id": "wanderer",
                     "name": "Town Crier",
-                    "at": [2, 2],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "wander",
-                    "event": "herald_event"
+                    "position": { "at": [2, 2] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "wander" },
+                    "services": { "talk": "herald_event" }
                   },
                   {
                     "id": "herald",
                     "name": "Royal Herald",
-                    "at": [4, 0],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "still",
-                    "when": "campaign.var.show_herald",
-                    "event": "herald_event"
+                    "position": { "at": [4, 0] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "still", "when": "campaign.var.show_herald" },
+                    "services": { "talk": "herald_event" }
                   }
                 ],
                 "entries": {
@@ -337,7 +336,7 @@ public sealed class ActorsAndKeywordDialogueTests
 
         // Conditional herald is hidden initially -> only 3 active actors.
         Assert.Equal(3, runner.Actors.InArea().Count);
-        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "herald");
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.ShortName == "herald");
 
         // Look reports both adjacent actors at [1,0] (east) and [0,1] (south).
         LookFact look = runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>().Single();
@@ -358,6 +357,9 @@ public sealed class ActorsAndKeywordDialogueTests
         Assert.Contains(watchman.OfType<TextFact>(), f => f.Text.Contains("Keep the peace", StringComparison.Ordinal));
 
         // `talk wanderer` within 2 cells hails the Town Crier; from >2 cells away it refuses with distance message.
+        ActiveActor crying = runner.Actors.InArea().Single(a => a.ShortName == "wanderer");
+        state.X = crying.X >= 2 ? crying.X - 2 : crying.X + 2;
+        state.Y = crying.Y;
         List<PlayFact> hailed = runner.Execute("talk wanderer", DeterministicRandom.Shared);
         Assert.Contains(hailed.OfType<TextFact>(), f => f.Text.Contains("seekers of virtue", StringComparison.Ordinal));
 
@@ -376,7 +378,7 @@ public sealed class ActorsAndKeywordDialogueTests
         for (int i = 0; i < 12; i++)
         {
             runner.Execute(i % 2 == 0 ? "north" : "south", DeterministicRandom.Shared);
-            ActiveActor crier = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
+            ActiveActor crier = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "wanderer");
             Assert.NotEqual((0, 4), (crier.X, crier.Y)); // never blocks exit cell event
             Assert.NotEqual((state.X, state.Y), (crier.X, crier.Y)); // never overlaps party
             if ((crier.X, crier.Y) != (2, 2))
@@ -386,17 +388,17 @@ public sealed class ActorsAndKeywordDialogueTests
         }
 
         Assert.True(wanderedMoved);
-        ActiveActor beforeSave = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
+        ActiveActor beforeSave = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "wanderer");
         string saved = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "actors.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
-        ActiveActor afterSave = Assert.Single(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.Id == "wanderer");
+        ActiveActor afterSave = Assert.Single(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.ShortName == "wanderer");
         Assert.Equal((beforeSave.X, beforeSave.Y), (afterSave.X, afterSave.Y));
 
         // Enabling show_herald makes Royal Herald appear.
         reloaded.Variables["show_herald"] = Value.Of(true);
-        Assert.Contains(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.Id == "herald");
+        Assert.Contains(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.ShortName == "herald");
     }
 
     [Fact]
@@ -506,7 +508,7 @@ public sealed class ActorsAndKeywordDialogueTests
             JsonObject proj0 = SessionProjection.Build(session);
             Assert.Null(proj0["ask"]);
             JsonArray actors = proj0["actors"]!.AsArray();
-            Assert.Contains(actors, a => a!["id"]!.GetValue<string>() == "talin" && a["adjacent"]!.GetValue<bool>() && a["direction"]!.GetValue<string>() == "east");
+            Assert.Contains(actors, a => a!["id"]!.GetValue<string>().EndsWith(".talin", StringComparison.Ordinal) && a["adjacent"]!.GetValue<bool>() && a["direction"]!.GetValue<string>() == "east");
 
             // Click-to-talk command `talk talin` opens ask projection with starter topics.
             using (JsonDocument talk = JsonDocument.Parse("""{ "action": "play", "command": "talk talin" }"""))
@@ -547,44 +549,18 @@ public sealed class ActorsAndKeywordDialogueTests
         string worldPath = Path.Combine(campDir, "world.json");
         string world = File.ReadAllText(worldPath);
 
-        // Inject invalid actor (both event & scene, duplicate id, on impassable wall '#') and empty ask keywords.
-        world = world.Replace(
-            """
-            "ggggg",
-                      "ggggg",
-            """,
-            """
-            "gggg#",
-                      "ggggg",
-            """).Replace(
-            """
-            "id": "herald",
-                    "name": "Royal Herald",
-                    "at": [4, 0],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "still",
-                    "when": "campaign.var.show_herald",
-                    "event": "herald_event"
-            """,
-            """
-            "id": "talin",
-                    "name": "Bad Herald",
-                    "at": [4, 0],
-                    "sprite": "town-art:guard_sprite",
-                    "event": "herald_event",
-                    "scene": "bard_talk"
-            """);
+        // Give a second character an ID the area has already used, and leave an ask without keywords.
+        world = world.Replace("\"id\": \"herald\"", "\"id\": \"talin\"", StringComparison.Ordinal);
         File.WriteAllText(worldPath, world);
 
         ModuleSet badSet = ModuleLoader.Load(campDir, [scratch.Root]);
         Assert.False(badSet.IsValid);
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.Message.Contains("declared more than once", StringComparison.Ordinal));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.Message.Contains("exactly one of", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.characters" && d.Message.Contains("Another character in this area has the ID 'talin'", StringComparison.Ordinal));
 
         // Verify `tales schema area`, `tales schema scene`, and `tales schema events` document actors and ask.
         using StringWriter areaSchema = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area"], areaSchema, scratch.Root));
-        Assert.Contains("actors", areaSchema.ToString(), StringComparison.Ordinal);
+        Assert.Contains("characters", areaSchema.ToString(), StringComparison.Ordinal);
 
         using StringWriter sceneSchema = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "scene"], sceneSchema, scratch.Root));
@@ -664,13 +640,13 @@ public sealed class ActorsAndKeywordDialogueTests
                   "tileset": "village_ts",
                   "layers": [["ggg"]]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "elder",
                     "name": "Elder Merin",
-                    "at": [1, 0],
-                    "sprite": "placeholder-art:cleric",
-                    "scene": "elder_chat"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "placeholder-art:cleric" },
+                    "services": { "talk": "elder_chat" }
                   }
                 ],
                 "entries": {
@@ -863,39 +839,38 @@ public sealed class ActorsAndKeywordDialogueTests
                 "cells": [
                   { "at": [0, 4], "event": "exit_town" }
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "talin",
                     "name": "Talin the Bard",
-                    "at": [1, 0],
-                    "sprite": "town-art:bard_sprite",
-                    "movement": "still",
-                    "scene": "bard_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "town-art:bard_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "bard_talk" }
                   },
                   {
                     "id": "watchman",
                     "name": "Watchman",
-                    "at": [0, 1],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "still",
-                    "scene": "guard_talk"
+                    "position": { "at": [0, 1] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "guard_talk" }
                   },
                   {
                     "id": "wanderer",
                     "name": "Town Crier",
-                    "at": [2, 2],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "wander",
-                    "event": "herald_event"
+                    "position": { "at": [2, 2] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "wander" },
+                    "services": { "talk": "herald_event" }
                   },
                   {
                     "id": "herald",
                     "name": "Royal Herald",
-                    "at": [4, 0],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "still",
-                    "when": "campaign.var.show_herald",
-                    "event": "herald_event"
+                    "position": { "at": [4, 0] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "still", "when": "campaign.var.show_herald" },
+                    "services": { "talk": "herald_event" }
                   }
                 ],
             """,
@@ -910,22 +885,22 @@ public sealed class ActorsAndKeywordDialogueTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "talin",
                     "name": "Talin the Bard",
-                    "at": [1, 0],
-                    "sprite": "town-art:bard_sprite",
-                    "movement": "still",
-                    "scene": "bard_talk"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "town-art:bard_sprite" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "bard_talk" }
                   },
                   {
                     "id": "wanderer",
                     "name": "Gatekeeper",
-                    "at": [3, 1],
-                    "sprite": "town-art:guard_sprite",
-                    "movement": "wander",
-                    "event": "herald_event"
+                    "position": { "at": [3, 1] },
+                    "look": { "sprite": "town-art:guard_sprite" },
+                    "behavior": { "movement": "wander" },
+                    "services": { "talk": "herald_event" }
                   }
                 ],
             """).Replace(
@@ -947,6 +922,7 @@ public sealed class ActorsAndKeywordDialogueTests
                   "road": { "at": [0, 0], "facing": "north" }
                 }
               },
+              { "type": "event", "id": "move_gatekeeper", "kind": "set_position", "character": "town-camp.square.wanderer", "position": { "at": [0, 1] } },
               {
                 "type": "campaign",
             """);
@@ -966,14 +942,14 @@ public sealed class ActorsAndKeywordDialogueTests
         for (int i = 0; i < 30; i++)
         {
             runner.Execute(i % 2 == 0 ? "south" : "north", DeterministicRandom.Shared);
-            ActiveActor gatekeeper = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
+            ActiveActor gatekeeper = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "wanderer");
             Assert.Equal((3, 1), (gatekeeper.X, gatekeeper.Y));
         }
 
         // And the party can step onto [3,0] and fire the tile on_step teleport exit cleanly.
         state.X = 3;
         state.Y = 1;
-        ActorsDomain.StateOf(state.Domains).SetPosition(state.Area, "wanderer", 0, 1);
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "move_gatekeeper", out _)!, DeterministicRandom.Shared);
         runner.Execute("north", DeterministicRandom.Shared);
         Assert.Equal("wilds", state.Area.Id);
     }

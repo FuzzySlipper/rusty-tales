@@ -607,8 +607,8 @@ public sealed class AdventureParserTests
               "type": "area", "id": "glade", "name": "Healer's Glade",
               "map": ["+--+--+--+", "|        |", "+  +  +  +", "|        |", "+--+--+--+"],
               "entries": { "in": { "at": [0, 0], "facing": "east" } },
-              "actors": [
-                { "id": "healer", "name": "Healer", "at": [0, 1], "sprite": "art:healer_sprite", "event": "healer_talk" }
+              "characters": [
+                { "id": "healer", "name": "Healer", "position": { "at": [0, 1] }, "look": { "sprite": "art:healer_sprite" }, "services": { "talk": "healer_talk" } }
               ],
               "objects": [
                 {

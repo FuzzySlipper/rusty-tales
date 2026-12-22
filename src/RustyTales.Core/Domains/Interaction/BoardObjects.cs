@@ -955,7 +955,7 @@ public sealed class BoardObjects(CampaignRunner runner)
 
                 if (runner.Actors.At(area, cx, cy).FirstOrDefault(a => !a.Passable) is ActiveActor actor)
                 {
-                    stoppedBy = "actor";
+                    stoppedBy = "character";
                     blockerId = actor.Id;
                     return false;
                 }
@@ -1798,7 +1798,7 @@ public sealed class BoardObjects(CampaignRunner runner)
                 ["y"] = actor.Y,
                 ["state"] = actor.BehaviorState,
                 ["movement"] = actor.Movement,
-                ["sprite"] = actor.Sprite.QualifiedId,
+                ["sprite"] = actor.Sprite?.QualifiedId,
                 ["acts_every_turns"] = actor.ActsEveryTurns,
                 ["turns_until_act"] = actor.TurnsUntilAct,
                 ["passable"] = actor.Passable,

@@ -44,7 +44,7 @@ public sealed class WitnessAndActorStateTests
         FaultFact fault = Assert.Single(observedFacts.OfType<FaultFact>());
         Assert.Equal("theft", fault.FaultKind);
         Assert.Equal("faction:britain", fault.Owner);
-        Assert.Equal(["guard_east"], fault.Witnesses);
+        Assert.Equal(["wit-camp.square.guard_east"], fault.Witnesses);
 
         Assert.Equal(45m, runner.State.Variables["karma"].Number);
         Assert.Equal(1m, runner.State.Variables["east_reactions"].Number);
@@ -171,17 +171,17 @@ public sealed class WitnessAndActorStateTests
               {
                 "type": "event",
                 "id": "pardon_britain",
-                "kind": "set_actor_state",
-                "actor": "faction:britain",
+                "kind": "set_memory",
+                "who": "faction:britain",
                 "key": "seen",
                 "value": "0"
               },
               { "type": "event", "id": "probe_sight", "kind": "set", "variable": "witness_count", "value": "witnesses(8, true)", "next": "probe_sight_2" },
-              { "type": "event", "id": "probe_sight_2", "kind": "set", "variable": "east_sees", "value": "in_sight('guard_east')", "next": "probe_sight_3" },
-              { "type": "event", "id": "probe_sight_3", "kind": "set", "variable": "west_sees", "value": "in_sight('guard_west')" },
-              { "type": "event", "id": "probe_memory", "kind": "set", "variable": "east_mem", "value": "actor_state('guard_east', 'seen')", "next": "probe_mem_2" },
-              { "type": "event", "id": "probe_mem_2", "kind": "set", "variable": "west_mem", "value": "actor_state('guard_west', 'seen')", "next": "probe_mem_3" },
-              { "type": "event", "id": "probe_mem_3", "kind": "set", "variable": "britain_wanted", "value": "actor_state('faction:britain', 'seen')", "next": "probe_mem_4" },
+              { "type": "event", "id": "probe_sight_2", "kind": "set", "variable": "east_sees", "value": "in_sight('wit-camp.square.guard_east')", "next": "probe_sight_3" },
+              { "type": "event", "id": "probe_sight_3", "kind": "set", "variable": "west_sees", "value": "in_sight('wit-camp.square.guard_west')" },
+              { "type": "event", "id": "probe_memory", "kind": "set", "variable": "east_mem", "value": "memory('wit-camp.square.guard_east', 'seen')", "next": "probe_mem_2" },
+              { "type": "event", "id": "probe_mem_2", "kind": "set", "variable": "west_mem", "value": "memory('wit-camp.square.guard_west', 'seen')", "next": "probe_mem_3" },
+              { "type": "event", "id": "probe_mem_3", "kind": "set", "variable": "britain_wanted", "value": "memory('faction:britain', 'seen')", "next": "probe_mem_4" },
               { "type": "event", "id": "probe_mem_4", "kind": "set", "variable": "total_faults", "value": "fault_count('theft')" },
               {
                 "type": "area",
@@ -198,27 +198,29 @@ public sealed class WitnessAndActorStateTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "guard_west",
                     "name": "West Guard",
-                    "at": [1, 1],
-                    "sprite": "wit-art:guard_sheet",
-                    "event": "guard_talk",
-                    "on_witness": "west_react"
+                    "position": { "at": [1, 1] },
+                    "look": { "sprite": "wit-art:guard_sheet" },
+                    "services": { "talk": "guard_talk" },
+                    "behavior": { "on_witness": "west_react" }
                   },
                   {
                     "id": "guard_east",
                     "name": "East Guard",
-                    "at": [5, 1],
-                    "sprite": "wit-art:guard_sheet",
-                    "event": "guard_talk",
-                    "on_witness": "east_react",
-                    "schedule": [
-                      { "when": "campaign.var.east_mode == 'awake'", "at": [5, 1], "awareness_radius": 8 },
-                      { "when": "campaign.var.east_mode == 'asleep'", "at": [5, 1], "awareness_radius": 0 },
-                      { "when": "campaign.var.east_mode == 'absent'", "present": false }
-                    ]
+                    "position": { "at": [5, 1] },
+                    "look": { "sprite": "wit-art:guard_sheet" },
+                    "services": { "talk": "guard_talk" },
+                    "behavior": {
+                      "on_witness": "east_react",
+                      "schedule": [
+                        { "when": "campaign.var.east_mode == 'awake'", "at": [5, 1], "awareness_radius": 8 },
+                        { "when": "campaign.var.east_mode == 'asleep'", "at": [5, 1], "awareness_radius": 0 },
+                        { "when": "campaign.var.east_mode == 'absent'", "present": false }
+                      ]
+                    }
                   }
                 ],
                 "entries": { "start": { "at": [3, 1], "facing": "east" } }

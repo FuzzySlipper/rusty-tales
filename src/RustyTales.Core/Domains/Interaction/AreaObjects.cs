@@ -230,24 +230,15 @@ public sealed class AreaObjects(CampaignRunner runner)
         return "none";
     }
 
-    public string OwnerOfActor(Definition area, string actorId)
-    {
-        if (area.Json.TryGetProperty("actors", out JsonElement actors))
-        {
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal)
-                    && actor.TryGetProperty("owner", out JsonElement ownerEl)
-                    && ownerEl.ValueKind == JsonValueKind.String
-                    && !string.IsNullOrWhiteSpace(ownerEl.GetString()))
-                {
-                    return ownerEl.GetString()!;
-                }
-            }
-        }
+    /// <summary>Who a character answers to: the party for one of its members, else <c>faction:&lt;id&gt;</c>, or "none".</summary>
+    public string OwnerOfCharacter(string id) =>
+        State.Characters.AllCharacters.Find(id) is not Character character ? "none"
+            : State.Party.Contains(character) ? "party"
+            : character.Faction is string faction ? $"faction:{faction}"
+            : "none";
 
-        return "none";
-    }
+    /// <summary>Whose what <paramref name="character"/> wears and carries is: who they answer to, or else their own.</summary>
+    internal string GoodsOwner(Character character) => OwnerOfCharacter(character.Id) is not "none" and string owner ? owner : $"character:{character.Id}";
 
     public string OwnerOfCell(Definition area, int x, int y)
     {
@@ -264,8 +255,8 @@ public sealed class AreaObjects(CampaignRunner runner)
 
     /// <summary>
     /// Resolves the owner of <paramref name="target"/> in <paramref name="area"/>:
-    /// <c>"object:&lt;id&gt;"</c>, <c>"door:&lt;id&gt;"</c>, <c>"actor:&lt;id&gt;"</c>, <c>"cell:&lt;x&gt;,&lt;y&gt;"</c>,
-    /// or a bare ID checked against objects, doors, and actors in order. Returns <c>"none"</c> when unowned or unknown.
+    /// <c>"object:&lt;id&gt;"</c>, <c>"door:&lt;id&gt;"</c>, <c>"character:&lt;id&gt;"</c>, <c>"cell:&lt;x&gt;,&lt;y&gt;"</c>,
+    /// or a bare ID checked against objects, doors, and characters in order. Returns <c>"none"</c> when unowned or unknown.
     /// </summary>
     public string OwnerOf(Definition area, string target)
     {
@@ -285,9 +276,9 @@ public sealed class AreaObjects(CampaignRunner runner)
             return OwnerOfDoor(area, trimmed[5..]);
         }
 
-        if (trimmed.StartsWith("actor:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("character:", StringComparison.OrdinalIgnoreCase))
         {
-            return OwnerOfActor(area, trimmed[6..]);
+            return OwnerOfCharacter(trimmed["character:".Length..]);
         }
 
         if (trimmed.StartsWith("cell:", StringComparison.OrdinalIgnoreCase))
@@ -310,7 +301,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             return doorOwner;
         }
 
-        return OwnerOfActor(area, trimmed);
+        return OwnerOfCharacter(trimmed);
     }
 
     /// <summary>
@@ -854,12 +845,12 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         ActiveActor? target = areaActors
-            .Where(actor => IsActorInTalkReach(actor) && MatchesActorName(nameToken, actor.Id, actor.Name))
+            .Where(actor => IsActorInTalkReach(actor) && MatchesActorName(nameToken, actor.ShortName, actor.Name))
             .OrderBy(actor => Math.Pow((actor.X + 0.5) - contX, 2) + Math.Pow((actor.Y + 0.5) - contY, 2))
             .FirstOrDefault();
         if (target is null)
         {
-            ActiveActor? distant = areaActors.FirstOrDefault(actor => MatchesActorName(nameToken, actor.Id, actor.Name));
+            ActiveActor? distant = areaActors.FirstOrDefault(actor => MatchesActorName(nameToken, actor.ShortName, actor.Name));
             if (distant is not null)
             {
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer to talk."));
@@ -924,6 +915,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         foreach ((ActiveActor actor, Facing dir) in adjacent)
         {
             if (string.Equals(actor.Id, token, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(actor.ShortName, token, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(actor.Name, token, StringComparison.OrdinalIgnoreCase))
             {
                 return (actor, dir);
@@ -932,7 +924,7 @@ public sealed class AreaObjects(CampaignRunner runner)
 
         foreach ((ActiveActor actor, Facing dir) in adjacent)
         {
-            if (MatchesActorName(token, actor.Id, actor.Name))
+            if (MatchesActorName(token, actor.ShortName, actor.Name))
             {
                 return (actor, dir);
             }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 
@@ -782,7 +783,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string field in new[] { "entries", "cells", "objects", "actors", "interactables", "lights" })
+        foreach (string field in new[] { "entries", "cells", "objects", AreaCharacters.FieldName, "interactables", "lights" })
         {
             if (!emit.TryGetProperty(field, out JsonElement map))
             {

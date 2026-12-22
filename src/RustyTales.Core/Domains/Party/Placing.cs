@@ -113,8 +113,26 @@ internal static class Placing
             return problem;
         }
 
-        Whereabouts.Set(state, character, to);
+        Whereabouts? from = Whereabouts.Of(campaign, character);
+        Whereabouts.Set(campaign.Runner, character, to);
         campaign.Emit(new CharacterPlacedFact(character.Id, character.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+        if (to is not null && from is Whereabouts left && Whereabouts.Of(campaign, character) is Whereabouts now
+            && left.Area == now.Area && (left.X, left.Y, left.Z) != (now.X, now.Y, now.Z))
+        {
+            // To whoever watches the map, a move within an area is movement like any other.
+            GridExploration.CommitMoverMovement(
+                campaign.Runner,
+                $"character:{character.Id}",
+                to.Area,
+                new WorldPoint(left.Area, left.X, left.Y, left.Z),
+                new WorldPoint(now.Area, now.X, now.Y, now.Z),
+                (left.CellX, left.CellY) == (now.CellX, now.CellY) ? [] : [(now.CellX, now.CellY)],
+                Math.Abs(now.X - left.X) + Math.Abs(now.Y - left.Y),
+                ContinuousAreaConfig.IsContinuous(to.Area),
+                campaign.Dice,
+                campaign.FactSink);
+        }
+
         return null;
     }
 

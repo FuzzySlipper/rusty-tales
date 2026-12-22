@@ -739,9 +739,9 @@ public static class CharacterFile
     }
 
     /// <summary>Reads a character definition's fixed values (<see cref="CharacterDefinitions"/>).</summary>
-    internal static Character? ReadDefined(JsonElement root, ModuleSet set, Action<string, string> error)
+    internal static Character? ReadDefined(JsonElement root, RuleSet rules, Action<string, string> error)
     {
-        return new Reader(set.Rules!, Character.StampsOf(set), error, null, "$", ReadMode.Defined).Read(root);
+        return new Reader(rules, Character.StampsOf(rules), error, null, "$", ReadMode.Defined).Read(root);
     }
 
     /// <summary>Whether the character could have been made and advanced under <paramref name="rules"/>, as a character file must be.</summary>
@@ -883,7 +883,7 @@ public static class CharacterFile
             }
             else if (ownerEl.ValueKind != JsonValueKind.Null)
             {
-                error($"{at}.owner", "\"owner\" must be a string (for example \"party\", \"actor:smith\", or \"faction:britain\").");
+                error($"{at}.owner", "\"owner\" must be a string (for example \"party\", \"character:camp.hall.smith\", or \"faction:britain\").");
             }
         }
 
@@ -1948,8 +1948,8 @@ public static class CharacterFile
         /// <summary>Reads the tracks, conditions and their timers through the combatant state codec.</summary>
         private void ReadTracks(JsonElement root, Character character)
         {
-            DurableCombatantState.Read(root, "$", _rules, Error, mode == ReadMode.Defined ? (_, _) => { } : gone is null ? null : Gone).CopyInto(character.Durable);
-            if (_rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
+            DurableCombatantState.Read(root, "$", _rules, Error, mode == ReadMode.Defined || !character.HasVitals ? (_, _) => { } : gone is null ? null : Gone).CopyInto(character.Durable);
+            if (character.HasVitals && _rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
             {
                 Error($"$.tracks.{levelTrack.Id}", $"{levelTrack.Id} is built from level gains, so it needs \"max\".");
             }

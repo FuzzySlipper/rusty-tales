@@ -830,11 +830,8 @@ public sealed class FeatureState
     /// <summary>Sparse active systemic conditions on map tiles, keyed by "module:area@x,y".</summary>
     public Dictionary<string, Conditions.ConditionSet> TileConditions { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Sparse active systemic conditions on area actors, keyed by "module:area@actorId".</summary>
-    public Dictionary<string, Conditions.ConditionSet> ActorConditions { get; } = new(StringComparer.Ordinal);
-
-    /// <summary>Items already taken/pickpocketed from area actors, keyed by "module:area@actorId:index".</summary>
-    public HashSet<string> ActorTakenItems { get; } = new(StringComparer.Ordinal);
+    /// <summary>Sparse active systemic conditions on tactics bodies with no members of their own, keyed by "module:area@body".</summary>
+    public Dictionary<string, Conditions.ConditionSet> BodyConditions { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Weighted pressure-plate triggers held down, as "module:area@trigger:index".</summary>
     public HashSet<string> PressedTriggers { get; } = new(StringComparer.Ordinal);
@@ -929,11 +926,11 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "actor_conditions", "actor_taken_items", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
-    public override int Version => 1;
+    public override int Version => 2;
 
     public override FeatureState Create() => new();
 
@@ -983,8 +980,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             writer.WriteNumber("next_object_seq", state.NextDynamicObjectSeq);
         }
         WriteConditionMap(writer, "tile_conditions", state.TileConditions);
-        WriteConditionMap(writer, "actor_conditions", state.ActorConditions);
-        WriteKeys(writer, "actor_taken_items", state.ActorTakenItems);
+        WriteConditionMap(writer, "body_conditions", state.BodyConditions);
         WriteKeys(writer, "pressed_triggers", state.PressedTriggers);
         WriteKeys(writer, "opened_cells", state.OpenedCells);
         WriteKeys(writer, "closed_cells", state.ClosedCells);
@@ -1126,8 +1122,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             state.NextDynamicObjectSeq = seq;
         }
         ReadConditionMap(json, "tile_conditions", state.TileConditions, rules, context);
-        ReadConditionMap(json, "actor_conditions", state.ActorConditions, rules, context);
-        ReadKeys(json, "actor_taken_items", rules, state.ActorTakenItems, context);
+        ReadConditionMap(json, "body_conditions", state.BodyConditions, rules, context);
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
         ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);

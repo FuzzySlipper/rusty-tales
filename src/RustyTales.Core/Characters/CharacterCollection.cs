@@ -14,6 +14,9 @@ public sealed class CharacterCollection
 
     public CharacterIds Ids { get; } = new();
 
+    /// <summary>Goes up whenever someone is added or removed, for whatever is worked out from who there is.</summary>
+    internal long Arrivals { get; private set; }
+
     /// <summary>Characters in deterministic ID order, including those outside the party.</summary>
     public IEnumerable<Character> All => _characters.Values;
 
@@ -129,10 +132,15 @@ public sealed class CharacterCollection
     public bool Remove(Character character)
     {
         Place(character, null);
+        Arrivals++;
         return _characters.Remove(character.Id) && _byId.Remove(character.Id);
     }
 
-    private bool Store(Character character) => _characters.TryAdd(character.Id, character) && _byId.TryAdd(character.Id, character);
+    private bool Store(Character character)
+    {
+        Arrivals++;
+        return _characters.TryAdd(character.Id, character) && _byId.TryAdd(character.Id, character);
+    }
 }
 
 /// <summary>An ordered list of character IDs, presented to runtime callers as their current characters.</summary>

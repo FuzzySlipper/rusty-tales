@@ -2197,7 +2197,6 @@ internal sealed class SceneView : IDisposable
             RetireAreaFigures();
             _figuresKey = figuresKey;
             BuildProps(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead);
-            BuildActors(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead);
         }
 
         return _layout;
@@ -2395,35 +2394,6 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private void BuildActors(RuleSet rules, ModuleSet set, Definition area, bool overhead)
-    {
-        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
-        {
-            return;
-        }
-
-        // Large / sectored worlds defer GPU figure instantiation to ShowActors' proximity ring.
-        if (FigureStreamingRing.Resolve(rules, area, actors.GetArrayLength()).Enabled)
-        {
-            return;
-        }
-
-        int index = 0;
-        foreach (JsonElement actor in actors.EnumerateArray())
-        {
-            string path = $"$.actors[{index}]";
-            index++;
-            Definition sprite = rules.Reference(area, $"{path}.sprite");
-            if (AreaFigure(rules, set, sprite, overhead) is not IFigure figure)
-            {
-                continue;
-            }
-
-            figure.Play("idle");
-            _actors.Add(new ActorVisual(actor.GetProperty("id").GetString()!, sprite, figure, overhead));
-        }
-    }
-
     /// <summary>
     /// Computes deterministic world-space sub-cell offset and scale factor for an actor occupying
     /// slot <paramref name="slotIndex"/> of <paramref name="slotCount"/> co-located visible actors
@@ -2482,7 +2452,7 @@ internal sealed class SceneView : IDisposable
         {
             foreach (ActiveActor a in active.Values)
             {
-                continuousPoses[a.Id] = runner.Actors.ResolveContinuousPose(area, a);
+                continuousPoses[a.Id] = runner.Actors.PoseOf(area, a);
             }
         }
 
@@ -2530,10 +2500,10 @@ internal sealed class SceneView : IDisposable
                 continue;
             }
 
-            if (AreaFigure(rules, set, dynActor.Sprite, overheadArea) is IFigure dynFigure)
+            if (dynActor.Sprite is Definition drawn && AreaFigure(rules, set, drawn, overheadArea) is IFigure dynFigure)
             {
                 dynFigure.Play("idle");
-                _actors.Add(new ActorVisual(dynActor.Id, dynActor.Sprite, dynFigure, overheadArea));
+                _actors.Add(new ActorVisual(dynActor.Id, drawn, dynFigure, overheadArea));
                 residentIds.Add(dynActor.Id);
             }
         }
@@ -2577,11 +2547,11 @@ internal sealed class SceneView : IDisposable
                     && runner.Lighting.IsCellVisible(cx, cy, lighting)
                     && !(_showingOverhead && runner.Grid.IsRoofVisibleAt(area, cx, cy)))
                 {
-                    if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
+                    if (actor.Sprite is Definition now && now != visual.Sprite && AreaFigure(rules, set, now, visual.Overhead) is IFigure next)
                     {
                         visual.Figure.Retire(_retired);
                         next.Play("idle");
-                        visual = new ActorVisual(visual.Id, actor.Sprite, next, visual.Overhead);
+                        visual = new ActorVisual(visual.Id, now, next, visual.Overhead);
                         _actors[i] = visual;
                     }
 
@@ -3210,7 +3180,7 @@ internal sealed class SceneView : IDisposable
 
     private sealed record InteractableVisual(string SpriteKey, IFigure? Figure, float FigureScale, ulong ObjectId, Appearance? Appearance);
 
-    /// <summary>An area actor: the figure it shows now, and the asset it was made from (an actor can change look).</summary>
+    /// <summary>Someone on the map: the figure they show now, and the asset it was made from (their look can change).</summary>
     private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead);
 }
 

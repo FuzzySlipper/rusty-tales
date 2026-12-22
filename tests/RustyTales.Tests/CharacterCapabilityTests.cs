@@ -75,7 +75,7 @@ public sealed class CharacterCapabilityTests
         using StringWriter output = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "character-capabilities", "--json"], output, modules.Root, domains));
         using JsonDocument schema = JsonDocument.Parse(output.ToString());
-        JsonElement described = schema.RootElement.GetProperty("capabilities").EnumerateArray().Single();
+        JsonElement described = schema.RootElement.GetProperty("capabilities").EnumerateArray().Single(one => one.GetProperty("name").GetString() == "temperature");
         Assert.Equal("temperature", described.GetProperty("name").GetString());
         Assert.Equal(10, described.GetProperty("example").GetProperty("minimum").GetInt32());
 
@@ -111,6 +111,32 @@ public sealed class CharacterCapabilityTests
         Assert.Empty(read);
         Assert.Contains(runner.Execute("spread", DeterministicRandom.Shared), fact => fact.Describe().Contains("10 degrees", StringComparison.Ordinal));
         Assert.Equal(["range"], read);
+    }
+
+    [Fact]
+    public void ADefinitionsBlockGivesTheCapabilityAndIsCheckedWhereItIsWritten()
+    {
+        using TempModules modules = new();
+        string campaignPath = DomainContractTests.WriteBeacons(modules, "[]");
+        DomainRegistry domains = TalesDomains.Build([new TemperatureDomain()]);
+        string file = Directory.EnumerateFiles(campaignPath, "*.json", SearchOption.AllDirectories)
+            .Single(path => File.ReadAllText(path).Contains("\"name\": \"Keeper\"", StringComparison.Ordinal));
+        string written = File.ReadAllText(file);
+
+        File.WriteAllText(file, written.Replace("\"name\": \"Keeper\",", "\"name\": \"Keeper\", \"temperature\": { \"minimum\": 10, \"maximum\": 20 },", StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(campaignPath, [], domains: domains);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        Character keeper = CampaignRunner.NewState(set.Rules!, campaign, CampaignRunner.StartingParty(set.Rules!, campaign)!, 3).Party.Single();
+        Assert.Equal(10, keeper.Capabilities.Find(TemperatureDomain.Temperature)!.Current);
+
+        File.WriteAllText(file, written.Replace("\"name\": \"Keeper\",", "\"name\": \"Keeper\", \"temperature\": { \"minimum\": 30, \"maximum\": 20 },", StringComparison.Ordinal));
+        set = ModuleLoader.Load(campaignPath, [], domains: domains);
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "character.temperature" && problem.JsonPath!.Contains(".temperature", StringComparison.Ordinal));
+
+        // Without its domain, nobody knows the block.
+        set = ModuleLoader.Load(campaignPath, []);
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "definition.unknown-field" && problem.JsonPath!.EndsWith(".temperature", StringComparison.Ordinal));
     }
 
     [Fact]

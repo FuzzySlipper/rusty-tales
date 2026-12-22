@@ -340,9 +340,10 @@ internal static class FeatureCommands
             IReadOnlyList<ActiveActor> actors = campaign.Runner.Actors.InArea();
             ActiveActor? actor = actors.FirstOrDefault(a =>
                 a.Id.Equals(targetToken, StringComparison.OrdinalIgnoreCase)
+                || a.ShortName.Equals(targetToken, StringComparison.OrdinalIgnoreCase)
                 || a.Name.Equals(targetToken, StringComparison.OrdinalIgnoreCase))
                 ?? actors.FirstOrDefault(a =>
-                    a.Id.Contains(targetToken, StringComparison.OrdinalIgnoreCase)
+                    a.ShortName.Contains(targetToken, StringComparison.OrdinalIgnoreCase)
                     || a.Name.Contains(targetToken, StringComparison.OrdinalIgnoreCase));
             if (actor is not null)
             {

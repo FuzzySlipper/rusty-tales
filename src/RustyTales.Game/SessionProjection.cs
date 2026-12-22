@@ -507,7 +507,7 @@ internal static partial class SessionProjection
                         ["passable"] = actor.Passable,
                         ["disposition"] = disposition,
                         ["tags"] = Strings(actor.Tags ?? []),
-                        ["iconPicture"] = Picture(playRules, actor.Sprite, imageUrl),
+                        ["iconPicture"] = actor.Sprite is Definition drawn ? Picture(playRules, drawn, imageUrl) : null,
                     };
                 }).ToList();
             if (TacticsArea.Find(playRules, state.Area.QualifiedId) is TacticsArea tacticsSetup

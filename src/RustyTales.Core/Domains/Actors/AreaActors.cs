@@ -11,18 +11,25 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>A character present on an area map now, with its active schedule slot resolved.</summary>
+/// <summary>
+/// Someone standing on an area's map by themselves, or a roaming party there, with the running part of their schedule
+/// applied.
+/// </summary>
+/// <param name="Id">The character's ID, or the roaming party's.</param>
+/// <param name="Character">The character, or null for a roaming party.</param>
+/// <param name="Sprite">The figure it is drawn with, or null when it has none.</param>
+/// <param name="HomeX">The cell it keeps to: its schedule's, else where it lives.</param>
 public sealed record ActiveActor(
     string Id,
     string Name,
     int X,
     int Y,
-    Definition Sprite,
+    Definition? Sprite,
     string Movement,
     Definition? Event,
-    int Index,
-    int HomeX = 0,
-    int HomeY = 0,
+    int HomeX,
+    int HomeY,
+    Characters.Character? Character = null,
     int? Radius = null,
     IReadOnlyList<(int X, int Y)>? Waypoints = null,
     int? ChaseRange = null,
@@ -35,16 +42,27 @@ public sealed record ActiveActor(
     string? Faction = null,
     bool IsHostile = false,
     bool Passable = false,
-    string BehaviorState = "default",
+    string BehaviorState = BehaviorCapability.DefaultState,
     int ActsEveryTurns = 1,
     int TurnsUntilAct = 1,
-    IReadOnlyList<string>? Tags = null,
-    string? HomeAreaId = null);
+    IReadOnlyList<string>? Tags = null)
+{
+    /// <summary>The routine a character is following, or null for a roaming party.</summary>
+    internal Going? Going { get; init; }
+
+    /// <summary>What players may call it besides its name: the last part of its definition's ID, or a roaming party's ID.</summary>
+    public string ShortName => Character is null ? Id : Character.Template is Definition definition ? ShortNameOf(definition) : Character.Name;
+
+    internal static string ShortNameOf(Definition definition) => definition.Id[(definition.Id.LastIndexOf('.') + 1)..];
+
+    /// <summary>What it is called where a mover is named: <c>character:&lt;id&gt;</c> or <c>roaming:&lt;id&gt;</c>.</summary>
+    public string Mover => Character is null ? $"roaming:{Id}" : $"character:{Id}";
+}
 
 /// <summary>
-/// An area's character actors (<see cref="ActorsDomain"/>) over the runner: who is
-/// present and where, their steps (schedules, wandering, patrols, chasing),
-/// <c>on_contact</c>, <c>talk</c>, <c>tick</c> and <c>move_actor</c>.
+/// The people who stand on an area's map by themselves (<see cref="ActorsDomain"/>) over the runner: who is there and
+/// where, their steps (schedules, wandering, patrols, chasing), <c>on_contact</c>, <c>talk</c>, <c>tick</c> and
+/// <c>move_character</c>.
 /// </summary>
 public sealed partial class AreaActors(CampaignRunner runner)
 {
@@ -52,412 +70,110 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     private ActorPlaces Places => ActorsDomain.StateOf(State.Domains);
 
-    private Dictionary<string, List<(Definition HomeArea, int ActorIndex)>>? _incomingByArea;
-    private readonly HashSet<string> _resolvingActors = new(StringComparer.Ordinal);
-
-    /// <summary>Whether <paramref name="area"/> declares an actor <paramref name="actorId"/>.</summary>
-    internal static bool Declares(Definition area, string actorId) =>
-        area.Json.TryGetProperty("actors", out JsonElement actors)
-        && actors.EnumerateArray().Any(actor => actor.GetProperty("id").GetString() == actorId);
-
-    /// <summary>Returns the owning continuous 3D pose of an active <c>area.actors</c> character (matching targeting and emissions).</summary>
-    public (double X, double Y, double Z) ResolveContinuousPose(Definition area, ActiveActor actor) =>
-        Systemic.CoreTargetHelpers.ResolveActorWorldPose(runner, area, actor.Id, actor.X, actor.Y);
-
     /// <summary>
-    /// Whether <paramref name="actorId"/> can legitimately appear in <paramref name="area"/>:
-    /// either declared there or scheduled there from another area's <c>schedule</c>.
+    /// Everyone standing by themselves in <paramref name="area"/> (or the current area), in ID order, then the roaming
+    /// parties there. Party members left stranded wait to be found, and aren't among them.
     /// </summary>
-    internal static bool CanAppearIn(RuleSet rules, Definition area, string actorId)
-    {
-        if (Declares(area, actorId))
-        {
-            return true;
-        }
-
-        foreach (Definition otherArea in rules.OfType(DefinitionTypes.Area))
-        {
-            if (otherArea == area || !otherArea.Json.TryGetProperty("actors", out JsonElement actors))
-            {
-                continue;
-            }
-
-            int actorIdx = 0;
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                if (actor.GetProperty("id").GetString() == actorId && actor.TryGetProperty("schedule", out JsonElement schedule))
-                {
-                    int slotIdx = 0;
-                    foreach (JsonElement _ in schedule.EnumerateArray())
-                    {
-                        if (rules.References.TryGetValue((otherArea, $"$.actors[{actorIdx}].schedule[{slotIdx}].area"), out Definition? target)
-                            && target == area)
-                        {
-                            return true;
-                        }
-
-                        slotIdx++;
-                    }
-                }
-
-                actorIdx++;
-            }
-        }
-
-        return false;
-    }
-
-    private Dictionary<string, List<(Definition HomeArea, int ActorIndex)>> IncomingByArea()
-    {
-        if (_incomingByArea is not null)
-        {
-            return _incomingByArea;
-        }
-
-        Dictionary<string, List<(Definition HomeArea, int ActorIndex)>> incoming = new(StringComparer.Ordinal);
-        foreach (Definition homeArea in runner.Rules.OfType(DefinitionTypes.Area).OrderBy(a => a.QualifiedId, StringComparer.Ordinal))
-        {
-            if (!homeArea.Json.TryGetProperty("actors", out JsonElement actors))
-            {
-                continue;
-            }
-
-            int actorIdx = 0;
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                if (actor.TryGetProperty("schedule", out JsonElement schedule))
-                {
-                    HashSet<string>? seenTargets = null;
-                    int slotIdx = 0;
-                    foreach (JsonElement _ in schedule.EnumerateArray())
-                    {
-                        if (runner.Rules.References.TryGetValue((homeArea, $"$.actors[{actorIdx}].schedule[{slotIdx}].area"), out Definition? target)
-                            && target != homeArea)
-                        {
-                            seenTargets ??= new HashSet<string>(StringComparer.Ordinal);
-                            if (seenTargets.Add(target.QualifiedId))
-                            {
-                                if (!incoming.TryGetValue(target.QualifiedId, out List<(Definition, int)>? list))
-                                {
-                                    list = [];
-                                    incoming[target.QualifiedId] = list;
-                                }
-
-                                list.Add((homeArea, actorIdx));
-                            }
-                        }
-
-                        slotIdx++;
-                    }
-                }
-
-                actorIdx++;
-            }
-        }
-
-        _incomingByArea = incoming;
-        return incoming;
-    }
-
-    /// <summary>The actors present in <paramref name="area"/> (or the current area), with any active schedule slot resolved.</summary>
     public IReadOnlyList<ActiveActor> InArea(Definition? area = null)
     {
-        Definition targetArea = area ?? State.Area;
+        Definition here = area ?? State.Area;
         List<ActiveActor> list = [];
-        if (targetArea.Json.TryGetProperty("actors", out JsonElement actorsEl))
+        foreach (Going going in GoingAbout(here.QualifiedId))
         {
-            int index = 0;
-            foreach (JsonElement actor in actorsEl.EnumerateArray())
+            if (!State.Stranded.Contains(going.Character))
             {
-                if (Present(targetArea, targetArea, actor, index) is ActiveActor present)
-                {
-                    list.Add(present);
-                }
-
-                index++;
+                list.Add(Describe(going));
             }
         }
 
-        if (IncomingByArea().TryGetValue(targetArea.QualifiedId, out List<(Definition HomeArea, int ActorIndex)>? incoming))
-        {
-            foreach ((Definition homeArea, int actorIndex) in incoming)
-            {
-                JsonElement actor = homeArea.Json.GetProperty("actors")[actorIndex];
-                if (Present(homeArea, targetArea, actor, actorIndex) is ActiveActor present)
-                {
-                    list.Add(present);
-                }
-            }
-        }
-
-        list.AddRange(ActiveRoamingActorsInArea(targetArea));
+        list.AddRange(ActiveRoamingActorsInArea(here));
         return list;
     }
 
-    private ActiveActor? Present(Definition homeArea, Definition requestedArea, JsonElement actor, int index)
+    /// <summary>The point in the world <paramref name="actor"/> stands at in <paramref name="area"/>.</summary>
+    public (double X, double Y, double Z) PoseOf(Definition area, ActiveActor actor)
     {
-        string actorKey = $"{homeArea.QualifiedId}#{index}";
-        if (!_resolvingActors.Add(actorKey))
+        if (actor.Going is Going going)
         {
-            return null;
+            Whereabouts at = Whereabouts.Of(runner, going.At);
+            return (at.X, at.Y, at.Z);
         }
 
-        try
-        {
-            return PresentCore(homeArea, requestedArea, actor, index);
-        }
-        finally
-        {
-            _resolvingActors.Remove(actorKey);
-        }
+        (double x, double y) = (actor.X + 0.5, actor.Y + 0.5);
+        return (x, y, runner.World.Ground(new WorldPoint(area.QualifiedId, x, y)));
     }
 
-    private ActiveActor? PresentCore(Definition homeArea, Definition requestedArea, JsonElement actor, int index)
-    {
-        string path = $"$.actors[{index}]";
-        if (actor.TryGetProperty("when", out _) && !runner.IsTrue(homeArea, $"{path}.when"))
-        {
-            return null;
-        }
-
-        bool hasSchedule = actor.TryGetProperty("schedule", out JsonElement scheduleEl);
-        JsonElement? activeSlot = null;
-        string? slotPath = null;
-        if (hasSchedule)
-        {
-            int slotIndex = 0;
-            foreach (JsonElement slot in scheduleEl.EnumerateArray())
-            {
-                if (runner.IsTrue(homeArea, $"{path}.schedule[{slotIndex}].when"))
-                {
-                    activeSlot = slot;
-                    slotPath = $"{path}.schedule[{slotIndex}]";
-                    break;
-                }
-
-                slotIndex++;
-            }
-        }
-
-        if (activeSlot is JsonElement matched && matched.TryGetProperty("present", out JsonElement presentEl) && !presentEl.GetBoolean())
-        {
-            return null;
-        }
-
-        Definition effectiveArea = activeSlot is JsonElement areaSlot && areaSlot.TryGetProperty("area", out _)
-            ? runner.Rules.Reference(homeArea, $"{slotPath}.area")
-            : homeArea;
-        if (effectiveArea != requestedArea)
-        {
-            return null;
-        }
-
-        // A field of the active slot, else the actor's own.
-        bool Field(string name, out JsonElement value, out string at)
-        {
-            if (activeSlot is JsonElement slot && slot.TryGetProperty(name, out value))
-            {
-                at = $"{slotPath}.{name}";
-                return true;
-            }
-
-            at = $"{path}.{name}";
-            return actor.TryGetProperty(name, out value);
-        }
-
-        string id = actor.GetProperty("id").GetString()!;
-        int homeX;
-        int homeY;
-        if (activeSlot is JsonElement slotWithAnchor && slotWithAnchor.TryGetProperty("at", out JsonElement slotAt))
-        {
-            (homeX, homeY) = (slotAt[0].GetInt32(), slotAt[1].GetInt32());
-        }
-        else if (activeSlot is JsonElement slotWithEntry && slotWithEntry.TryGetProperty("entry", out JsonElement entryEl))
-        {
-            JsonElement entryAt = effectiveArea.Json.GetProperty("entries").GetProperty(entryEl.GetString()!).GetProperty("at");
-            (homeX, homeY) = (entryAt[0].GetInt32(), entryAt[1].GetInt32());
-        }
-        else
-        {
-            JsonElement baseAt = actor.GetProperty("at");
-            (homeX, homeY) = (baseAt[0].GetInt32(), baseAt[1].GetInt32());
-        }
-
-        (int x, int y) = Places.PositionOf(effectiveArea, id, (homeX, homeY));
-        string initialState = actor.TryGetProperty("initial_state", out JsonElement initStEl)
-            && initStEl.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(initStEl.GetString())
-                ? initStEl.GetString()!
-                : "default";
-        string behaviorState = Places.BehaviorStateOf(effectiveArea, id) ?? initialState;
-
-        Field("sprite", out _, out string spritePath);
-        Definition sprite = runner.Rules.Reference(homeArea, spritePath);
-        if (actor.TryGetProperty("state_sprites", out JsonElement stateSprites)
-            && stateSprites.ValueKind == JsonValueKind.Object
-            && stateSprites.TryGetProperty(behaviorState, out _)
-            && runner.Rules.References.TryGetValue((homeArea, $"{path}.state_sprites.{behaviorState}"), out Definition? stateSprite))
-        {
-            sprite = stateSprite;
-        }
-
-        if (Places.SpriteOverrideOf(effectiveArea, id) is string spriteOverrideId
-            && (runner.Rules.Find(DefinitionTypes.Asset, spriteOverrideId, out _)
-                ?? runner.Rules.OfType(DefinitionTypes.Asset).FirstOrDefault(a => string.Equals(a.Id, spriteOverrideId, StringComparison.OrdinalIgnoreCase))) is Definition overrideSprite)
-        {
-            sprite = overrideSprite;
-        }
-
-        int baseActsEvery = actor.TryGetProperty("acts_every_turns", out JsonElement aetEl) && aetEl.ValueKind == JsonValueKind.Number
-            ? Math.Max(1, aetEl.GetInt32())
-            : 1;
-        int actsEveryTurns = Places.ActsEveryOf(effectiveArea, id) ?? baseActsEvery;
-        int turnsUntilAct = Places.TurnCountdownOf(effectiveArea, id) ?? actsEveryTurns;
-
-        string movement = Field("movement", out JsonElement moveEl, out _) ? moveEl.GetString()! : "still";
-        int? radius = Field("radius", out JsonElement radiusEl, out _) ? radiusEl.GetInt32() : null;
-        IReadOnlyList<(int X, int Y)> waypoints = Field("waypoints", out JsonElement waypointsEl, out _) ? ReadWaypoints(waypointsEl) : [];
-        int? chaseRange = Field("chase_range", out JsonElement chaseEl, out _) ? chaseEl.GetInt32() : null;
-        bool chaseSight = Field("chase_sight", out JsonElement sightEl, out _) && sightEl.GetBoolean();
-        bool onContact = Field("on_contact", out JsonElement contactEl, out _) && contactEl.GetBoolean();
-
-        int awarenessRadius = Field("awareness_radius", out JsonElement awareEl, out _) ? Math.Max(0, awareEl.GetInt32()) : 8;
-        Definition? onWitness = actor.TryGetProperty("on_witness", out _) ? runner.Rules.Reference(homeArea, $"{path}.on_witness") : null;
-
-        // A slot's event or scene wins over the actor's own.
-        Definition? evt = null;
-        if (activeSlot is JsonElement slotForEvent && (slotForEvent.TryGetProperty("event", out _) || slotForEvent.TryGetProperty("scene", out _)))
-        {
-            evt = runner.Rules.Reference(homeArea, slotForEvent.TryGetProperty("event", out _) ? $"{slotPath}.event" : $"{slotPath}.scene");
-        }
-        else if (actor.TryGetProperty("event", out _) || actor.TryGetProperty("scene", out _))
-        {
-            evt = runner.Rules.Reference(homeArea, actor.TryGetProperty("event", out _) ? $"{path}.event" : $"{path}.scene");
-        }
-
-        string? actorFaction = actor.TryGetProperty("owner", out JsonElement ownerEl)
-            && ownerEl.ValueKind == JsonValueKind.String
-            && ownerEl.GetString()!.StartsWith("faction:", StringComparison.OrdinalIgnoreCase)
-            ? ownerEl.GetString()![8..]
+    /// <summary>The character with this ID as it stands by itself now, wherever that is, or null.</summary>
+    internal ActiveActor? Find(string id) =>
+        State.Characters.AllCharacters.Find(id) is Characters.Character character && !State.Stranded.Contains(character) && GoingOf(character) is Going going
+            ? Describe(going)
             : null;
 
-        IReadOnlyList<string> effectiveTags = ResolveActorTags(homeArea, actor, id);
-
+    private ActiveActor Describe(Going going)
+    {
+        Characters.Character character = going.Character;
+        CharacterBehavior state = BehaviorCapability.Of(character);
+        bool down = character.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, character);
+        bool Has(string name, out JsonElement value) => going.Field(name, out value, out _);
+        int? Whole(string name) => Has(name, out JsonElement value) ? value.GetInt32() : null;
+        bool Holds(string name) => Has(name, out JsonElement value) && value.GetBoolean();
         return new ActiveActor(
-            id,
-            actor.GetProperty("name").GetString()!,
-            x,
-            y,
-            sprite,
-            movement,
-            evt,
-            index,
-            homeX,
-            homeY,
-            radius,
-            waypoints,
-            chaseRange,
-            chaseSight,
-            onContact,
-            hasSchedule,
-            awarenessRadius,
-            onWitness,
-            Faction: actorFaction,
-            BehaviorState: behaviorState,
-            ActsEveryTurns: actsEveryTurns,
-            TurnsUntilAct: turnsUntilAct,
-            Tags: effectiveTags,
-            HomeAreaId: homeArea.QualifiedId);
+            character.Id,
+            character.Name,
+            going.At.X,
+            going.At.Y,
+            SpriteOf(going, state),
+            !down && Has("movement", out JsonElement movement) ? movement.GetString()! : "still",
+            down ? null : TalkOf(going),
+            (going.Anchor ?? going.At).X,
+            (going.Anchor ?? going.At).Y,
+            character,
+            Whole("radius"),
+            Has("waypoints", out JsonElement waypoints) ? [.. waypoints.EnumerateArray().Select(point => (point[0].GetInt32(), point[1].GetInt32()))] : [],
+            Whole("chase_range"),
+            Holds("chase_sight"),
+            !down && Holds("on_contact"),
+            !down && going.Routine is { Slots.Count: > 0 },
+            down ? 0 : Math.Max(0, Whole("awareness_radius") ?? 8),
+            going.Routine is Routine routine ? runner.Rules.TryReference(routine.Definition, "$.behavior.on_witness") : null,
+            Faction: character.Faction,
+            Passable: down,
+            BehaviorState: state.State,
+            ActsEveryTurns: state.ActsEveryTurns,
+            TurnsUntilAct: state.TurnsUntilAct ?? state.ActsEveryTurns,
+            Tags: [.. character.Tags.Order(StringComparer.Ordinal)])
+        {
+            Going = going,
+        };
     }
 
-    private Definition? CanonicalTagArea(Definition area, string actorId)
+    /// <summary>What talking to it runs: the running part of its schedule's, else its own.</summary>
+    private Definition? TalkOf(Going going) =>
+        (going.Slot is RoutineSlot slot ? runner.Rules.TryReference(going.Routine!.Definition, $"{slot.Path}.talk") : null)
+        ?? (going.Character.Template is Definition definition ? runner.Rules.TryReference(definition, "$.services.talk") : null);
+
+    /// <summary>The figure it is drawn with: one it was given, its state's, its schedule's, else its own look.</summary>
+    private Definition? SpriteOf(Going going, CharacterBehavior state)
     {
-        if (area.Json.TryGetProperty("actors", out JsonElement localActors) && localActors.ValueKind == JsonValueKind.Array)
+        if (state.Sprite is string given && runner.Rules.Find(DefinitionTypes.Asset, given, out _) is Definition asset)
         {
-            foreach (JsonElement actor in localActors.EnumerateArray())
+            return asset;
+        }
+
+        if (going.Routine is Routine routine)
+        {
+            if (runner.Rules.TryReference(routine.Definition, $"$.behavior.state_sprites.{state.State}") is Definition doing)
             {
-                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
-                {
-                    return area;
-                }
+                return doing;
+            }
+
+            if (going.Slot is RoutineSlot slot && runner.Rules.TryReference(routine.Definition, $"{slot.Path}.sprite") is Definition during)
+            {
+                return during;
             }
         }
 
-        if (IncomingByArea().TryGetValue(area.QualifiedId, out List<(Definition HomeArea, int ActorIndex)>? incoming))
-        {
-            foreach ((Definition homeArea, int actorIndex) in incoming)
-            {
-                JsonElement actor = homeArea.Json.GetProperty("actors")[actorIndex];
-                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
-                {
-                    return homeArea;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private IReadOnlyList<string> ResolveActorTags(Definition homeArea, JsonElement actorJson, string actorId)
-    {
-        if (Places.TagsOf(homeArea, actorId) is HashSet<string> runtimeTags)
-        {
-            return runtimeTags.Order(StringComparer.Ordinal).ToList();
-        }
-
-        if (actorJson.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
-        {
-            return tagsEl.EnumerateArray()
-                .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
-                .Select(e => e.GetString()!.Trim())
-                .Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal)
-                .ToList();
-        }
-
-        return [];
-    }
-
-    internal IReadOnlyList<string> TagsOf(Definition area, string actorId)
-    {
-        Definition? canonical = CanonicalTagArea(area, actorId);
-        if (canonical is null)
-        {
-            ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-            return active?.Tags ?? [];
-        }
-
-        if (Places.TagsOf(canonical, actorId) is HashSet<string> runtimeTags)
-        {
-            return runtimeTags.Order(StringComparer.Ordinal).ToList();
-        }
-
-        if (canonical.Json.TryGetProperty("actors", out JsonElement actors) && actors.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement actor in actors.EnumerateArray())
-            {
-                if (string.Equals(actor.GetProperty("id").GetString(), actorId, StringComparison.Ordinal))
-                {
-                    return ResolveActorTags(canonical, actor, actorId);
-                }
-            }
-        }
-
-        return [];
-    }
-
-    internal bool HasTag(Definition area, string actorId, string tag) =>
-        TagsOf(area, actorId).Contains(tag, StringComparer.OrdinalIgnoreCase);
-
-    private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
-    {
-        List<(int X, int Y)> points = new(waypointsEl.GetArrayLength());
-        foreach (JsonElement point in waypointsEl.EnumerateArray())
-        {
-            points.Add((point[0].GetInt32(), point[1].GetInt32()));
-        }
-
-        return points;
+        return going.Character.Look?.Sprite;
     }
 
     /// <summary>
@@ -529,9 +245,9 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Snaps every actor declaring a <c>schedule</c> in <paramref name="area"/> directly to its
+    /// Snaps everyone with a <c>schedule</c> in <paramref name="area"/> directly to its
     /// currently active slot's anchor cell upon area entry, avoiding any off-screen simulation.
-    /// Non-scheduled actors (such as parked vehicles placed by <c>move_actor</c>) are left untouched.
+    /// Anyone placed where they are since this part of it began stays, as do those with no schedule.
     /// </summary>
     internal void SnapScheduled(Definition area)
     {
@@ -543,12 +259,14 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         AreaMap map = runner.Grid.Map(area);
         CellOccupancy taken = new((State.X, State.Y), MaxPerCell(area), runner.Board.BlockingCells(area));
-        foreach (ActiveActor actor in actors.Where(actor => !actor.HasSchedule))
+        static bool Stays(ActiveActor actor) =>
+            !actor.HasSchedule || actor.Going is not Going going || (BehaviorCapability.Of(going.Character) is CharacterBehavior { Held: true } state && state.Slot == going.Index);
+        foreach (ActiveActor actor in actors.Where(actor => Stays(actor) && !actor.Passable))
         {
             taken.Add(actor.X, actor.Y);
         }
 
-        foreach (ActiveActor actor in actors.Where(actor => actor.HasSchedule))
+        foreach (ActiveActor actor in actors.Where(actor => !Stays(actor)))
         {
             (int tx, int ty) = (actor.HomeX, actor.HomeY);
             if (taken.IsBlocked(tx, ty))
@@ -570,12 +288,13 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 }
             }
 
-            Places.SetPosition(area, actor.Id, tx, ty);
-            Places.SetStation(area, actor.Id, actor.HomeX, actor.HomeY);
+            Step(actor.Going!, tx, ty);
+            CharacterBehavior state = BehaviorCapability.For(actor.Going!.Character);
+            state.Station = (actor.HomeX, actor.HomeY);
             taken.Add(tx, ty);
             if (actor.Movement == "patrol")
             {
-                Places.SetWaypoint(area, actor.Id, 0);
+                state.Waypoint = 0;
             }
         }
     }
@@ -604,57 +323,30 @@ public sealed partial class AreaActors(CampaignRunner runner)
     }
 
     /// <summary>
-    /// Resolves <paramref name="actorId"/>'s active location for campaign expressions.
-    /// When <paramref name="areaFilter"/> is <c>""</c>, checks <paramref name="currentArea"/>;
-    /// when non-empty, checks the area matching that ID or qualified ID; when <see langword="null"/>,
-    /// checks <paramref name="currentArea"/> first and then all campaign areas in deterministic order.
-    /// Returns <see langword="null"/> when the actor is absent or sleeping.
+    /// Where the character or roaming party with this ID is, for expressions: in <paramref name="areaFilter"/> when it
+    /// names an area (<c>""</c> is <paramref name="currentArea"/>), else anywhere. Null when it is not there.
     /// </summary>
-    public (string AreaId, int X, int Y)? LocateForExpression(string actorId, string? areaFilter, Definition? currentArea = null)
+    public (string AreaId, int X, int Y)? LocateForExpression(string id, string? areaFilter, Definition? currentArea = null)
     {
-        if (string.IsNullOrWhiteSpace(actorId))
+        (Definition Area, int X, int Y)? at = null;
+        if (State.Characters.AllCharacters.Find(id) is Characters.Character character)
+        {
+            at = Whereabouts.Of(new CampaignContext(runner, null, []), character) is Whereabouts here && runner.Rules.Find(DefinitionTypes.Area, here.Area, out _) is Definition area
+                ? (area, here.CellX, here.CellY)
+                : null;
+        }
+        else if (Places.RoamingParties.TryGetValue(id, out RoamingPartyState? party) && party.IsOnMap && runner.Rules.Find(DefinitionTypes.Area, party.AreaId, out _) is Definition roamed)
+        {
+            at = (roamed, party.X, party.Y);
+        }
+
+        if (at is not (Definition found, int x, int y))
         {
             return null;
         }
 
-        Definition activeArea = currentArea ?? State.Area;
-        if (areaFilter is not null)
-        {
-            Definition? area = areaFilter.Length == 0
-                ? activeArea
-                : runner.Rules.OfType(DefinitionTypes.Area)
-                    .FirstOrDefault(a => string.Equals(a.Id, areaFilter, StringComparison.Ordinal)
-                        || string.Equals(a.QualifiedId, areaFilter, StringComparison.Ordinal));
-            if (area is null)
-            {
-                return null;
-            }
-
-            ActiveActor? found = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-            return found is null ? null : (area.Id, found.X, found.Y);
-        }
-
-        ActiveActor? here = InArea(activeArea).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        if (here is not null)
-        {
-            return (activeArea.Id, here.X, here.Y);
-        }
-
-        foreach (Definition area in runner.Rules.OfType(DefinitionTypes.Area).OrderBy(a => a.QualifiedId, StringComparer.Ordinal))
-        {
-            if (area == activeArea)
-            {
-                continue;
-            }
-
-            ActiveActor? found = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-            if (found is not null)
-            {
-                return (area.Id, found.X, found.Y);
-            }
-        }
-
-        return null;
+        string wanted = areaFilter is null ? found.QualifiedId : areaFilter.Length == 0 ? (currentArea ?? State.Area).QualifiedId : areaFilter;
+        return wanted == found.QualifiedId || wanted == found.Id ? (found.Id, x, y) : null;
     }
 
     /// <summary>
@@ -696,10 +388,10 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return result;
     }
 
-    /// <summary>Whether <paramref name="actorId"/> is currently present and aware in <paramref name="area"/> with unobstructed line of sight to the party.</summary>
-    public bool IsInSightOfParty(Definition area, string actorId)
+    /// <summary>Whether the character with this ID stands in <paramref name="area"/> by itself, aware, and can see the party.</summary>
+    public bool IsInSightOfParty(Definition area, string id)
     {
-        ActiveActor? actor = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
+        ActiveActor? actor = InArea(area).FirstOrDefault(a => a.Id == id);
         if (actor is null || actor.AwarenessRadius <= 0)
         {
             return false;
@@ -719,7 +411,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
         JsonElement json = evt.Json;
         string faultKind = json.GetProperty("fault").GetString()!;
         string owner = json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String ? ownerEl.GetString()! : "none";
-        string? subjectActor = json.TryGetProperty("actor", out JsonElement actorEl) && actorEl.ValueKind == JsonValueKind.String ? actorEl.GetString() : null;
+        string? subject = json.TryGetProperty("subject", out JsonElement actorEl) && actorEl.ValueKind == JsonValueKind.String ? actorEl.GetString() : null;
         int radius = json.TryGetProperty("radius", out JsonElement radEl) ? Math.Max(0, radEl.GetInt32()) : 8;
         bool requireLos = !json.TryGetProperty("los", out JsonElement losEl) || losEl.GetBoolean();
         (int x, int y) = json.TryGetProperty("at", out JsonElement atEl)
@@ -731,21 +423,21 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         IReadOnlyList<ActiveActor> witnesses = WitnessesAt(State.Area, x, y, radius, requireLos);
         List<string> witnessIds = witnesses.Select(w => w.Id).ToList();
-        facts.Add(new FaultFact(faultKind, State.Area.QualifiedId, x, y, owner, subjectActor, witnessIds));
+        facts.Add(new FaultFact(faultKind, State.Area.QualifiedId, x, y, owner, subject, witnessIds));
 
         if (witnesses.Count > 0)
         {
-            Places.Faults.Add(new FaultRecord(faultKind, State.Area.QualifiedId, x, y, owner, subjectActor, witnessIds));
+            Places.Faults.Add(new FaultRecord(faultKind, State.Area.QualifiedId, x, y, owner, subject, witnessIds));
             if (witnessState is not null)
             {
                 foreach (ActiveActor witness in witnesses)
                 {
-                    Places.IncrementMemory(witness.Id, witnessState, 1m);
+                    IncrementMemory(witness.Id, witnessState);
                 }
 
                 if (AreaObjects.IsOwnedByOther(owner))
                 {
-                    Places.IncrementMemory(owner, witnessState, 1m);
+                    IncrementMemory(owner, witnessState);
                 }
             }
 
@@ -770,16 +462,47 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return runner.Chain.Next(evt, "$.next");
     }
 
-    /// <summary>Runs a <c>set_actor_state</c> event: persists one per-actor or per-faction memory key.</summary>
-    internal Definition? RunSetActorState(Definition evt)
+    /// <summary>
+    /// What a character (by ID, or as an owner is written, <c>character:&lt;id&gt;</c>), a <c>faction:&lt;id&gt;</c> or a
+    /// roaming party remembers under <paramref name="key"/>, or null.
+    /// </summary>
+    internal Kernel.Expressions.Value? Memory(string who, string key) =>
+        MemoryOf(who, write: false) is IDictionary<string, Kernel.Expressions.Value> memory && memory.TryGetValue(key, out Kernel.Expressions.Value value) ? value : null;
+
+    private IDictionary<string, Kernel.Expressions.Value>? MemoryOf(string who, bool write)
+    {
+        string id = who.StartsWith("character:", StringComparison.Ordinal) ? who["character:".Length..] : who;
+        if (State.Characters.AllCharacters.Find(id) is Characters.Character character)
+        {
+            return (write ? BehaviorCapability.For(character) : BehaviorCapability.Of(character)).Memory;
+        }
+
+        return who.StartsWith("faction:", StringComparison.Ordinal) || Places.RoamingParties.ContainsKey(who) ? Places.MemoryOf(who) : null;
+    }
+
+    private void IncrementMemory(string who, string key)
+    {
+        if (MemoryOf(who, write: true) is IDictionary<string, Kernel.Expressions.Value> memory)
+        {
+            decimal current = memory.TryGetValue(key, out Kernel.Expressions.Value value) && value.Type == Kernel.Expressions.ExprType.Number ? value.Number : 0m;
+            memory[key] = Kernel.Expressions.Value.Of(current + 1m);
+        }
+    }
+
+    /// <summary>Runs a <c>set_memory</c> event: a character or faction remembers one thing.</summary>
+    internal Definition? RunSetMemory(Definition evt, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
-        string actor = json.GetProperty("actor").GetString()!;
-        string key = json.GetProperty("key").GetString()!;
+        string who = json.GetProperty("who").GetString()!;
+        if (MemoryOf(who, write: true) is not IDictionary<string, Kernel.Expressions.Value> memory)
+        {
+            facts.Add(new RefusedFact($"No character has the ID '{who}'. A faction is \"faction:<id>\"."));
+            return runner.Chain.Next(evt, "$.next");
+        }
+
         Evaluator evaluator = new(runner.Rules, null);
-        RustyTales.Kernel.Expressions.Value value = CampaignRunner.Located(evt, "$.value", () =>
+        memory[json.GetProperty("key").GetString()!] = CampaignRunner.Located(evt, "$.value", () =>
             evaluator.Evaluate(runner.Rules.Expression(evt, "$.value"), runner.Operations.Scope()));
-        Places.SetMemory(actor, key, value);
         return runner.Chain.Next(evt, "$.next");
     }
 
@@ -808,38 +531,22 @@ public sealed partial class AreaActors(CampaignRunner runner)
     /// <summary>The Manhattan distance between two cells.</summary>
     internal static int Distance(int x1, int y1, int x2, int y2) => Math.Abs(x1 - x2) + Math.Abs(y1 - y2);
 
-    private static (string Scope, string Id) ActorTurnKey(ActiveActor actor) =>
-        (actor.RoamingPartyId is not null ? $"roaming:{actor.RoamingPartyId}" : actor.HomeAreaId ?? string.Empty, actor.Id);
-
-    private static Dictionary<(string Scope, string Id), ActiveActor> IndexByTurnKey(IReadOnlyList<ActiveActor> actors)
-    {
-        Dictionary<(string Scope, string Id), ActiveActor> map = new(actors.Count);
-        foreach (ActiveActor actor in actors)
-        {
-            map.TryAdd(ActorTurnKey(actor), actor);
-        }
-
-        return map;
-    }
-
     private CellOccupancy BuildOccupancy(Definition area, IReadOnlyList<ActiveActor> actors)
     {
         (int px, int py) = area == State.Area ? (State.X, State.Y) : (-1, -1);
         CellOccupancy occupied = new((px, py), MaxPerCell(area), runner.Board.BlockingCells(area));
-        foreach (ActiveActor actor in actors)
+        foreach (ActiveActor actor in actors.Where(actor => actor.Character is null || !actor.Passable))
         {
-            (int ax, int ay) = Places.PositionOf(area, actor.Id, (actor.HomeX, actor.HomeY));
-            occupied.Add(ax, ay);
+            occupied.Add(actor.X, actor.Y);
         }
 
         return occupied;
     }
 
     /// <summary>
-    /// Moves the current area's actors by up to one step each (schedule transitions,
-    /// bounded wandering, waypoint patrols, party-chasing, and <c>actor.turn</c> handlers),
-    /// then runs the event of any <c>on_contact</c> actor now orthogonally beside the party.
-    /// Returns <see langword="true"/> when a contact event ran.
+    /// Moves everyone in the current area by up to one step each (schedules, wandering, patrols, chasing the party and
+    /// <c>character.turn</c> handlers), then has one of those now beside the party who start talking by themselves do so.
+    /// Returns <see langword="true"/> when that happened.
     /// </summary>
     internal bool Step(DiceRoller dice, List<PlayFact> facts)
     {
@@ -853,117 +560,84 @@ public sealed partial class AreaActors(CampaignRunner runner)
         AreaMap map = runner.Grid.Map(startArea);
         runner.Rules.AreaTilemaps.TryGetValue(startArea, out ResolvedTilemap? tilemap);
         AreaGrid grid = new(runner, startArea);
-        List<(string Scope, string Id)> turnOrder = actors.Select(ActorTurnKey).ToList();
-        Dictionary<(string Scope, string Id), ActiveActor> liveByKey = IndexByTurnKey(actors);
         CellOccupancy occupied = BuildOccupancy(startArea, actors);
-
-        foreach ((string Scope, string Id) turnKey in turnOrder)
+        bool heard = runner.Rules.Domains.HasEventListeners(RpgHooks.CharacterTurn, runner.Rules.Scripts);
+        foreach (Characters.Character character in actors.Select(actor => actor.Character).OfType<Characters.Character>())
         {
-            if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
-            {
-                return false;
-            }
-
-            if (!liveByKey.TryGetValue(turnKey, out ActiveActor? actor))
+            // Whoever acted before may have sent this one away or moved it.
+            if (GoingOf(character) is not Going going || going.At.Area != startArea || State.Stranded.Contains(character))
             {
                 continue;
             }
 
-            string actorId = actor.Id;
+            ActiveActor actor = Describe(going);
+            if (actor.Passable)
+            {
+                continue;
+            }
 
             if (actor.ActsEveryTurns > 1)
             {
-                int countdown = Places.TurnCountdownOf(startArea, actor.Id) ?? actor.ActsEveryTurns;
-                if (countdown > 1)
+                CharacterBehavior waiting = BehaviorCapability.For(character);
+                if (actor.TurnsUntilAct > 1)
                 {
-                    Places.SetTurnCountdown(startArea, actor.Id, countdown - 1);
+                    waiting.TurnsUntilAct = actor.TurnsUntilAct - 1;
                     continue;
                 }
 
-                Places.SetTurnCountdown(startArea, actor.Id, actor.ActsEveryTurns);
+                waiting.TurnsUntilAct = actor.ActsEveryTurns;
             }
 
-            (int curX, int curY) = Places.PositionOf(startArea, actor.Id, (actor.HomeX, actor.HomeY));
-            string curState = Places.BehaviorStateOf(startArea, actor.Id) ?? actor.BehaviorState;
-            ActiveActor liveActor = actor with { X = curX, Y = curY, BehaviorState = curState };
-
-            if (liveActor.HasSchedule && (curX, curY) == (liveActor.HomeX, liveActor.HomeY))
+            if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
             {
-                Places.SetStation(startArea, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
+                BehaviorCapability.For(character).Station = (actor.HomeX, actor.HomeY);
             }
 
-            (int partyXBefore, int partyYBefore) = (State.X, State.Y);
-            runner.RaiseActorTurn(liveActor, dice, facts);
+            if (heard)
+            {
+                runner.RaiseCharacterTurn(actor, dice, facts);
+                if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
+                {
+                    return false;
+                }
+
+                occupied = BuildOccupancy(startArea, InArea(startArea));
+                if (GoingOf(character) is not Going after || after.At.Area != startArea || (after.At.X, after.At.Y) != (actor.X, actor.Y))
+                {
+                    continue;
+                }
+
+                actor = Describe(after);
+            }
+
+            (int X, int Y)? step = actor.Movement switch
+            {
+                "still" when actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY) =>
+                    StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied),
+                "wander" => StepWandering(actor, map, tilemap, grid, occupied, dice),
+                "patrol" => StepPatrolling(actor, grid, occupied),
+                "chase" => StepChasing(actor, map, grid, occupied),
+                _ => null,
+            };
+            if (step is not (int targetX, int targetY) || (targetX, targetY) == (actor.X, actor.Y) || occupied.IsBlocked(targetX, targetY))
+            {
+                continue;
+            }
+
+            Step(actor.Going!, targetX, targetY);
+            if (actor.HasSchedule && (targetX, targetY) == (actor.HomeX, actor.HomeY))
+            {
+                BehaviorCapability.For(character).Station = (actor.HomeX, actor.HomeY);
+            }
+
+            Moved(actor, startArea, [(targetX, targetY)], 1.0, dice, facts);
             if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
             {
                 return false;
             }
 
-            IReadOnlyList<ActiveActor> postTurnActors = InArea(startArea);
-            liveByKey = IndexByTurnKey(postTurnActors);
-            (int afterX, int afterY) = Places.PositionOf(startArea, liveActor.Id, (liveActor.HomeX, liveActor.HomeY));
-            bool movedByHook = (afterX, afterY) != (curX, curY);
-            if (movedByHook || liveActor.Movement == "script" || (State.X, State.Y) != (partyXBefore, partyYBefore))
-            {
-                occupied = BuildOccupancy(startArea, postTurnActors);
-            }
-
-            if (!liveByKey.TryGetValue(turnKey, out ActiveActor? postHookActor))
-            {
-                occupied = BuildOccupancy(startArea, postTurnActors);
-                continue;
-            }
-
-            if (movedByHook || postHookActor.Movement == "script")
-            {
-                continue;
-            }
-
-            liveActor = postHookActor with { X = afterX, Y = afterY, BehaviorState = Places.BehaviorStateOf(startArea, actorId) ?? postHookActor.BehaviorState };
-
-            (int nx, int ny)? step = liveActor.Movement switch
-            {
-                "still" when liveActor.HasSchedule && (curX, curY) != (liveActor.HomeX, liveActor.HomeY) =>
-                    StepToward(grid, (curX, curY), [(liveActor.HomeX, liveActor.HomeY)], occupied),
-                "wander" => StepWandering(liveActor, map, tilemap, grid, occupied, dice),
-                "patrol" => StepPatrolling(liveActor, grid, occupied),
-                "chase" => StepChasing(liveActor, map, grid, occupied),
-                _ => null,
-            };
-
-            if (step is (int targetX, int targetY) && !occupied.IsBlocked(targetX, targetY))
-            {
-                occupied.Move((curX, curY), (targetX, targetY));
-                Places.SetPosition(startArea, liveActor.Id, targetX, targetY);
-                if (liveActor.HasSchedule && (targetX, targetY) == (liveActor.HomeX, liveActor.HomeY))
-                {
-                    Places.SetStation(startArea, liveActor.Id, liveActor.HomeX, liveActor.HomeY);
-                }
-
-                if ((targetX, targetY) != (curX, curY))
-                {
-                    GridExploration.CommitMoverMovement(
-                        runner,
-                        $"actor:{liveActor.Id}",
-                        startArea,
-                        new WorldPoint(startArea.QualifiedId, curX, curY, 0.0),
-                        new WorldPoint(startArea.QualifiedId, targetX, targetY, 0.0),
-                        [(targetX, targetY)],
-                        distance: 1.0,
-                        continuous: false,
-                        dice,
-                        facts);
-                    if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
-                    {
-                        return false;
-                    }
-
-                    // Refresh live presence and occupancy in case a movement.committed listener dismissed or relocated actors (#12016).
-                    IReadOnlyList<ActiveActor> refreshed = InArea(startArea);
-                    liveByKey = IndexByTurnKey(refreshed);
-                    occupied = BuildOccupancy(startArea, refreshed);
-                }
-            }
+            // What a step sets off may have sent others away or moved them (#12016).
+            occupied = BuildOccupancy(startArea, InArea(startArea));
         }
 
         if (State.Ended || runner.IsAwaitingInput() || State.Area != startArea)
@@ -987,15 +661,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
     private (int X, int Y)? StepWandering(ActiveActor actor, AreaMap map, ResolvedTilemap? tilemap, AreaGrid grid, CellOccupancy occupied, DiceRoller dice)
     {
-        if (actor.HasSchedule && Places.StationOf(State.Area, actor.Id) != (actor.HomeX, actor.HomeY))
+        if (actor.HasSchedule && BehaviorCapability.For(actor.Character!) is CharacterBehavior state && state.Station != (actor.HomeX, actor.HomeY))
         {
-            if ((actor.X, actor.Y) != (actor.HomeX, actor.HomeY))
-            {
-                Places.ClearStation(State.Area, actor.Id);
-                return StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied);
-            }
-
-            Places.SetStation(State.Area, actor.Id, actor.HomeX, actor.HomeY);
+            // It walks to where this part of its schedule is spent before it wanders there.
+            state.Station = null;
+            return StepToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied);
         }
 
         if (actor.Radius is int maxRadius && Distance(actor.X, actor.Y, actor.HomeX, actor.HomeY) > maxRadius)
@@ -1049,18 +719,19 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return null;
         }
 
-        int wpIndex = Places.WaypointOf(State.Area, actor.Id) % waypoints.Count;
+        CharacterBehavior state = BehaviorCapability.For(actor.Character!);
+        int wpIndex = state.Waypoint % waypoints.Count;
         if ((actor.X, actor.Y) == waypoints[wpIndex])
         {
             wpIndex = (wpIndex + 1) % waypoints.Count;
-            Places.SetWaypoint(State.Area, actor.Id, wpIndex);
+            state.Waypoint = wpIndex;
         }
 
         (int X, int Y) goal = waypoints[wpIndex];
         (int X, int Y)? next = StepToward(grid, (actor.X, actor.Y), [goal], occupied);
         if (next == goal)
         {
-            Places.SetWaypoint(State.Area, actor.Id, (wpIndex + 1) % waypoints.Count);
+            state.Waypoint = (wpIndex + 1) % waypoints.Count;
         }
 
         return next;
@@ -1183,7 +854,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return true;
         }
 
-        return InArea().Any(actor => AreaObjects.MatchesActorName(trimmed, actor.Id, actor.Name));
+        return InArea().Any(actor => AreaObjects.MatchesActorName(trimmed, actor.ShortName, actor.Name));
     }
 
     internal void Talk(string? target, DiceRoller dice, List<PlayFact> facts)
@@ -1255,7 +926,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return;
         }
 
-        if (InArea().FirstOrDefault(actor => AreaObjects.MatchesActorName(trimmed, actor.Id, actor.Name)) is ActiveActor distant)
+        if (InArea().FirstOrDefault(actor => AreaObjects.MatchesActorName(trimmed, actor.ShortName, actor.Name)) is ActiveActor distant)
         {
             // A named actor within two cells can be hailed without chasing a
             // wandering step: the party turns toward them and starts the talk.
@@ -1314,92 +985,31 @@ public sealed partial class AreaActors(CampaignRunner runner)
         }
     }
 
-    /// <summary>Runs a move_actor event: places its actor at its cell, or the party's.</summary>
-    internal Definition? MoveByEvent(Definition evt, DiceRoller dice, List<PlayFact> facts)
-    {
-        JsonElement json = evt.Json;
-        Definition targetArea = json.TryGetProperty("area", out _) ? runner.Rules.Reference(evt, "$.area") : State.Area;
-        string actorId = json.GetProperty("actor").GetString()!;
-        if (!CanAppearIn(runner.Rules, targetArea, actorId))
-        {
-            throw new RuleFailure(new ModuleDiagnostic("event.move-actor", $"Actor '{actorId}' is not declared in or scheduled to visit area '{targetArea.QualifiedId}'.", evt.Module, evt.File, "$.actor"));
-        }
+    /// <summary>Tells everything that follows movement that <paramref name="actor"/> went from its cell through <paramref name="cells"/>.</summary>
+    private void Moved(ActiveActor actor, Definition area, IReadOnlyList<(int X, int Y)> cells, double distance, DiceRoller dice, List<PlayFact> facts) =>
+        GridExploration.CommitMoverMovement(
+            runner,
+            actor.Mover,
+            area,
+            new WorldPoint(area.QualifiedId, actor.X, actor.Y, 0.0),
+            new WorldPoint(area.QualifiedId, cells[^1].X, cells[^1].Y, 0.0),
+            cells,
+            distance,
+            continuous: false,
+            dice,
+            facts);
 
-        int x;
-        int y;
-        if (json.TryGetProperty("at", out JsonElement atEl))
-        {
-            (x, y) = (atEl[0].GetInt32(), atEl[1].GetInt32());
-        }
-        else if (targetArea == State.Area)
-        {
-            (x, y) = (State.X, State.Y);
-        }
-        else
-        {
-            throw new RuleFailure(new ModuleDiagnostic(
-                "event.move-actor",
-                $"A move_actor event targeting another area ('{targetArea.QualifiedId}') must specify \"at\" coordinates when the party is in '{State.Area.QualifiedId}'.",
-                evt.Module,
-                evt.File,
-                "$.at"));
-        }
-
-        AreaMap map = runner.Grid.Map(targetArea);
-        if (!map.Contains(x, y))
-        {
-            throw new RuleFailure(new ModuleDiagnostic("event.move-actor", $"Destination [{x}, {y}] is outside area '{targetArea.QualifiedId}' ({map.Width}×{map.Height}).", evt.Module, evt.File, "$.at"));
-        }
-
-        // For cross-area visitors (scheduled into targetArea from another area), only apply the move
-        // when the visitor is currently scheduled into targetArea so we never resurrect an absent/sleeping actor.
-        ActiveActor? present = InArea(targetArea).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        if (Declares(targetArea, actorId) || present is not null)
-        {
-            (int startX, int startY) = present is not null
-                ? (present.X, present.Y)
-                : Places.PositionOf(targetArea, actorId, (x, y));
-            Places.SetPosition(targetArea, actorId, x, y);
-            // Emit movement.committed only when a live present actor was displaced; absent/hidden parking updates stay silent (#12016).
-            if (present is not null && (x, y) != (startX, startY))
-            {
-                double distance = Math.Abs(x - startX) + Math.Abs(y - startY);
-                GridExploration.CommitMoverMovement(
-                    runner,
-                    $"actor:{actorId}",
-                    targetArea,
-                    new WorldPoint(targetArea.QualifiedId, startX, startY, 0.0),
-                    new WorldPoint(targetArea.QualifiedId, x, y, 0.0),
-                    [(x, y)],
-                    distance,
-                    continuous: false,
-                    dice,
-                    facts);
-            }
-        }
-
-        return runner.Chain.Next(evt, "$.next");
-    }
-
-    /// <summary>Returns the actor's current behavior state in <paramref name="area"/> (or empty string if not found).</summary>
-    public string BehaviorStateOf(Definition area, string actorId)
-    {
-        if (string.IsNullOrWhiteSpace(actorId))
-        {
-            return "";
-        }
-
-        ActiveActor? active = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        return active?.BehaviorState ?? Places.BehaviorStateOf(area, actorId) ?? "";
-    }
+    /// <summary>The name of what the character is doing, or "" when no character has the ID.</summary>
+    public string BehaviorStateOf(string id) =>
+        State.Characters.AllCharacters.Find(id) is Characters.Character character ? BehaviorCapability.Of(character).State : "";
 
     /// <summary>
-    /// Moves a present area actor to explicit coordinates or by direction and steps, enforcing walls,
-    /// tilemap passability, party cell, actor occupancy, and blocking board objects when <paramref name="checkCollision"/> is true.
+    /// Moves a character standing by itself to a cell of the area it is in, or some steps in a direction. When
+    /// <paramref name="checkCollision"/> is true, walls, tiles, the party, other people and blocking objects stop it.
+    /// Returns what stopped it, or null.
     /// </summary>
-    internal string? MoveActor(
-        Definition area,
-        string actorId,
+    internal string? MoveCharacter(
+        string id,
         (int X, int Y)? explicitAt,
         string? direction,
         int steps,
@@ -1407,24 +1017,20 @@ public sealed partial class AreaActors(CampaignRunner runner)
         DiceRoller dice,
         List<PlayFact> facts)
     {
-        IReadOnlyList<ActiveActor> activeActors = InArea(area);
-        ActiveActor? actor = activeActors.FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        if (actor is null)
+        if (Find(id) is not ActiveActor actor)
         {
-            return $"actor '{actorId}' is not present in area '{area.QualifiedId}'.";
+            return State.Characters.AllCharacters.Find(id) is Characters.Character character
+                ? $"{character.Name} isn't standing on a map alone; whoever is in a party or a tactics body moves with it."
+                : $"no character has the ID '{id}'.";
         }
 
-        if (actor.RoamingPartyId is not null)
-        {
-            return $"actor '{actorId}' is a roaming party; use move_roaming_party instead of move_actor.";
-        }
-
+        Definition area = actor.Going!.At.Area;
         int startX = actor.X;
         int startY = actor.Y;
         AreaMap map = runner.Grid.Map(area);
         AreaGrid grid = new(runner, area);
         runner.Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
-        CellOccupancy occupied = BuildOccupancy(area, activeActors);
+        CellOccupancy occupied = BuildOccupancy(area, InArea(area));
 
         bool CellPassable(int x, int y)
         {
@@ -1460,24 +1066,13 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
             if ((tx, ty) != (startX, startY) && !CellPassable(tx, ty))
             {
-                return $"cell [{tx}, {ty}] is blocked for actor '{actorId}'.";
+                return $"cell [{tx}, {ty}] is blocked for {actor.Name}.";
             }
 
-            Places.SetPosition(area, actorId, tx, ty);
+            Step(actor.Going, tx, ty);
             if ((tx, ty) != (startX, startY))
             {
-                double distance = Math.Abs(tx - startX) + Math.Abs(ty - startY);
-                GridExploration.CommitMoverMovement(
-                    runner,
-                    $"actor:{actorId}",
-                    area,
-                    new WorldPoint(area.QualifiedId, startX, startY, 0.0),
-                    new WorldPoint(area.QualifiedId, tx, ty, 0.0),
-                    [(tx, ty)],
-                    distance,
-                    continuous: false,
-                    dice,
-                    facts);
+                Moved(actor, area, [(tx, ty)], Distance(startX, startY, tx, ty), dice, facts);
             }
 
             return null;
@@ -1485,7 +1080,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (string.IsNullOrWhiteSpace(direction))
         {
-            return "move_actor needs either 'at' or 'direction'.";
+            return "move_character needs at or direction.";
         }
 
         string dirKey = direction.Trim().ToLowerInvariant();
@@ -1582,7 +1177,7 @@ public sealed partial class AreaActors(CampaignRunner runner)
             }
             else
             {
-                return $"unknown move_actor direction '{direction}'.";
+                return $"'{direction}' is not a direction.";
             }
 
             if (next is not (int stepX, int stepY))
@@ -1597,21 +1192,11 @@ public sealed partial class AreaActors(CampaignRunner runner)
 
         if (crossedCells.Count == 0)
         {
-            return $"actor '{actorId}' could not move {direction}.";
+            return $"{actor.Name} could not move {direction}.";
         }
 
-        Places.SetPosition(area, actorId, cx, cy);
-        GridExploration.CommitMoverMovement(
-            runner,
-            $"actor:{actorId}",
-            area,
-            new WorldPoint(area.QualifiedId, startX, startY, 0.0),
-            new WorldPoint(area.QualifiedId, cx, cy, 0.0),
-            crossedCells,
-            distance: crossedCells.Count,
-            continuous: false,
-            dice,
-            facts);
+        Step(actor.Going, cx, cy);
+        Moved(actor, area, crossedCells, crossedCells.Count, dice, facts);
         return null;
     }
 
@@ -1711,87 +1296,44 @@ public sealed partial class AreaActors(CampaignRunner runner)
         return null;
     }
 
-    /// <summary>Updates an area actor's persisted behavior state, optional live sprite override, turn cadence, and/or tags.</summary>
-    internal string? SetActorBehaviorState(
-        Definition area,
-        string actorId,
-        string? behaviorState,
-        string? spriteId,
-        int? actsEveryTurns,
-        List<PlayFact> facts,
-        string? addTag = null,
-        string? removeTag = null)
+    /// <summary>Changes what a character is doing, the figure it is drawn with, or how often it acts. Returns what is wrong, or null.</summary>
+    internal string? SetBehavior(string id, string? doing, string? sprite, int? actsEveryTurns, List<PlayFact> facts)
     {
-        if (!CanAppearIn(runner.Rules, area, actorId))
+        if (State.Characters.AllCharacters.Find(id) is not Characters.Character character)
         {
-            return $"actor '{actorId}' is not declared in area '{area.QualifiedId}'.";
+            return $"no character has the ID '{id}'.";
         }
 
-        if (!string.IsNullOrWhiteSpace(addTag) || !string.IsNullOrWhiteSpace(removeTag))
+        if (doing is not null && string.IsNullOrWhiteSpace(doing))
         {
-            Definition tagArea = CanonicalTagArea(area, actorId) ?? area;
-            HashSet<string> nextTags = new(TagsOf(tagArea, actorId), StringComparer.Ordinal);
-            if (!string.IsNullOrWhiteSpace(addTag))
-            {
-                nextTags.Add(addTag.Trim());
-            }
-
-            if (!string.IsNullOrWhiteSpace(removeTag))
-            {
-                nextTags.Remove(removeTag.Trim());
-            }
-
-            Places.SetTags(tagArea, actorId, nextTags);
+            return "a state needs a name.";
         }
 
-        if (behaviorState is not null)
+        if (actsEveryTurns < 1)
         {
-            if (string.IsNullOrWhiteSpace(behaviorState))
-            {
-                return "actor behavior state must be non-empty.";
-            }
-
-            Places.SetBehaviorState(area, actorId, behaviorState);
+            return "acts_every_turns must be at least 1.";
         }
 
-        if (spriteId is not null)
+        string? drawn = null;
+        if (!string.IsNullOrWhiteSpace(sprite))
         {
-            if (string.IsNullOrWhiteSpace(spriteId))
+            if (runner.Rules.Find(DefinitionTypes.Asset, sprite, out string? problem) is not Definition asset)
             {
-                Places.SetSpriteOverride(area, actorId, null);
+                return problem;
             }
-            else
-            {
-                Definition? asset = runner.Rules.Find(DefinitionTypes.Asset, spriteId, out _)
-                    ?? runner.Rules.OfType(DefinitionTypes.Asset).FirstOrDefault(a => string.Equals(a.Id, spriteId, StringComparison.OrdinalIgnoreCase));
-                if (asset is null)
-                {
-                    return $"unknown sprite asset '{spriteId}'.";
-                }
 
-                Places.SetSpriteOverride(area, actorId, asset.QualifiedId);
-            }
+            drawn = asset.QualifiedId;
         }
 
+        CharacterBehavior state = BehaviorCapability.For(character);
+        state.State = doing ?? state.State;
+        state.Sprite = sprite is null ? state.Sprite : drawn;
         if (actsEveryTurns is int cadence)
         {
-            if (cadence < 1)
-            {
-                return "acts_every_turns must be at least 1.";
-            }
-
-            Places.SetActsEvery(area, actorId, cadence);
-            Places.SetTurnCountdown(area, actorId, cadence);
+            (state.ActsEveryTurns, state.TurnsUntilAct) = (cadence, cadence);
         }
 
-        ActiveActor? updated = InArea(area).FirstOrDefault(a => string.Equals(a.Id, actorId, StringComparison.Ordinal));
-        facts.Add(new ActorStateChangedFact(
-            actorId,
-            updated?.Name ?? actorId,
-            area.QualifiedId,
-            updated?.BehaviorState ?? behaviorState ?? "default",
-            updated?.Sprite.QualifiedId ?? spriteId,
-            updated?.ActsEveryTurns ?? actsEveryTurns));
+        facts.Add(new BehaviorChangedFact(character.Id, character.Name, state.State, state.Sprite, state.ActsEveryTurns));
         return null;
     }
 }

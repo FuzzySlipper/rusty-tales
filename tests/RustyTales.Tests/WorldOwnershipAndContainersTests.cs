@@ -46,13 +46,13 @@ public sealed class WorldOwnershipAndContainersTests
         IReadOnlyList<PlayFact> takenFacts = runner.Execute("act steal_counter", DeterministicRandom.Shared);
         TheftFact allowedTheft = Assert.Single(takenFacts.OfType<TheftFact>());
         Assert.False(allowedTheft.Refused);
-        Assert.Equal("actor:smith", allowedTheft.Owner);
+        Assert.Equal("character:smith", allowedTheft.Owner);
         Assert.Equal(2m, runner.State.Variables["theft_alarms"].Number);
         ItemCopy stolen = Assert.Single(runner.State.Inventory.Copies);
         Assert.Equal("iron_blade", stolen.Item.Id);
-        Assert.Equal("actor:smith", stolen.Owner);
+        Assert.Equal("character:smith", stolen.Owner);
 
-        // 4. Buying from the shop grants a copy owned by "party", while stolen stays owned by "actor:smith".
+        // 4. Buying from the shop grants a copy owned by "party", while stolen stays owned by "character:smith".
         runner.Execute("act open_shop", DeterministicRandom.Shared);
         runner.Execute("buy 1", DeterministicRandom.Shared);
         runner.Execute("leave", DeterministicRandom.Shared);
@@ -181,7 +181,7 @@ public sealed class WorldOwnershipAndContainersTests
               { "type": "event", "id": "probe_3", "kind": "set", "variable": "chest_is_party", "value": "owned_by_party('locked_stock')", "next": "probe_4" },
               { "type": "event", "id": "probe_4", "kind": "set", "variable": "party_box_is_party", "value": "owned_by_party('party_box')", "next": "probe_5" },
               { "type": "event", "id": "probe_5", "kind": "set", "variable": "party_owned_blades", "value": "carried(item.id == 'iron_blade' and item.owner == 'party')", "next": "probe_6" },
-              { "type": "event", "id": "probe_6", "kind": "set", "variable": "stolen_blades", "value": "carried(item.id == 'iron_blade' and item.owner == 'actor:smith')" },
+              { "type": "event", "id": "probe_6", "kind": "set", "variable": "stolen_blades", "value": "carried(item.id == 'iron_blade' and item.owner == 'character:smith')" },
               {
                 "type": "event",
                 "id": "steal_refused",
@@ -215,7 +215,7 @@ public sealed class WorldOwnershipAndContainersTests
                 "id": "open_shop",
                 "kind": "shop",
                 "text": "Fine steel for sale.",
-                "owner": "actor:smith",
+                "owner": "character:smith",
                 "items": [{ "item": "own-rules:iron_blade" }]
               },
               {
@@ -242,7 +242,7 @@ public sealed class WorldOwnershipAndContainersTests
                     "id": "counter_chest",
                     "name": "Counter Chest",
                     "at": [1, 0],
-                    "owner": "actor:smith",
+                    "owner": "character:smith",
                     "theft_policy": "allow",
                     "on_theft": "theft_alarm",
                     "container": { "spaces": 8 },

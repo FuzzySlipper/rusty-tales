@@ -501,9 +501,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(UpdateRoamingOp, ApplyUpdateRoaming));
         domain.ScriptOperation(new ScriptOperation(EngageRoamingOp, ApplyEngageRoaming));
         PresentationCues.Register(domain);
-        domain.ScriptOperation(BoardOperation(OperationTypes.MoveActor));
+        domain.ScriptOperation(BoardOperation(OperationTypes.MoveCharacter));
         domain.ScriptOperation(BoardOperation(OperationTypes.PushParty));
-        domain.ScriptOperation(BoardOperation(OperationTypes.SetActorState));
+        domain.ScriptOperation(BoardOperation(OperationTypes.SetBehavior));
         foreach (DefinitionType inlineOp in OperationTypes.CampaignSafe)
         {
             domain.InlineOperation(inlineOp);

@@ -58,7 +58,7 @@ public sealed record ItemCopy
 
     public Definition Item { get; }
 
-    /// <summary>Optional owner reference for this copy (for example <c>"party"</c>, <c>"actor:smith"</c>, or <c>"faction:britain"</c>; null when unowned).</summary>
+    /// <summary>Optional owner reference for this copy (for example <c>"party"</c>, <c>"character:camp.hall.smith"</c>, or <c>"faction:britain"</c>; null when unowned).</summary>
     public string? Owner { get; }
 
     /// <summary>

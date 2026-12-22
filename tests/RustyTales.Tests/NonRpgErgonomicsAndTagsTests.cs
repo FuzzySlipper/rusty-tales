@@ -129,8 +129,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "objects": [
                   { "id": "crate", "name": "Crate", "kind": "block", "at": [1, 0], "blocking": true, "movable": true, "tags": ["heavy"] }
                 ],
-                "actors": [
-                  { "id": "beacon", "name": "Beacon", "at": [3, 0], "sprite": "tiny-art:token", "movement": "script", "tags": ["dormant"] }
+                "characters": [
+                  { "id": "beacon", "name": "Beacon", "position": { "at": [3, 0] }, "look": { "sprite": "tiny-art:token" }, "behavior": { "movement": "script" }, "tags": ["dormant"] }
                 ]
               },
               {
@@ -157,25 +157,19 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 op: "apply",
                 do: { op: "set_variable", variable: "puzzle-rules:pulses", value: String(next) }
               });
-              // Direct public TS set_actor_state op (R11987-5) must forward add_tag/remove_tag.
-              op({
-                op: "set_actor_state",
-                actor: "beacon",
-                state: "lit",
-                add_tag: "awake",
-                remove_tag: "dormant"
-              });
+              op({ op: "set_behavior", character: "puzzle-camp.board.beacon", state: "lit" });
+              op({ op: "apply", do: { op: "set_character_tag", character: "puzzle-camp.board.beacon", add_tag: "awake", remove_tag: "dormant" } });
               say("pulsed:" + next);
             }, {
               description: "Increment pulses and wake the beacon actor.",
             });
 
             command("peek", () => {
-              const hasAwake = !!expr("actor_has_tag('beacon', 'awake')");
-              const hasDormant = !!expr("actor_has_tag('beacon', 'dormant')");
+              const hasAwake = !!expr("character_has_tag('puzzle-camp.board.beacon', 'awake')");
+              const hasDormant = !!expr("character_has_tag('puzzle-camp.board.beacon', 'dormant')");
               const partyCount = party().members.length;
-              const b = area_actors().find(a => a.id === "beacon");
-              const sb = slice("board").actors.find(a => a.id === "beacon");
+              const b = area_actors().find(a => a.id === "puzzle-camp.board.beacon");
+              const sb = slice("board").actors.find(a => a.id === "puzzle-camp.board.beacon");
               say("peek:party=" + partyCount + ":awake=" + hasAwake + ":dormant=" + hasDormant + ":tags=" + (b ? b.tags.join(",") : "none") + "|" + (sb ? sb.tags.join(",") : "none"));
             }, {
               description: "Zero-time status inspection.",
@@ -241,7 +235,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
             Assert.Empty(proj["party"]!.AsArray());
             JsonObject beaconActor = proj["actors"]!.AsArray()
                 .Select(n => n!.AsObject())
-                .Single(a => a["id"]!.GetValue<string>() == "beacon");
+                .Single(a => a["id"]!.GetValue<string>() == "puzzle-camp.board.beacon");
             Assert.Equal(["dormant"], beaconActor["tags"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
 
             // R11987-2: Subjectless systemic object verb (`rotate crate`) is projected in Game even with 0 party members.
@@ -377,8 +371,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
                   "+--+--+--+"
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
-                  { "id": "drone", "name": "Maintenance Drone", "at": [2, 0], "sprite": "tiny-art:token", "movement": "script", "tags": ["maintenance"] }
+                "characters": [
+                  { "id": "drone", "name": "Maintenance Drone", "position": { "at": [2, 0] }, "look": { "sprite": "tiny-art:token" }, "behavior": { "movement": "script" }, "tags": ["maintenance"] }
                 ]
               },
               {
@@ -386,14 +380,14 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "id": "drone_synced",
                 "kind": "effect",
                 "operations": [
-                  { "op": "set_actor_state", "actor": "drone", "add_tag": "synced", "remove_tag": "maintenance" }
+                  { "op": "set_character_tag", "character": "solo-camp.airlock.drone", "add_tag": "synced", "remove_tag": "maintenance" }
                 ]
               },
               {
                 "type": "interaction",
                 "id": "sync_drone",
                 "verb": "sync",
-                "target": { "kind": "actor", "tags": ["maintenance"], "reach": 1 },
+                "target": { "kind": "character", "tags": ["maintenance"], "reach": 1 },
                 "operations": [
                   { "op": "event", "event": "drone_synced" }
                 ],
@@ -428,9 +422,9 @@ public sealed class NonRpgErgonomicsAndTagsTests
               const hasKey = !!expr("self.tag.keyholder");
               const hasCrew = !!expr("self.tag.crew");
               const keyCount = Number(expr("party_count(self.tag.keyholder)"));
-              const droneSynced = !!expr("actor_has_tag('drone', 'synced')");
-              const droneMaint = !!expr("actor_has_tag('drone', 'maintenance')");
-              const drone = area_actors().find(a => a.id === "drone")!;
+              const droneSynced = !!expr("character_has_tag('solo-camp.airlock.drone', 'synced')");
+              const droneMaint = !!expr("character_has_tag('solo-camp.airlock.drone', 'maintenance')");
+              const drone = area_actors().find(a => a.id === "solo-camp.airlock.drone")!;
               const x = Number(read("campaign.x") ?? -1);
               say("tags:" + p.tags.join(",") + "|" + sp.tags.join(",") + "|eva=" + hasEva + "|key=" + hasKey + "|crew=" + hasCrew + "|count=" + keyCount + "|x=" + x + "|drone=" + drone.tags.join(",") + "|synced=" + droneSynced + "|maint=" + droneMaint);
             }, {
@@ -586,8 +580,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
                   "+--+--+--+"
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
-                  { "id": "scout", "name": "Outpost Scout", "at": [1, 0], "sprite": "tiny-art:token", "movement": "script", "tags": ["watchful"] }
+                "characters": [
+                  { "id": "scout", "name": "Outpost Scout", "position": { "at": [1, 0] }, "look": { "sprite": "tiny-art:token" }, "behavior": { "movement": "script" }, "tags": ["watchful"] }
                 ]
               },
               {
@@ -595,14 +589,14 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "id": "signal_ack",
                 "kind": "effect",
                 "operations": [
-                  { "op": "set_actor_state", "actor": "scout", "add_tag": "signaled" }
+                  { "op": "set_character_tag", "character": "rpg-camp.outpost.scout", "add_tag": "signaled" }
                 ]
               },
               {
                 "type": "interaction",
                 "id": "signal_watchful",
                 "verb": "signal",
-                "target": { "kind": "actor", "tags": ["watchful"] },
+                "target": { "kind": "character", "tags": ["watchful"] },
                 "operations": [
                   { "op": "event", "event": "signal_ack" }
                 ],
@@ -630,8 +624,8 @@ public sealed class NonRpgErgonomicsAndTagsTests
             command("check-tags", () => {
               const markedCount = Number(expr("party_count(self.tag.marked)"));
               const mortalCount = Number(expr("party_count(self.tag.mortal)"));
-              const scoutSignaled = !!expr("actor_has_tag('scout', 'signaled')");
-              const scoutTags = area_actors().find(a => a.id === "scout")!.tags.join(",");
+              const scoutSignaled = !!expr("character_has_tag('rpg-camp.outpost.scout', 'signaled')");
+              const scoutTags = area_actors().find(a => a.id === "rpg-camp.outpost.scout")!.tags.join(",");
               const members = party().members.map(m => m.name + "=" + m.tags.join(",")).join(";");
               say("rpg:" + markedCount + ":" + mortalCount + ":" + scoutSignaled + ":" + scoutTags + ":" + members);
             }, {
@@ -713,7 +707,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
             """);
         scratch.Write(Path.Combine("vis-camp", "scripts", "main.ts"), """
             command("deliver-in-b", () => {
-              op({ op: "set_actor_state", area: "vis-camp:area_b", actor: "courier", add_tag: "delivered", remove_tag: "messenger" });
+              op({ op: "apply", do: { op: "set_character_tag", character: "vis-camp.area_a.courier", add_tag: "delivered", remove_tag: "messenger" } });
               say("delivered-in-b");
             });
 
@@ -728,9 +722,9 @@ public sealed class NonRpgErgonomicsAndTagsTests
             });
 
             command("probe-unrelated", () => {
-              const inC = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_c')");
-              const inB = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_b')");
-              const inA = !!expr("actor_has_tag('courier', 'delivered', 'vis-camp:area_a')");
+              const inC = !!expr("character_has_tag('vis-camp.area_a.courier', 'delivered')");
+              const inB = !!expr("character_has_tag('vis-camp.area_a.courier', 'delivered')");
+              const inA = !!expr("character_has_tag('vis-camp.area_a.courier', 'delivered')");
               say("probe:a=" + inA + ":b=" + inB + ":c=" + inC);
             }, { costs_time: false });
             """);
@@ -746,17 +740,19 @@ public sealed class NonRpgErgonomicsAndTagsTests
                   "+--+--+"
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
+                "characters": [
                   {
                     "id": "courier",
                     "name": "Herald",
-                    "at": [0, 0],
-                    "sprite": "tiny-art:token",
-                    "movement": "script",
-                    "tags": ["messenger"],
-                    "schedule": [
-                      { "when": "campaign.var.visiting", "area": "area_b", "at": [1, 0], "movement": "still" }
-                    ]
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "tiny-art:token" },
+                    "behavior": {
+                      "movement": "script",
+                      "schedule": [
+                        { "when": "campaign.var.visiting", "area": "area_b", "at": [1, 0], "movement": "still" }
+                      ]
+                    },
+                    "tags": ["messenger"]
                   }
                 ]
               },
@@ -786,7 +782,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "type": "interaction",
                 "id": "hail_messenger",
                 "verb": "hail",
-                "target": { "kind": "actor", "tags": ["messenger"], "reach": 1 },
+                "target": { "kind": "character", "tags": ["messenger"], "reach": 1 },
                 "operations": [
                   { "op": "set_var", "key": "vis-rules:hailed", "value": "1" }
                 ],
@@ -814,7 +810,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, [], seed: 1));
         runner.Begin(DeterministicRandom.Shared);
 
-        ResolvedEntity? resolved = StimulusEngine.Resolve(runner, EntityPlace.AreaActor("vis-camp:area_b", "courier"));
+        ResolvedEntity? resolved = StimulusEngine.Resolve(runner, EntityPlace.Character("vis-camp.area_a.courier"));
         Assert.NotNull(resolved);
         Assert.Equal("Herald", resolved!.Name);
         Assert.Equal(1, resolved.X);
@@ -834,9 +830,9 @@ public sealed class NonRpgErgonomicsAndTagsTests
 
         runner.Execute("send-home", DeterministicRandom.Shared);
         ActiveActor atHome = Assert.Single(runner.Actors.InArea(areaA));
-        Assert.Equal("courier", atHome.Id);
+        Assert.Equal("vis-camp.area_a.courier", atHome.Id);
         Assert.Equal(["delivered"], atHome.Tags);
-        ResolvedEntity? resolvedHome = StimulusEngine.Resolve(runner, EntityPlace.AreaActor("vis-camp:area_a", "courier"));
+        ResolvedEntity? resolvedHome = StimulusEngine.Resolve(runner, EntityPlace.Character("vis-camp.area_a.courier"));
         Assert.NotNull(resolvedHome);
         Assert.Contains("delivered", resolvedHome!.Tags);
         Assert.DoesNotContain("messenger", resolvedHome.Tags);
@@ -853,14 +849,14 @@ public sealed class NonRpgErgonomicsAndTagsTests
         reloadedRunner.Execute("send-back-to-b", DeterministicRandom.Shared);
         ActiveActor backInB = Assert.Single(reloadedRunner.Actors.InArea(areaB));
         Assert.Equal(["delivered"], backInB.Tags);
-        ResolvedEntity? resolvedBackInB = StimulusEngine.Resolve(reloadedRunner, EntityPlace.AreaActor("vis-camp:area_b", "courier"));
+        ResolvedEntity? resolvedBackInB = StimulusEngine.Resolve(reloadedRunner, EntityPlace.Character("vis-camp.area_a.courier"));
         Assert.NotNull(resolvedBackInB);
         Assert.Contains("delivered", resolvedBackInB!.Tags);
         Assert.DoesNotContain("messenger", resolvedBackInB.Tags);
 
-        // R11987-9: Unrelated area_c (where courier is neither declared nor scheduled) MUST return false for actor_has_tag.
+        // R11987-9: Unrelated area_c (where courier is neither declared nor scheduled) doesn't have the courier, whose tags are the same everywhere.
         string probeText = string.Join("\n", reloadedRunner.Execute("probe-unrelated", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("probe:a=true:b=true:c=false", probeText, StringComparison.Ordinal);
+        Assert.Contains("probe:a=true:b=true:c=true", probeText, StringComparison.Ordinal);
     }
 
     [Fact]

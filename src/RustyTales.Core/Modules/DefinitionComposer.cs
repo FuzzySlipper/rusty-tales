@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Modules;
@@ -66,17 +68,41 @@ internal static class DefinitionComposer
             string? id = raw.Json.TryGetProperty("id", out JsonElement idElement) && idElement.ValueKind == JsonValueKind.String
                 ? idElement.GetString()
                 : null;
-            Draft draft = new(raw, id);
+            Add(new Draft(raw, id, BlocksOf(raw.Type, domains)));
+        }
+
+        void Add(Draft draft)
+        {
             drafts.Add(draft);
-            if (!string.IsNullOrEmpty(id))
+            if (!string.IsNullOrEmpty(draft.Id))
             {
-                byKey.TryAdd((raw.Type.Name, raw.Module, id), draft);
+                byKey.TryAdd((draft.Raw.Type.Name, draft.Raw.Module, draft.Id), draft);
             }
         }
 
+        // Areas first: who an area writes, inherits or is patched to have are definitions that others can extend and patch.
         List<AppliedPatch> appliedPatches = [];
         Dictionary<(string Module, string Id), RawDefinition> seenPatches = [];
-        foreach (RawDefinition rawPatch in rawPatches)
+        foreach (RawDefinition rawPatch in rawPatches.Where(TargetsArea))
+        {
+            ApplyPatch(rawPatch, manifests, visibleModules, byKey, seenPatches, appliedPatches, diagnostics, domains);
+        }
+
+        foreach (Draft area in drafts.Where(draft => draft.Raw.Type == DefinitionTypes.Area).ToList())
+        {
+            if (!ResolveExtends(area, [], visibleModules, byKey, diagnostics) || IsGenerated(area))
+            {
+                // A generated area's people are known once it is made.
+                continue;
+            }
+
+            foreach (Draft written in WrittenIn(area, diagnostics, domains))
+            {
+                Add(written);
+            }
+        }
+
+        foreach (RawDefinition rawPatch in rawPatches.Where(raw => !TargetsArea(raw)))
         {
             ApplyPatch(rawPatch, manifests, visibleModules, byKey, seenPatches, appliedPatches, diagnostics, domains);
         }
@@ -95,7 +121,7 @@ internal static class DefinitionComposer
                 continue;
             }
 
-            if (draft.Raw.Type == DefinitionTypes.Area && (draft.Json?.ContainsKey("generate") ?? draft.Raw.Json.TryGetProperty("generate", out _)))
+            if (draft.Raw.Type == DefinitionTypes.Area && IsGenerated(draft))
             {
                 JsonObject json = draft.Json ?? JsonNode.Parse(draft.Raw.Json.GetRawText())!.AsObject();
                 generated.Add(new PendingArea(json, draft.Raw.Module, draft.Raw.File, draft.Raw.RootPath, draft.Origins, draft.Removed));
@@ -105,27 +131,7 @@ internal static class DefinitionComposer
             string schemaModule = draft.Origins is not null && draft.Origins.TryGetValue("schema", out FieldOrigin? schemaOrigin)
                 ? schemaOrigin.Module
                 : draft.Raw.Module;
-            Definition? definition;
-            if (draft.Json is null)
-            {
-                definition = DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, domains, draft.Raw.RootPath, schemas: manifests[schemaModule].SchemasOrEmpty);
-            }
-            else
-            {
-                using JsonDocument document = JsonDocument.Parse(draft.Json.ToJsonString());
-                definition = DefinitionReader.Read(
-                    document.RootElement,
-                    draft.Raw.Module,
-                    draft.Raw.File,
-                    diagnostics,
-                    domains,
-                    draft.Raw.RootPath,
-                    draft.Origins,
-                    draft.Removed,
-                    manifests[schemaModule].SchemasOrEmpty);
-            }
-
-            if (definition is not null)
+            if (Read(draft, diagnostics, domains, manifests[schemaModule].SchemasOrEmpty) is Definition definition)
             {
                 if (definition.Type == DefinitionTypes.Scene)
                 {
@@ -140,6 +146,83 @@ internal static class DefinitionComposer
 
         return (definitions, appliedPatches, generated);
     }
+
+    /// <summary>
+    /// Reads the people written in areas made after the module set was composed, whose <c>extends</c> name characters
+    /// <paramref name="rules"/> has or each other.
+    /// </summary>
+    internal static List<Definition> ReadWritten(IReadOnlyList<WrittenCharacter> written, RuleSet rules, List<ModuleDiagnostic> diagnostics)
+    {
+        IReadOnlyList<string> blocks = BlocksOf(DefinitionTypes.Character, rules.Domains);
+        List<Draft> drafts = [.. written.Select(character => Draft.Of(character, blocks))];
+        Dictionary<(string Type, string Module, string Id), Draft> byKey = [];
+        if (drafts.Any(draft => draft.Raw.Json.TryGetProperty("extends", out _)))
+        {
+            foreach (Definition known in rules.OfType(DefinitionTypes.Character))
+            {
+                byKey[(known.Type.Name, known.Module, known.Id)] = new Draft(new RawDefinition(known.Type, known.Module, known.File, known.RootPath, known.Json), known.Id, blocks)
+                {
+                    State = ResolveState.Done,
+                    Origins = known.FieldOrigins?.ToDictionary(StringComparer.Ordinal),
+                };
+            }
+
+            foreach (Draft draft in drafts)
+            {
+                byKey[(draft.Raw.Type.Name, draft.Raw.Module, draft.Id!)] = draft;
+            }
+        }
+
+        List<Definition> definitions = [];
+        foreach (Draft draft in drafts)
+        {
+            if (ResolveExtends(draft, [], rules.VisibleModules, byKey, diagnostics) && Read(draft, diagnostics, rules.Domains, null) is Definition definition)
+            {
+                definitions.Add(definition);
+            }
+        }
+
+        return definitions;
+    }
+
+    private static Definition? Read(Draft draft, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, IReadOnlyDictionary<string, ScriptSchemaType>? schemas)
+    {
+        if (draft.Json is null)
+        {
+            return DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, domains, draft.Raw.RootPath, schemas: schemas, inArea: draft.InArea);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(draft.Json.ToJsonString());
+        return DefinitionReader.Read(
+            document.RootElement,
+            draft.Raw.Module,
+            draft.Raw.File,
+            diagnostics,
+            domains,
+            draft.Raw.RootPath,
+            draft.Origins,
+            draft.Removed,
+            schemas,
+            draft.InArea);
+    }
+
+    private static bool TargetsArea(RawDefinition patch) =>
+        patch.Json.TryGetProperty("target_type", out JsonElement type) && type.ValueKind == JsonValueKind.String && type.GetString() == DefinitionTypes.Area.Name;
+
+    private static bool IsGenerated(Draft area) => area.Json?.ContainsKey("generate") ?? area.Raw.Json.TryGetProperty("generate", out _);
+
+    private static IEnumerable<Draft> WrittenIn(Draft area, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
+    {
+        IReadOnlyList<string> blocks = BlocksOf(DefinitionTypes.Character, domains);
+        FieldOrigin? origin = area.Origins?.GetValueOrDefault(AreaCharacters.FieldName);
+        using JsonDocument? composed = area.Json is null ? null : JsonDocument.Parse(area.Json.ToJsonString());
+        return AreaCharacters.Of(composed?.RootElement ?? area.Raw.Json, area.Raw.Module, area.Raw.File, area.Raw.RootPath, origin, diagnostics)
+            .ConvertAll(character => Draft.Of(character, blocks));
+    }
+
+    /// <summary>The fields of a <paramref name="type"/> whose own fields are inherited and patched one at a time: its blocks, and a character's registered ones.</summary>
+    private static IReadOnlyList<string> BlocksOf(DefinitionType type, DomainRegistry domains) =>
+        type == DefinitionTypes.Character ? [.. type.Blocks, .. domains.CharacterCapabilities.Select(capability => capability.Id)] : type.Blocks;
 
     private static void ApplyPatch(
         RawDefinition rawPatch,
@@ -242,7 +325,7 @@ internal static class DefinitionComposer
         FieldOrigin patchOrigin = new(patch.Module, patch.File, patch.RootPath, "$.set", AttributeErrorsToOrigin: true);
         List<string> fields = [];
         JsonObject set = JsonNode.Parse(patch.Json.GetProperty("set").GetRawText())!.AsObject();
-        foreach ((string field, JsonNode? value) in FieldsOf(set, target.Raw.Type))
+        foreach ((string field, JsonNode? value) in FieldsOf(set, target.Blocks))
         {
             fields.Add(field);
             if (value is null)
@@ -252,7 +335,7 @@ internal static class DefinitionComposer
             }
             else
             {
-                Set(target.Json!, target.Raw.Type, field, value);
+                Set(target.Json!, target.Blocks, field, value);
                 target.Origins![field] = patchOrigin;
                 target.Removed!.Remove(field);
             }
@@ -392,14 +475,14 @@ internal static class DefinitionComposer
         }
 
         JsonObject parentObject = parent.Json ?? JsonNode.Parse(parent.Raw.Json.GetRawText())!.AsObject();
-        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(parentObject, child.Raw.Type))
+        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(parentObject, child.Blocks))
         {
             if (property.Key is "type" or "id" or "extends")
             {
                 continue;
             }
 
-            Set(merged, child.Raw.Type, property.Key, property.Value);
+            Set(merged, child.Blocks, property.Key, property.Value);
             FieldOrigin inheritedOrigin = parent.Origins is not null && parent.Origins.TryGetValue(property.Key, out FieldOrigin? parentOrigin)
                 ? parentOrigin with { AttributeErrorsToOrigin = false }
                 : parentDefaultOrigin;
@@ -407,7 +490,7 @@ internal static class DefinitionComposer
         }
 
         JsonObject childObject = child.Json ?? JsonNode.Parse(child.Raw.Json.GetRawText())!.AsObject();
-        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(childObject, child.Raw.Type))
+        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(childObject, child.Blocks))
         {
             if (property.Key is "type" or "id" or "extends")
             {
@@ -424,7 +507,7 @@ internal static class DefinitionComposer
             }
             else
             {
-                Set(merged, child.Raw.Type, property.Key, property.Value);
+                Set(merged, child.Blocks, property.Key, property.Value);
                 origins[property.Key] = ownOrigin;
             }
         }
@@ -443,15 +526,15 @@ internal static class DefinitionComposer
         child.Removed = removed;
     }
 
-    /// <summary>A definition's fields by path, with each field of a block (<see cref="DefinitionType.Blocks"/>) on its own as <c>block.field</c>.</summary>
-    private static IEnumerable<KeyValuePair<string, JsonNode?>> FieldsOf(JsonObject json, DefinitionType type, string within = "")
+    /// <summary>A definition's fields by path, with each field of a block on its own as <c>block.field</c>.</summary>
+    private static IEnumerable<KeyValuePair<string, JsonNode?>> FieldsOf(JsonObject json, IReadOnlyList<string> blocks, string within = "")
     {
         foreach (KeyValuePair<string, JsonNode?> property in json)
         {
             string path = within + property.Key;
-            if (type.Blocks.Contains(path) && property.Value is JsonObject { Count: > 0 } block)
+            if (blocks.Contains(path) && property.Value is JsonObject { Count: > 0 } block)
             {
-                foreach (KeyValuePair<string, JsonNode?> inner in FieldsOf(block, type, $"{path}."))
+                foreach (KeyValuePair<string, JsonNode?> inner in FieldsOf(block, blocks, $"{path}."))
                 {
                     yield return inner;
                 }
@@ -463,7 +546,7 @@ internal static class DefinitionComposer
         }
     }
 
-    private static void Set(JsonObject json, DefinitionType type, string path, JsonNode? value)
+    private static void Set(JsonObject json, IReadOnlyList<string> blocks, string path, JsonNode? value)
     {
         string[] names = path.Split('.');
         JsonObject into = json;
@@ -479,7 +562,7 @@ internal static class DefinitionComposer
         }
 
         // An empty block adds nothing to one that is already there.
-        if (type.Blocks.Contains(path) && value is JsonObject { Count: 0 } && into[names[^1]] is JsonObject)
+        if (blocks.Contains(path) && value is JsonObject { Count: 0 } && into[names[^1]] is JsonObject)
         {
             return;
         }
@@ -514,11 +597,31 @@ internal static class DefinitionComposer
         Failed,
     }
 
-    private sealed class Draft(RawDefinition raw, string? id)
+    private sealed class Draft(RawDefinition raw, string? id, IReadOnlyList<string> blocks)
     {
         public RawDefinition Raw { get; } = raw;
 
         public string? Id { get; } = id;
+
+        public IReadOnlyList<string> Blocks { get; } = blocks;
+
+        /// <summary>Whether an area writes it (<see cref="AreaCharacters"/>), which gives it the area's ID before its own.</summary>
+        public bool InArea { get; private init; }
+
+        public static Draft Of(WrittenCharacter character, IReadOnlyList<string> blocks)
+        {
+            Draft draft = new(character.Raw, character.Raw.Json.GetProperty("id").GetString(), blocks) { InArea = true };
+            if (character.Origins is not null)
+            {
+                draft.EnsureMutable();
+                foreach ((string field, FieldOrigin origin) in character.Origins)
+                {
+                    draft.Origins![field] = origin;
+                }
+            }
+
+            return draft;
+        }
 
         public ResolveState State { get; set; }
 
@@ -539,7 +642,7 @@ internal static class DefinitionComposer
             Origins = [];
             Removed = [];
             FieldOrigin ownOrigin = new(Raw.Module, Raw.File, Raw.RootPath);
-            foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(Json, Raw.Type))
+            foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(Json, Blocks))
             {
                 Origins[property.Key] = ownOrigin;
             }

@@ -1808,8 +1808,8 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "name": "Healer's Glade",
                 "map": ["+--+--+", "|     |", "+  +  +", "|     |", "+--+--+"],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": [
-                  { "id": "maren", "name": "Healer Maren", "at": [0, 1], "sprite": "tiny-art:healer_sprite", "event": "healer_talk" }
+                "characters": [
+                  { "id": "maren", "name": "Healer Maren", "position": { "at": [0, 1] }, "look": { "sprite": "tiny-art:healer_sprite" }, "services": { "talk": "healer_talk" } }
                 ],
                 "objects": [
                   {

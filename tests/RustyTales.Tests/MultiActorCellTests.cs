@@ -254,7 +254,7 @@ public sealed class MultiActorCellTests
                 "wall_set": "multi-art:walls",{{areaProps}}
                 "map": {{map}},
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": {{actors}}
+                "characters": {{actors}}
               }{{extraEvents}}
             ]
             """);
@@ -297,9 +297,9 @@ public sealed class MultiActorCellTests
     {
         string corridorActors = """
             [
-              { "id": "raider_1", "name": "Raider 1", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" },
-              { "id": "raider_2", "name": "Raider 2", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" },
-              { "id": "raider_3", "name": "Raider 3", "at": [3, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" }
+              { "id": "raider_1", "name": "Raider 1", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "chase" }, "services": { "talk": "hail" } },
+              { "id": "raider_2", "name": "Raider 2", "position": { "at": [2, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "chase" }, "services": { "talk": "hail" } },
+              { "id": "raider_3", "name": "Raider 3", "position": { "at": [3, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "chase" }, "services": { "talk": "hail" } }
             ]
             """;
         string hail = """
@@ -316,8 +316,8 @@ public sealed class MultiActorCellTests
 
             Assert.DoesNotContain(runner.Execute("tick 3", DeterministicRandom.Shared), f => f is RefusedFact);
             Assert.Empty(runner.Actors.At(0, 0));
-            Assert.Equal(["raider_1", "raider_2"], runner.Actors.At(1, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.Id).ToArray());
+            Assert.Equal(["raider_1", "raider_2"], runner.Actors.At(1, 0).Select(a => a.ShortName).ToArray());
+            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.ShortName).ToArray());
         }
 
         // Default capacity 1: raider_2 cannot stack onto [1, 0] and stays queued at [2, 0].
@@ -330,9 +330,9 @@ public sealed class MultiActorCellTests
 
             Assert.DoesNotContain(runner.Execute("tick 3", DeterministicRandom.Shared), f => f is RefusedFact);
             Assert.Empty(runner.Actors.At(0, 0));
-            Assert.Equal(["raider_1"], runner.Actors.At(1, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_2"], runner.Actors.At(2, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.Id).ToArray());
+            Assert.Equal(["raider_1"], runner.Actors.At(1, 0).Select(a => a.ShortName).ToArray());
+            Assert.Equal(["raider_2"], runner.Actors.At(2, 0).Select(a => a.ShortName).ToArray());
+            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.ShortName).ToArray());
         }
     }
 
@@ -345,10 +345,10 @@ public sealed class MultiActorCellTests
             areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
-              { "id": "alice", "name": "Alice", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "alice_talk" },
-              { "id": "bob", "name": "Bob", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "bob_talk" },
-              { "id": "sage", "name": "Sage", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "sage_talk" },
-              { "id": "sentry", "name": "Sentry", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "sentry_talk" }
+              { "id": "alice", "name": "Alice", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "alice_talk" } },
+              { "id": "bob", "name": "Bob", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "bob_talk" } },
+              { "id": "sage", "name": "Sage", "position": { "at": [2, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "sage_talk" } },
+              { "id": "sentry", "name": "Sentry", "position": { "at": [2, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "sentry_talk" } }
             ]
             """,
             eventsJson: """
@@ -374,12 +374,12 @@ public sealed class MultiActorCellTests
 
         // Ambiguous talk and talk east prompt for talk <name>.
         RefusedFact ambig1 = Assert.Single(runner.Execute("talk", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("Alice [alice]", ambig1.Reason, StringComparison.Ordinal);
-        Assert.Contains("Bob [bob]", ambig1.Reason, StringComparison.Ordinal);
+        Assert.Contains("Alice [multi-camp.hall.alice]", ambig1.Reason, StringComparison.Ordinal);
+        Assert.Contains("Bob [multi-camp.hall.bob]", ambig1.Reason, StringComparison.Ordinal);
 
         RefusedFact ambig2 = Assert.Single(runner.Execute("talk east", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("Alice [alice]", ambig2.Reason, StringComparison.Ordinal);
-        Assert.Contains("Bob [bob]", ambig2.Reason, StringComparison.Ordinal);
+        Assert.Contains("Alice [multi-camp.hall.alice]", ambig2.Reason, StringComparison.Ordinal);
+        Assert.Contains("Bob [multi-camp.hall.bob]", ambig2.Reason, StringComparison.Ordinal);
 
         // Explicit talk <name> reaches each NPC cleanly.
         TextFact aliceText = Assert.Single(runner.Execute("talk alice", DeterministicRandom.Shared).OfType<TextFact>());
@@ -392,8 +392,8 @@ public sealed class MultiActorCellTests
         runner.State.Y = 0;
         runner.State.Facing = Facing.West;
         RefusedFact ambig3 = Assert.Single(runner.Execute("talk west", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("Sage [sage]", ambig3.Reason, StringComparison.Ordinal);
-        Assert.Contains("Sentry [sentry]", ambig3.Reason, StringComparison.Ordinal);
+        Assert.Contains("Sage [multi-camp.hall.sage]", ambig3.Reason, StringComparison.Ordinal);
+        Assert.Contains("Sentry [multi-camp.hall.sentry]", ambig3.Reason, StringComparison.Ordinal);
         TextFact sageText = Assert.Single(runner.Execute("talk sage", DeterministicRandom.Shared).OfType<TextFact>());
         Assert.Equal("The sage whispers advice.", sageText.Text);
     }
@@ -407,9 +407,9 @@ public sealed class MultiActorCellTests
             areaExtra: """ "cell_slots": "multi-rules:slots2" """,
             actorsJson: """
             [
-              { "id": "npc_1", "name": "NPC 1", "at": [4, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "greet", "schedule": [{ "when": "true", "at": [2, 0] }] },
-              { "id": "npc_2", "name": "NPC 2", "at": [4, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "greet", "schedule": [{ "when": "true", "at": [2, 0] }] },
-              { "id": "npc_3", "name": "NPC 3", "at": [4, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "greet", "schedule": [{ "when": "true", "at": [2, 0] }] }
+              { "id": "npc_1", "name": "NPC 1", "position": { "at": [4, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still", "schedule": [{ "when": "true", "at": [2, 0] }] }, "services": { "talk": "greet" } },
+              { "id": "npc_2", "name": "NPC 2", "position": { "at": [4, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still", "schedule": [{ "when": "true", "at": [2, 0] }] }, "services": { "talk": "greet" } },
+              { "id": "npc_3", "name": "NPC 3", "position": { "at": [4, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still", "schedule": [{ "when": "true", "at": [2, 0] }] }, "services": { "talk": "greet" } }
             ]
             """,
             eventsJson: """
@@ -420,8 +420,8 @@ public sealed class MultiActorCellTests
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         CampaignRunner runner = Start(set);
 
-        Assert.Equal(["npc_1", "npc_2"], runner.Actors.At(2, 0).Select(a => a.Id).ToArray());
-        ActiveActor spilled = runner.Actors.InArea().Single(a => a.Id == "npc_3");
+        Assert.Equal(["npc_1", "npc_2"], runner.Actors.At(2, 0).Select(a => a.ShortName).ToArray());
+        ActiveActor spilled = runner.Actors.InArea().Single(a => a.ShortName == "npc_3");
         Assert.NotEqual((2, 0), (spilled.X, spilled.Y));
         Assert.Equal(1, Math.Abs(spilled.X - 2) + Math.Abs(spilled.Y - 0));
     }
@@ -462,9 +462,9 @@ public sealed class MultiActorCellTests
             areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
-              { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" },
-              { "id": "orc_b", "name": "Orc B", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" },
-              { "id": "guide", "name": "Guide", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" }
+              { "id": "goblin_a", "name": "Goblin A", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "hi" } },
+              { "id": "orc_b", "name": "Orc B", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "hi" } },
+              { "id": "guide", "name": "Guide", "position": { "at": [1, 0] }, "look": { "sprite": "multi-art:actor_sprite" }, "behavior": { "movement": "still" }, "services": { "talk": "hi" } }
             ]
             """,
             eventsJson: """

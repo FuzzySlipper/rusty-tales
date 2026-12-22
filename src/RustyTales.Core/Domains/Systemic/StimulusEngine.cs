@@ -469,7 +469,7 @@ public static class StimulusEngine
         double? capturedPosY = holder.WorldY ?? holder.Y;
         double? capturedPosZ = holder.WorldZ ?? (capturedPosX is not null && capturedPosY is not null ? 0.0 : null);
         if (capturedPosX is null
-            && holder.Place.Kind is EntityPlaceKind.PartyMember or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
+            && holder.Place.Kind is EntityPlaceKind.Character or EntityPlaceKind.WornItem or EntityPlaceKind.PackItem
             && ContinuousWorldDomain.IsActive(runner.State)
             && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState prePose)
         {
@@ -777,7 +777,7 @@ public static class StimulusEngine
         RuleSet rules = runner.Rules;
 
         // Opt-in worn equipment exposure when a stimulus reaches the wearer (skip if source was already one of this wearer's worn items).
-        if (holder.Place.Kind == EntityPlaceKind.PartyMember
+        if (holder.Place.Kind == EntityPlaceKind.Character
             && holder.Character is Character wearer
             && !(sourcePlace is { Kind: EntityPlaceKind.WornItem } wornSrc && wornSrc.CharacterId == holder.Place.CharacterId))
         {
@@ -1826,26 +1826,6 @@ public static class StimulusEngine
         return false;
     }
 
-    internal static bool TryFindAreaActor(Definition area, string actorId, out JsonElement actorJson)
-    {
-        actorJson = default;
-        if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.ValueKind != JsonValueKind.Array)
-        {
-            return false;
-        }
-
-        foreach (JsonElement actor in actors.EnumerateArray())
-        {
-            if (actor.TryGetProperty("id", out JsonElement idEl) && string.Equals(idEl.GetString(), actorId, StringComparison.Ordinal))
-            {
-                actorJson = actor;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     internal static HashSet<string> CollectCreatureTags(Creature creature)
     {
         HashSet<string> tags = new(creature.Tags, StringComparer.OrdinalIgnoreCase);
@@ -2271,7 +2251,6 @@ public static class StimulusEngine
             EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.CharacterId!, parent.Index, nextPath),
             EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, nextPath),
             EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
-            EntityPlaceKind.ActorItem => EntityPlace.ActorItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
             EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, nextPath),
             EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, nextPath),
             _ => parent,
@@ -2290,7 +2269,6 @@ public static class StimulusEngine
                 EntityPlaceKind.PackItem => EntityPlace.PackItem(child.CharacterId!, child.Index, parentPath),
                 EntityPlaceKind.VaultItem => EntityPlace.VaultItem(child.Index, parentPath),
                 EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
-                EntityPlaceKind.ActorItem => EntityPlace.ActorItem(child.AreaId!, child.TargetId!, child.Index, parentPath),
                 EntityPlaceKind.FloorItem => EntityPlace.FloorItem(child.AreaId!, child.X, child.Y, child.Index, parentPath),
                 EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(child.AreaId!, child.TargetId!, parentPath),
                 _ => null,
@@ -2300,8 +2278,7 @@ public static class StimulusEngine
         return child.Kind switch
         {
             EntityPlaceKind.ObjectItem => EntityPlace.AreaObject(child.AreaId!, child.TargetId!),
-            EntityPlaceKind.ActorItem => EntityPlace.AreaActor(child.AreaId!, child.TargetId!),
-            EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.CharacterId is string id => EntityPlace.PartyMember(id),
+            EntityPlaceKind.WornItem or EntityPlaceKind.PackItem when child.CharacterId is string id => EntityPlace.Character(id),
             _ => null,
         };
     }
@@ -2827,7 +2804,7 @@ public static class StimulusEngine
         CampaignContext readCtx = new(runner, null, []);
         long nowMs = CurrentGameMs(runner);
 
-        if (holder.Place.Kind == EntityPlaceKind.PartyMember && holder.Character is Character wearer)
+        if (holder.Place.Kind == EntityPlaceKind.Character && holder.Character is Character wearer)
         {
             SlotPlacement?[] placements = EquipmentSlots.Place(rules, wearer.Equipment);
             foreach (EnumeratedItemCopy worn in ItemPlaceResolver.EnumerateEquipment(rules, wearer))

@@ -315,7 +315,7 @@ public sealed class SharedWorldCompositionProofTests
 
             //    3. Floored creature track damage (`1.5` -> `damage:hp(1)`, `0.5` -> no damage): Preview matches runtime HP loss!
             Definition fireStim = rules.Find(SystemicDefinitions.Stimulus, "comp-rules:fire", out _)!;
-            EntityPlace heroPlace = EntityPlace.PartyMember(runner.State.Party[0].Id);
+            EntityPlace heroPlace = EntityPlace.Character(runner.State.Party[0].Id);
             ExplainResult fracLowExplain = InteractionEngine.ExplainLive(runner, "inspect", null, heroPlace.Key, stimulusOverride: "fire", amountOverride: 0.5m);
             StimulusEngine.ExplainMaterialOutcome fracLow = Assert.Single(fracLowExplain.MaterialOutcomes!);
             Assert.DoesNotContain(fracLow.Effects, e => e.StartsWith("damage:", StringComparison.Ordinal));
@@ -402,23 +402,23 @@ public sealed class SharedWorldCompositionProofTests
             Assert.False(runner.State.Features.ObjectStates.ContainsKey("edge-camp:cold_vault@cold_brazier"));
             Assert.Equal(postProbeSave, SaveFile.ToJson(runner.State, set));
 
-            // 2b) R12000-15: Querying an untouched NPC's inventory (`actoritem:` exact place via TS `explain_interaction`,
+            // 2b) R12000-15: Querying an untouched NPC's inventory (`pack:` exact place via TS `explain_interaction`,
             //     and a `to: "contents"` rule against the NPC actor) MUST NOT create persistent ObjectStates!
             string preMerchantSave = SaveFile.ToJson(runner.State, set);
-            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("character:edge-camp.cold_vault.merchant"));
             IReadOnlyList<PlayFact> probeMerchantFacts = runner.Execute("probe-merchant", DeterministicRandom.Shared);
-            Assert.Contains("merchant_item=actoritem:edge-camp:cold_vault@merchant:0|edge-camp:cold_vault", string.Join("\n", probeMerchantFacts.Select(f => f.Describe())), StringComparison.Ordinal);
-            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            Assert.Contains("merchant_item=pack:edge-camp.cold_vault.merchant:0|edge-camp:cold_vault", string.Join("\n", probeMerchantFacts.Select(f => f.Describe())), StringComparison.Ordinal);
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("character:edge-camp.cold_vault.merchant"));
             string postMerchantProbeSave = SaveFile.ToJson(runner.State, set);
             Assert.Equal(
                 preMerchantSave.Replace($"\"commands\": {runner.State.Commands - 1}", $"\"commands\": {runner.State.Commands}", StringComparison.Ordinal),
                 postMerchantProbeSave);
 
-            ExplainResult merchantContentsExplain = InteractionEngine.ExplainLive(runner, "scorch", "flint_tinder", "actor:edge-camp:cold_vault@merchant");
+            ExplainResult merchantContentsExplain = InteractionEngine.ExplainLive(runner, "scorch", "flint_tinder", "character:edge-camp.cold_vault.merchant");
             Assert.Equal("edge-rules:scorch_actor_contents", merchantContentsExplain.WinnerRuleId);
             Assert.Equal("transmitted", merchantContentsExplain.Transmission);
             Assert.Contains(merchantContentsExplain.MaterialOutcomes!, o => o.AppliedConditions.Contains("edge-rules:burning"));
-            Assert.False(runner.State.Features.ObjectStates.ContainsKey("actor:edge-camp:cold_vault@merchant"));
+            Assert.False(runner.State.Features.ObjectStates.ContainsKey("character:edge-camp.cold_vault.merchant"));
             Assert.Equal(postMerchantProbeSave, SaveFile.ToJson(runner.State, set));
 
             // 3) R12000-13 & R12000-5: Two-level nested ordinary open bag (outer_bag -> inner_bag without `exposed_contents` -> dry_scroll):
@@ -1055,7 +1055,7 @@ public sealed class SharedWorldCompositionProofTests
             run.State.X = 1166;
             run.State.Y = 1332;
             WorldTargetsFact actorTargets = Assert.Single(run.Execute("targets", DeterministicRandom.Shared).OfType<WorldTargetsFact>());
-            Assert.Contains(actorTargets.Candidates, t => t.Id == "u4_lcb_1_6" && t.Place == "actor:u4-unified:britannia@u4_lcb_1_6");
+            Assert.Contains(actorTargets.Candidates, t => t.Id == "u4-unified.britannia.u4_lcb_1_6" && t.Place == "character:u4-unified.britannia.u4_lcb_1_6");
 
             IReadOnlyList<PlayFact> talkFacts = run.Execute("talk Sheila", DeterministicRandom.Shared);
             Assert.DoesNotContain(talkFacts, f => f is RefusedFact);
@@ -1457,7 +1457,7 @@ public sealed class SharedWorldCompositionProofTests
                 "label": "Scorch Actor Gear",
                 "verbs": ["scorch"],
                 "subject": { "kind": "item", "tags": ["igniter"] },
-                "target": { "kind": "actor" },
+                "target": { "kind": "character" },
                 "operations": [{ "op": "deliver_stimulus", "stimulus": "fire", "amount": 3, "to": "contents" }]
               }
             ]
@@ -1549,14 +1549,14 @@ public sealed class SharedWorldCompositionProofTests
                   ]]
                 },
                 "clock": { "mode": "turn" },
-                "actors": [
+                "characters": [
                   {
                     "id": "merchant",
                     "name": "Camp Merchant",
-                    "sprite": "tiny-art:npc_sprite",
-                    "at": [3, 1],
-                    "event": "merchant_greet",
-                    "items": ["edge-rules:dry_scroll"]
+                    "position": { "at": [3, 1] },
+                    "look": { "sprite": "tiny-art:npc_sprite" },
+                    "services": { "talk": "merchant_greet" },
+                    "belongings": { "pack": ["edge-rules:dry_scroll"] }
                   }
                 ],
                 "objects": [
@@ -1619,7 +1619,7 @@ public sealed class SharedWorldCompositionProofTests
             });
 
             command("probe-merchant", () => {
-              const r = explain_interaction("light", "actoritem:edge-camp:cold_vault@merchant:0", "flint_tinder");
+              const r = explain_interaction("light", "pack:edge-camp.cold_vault.merchant:0", "flint_tinder");
               say(`merchant_item=${r.selected_place}|${r.selected_area}`);
             });
 

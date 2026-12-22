@@ -139,7 +139,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
               { "type": "event", "id": "baker_dusk", "kind": "text", "text": "A pint at the tavern after sunset." },
               { "type": "event", "id": "baker_night", "kind": "text", "text": "Zzz... come back at dawn." },
               { "type": "event", "id": "cart_talk", "kind": "text", "text": "Your handcart waits where you left it." },
-              { "type": "event", "id": "park_cart", "kind": "move_actor", "actor": "cart", "area": "town", "at": [5, 3] },
+              { "type": "event", "id": "park_cart", "kind": "set_position", "character": "schedule-camp.town.cart", "position": { "area": "town", "at": [5, 3] } },
               { "type": "event", "id": "go_road", "kind": "teleport", "area": "road", "entry": "start" },
               { "type": "event", "id": "go_town", "kind": "teleport", "area": "town", "entry": "start" },
               {
@@ -159,42 +159,44 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "baker",
                     "name": "Baker",
-                    "at": [1, 1],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "still",
-                    "event": "baker_day",
-                    "schedule": [
-                      {
-                        "when": "campaign.var.phase == 'away'",
-                        "present": false
-                      },
-                      {
-                        "when": "campaign.var.phase == 'night'",
-                        "at": [5, 1],
-                        "movement": "still",
-                        "sprite": "watch-art:asleep_sheet",
-                        "event": "baker_night"
-                      },
-                      {
-                        "when": "campaign.var.phase == 'dusk'",
-                        "at": [3, 2],
-                        "movement": "wander",
-                        "radius": 1,
-                        "event": "baker_dusk"
-                      }
-                    ]
+                    "position": { "at": [1, 1] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "still",
+                      "schedule": [
+                        {
+                          "when": "campaign.var.phase == 'away'",
+                          "present": false
+                        },
+                        {
+                          "when": "campaign.var.phase == 'night'",
+                          "at": [5, 1],
+                          "movement": "still",
+                          "sprite": "watch-art:asleep_sheet",
+                          "talk": "baker_night"
+                        },
+                        {
+                          "when": "campaign.var.phase == 'dusk'",
+                          "at": [3, 2],
+                          "movement": "wander",
+                          "radius": 1,
+                          "talk": "baker_dusk"
+                        }
+                      ]
+                    },
+                    "services": { "talk": "baker_day" }
                   },
                   {
                     "id": "cart",
                     "name": "Handcart",
-                    "at": [1, 3],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "still",
-                    "event": "cart_talk"
+                    "position": { "at": [1, 3] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": { "movement": "still" },
+                    "services": { "talk": "cart_talk" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 2], "facing": "north" } }
@@ -226,20 +228,20 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         CampaignRunner runner = StartCampaign(set, seed: 7);
 
         // 1. Day slot: Baker starts at [1, 1] with awake_sheet and baker_day
-        ActiveActor dayBaker = runner.Actors.InArea().Single(a => a.Id == "baker");
+        ActiveActor dayBaker = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.baker");
         Assert.Equal((1, 1), (dayBaker.X, dayBaker.Y));
-        Assert.Equal("awake_sheet", dayBaker.Sprite.Id);
+        Assert.Equal("awake_sheet", dayBaker.Sprite!.Id);
         Assert.Contains(runner.Execute("talk baker", DeterministicRandom.Shared).OfType<TextFact>(), t => t.Text.Contains("Fresh loaves"));
 
         // Park non-scheduled handcart at [5, 3]
         runner.Execute("act park", DeterministicRandom.Shared);
-        Assert.Equal((5, 3), (runner.Actors.InArea().Single(a => a.Id == "cart").X, runner.Actors.InArea().Single(a => a.Id == "cart").Y));
+        Assert.Equal((5, 3), (runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.cart").X, runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.cart").Y));
 
         // 2. Live transition to night while party is in town: sprite & event flip immediately,
         // and Baker walks 1 cell per party step from [1, 1] -> [5, 1] (4 steps)!
         runner.State.Variables["phase"] = Value.Of("night");
-        ActiveActor nightStart = runner.Actors.InArea().Single(a => a.Id == "baker");
-        Assert.Equal("asleep_sheet", nightStart.Sprite.Id);
+        ActiveActor nightStart = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.baker");
+        Assert.Equal("asleep_sheet", nightStart.Sprite!.Id);
         Assert.Equal("baker_night", nightStart.Event!.Id);
         Assert.Equal((1, 1), (nightStart.X, nightStart.Y));
 
@@ -247,7 +249,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         for (int step = 1; step <= 4; step++)
         {
             runner.Execute(pacing[step - 1], DeterministicRandom.Shared);
-            ActiveActor walking = runner.Actors.InArea().Single(a => a.Id == "baker");
+            ActiveActor walking = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.baker");
             Assert.Equal((1 + step, 1), (walking.X, walking.Y));
         }
 
@@ -257,24 +259,24 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         runner.State.Variables["phase"] = Value.Of("dusk");
         runner.Execute("act enter_town", DeterministicRandom.Shared);
 
-        ActiveActor duskBaker = runner.Actors.InArea().Single(a => a.Id == "baker");
+        ActiveActor duskBaker = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.baker");
         Assert.Equal((3, 2), (duskBaker.X, duskBaker.Y));
         Assert.Equal("baker_dusk", duskBaker.Event!.Id);
-        ActiveActor parkedCart = runner.Actors.InArea().Single(a => a.Id == "cart");
+        ActiveActor parkedCart = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.cart");
         Assert.Equal((5, 3), (parkedCart.X, parkedCart.Y));
 
         // 4. Bounded wander radius: over 12 steps at dusk, Baker never strays beyond Manhattan distance 1 of [3, 2]
         for (int i = 0; i < 12; i++)
         {
             runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor wandering = runner.Actors.InArea().Single(a => a.Id == "baker");
+            ActiveActor wandering = runner.Actors.InArea().Single(a => a.Id == "schedule-camp.town.baker");
             Assert.True(Math.Abs(wandering.X - 3) + Math.Abs(wandering.Y - 2) <= 1,
                 $"Baker wandered to ({wandering.X},{wandering.Y}), exceeding radius 1 from (3,2).");
         }
 
         // 5. present: false hides the actor cleanly
         runner.State.Variables["phase"] = Value.Of("away");
-        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "baker");
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "schedule-camp.town.baker");
     }
 
     [Fact]
@@ -328,18 +330,20 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "keeper",
                     "name": "Shopkeeper",
-                    "at": [1, 1],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "wander",
-                    "event": "keeper_talk",
-                    "schedule": [
-                      { "when": "campaign.var.shift == 'shop'", "at": [1, 1] },
-                      { "when": "campaign.var.shift == 'tavern'", "at": [5, 1] }
-                    ]
+                    "position": { "at": [1, 1] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "wander",
+                      "schedule": [
+                        { "when": "campaign.var.shift == 'shop'", "at": [1, 1] },
+                        { "when": "campaign.var.shift == 'tavern'", "at": [5, 1] }
+                      ]
+                    },
+                    "services": { "talk": "keeper_talk" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 3], "facing": "east" } }
@@ -473,21 +477,23 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "|     |  |",
                   "+--+--+--+"
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "lurker",
                     "name": "Lurker",
-                    "at": [2, 1],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "chase",
-                    "chase_range": 4,
-                    "chase_sight": true,
-                    "on_contact": true,
-                    "event": "ambush",
-                    "schedule": [
-                      { "when": "campaign.var.mode == 'sighted'", "at": [2, 1], "movement": "chase", "chase_sight": true, "on_contact": true },
-                      { "when": "campaign.var.mode == 'flanker'", "at": [2, 1], "movement": "chase", "chase_sight": false, "on_contact": true }
-                    ]
+                    "position": { "at": [2, 1] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": {
+                      "movement": "chase",
+                      "chase_range": 4,
+                      "chase_sight": true,
+                      "on_contact": true,
+                      "schedule": [
+                        { "when": "campaign.var.mode == 'sighted'", "at": [2, 1], "movement": "chase", "chase_sight": true, "on_contact": true },
+                        { "when": "campaign.var.mode == 'flanker'", "at": [2, 1], "movement": "chase", "chase_sight": false, "on_contact": true }
+                      ]
+                    },
+                    "services": { "talk": "ambush" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 0], "facing": "south" } }
@@ -503,17 +509,14 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "|     |  |",
                   "+--+--+--+"
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "prisoner",
                     "name": "Sealed Wraith",
-                    "at": [2, 1],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "chase",
-                    "chase_range": 4,
-                    "chase_sight": false,
-                    "on_contact": true,
-                    "event": "ambush"
+                    "position": { "at": [2, 1] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": { "movement": "chase", "chase_range": 4, "chase_sight": false, "on_contact": true },
+                    "services": { "talk": "ambush" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 0], "facing": "south" } }
@@ -631,18 +634,20 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "sentry",
                     "name": "Wall Sentry",
-                    "at": [3, 1],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "patrol",
-                    "waypoints": [[3, 1], [5, 1], [5, 3], [3, 3]],
-                    "event": "guard_day",
-                    "schedule": [
-                      { "when": "campaign.var.curfew", "event": "guard_curfew" }
-                    ]
+                    "position": { "at": [3, 1] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": {
+                      "movement": "patrol",
+                      "waypoints": [[3, 1], [5, 1], [5, 3], [3, 3]],
+                      "schedule": [
+                        { "when": "campaign.var.curfew", "talk": "guard_curfew" }
+                      ]
+                    },
+                    "services": { "talk": "guard_day" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 4], "facing": "north" } }
@@ -752,17 +757,14 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "shadow",
                     "name": "Shadow Wraith",
-                    "at": [6, 1],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "chase",
-                    "chase_range": 5,
-                    "chase_sight": true,
-                    "on_contact": true,
-                    "event": "shadow_touch"
+                    "position": { "at": [6, 1] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": { "movement": "chase", "chase_range": 5, "chase_sight": true, "on_contact": true },
+                    "services": { "talk": "shadow_touch" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 1], "facing": "east" } }
@@ -866,24 +868,26 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "|           |",
                   "+--+--+--+--+"
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "watchman",
                     "name": "Watchman",
-                    "at": [3, 0],
-                    "sprite": "watch-art:guard_sheet",
-                    "movement": "still",
-                    "event": "watch_day",
-                    "schedule": [
-                      {
-                        "when": "campaign.var.night",
-                        "at": [3, 0],
-                        "movement": "chase",
-                        "chase_range": 4,
-                        "on_contact": true,
-                        "event": "watch_halt"
-                      }
-                    ]
+                    "position": { "at": [3, 0] },
+                    "look": { "sprite": "watch-art:guard_sheet" },
+                    "behavior": {
+                      "movement": "still",
+                      "schedule": [
+                        {
+                          "when": "campaign.var.night",
+                          "at": [3, 0],
+                          "movement": "chase",
+                          "chase_range": 4,
+                          "on_contact": true,
+                          "talk": "watch_halt"
+                        }
+                      ]
+                    },
+                    "services": { "talk": "watch_day" }
                   }
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
@@ -937,31 +941,32 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "|     |",
                   "+--+--+"
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "dup",
                     "name": "First",
-                    "at": [0, 0],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "patrol",
-                    "radius": -1,
-                    "chase_range": 0,
-                    "event": "hi",
-                    "schedule": [
-                      {
-                        "when": "true",
-                        "at": [9, 9],
-                        "event": "hi",
-                        "scene": "hi"
-                      }
-                    ]
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "patrol",
+                      "radius": -1,
+                      "chase_range": 0,
+                      "schedule": [
+                        {
+                          "when": "true",
+                          "at": [9, 9],
+                          "talk": "hi"
+                        }
+                      ]
+                    },
+                    "services": { "talk": "hi" }
                   },
                   {
                     "id": "dup",
                     "name": "Second",
-                    "at": [1, 0],
-                    "sprite": "watch-art:awake_sheet",
-                    "event": "hi"
+                    "position": { "at": [1, 0] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "services": { "talk": "hi" }
                   }
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
@@ -978,16 +983,14 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         ModuleSet badSet = ModuleLoader.Load(badDir, [scratch.Root]);
         Assert.False(badSet.IsValid);
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].waypoints"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].radius"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].chase_range"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[0]"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cell" && d.JsonPath!.EndsWith(".actors[0].schedule[0].at"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[1].id"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.EndsWith(".characters[0].behavior.waypoints"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.EndsWith(".characters[0].behavior.radius"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.EndsWith(".characters[0].behavior.chase_range"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.characters" && d.JsonPath!.EndsWith(".characters[1].id"));
 
-        // Verify tales schema area --json documents the new actor schedule/patrol/chase/contact fields
+        // tales schema character --json describes what behavior can say.
         StringWriter areaOut = new();
-        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area", "--json"], areaOut, scratch.Root));
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "character", "--json"], areaOut, scratch.Root));
         string schema = areaOut.ToString();
         Assert.Contains("\"schedule\"", schema);
         Assert.Contains("\"waypoints\"", schema);
@@ -1053,31 +1056,33 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                     ]
                   ]
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "baker",
                     "name": "Baker",
-                    "at": [1, 1],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "still",
-                    "event": "baker_town_talk",
-                    "schedule": [
-                      {
-                        "when": "campaign.var.phase == 'day'",
-                        "area": "shop",
-                        "entry": "counter",
-                        "movement": "wander",
-                        "radius": 1,
-                        "event": "baker_shop_talk"
-                      },
-                      {
-                        "when": "campaign.var.phase == 'night'",
-                        "at": [1, 1],
-                        "movement": "wander",
-                        "radius": 1,
-                        "sprite": "watch-art:asleep_sheet"
-                      }
-                    ]
+                    "position": { "at": [1, 1] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "still",
+                      "schedule": [
+                        {
+                          "when": "campaign.var.phase == 'day'",
+                          "area": "shop",
+                          "entry": "counter",
+                          "movement": "wander",
+                          "radius": 1,
+                          "talk": "baker_shop_talk"
+                        },
+                        {
+                          "when": "campaign.var.phase == 'night'",
+                          "at": [1, 1],
+                          "movement": "wander",
+                          "radius": 1,
+                          "sprite": "watch-art:asleep_sheet"
+                        }
+                      ]
+                    },
+                    "services": { "talk": "baker_town_talk" }
                   }
                 ],
                 "entries": { "start": { "at": [1, 3], "facing": "north" } }
@@ -1118,16 +1123,16 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         CampaignRunner runner = StartCampaign(set, seed: 21);
 
         // In day: baker is declared in town, scheduled into shop -> absent in town, present at shop 'counter' [2, 0]
-        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "baker");
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
 
         runner.Execute("act enter_shop", DeterministicRandom.Shared);
-        ActiveActor shopBaker = Assert.Single(runner.Actors.InArea(), a => a.Id == "baker");
+        ActiveActor shopBaker = Assert.Single(runner.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
         Assert.Equal((2, 0), (shopBaker.X, shopBaker.Y));
         Assert.Equal("baker_shop_talk", shopBaker.Event!.Id);
 
         // Walk adjacent to [1, 0] (note baker may take a wander step within radius 1, so check talk or step & save/load!)
         runner.Execute("north", DeterministicRandom.Shared);
-        ActiveActor bakerInShopBeforeSave = Assert.Single(runner.Actors.InArea(), a => a.Id == "baker");
+        ActiveActor bakerInShopBeforeSave = Assert.Single(runner.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
         (int savedX, int savedY) = (bakerInShopBeforeSave.X, bakerInShopBeforeSave.Y);
         Assert.True(Math.Abs(savedX - 2) + Math.Abs(savedY - 0) <= 1);
 
@@ -1138,7 +1143,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Empty(saveProblems);
 
         CampaignRunner resumed = new(rules, restored);
-        ActiveActor restoredBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "baker");
+        ActiveActor restoredBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
         Assert.Equal((savedX, savedY), (restoredBaker.X, restoredBaker.Y));
         Assert.Equal("baker_shop_talk", restoredBaker.Event!.Id);
 
@@ -1150,12 +1155,12 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         // Flip to night: baker disappears from shop immediately and snaps to town [1, 1] on entry
         resumed.State.Variables["phase"] = Value.Of("night");
-        Assert.DoesNotContain(resumed.Actors.InArea(), a => a.Id == "baker");
+        Assert.DoesNotContain(resumed.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
 
         resumed.Execute("act exit_shop", DeterministicRandom.Shared);
-        ActiveActor townBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "baker");
+        ActiveActor townBaker = Assert.Single(resumed.Actors.InArea(), a => a.Id == "cross-area-camp.town.baker");
         Assert.Equal((1, 1), (townBaker.X, townBaker.Y));
-        Assert.Equal("asleep_sheet", townBaker.Sprite.Id);
+        Assert.Equal("asleep_sheet", townBaker.Sprite!.Id);
         Assert.Equal("baker_town_talk", townBaker.Event!.Id);
     }
 
@@ -1186,19 +1191,21 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                 "id": "room",
                 "name": "Room",
                 "map": ["+--+", "|  |", "+--+"],
-                "actors": [
+                "characters": [
                   {
                     "id": "traveler",
                     "name": "Traveler",
-                    "at": [0, 0],
-                    "sprite": "watch-art:awake_sheet",
-                    "event": "hi",
-                    "schedule": [
-                      { "when": "true", "entry": "door" },
-                      { "when": "true", "area": "other", "entry": "missing_entry" },
-                      { "when": "true", "area": "other" },
-                      { "when": "true", "area": "other", "at": [9, 9] }
-                    ]
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "services": { "talk": "hi" },
+                    "behavior": {
+                      "schedule": [
+                        { "when": "true", "at": [5, 5] },
+                        { "when": "true", "area": "other", "entry": "missing_entry" },
+                        { "when": "true", "area": "other" },
+                        { "when": "true", "area": "other", "at": [9, 9] }
+                      ]
+                    }
                   }
                 ],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
@@ -1222,14 +1229,14 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         ModuleSet badSet = ModuleLoader.Load(badDir, [scratch.Root]);
         Assert.False(badSet.IsValid);
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[0].entry"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.entry" && d.JsonPath!.EndsWith(".actors[0].schedule[1].entry"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[2]"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cell" && d.JsonPath!.EndsWith(".actors[0].schedule[3].at"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.Contains(".characters[0].behavior.schedule[0]"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.Contains(".characters[0].behavior.schedule[1]"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.EndsWith(".characters[0].behavior.schedule[2]"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "character.behavior" && d.JsonPath!.Contains(".characters[0].behavior.schedule[3]"));
     }
 
     [Fact]
-    public void CrossAreaMoveActorAndPresenceExpressions_FollowScheduleAndPersist_AndRejectUnreachableActor()
+    public void CrossAreaMoveActorAndPresenceExpressions_FollowScheduleAndPersist()
     {
         using TempModules scratch = new();
         WriteFixtureRuleset(scratch.Root);
@@ -1259,20 +1266,20 @@ public sealed class ActorSchedulesPatrolsAndContactTests
               {{ScoutNpcJson("scout", "Scout")}},
               { "type": "event", "id": "smith_talk", "kind": "text", "text": "Clang!" },
               { "type": "event", "id": "enter_shop", "kind": "teleport", "area": "shop", "entry": "door" },
-              { "type": "event", "id": "park_smith", "kind": "move_actor", "actor": "smith", "area": "shop", "at": [1, 1] },
+              { "type": "event", "id": "park_smith", "kind": "set_position", "character": "cross-query-camp.town.smith", "position": { "area": "shop", "at": [1, 1] } },
               {
                 "type": "event",
                 "id": "probe",
                 "kind": "set",
                 "variable": "seen_area",
-                "value": "actor_area('smith')",
+                "value": "character_area('cross-query-camp.town.smith')",
                 "next": "probe_pos"
               },
-              { "type": "event", "id": "probe_pos", "kind": "set", "variable": "seen_pos", "value": "actor_position('smith')", "next": "probe_shop" },
-              { "type": "event", "id": "probe_shop", "kind": "set", "variable": "seen_in_shop", "value": "actor_present('smith', 'shop')", "next": "probe_here" },
-              { "type": "event", "id": "probe_here", "kind": "set", "variable": "seen_here", "value": "actor_present('smith')", "next": "probe_x" },
-              { "type": "event", "id": "probe_x", "kind": "set", "variable": "seen_x", "value": "actor_x('smith')", "next": "probe_y" },
-              { "type": "event", "id": "probe_y", "kind": "set", "variable": "seen_y", "value": "actor_y('smith')" },
+              { "type": "event", "id": "probe_pos", "kind": "set", "variable": "seen_pos", "value": "character_position('cross-query-camp.town.smith')", "next": "probe_shop" },
+              { "type": "event", "id": "probe_shop", "kind": "set", "variable": "seen_in_shop", "value": "character_present('cross-query-camp.town.smith', 'shop')", "next": "probe_here" },
+              { "type": "event", "id": "probe_here", "kind": "set", "variable": "seen_here", "value": "character_present('cross-query-camp.town.smith')", "next": "probe_x" },
+              { "type": "event", "id": "probe_x", "kind": "set", "variable": "seen_x", "value": "character_x('cross-query-camp.town.smith')", "next": "probe_y" },
+              { "type": "event", "id": "probe_y", "kind": "set", "variable": "seen_y", "value": "character_y('cross-query-camp.town.smith')" },
               {
                 "type": "area",
                 "id": "town",
@@ -1284,19 +1291,21 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "actors": [
+                "characters": [
                   {
                     "id": "smith",
                     "name": "Max the Smith",
-                    "at": [0, 0],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "still",
-                    "event": "smith_talk",
-                    "schedule": [
-                      { "when": "campaign.var.phase == 'day'", "area": "shop", "entry": "counter", "movement": "still" },
-                      { "when": "campaign.var.phase == 'lunch'", "at": [2, 1], "movement": "still" },
-                      { "when": "campaign.var.phase == 'sleep'", "present": false }
-                    ]
+                    "position": { "at": [0, 0] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "still",
+                      "schedule": [
+                        { "when": "campaign.var.phase == 'day'", "area": "shop", "entry": "counter", "movement": "still" },
+                        { "when": "campaign.var.phase == 'lunch'", "at": [2, 1], "movement": "still" },
+                        { "when": "campaign.var.phase == 'sleep'", "present": false }
+                      ]
+                    },
+                    "services": { "talk": "smith_talk" }
                   }
                 ],
                 "entries": { "start": { "at": [0, 1], "facing": "east" } }
@@ -1358,12 +1367,11 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "cross-query.json", set, problems)!;
         Assert.Empty(problems);
         CampaignRunner restored = new(set.Rules!, restoredState);
-        ActiveActor smith = Assert.Single(restored.Actors.InArea(), a => a.Id == "smith");
+        ActiveActor smith = Assert.Single(restored.Actors.InArea(), a => a.Id == "cross-query-camp.town.smith");
         Assert.Equal((1, 1), (smith.X, smith.Y));
 
-        // Sleep: Max is absent; expressions return empty/-1/false and park_smith does NOT resurrect him!
+        // Sleep: Max is absent, and expressions say so.
         restored.State.Variables["phase"] = Value.Of("sleep");
-        restored.Execute("act park_smith", DeterministicRandom.Shared);
         restored.Execute("act probe", DeterministicRandom.Shared);
         Assert.Empty(restored.Actors.InArea());
         Assert.Equal("", restored.State.Variables["seen_area"].Text);
@@ -1373,49 +1381,16 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Equal(-1m, restored.State.Variables["seen_x"].Number);
         Assert.Equal(-1m, restored.State.Variables["seen_y"].Number);
 
+        // Placing him while he sleeps puts him there until the schedule moves on.
+        restored.Execute("act park_smith", DeterministicRandom.Shared);
+        Assert.Equal((1, 1), restored.Actors.InArea().Select(one => (one.X, one.Y)).Single());
+
         // Lunch: Max returns to town at [2, 1].
         restored.State.Variables["phase"] = Value.Of("lunch");
         restored.Execute("act probe", DeterministicRandom.Shared);
         Assert.Equal("town", restored.State.Variables["seen_area"].Text);
         Assert.Equal("2,1", restored.State.Variables["seen_pos"].Text);
         Assert.False(restored.State.Variables["seen_in_shop"].Boolean);
-
-        // Unreachable actor in move_actor still fails with event.move-actor diagnostic.
-        string badMoveDir = Path.Combine(scratch.Root, "bad-move-actor");
-        Directory.CreateDirectory(badMoveDir);
-        File.WriteAllText(Path.Combine(badMoveDir, "module.json"), """
-            {
-              "format": 1,
-              "id": "bad-move-actor",
-              "kind": "campaign",
-              "version": "0.1.0",
-              "title": "Bad Move Actor",
-              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
-              "provenance": "Original test fixture."
-            }
-            """);
-        File.WriteAllText(Path.Combine(badMoveDir, "campaign.json"), """
-            [
-              { "type": "event", "id": "bad_move", "kind": "move_actor", "actor": "nobody", "area": "room", "at": [0, 0] },
-              {
-                "type": "area",
-                "id": "room",
-                "name": "Room",
-                "map": ["+--+", "|  |", "+--+"],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } }
-              },
-              {
-                "type": "campaign",
-                "id": "bad_move_camp",
-                "name": "Bad Move Camp",
-                "start": { "area": "room", "entry": "start" },
-                "party": { "min": 1, "max": 1 }
-              }
-            ]
-            """);
-        ModuleSet badMoveSet = ModuleLoader.Load(badMoveDir, [scratch.Root]);
-        Assert.False(badMoveSet.IsValid);
-        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
     }
 
     [Fact]
@@ -1491,49 +1466,50 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   "bounds": { "min": [0, 0, -2], "max": [24, 24, 10] },
                   "geometry": { "floor_z": 0 }
                 },
-                "actors": [
+                "characters": [
                   {
                     "id": "jaana",
                     "name": "Jaana",
-                    "at": [6, 6],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "wander",
-                    "radius": 2,
-                    "awareness_radius": 6,
-                    "event": "talk_day",
-                    "schedule": [
-                      {
-                        "when": "campaign.hour >= 9 and campaign.hour < 18",
-                        "at": [6, 6],
-                        "movement": "wander",
-                        "radius": 2,
-                        "awareness_radius": 6,
-                        "event": "talk_day"
-                      },
-                      {
-                        "when": "campaign.hour >= 18 and campaign.hour < 22",
-                        "at": [12, 12],
-                        "movement": "still",
-                        "awareness_radius": 4,
-                        "event": "talk_evening"
-                      },
-                      {
-                        "when": "campaign.hour >= 22 or campaign.hour < 6",
-                        "at": [2, 2],
-                        "movement": "still",
-                        "awareness_radius": 0,
-                        "event": "talk_night"
-                      }
-                    ]
+                    "position": { "at": [6, 6] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": {
+                      "movement": "wander",
+                      "radius": 2,
+                      "awareness_radius": 6,
+                      "schedule": [
+                        {
+                          "when": "campaign.hour >= 9 and campaign.hour < 18",
+                          "at": [6, 6],
+                          "movement": "wander",
+                          "radius": 2,
+                          "awareness_radius": 6,
+                          "talk": "talk_day"
+                        },
+                        {
+                          "when": "campaign.hour >= 18 and campaign.hour < 22",
+                          "at": [12, 12],
+                          "movement": "still",
+                          "awareness_radius": 4,
+                          "talk": "talk_evening"
+                        },
+                        {
+                          "when": "campaign.hour >= 22 or campaign.hour < 6",
+                          "at": [2, 2],
+                          "movement": "still",
+                          "awareness_radius": 0,
+                          "talk": "talk_night"
+                        }
+                      ]
+                    },
+                    "services": { "talk": "talk_day" }
                   },
                   {
                     "id": "guard",
                     "name": "Cove Guard",
-                    "at": [4, 4],
-                    "sprite": "watch-art:awake_sheet",
-                    "movement": "patrol",
-                    "waypoints": [[4, 4], [7, 4]],
-                    "event": "talk_day"
+                    "position": { "at": [4, 4] },
+                    "look": { "sprite": "watch-art:awake_sheet" },
+                    "behavior": { "movement": "patrol", "waypoints": [[4, 4], [7, 4]] },
+                    "services": { "talk": "talk_day" }
                   }
                 ],
                 "entries": { "start": { "at": [10, 10], "facing": "north", "pos": [10.5, 10.5, 0], "yaw": 0 } }
@@ -1557,7 +1533,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         // Initial 09:00 state: Jaana is in daytime slot [6, 6], guard starts at [4, 4].
         Assert.Equal(9, runner.CurrentDate.Hour);
-        ActiveActor jaanaDay = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        ActiveActor jaanaDay = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "jaana");
         Assert.Equal((6, 6), (jaanaDay.X, jaanaDay.Y));
         Assert.Equal("talk_day", jaanaDay.Event!.Id);
         Assert.Equal(6, jaanaDay.AwarenessRadius);
@@ -1565,7 +1541,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         // Passing turns in a continuous area (without per_action turn_mode) steps patrolling actors!
         runner.Execute("pass", DeterministicRandom.Shared);
         runner.Execute("pass", DeterministicRandom.Shared);
-        ActiveActor guardAfterPass = Assert.Single(runner.Actors.InArea(), a => a.Id == "guard");
+        ActiveActor guardAfterPass = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "guard");
         Assert.True(guardAfterPass.X > 4, $"Expected patrolling guard to advance east on `pass`, stayed at ({guardAfterPass.X},{guardAfterPass.Y})");
 
         // Running timed `rest` (act wait4 x3: 09:00 -> 21:00) immediately snaps Jaana to evening slot [12, 12] without any teleport!
@@ -1573,7 +1549,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         runner.Execute("act wait4", DeterministicRandom.Shared);
         runner.Execute("act wait4", DeterministicRandom.Shared);
         Assert.Equal(21, runner.CurrentDate.Hour);
-        ActiveActor jaanaEvening = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        ActiveActor jaanaEvening = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "jaana");
         Assert.Equal((12, 12), (jaanaEvening.X, jaanaEvening.Y));
         Assert.Equal("talk_evening", jaanaEvening.Event!.Id);
         Assert.Equal(4, jaanaEvening.AwarenessRadius);
@@ -1581,7 +1557,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         // Running TS `advance_time` (+4 hours: 21:00 -> 01:00) immediately snaps Jaana to night slot [2, 2] with awareness_radius 0!
         runner.Execute("skip-hours", DeterministicRandom.Shared);
         Assert.Equal(1, runner.CurrentDate.Hour);
-        ActiveActor jaanaNight = Assert.Single(runner.Actors.InArea(), a => a.Id == "jaana");
+        ActiveActor jaanaNight = Assert.Single(runner.Actors.InArea(), a => a.ShortName == "jaana");
         Assert.Equal((2, 2), (jaanaNight.X, jaanaNight.Y));
         Assert.Equal("talk_night", jaanaNight.Event!.Id);
         Assert.Equal(0, jaanaNight.AwarenessRadius);

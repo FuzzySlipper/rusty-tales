@@ -591,7 +591,7 @@ public sealed class WorldStreamingTests
 
             int x = 10 + (i * 4); // spans x = 10 .. 486 across 8 sectors
             int y = 16;
-            actorsJson.Append($$"""{ "id": "npc_{{i}}", "name": "Citizen {{i}}", "at": [{{x}}, {{y}}], "sprite": "stream:npc_fig", "event": "stream:greet" }""");
+            actorsJson.Append($$"""{ "id": "npc_{{i}}", "name": "Citizen {{i}}", "position": { "at": [{{x}}, {{y}}] }, "look": { "sprite": "stream:npc_fig" }, "services": { "talk": "stream:greet" } }""");
         }
 
         actorsJson.Append(']');
@@ -618,7 +618,7 @@ public sealed class WorldStreamingTests
                 "place_mesh": {
                   "materials": [ { "id": "stone", "color": "#888888" } ]
                 },
-                "actors": {{actorsJson}},
+                "characters": {{actorsJson}},
                 "entries": { "start": { "at": [16, 16], "facing": "east" } }
               }
             ]

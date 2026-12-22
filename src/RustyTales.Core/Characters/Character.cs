@@ -129,6 +129,9 @@ public sealed class Character
     /// </summary>
     public CharacterPosition? Position { get; internal set; }
 
+    /// <summary>Whether it has anything to lose. Someone made from a definition without <c>vitals</c> hasn't, and is never down.</summary>
+    public bool HasVitals => Template is not Definition definition || definition.TryGet("vitals", out _);
+
     /// <summary>The attitudes it has of its own, by whom they are toward (see <see cref="Characters.Attitudes"/>).</summary>
     public SortedList<string, PersonalAttitude> Attitudes { get; } = new(StringComparer.Ordinal);
 
