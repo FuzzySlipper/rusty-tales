@@ -1158,6 +1158,16 @@ While the game waits on the player (a menu, a question, a fight, an open
 vault) or has ended, the clock drops the time that arrives and its remainder
 goes to zero, which also doesn't depend on chunking.
 
+In a turn-based area each exploration step adds `clock.minutes_per_step` of
+game time (a minute by default), whatever a rest or `advance_time` added
+before it. A campaign that advances time itself, for example from
+`exploration.pass`, sets it to 0.
+
+A jump (`wait 1h`, a rest) passes over work that fell due on the way, such as
+a burning object's pulses. `StimulusEngine.AdvanceClock` catches it up in the
+order it was due and sets `KernelClock.CatchingUpAtMs` to each pulse's time,
+so a death is recorded, and its corpse timed, when the pulse landed.
+
 A command applies at the step boundary the clock has reached: it sees every
 step run so far and none after, and `CampaignRunner.Step` is that boundary.
 Commands keep their own dice (`tales.play.<command count>`); the clock's

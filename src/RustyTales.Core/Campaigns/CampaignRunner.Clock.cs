@@ -294,6 +294,12 @@ public sealed partial class CampaignRunner
             ? stepMs.GetInt32()
             : KernelClock.DefaultStepMs;
 
+    /// <summary>The game time one exploration step takes in a turn-based area: <c>clock.minutes_per_step</c>, else a minute.</summary>
+    internal static long GameMsPerStepOf(Definition campaign) =>
+        campaign.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("minutes_per_step", out JsonElement minutes)
+            ? (long)Math.Round(minutes.GetDecimal() * 60_000m, MidpointRounding.AwayFromZero)
+            : 60_000L;
+
     /// <summary>
     /// Resolves the active clock for <paramref name="area"/> (or the current area),
     /// falling back from <c>area.clock</c> to <c>campaign.clock</c>, else turn-based (<c>"turn"</c>).

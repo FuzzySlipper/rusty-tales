@@ -5,6 +5,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -643,7 +644,8 @@ public sealed class DelverAndRespawnTests
         using TempModules scratch = new();
         WriteMinimalRuleset(scratch, "spn-rules", """
               { "type": "body", "id": "hero_body", "name": "Hero", "step_ms": 200, "move_speed": 5.0, "radius": 0.4, "height": 1.8 },
-              { "type": "body", "id": "goblin_body", "name": "Goblin", "step_ms": 300, "move_speed": 3.5, "radius": 0.4, "height": 1.4 }
+              { "type": "body", "id": "goblin_body", "name": "Goblin", "step_ms": 300, "move_speed": 3.5, "radius": 0.4, "height": 1.4 },
+              { "type": "condition", "id": "stunned", "name": "Stunned", "modifiers": [] }
             """);
 
         scratch.Write("spn-camp/module.json", """
@@ -748,6 +750,14 @@ public sealed class DelverAndRespawnTests
             Assert.True(scriptState["lit_level"].GetDecimal() > scriptState["dark_level"].GetDecimal() + 0.4m,
                 $"Expected lit_level ({scriptState["lit_level"].GetDecimal()}) >> dark_level ({scriptState["dark_level"].GetDecimal()})");
 
+            // Change the spawned body, so a reload that rebuilt it from its spawn record would show.
+            TacticalBody spawned = runner.State.Domains.Get(TacticsDomain.Section).Areas["spn-camp:cavern"]["ambusher"];
+            BodyMember goblin = spawned.Members.Values.Single();
+            Definition stunned = set.Rules!.Find(DefinitionTypes.Condition, "spn-rules:stunned", out _)!;
+            goblin.State.Tracks.Values.Single().Current = 7;
+            goblin.State.ActiveConditions.Apply(stunned, ConditionExpiry.GameMs(90_000));
+            spawned.SetWorldPose(6.25, 5.5, 0, 90);
+
             // Save/load round-trip preserves dynamically spawned body!
             string saved = SaveFile.ToJson(runner.State, set);
             List<ModuleDiagnostic> saveProblems = [];
@@ -756,6 +766,11 @@ public sealed class DelverAndRespawnTests
             TacticsState tacticsState = reloaded.Domains.Get(TacticsDomain.Section);
             Assert.True(tacticsState.DynamicBodies.TryGetValue("spn-camp:cavern", out SortedDictionary<string, DynamicBodyRecord>? dynBodies));
             Assert.True(dynBodies!.ContainsKey("ambusher"));
+            TacticalBody loaded = tacticsState.Areas["spn-camp:cavern"]["ambusher"];
+            BodyMember loadedGoblin = loaded.Members.Values.Single();
+            Assert.Equal((6.25, 5.5), (loaded.WorldX, loaded.WorldY));
+            Assert.Equal(7, loadedGoblin.State.Tracks.Values.Single().Current);
+            Assert.Equal(ConditionExpiry.GameMs(90_000), loadedGoblin.State.ActiveConditions.Find(stunned)!.Expiry);
 
             // Verify generated tales.d.ts includes spawn_body, light_at, and enriched TacticsMember tracks/conditions + pos/yaw.
             DomainRegistry registry = DomainRegistry.Build(TalesDomains.BuiltIn);

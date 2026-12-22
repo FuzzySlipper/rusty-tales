@@ -44,14 +44,14 @@ internal sealed partial class TacticalWorld
             if (!readOnly)
             {
                 _state.NowMs = nowMs;
-                _state.NowStep = context.Campaign.Clock.Step;
+                _state.NowSetAtMs = context.Campaign.Clock.ElapsedMs;
             }
 
             return;
         }
 
         _state.NowMs = nowMs;
-        _state.NowStep = context.Campaign.Clock.Step;
+        _state.NowSetAtMs = context.Campaign.Clock.ElapsedMs;
         if (!_state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
         {
             bodies = new SortedDictionary<string, TacticalBody>(StringComparer.Ordinal);

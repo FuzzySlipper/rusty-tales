@@ -39,6 +39,13 @@ public sealed class KernelClock
     /// <summary>The total game clock time covered by steps run plus discrete jumps.</summary>
     public long ElapsedMs => checked((Step * StepMs) + JumpMs);
 
+    /// <summary>
+    /// While work that fell due before now is caught up (a pulse a jump passed over), the
+    /// time it was due; null the rest of the time. What the work does happens then, not at
+    /// <see cref="ElapsedMs"/>. Never saved: catching up always finishes first.
+    /// </summary>
+    public long? CatchingUpAtMs { get; set; }
+
     /// <summary>Puts the clock where a save left it.</summary>
     public void Restore(long step, int remainderMs, long jumpMs = 0)
     {

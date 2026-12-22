@@ -4,6 +4,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
@@ -784,7 +785,22 @@ public static class StimulusEngine
     /// <summary>Drains all cross-area expiries and periodic emissions due at or before <paramref name="nowMs"/> in strict <c>(DueGameMs, PlaceKey)</c> order.</summary>
     public static void AdvanceClock(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
     {
+        KernelClock clock = runner.State.Clock;
+        long? outerCatchUp = clock.CatchingUpAtMs;
+        try
+        {
+            CatchUp(runner, nowMs, dice, index, facts);
+        }
+        finally
+        {
+            clock.CatchingUpAtMs = outerCatchUp;
+        }
+    }
+
+    private static void CatchUp(CampaignRunner runner, long nowMs, DiceRoller dice, ConditionClockIndex index, List<PlayFact> facts)
+    {
         RuleSet rules = runner.Rules;
+        KernelClock clock = runner.State.Clock;
         while (!runner.State.Ended)
         {
             if (!index.IsBuilt)
@@ -796,6 +812,9 @@ public static class StimulusEngine
             {
                 break;
             }
+
+            // What a pulse does happens when it was due, not where a jump or step ends.
+            clock.CatchingUpAtMs = Math.Max(0, clock.ElapsedMs - runner.Calendar.ToSimMs(nowMs - dueMs));
 
             ResolvedEntity? holder = Resolve(runner, placeKey!);
             if (holder is null)

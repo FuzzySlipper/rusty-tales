@@ -521,6 +521,7 @@ public static partial class DefinitionTypes
     [
         .. ClockModeFields,
         new("step_ms", new IntegerKind(), false, "The game clock's fixed step in milliseconds (>= 1, defaults to 20; pick one that divides 1000 so `wait 1s` lands on a step). Every clock step runs the registered domains' clock phases; results don't depend on how a host chunks time."),
+        new("minutes_per_step", new NumberKind(), false, "Game minutes one exploration step takes in a turn-based area (>= 0, defaults to 1). Use 0 when the module advances time itself, for example from exploration.pass, so a step isn't counted twice."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelProfileFieldKind = new(

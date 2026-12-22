@@ -1690,6 +1690,11 @@ public static partial class DefinitionReader
                 Error(rule, "$.clock.step_ms", "Clock step_ms must be at least 1 ms.");
             }
 
+            if (clock.TryGetProperty("minutes_per_step", out JsonElement minutes) && minutes.GetDecimal() < 0)
+            {
+                Error(rule, "$.clock.minutes_per_step", "Clock minutes_per_step must be at least 0.");
+            }
+
             if (clock.TryGetProperty("superhot_action_ms", out JsonElement actionMs) && actionMs.GetInt32() < 0)
             {
                 Error(rule, "$.clock.superhot_action_ms", "Clock superhot_action_ms must be at least 0 ms.");

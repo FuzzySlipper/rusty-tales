@@ -438,16 +438,10 @@ public sealed class SystemicDomain : ITalesDomain
         if (stepDelta > 0)
         {
             runtime.LastSyncedStep = runner.State.ElapsedSteps;
-            // Only inject default per-step game time (1 min/step) in stepped/turn-based areas.
-            // Real-time and superhot areas advance GameMs through the live clock, never 60s per move (#11737).
+            // Only a turn-based area adds game time per step; elsewhere the live clock moves it (#11737).
             if (!runner.EvaluateClock(runner.State.Area).RunsClock)
             {
-                CampaignTime time = runner.State.Time;
-                long stepMs = 60_000L * stepDelta;
-                if (time.GameMs < runner.State.ElapsedSteps * 60_000L)
-                {
-                    time.GameMs += stepMs;
-                }
+                runner.State.Time.GameMs += CampaignRunner.GameMsPerStepOf(runner.State.Campaign) * stepDelta;
             }
         }
 

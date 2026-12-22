@@ -4,6 +4,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Systemic;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -65,6 +66,35 @@ public sealed class FightConditionTimingTests
         Assert.NotNull(runner.State.Party[0].ActiveConditions.Find(haste));
         runner.Execute("east", DeterministicRandom.Shared);
         Assert.Null(runner.State.Party[0].ActiveConditions.Find(haste));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStepAfterARestStillTakesAMinute(bool saveBetween)
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = Start(scratch);
+        runner.Execute("wait 8h", DeterministicRandom.Shared);
+        long rested = runner.State.Time.GameMs;
+        Assert.Equal(8 * 3_600_000L, rested);
+        Definition timed = Condition(set, "by_game_time");
+        runner.State.Party[0].ActiveConditions.Apply(timed, ConditionExpiry.SystemicGameMs(rested + 120_000));
+        if (saveBetween)
+        {
+            runner = Reload(set, runner);
+        }
+        else
+        {
+            SystemicDomain.RebuildIndex(runner);
+        }
+
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(rested + 60_000, runner.State.Time.GameMs);
+        Assert.NotNull(runner.State.Party[0].ActiveConditions.Find(timed));
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(rested + 120_000, runner.State.Time.GameMs);
+        Assert.Null(runner.State.Party[0].ActiveConditions.Find(timed));
     }
 
     private static Definition Condition(ModuleSet set, string id) => set.Rules!.Find(DefinitionTypes.Condition, $"timing:{id}", out _)!;

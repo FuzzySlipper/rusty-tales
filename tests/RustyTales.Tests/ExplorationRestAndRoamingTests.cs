@@ -625,6 +625,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "type": "campaign",
                 "id": "main",
                 "name": "World Campaign",
+                "clock": { "minutes_per_step": 0 },
                 "start": { "area": "road", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
                 "starting_party": ["aria", "borin"],
