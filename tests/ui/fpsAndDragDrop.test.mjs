@@ -3,212 +3,7 @@
 // and #11736 (generalized drag-and-drop & persistent interactive hotbar).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-function createDomShim() {
-  class MockClassList {
-    constructor(node) { this.node = node; }
-    _list() { return (this.node.getAttribute('class') ?? '').split(/\s+/).filter(Boolean); }
-    _save(arr) { this.node.setAttribute('class', arr.join(' ')); }
-    add(...names) {
-      const cur = this._list();
-      for (const n of names) if (n && !cur.includes(n)) cur.push(n);
-      this._save(cur);
-    }
-    remove(...names) {
-      this._save(this._list().filter((c) => !names.includes(c)));
-    }
-    toggle(name, force) {
-      const has = this.contains(name);
-      const want = force === undefined ? !has : Boolean(force);
-      if (want) this.add(name); else this.remove(name);
-      return want;
-    }
-    contains(name) { return this._list().includes(name); }
-  }
-
-  class MockNode {
-    constructor(tag) {
-      this.nodeType = 1;
-      this.tagName = tag.toUpperCase();
-      this.attributes = new Map();
-      this.children = [];
-      this.parentNode = null;
-      this.listeners = new Map();
-      const props = new Map();
-      this.style = {
-        setProperty: (k, v) => props.set(k, String(v)),
-        removeProperty: (k) => props.delete(k),
-        getPropertyValue: (k) => props.get(k) ?? '',
-      };
-      this.dataset = {};
-      this.disabled = false;
-      this.hidden = false;
-      this.value = '';
-      this.title = '';
-      this.textContent = '';
-      this.clientWidth = 1440;
-      this.clientHeight = 900;
-      this.offsetWidth = 100;
-      this.classList = new MockClassList(this);
-    }
-    setAttribute(name, value) {
-      this.attributes.set(name, String(value));
-      if (name === 'disabled') this.disabled = true;
-      if (name === 'hidden') this.hidden = true;
-    }
-    removeAttribute(name) {
-      this.attributes.delete(name);
-      if (name === 'disabled') this.disabled = false;
-    }
-    getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
-    hasAttribute(name) { return this.attributes.has(name); }
-    append(...nodes) {
-      for (const c of nodes) {
-        if (c === null || c === undefined || c === '') continue;
-        if (typeof c === 'string') { this.textContent += c; continue; }
-        c.parentNode = this;
-        this.children.push(c);
-      }
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.textContent = '';
-      this.append(...nodes);
-    }
-    remove() {
-      if (this.parentNode) {
-        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
-        this.parentNode = null;
-      }
-    }
-    addEventListener(type, fn) {
-      if (!this.listeners.has(type)) this.listeners.set(type, []);
-      this.listeners.get(type).push(fn);
-    }
-    removeEventListener(type, fn) {
-      if (!this.listeners.has(type)) return;
-      this.listeners.set(type, this.listeners.get(type).filter((f) => f !== fn));
-    }
-    dispatchEvent(ev) {
-      ev.target ??= this;
-      ev.preventDefault ??= () => {};
-      for (const fn of [...(this.listeners.get(ev.type) ?? [])]) fn(ev);
-    }
-    closest(selector) {
-      let cur = this;
-      while (cur) {
-        if (matches(cur, selector)) return cur;
-        cur = cur.parentNode;
-      }
-      return null;
-    }
-    querySelectorAll(selector) {
-      const out = [];
-      const walk = (n) => {
-        for (const c of n.children) {
-          if (matches(c, selector)) out.push(c);
-          walk(c);
-        }
-      };
-      walk(this);
-      return out;
-    }
-    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-    getElementsByTagName() { return []; }
-    contains(other) {
-      let cur = other;
-      while (cur) {
-        if (cur === this) return true;
-        cur = cur.parentNode;
-      }
-      return false;
-    }
-    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 100 }; }
-    click() { this.dispatchEvent({ type: 'click', button: 0 }); }
-  }
-
-  function matches(node, selector) {
-    return selector.split(',').some((part) => {
-      const s = part.trim();
-      if (s.startsWith('.')) return node.classList.contains(s.slice(1));
-      const attrMatch = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(s);
-      if (attrMatch) {
-        if (!node.hasAttribute(attrMatch[1])) return false;
-        return attrMatch[2] === undefined || node.getAttribute(attrMatch[1]) === attrMatch[2];
-      }
-      return node.tagName.toLowerCase() === s.toLowerCase();
-    });
-  }
-
-  const root = new MockNode('div');
-  const docListeners = new Map();
-  const winListeners = new Map();
-  let nextRafId = 1;
-  const rafQueue = new Map();
-  let hitElement = null;
-
-  const doc = {
-    body: root,
-    activeElement: null,
-    pointerLockElement: null,
-    createElement: (tag) => new MockNode(tag),
-    createElementNS: (_ns, tag) => new MockNode(tag),
-    createTextNode: (text) => text,
-    querySelectorAll: (sel) => root.querySelectorAll(sel),
-    querySelector: (sel) => root.querySelector(sel),
-    elementFromPoint: () => hitElement,
-    exitPointerLock: () => {
-      doc.pointerLockElement = null;
-      for (const fn of [...(docListeners.get('pointerlockchange') ?? [])]) fn({ type: 'pointerlockchange' });
-    },
-    addEventListener: (type, fn) => {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-    removeEventListener: (type, fn) => {
-      if (!docListeners.has(type)) return;
-      docListeners.set(type, docListeners.get(type).filter((f) => f !== fn));
-    },
-    dispatch: (type, ev = {}) => {
-      for (const fn of [...(docListeners.get(type) ?? [])]) fn({ type, preventDefault: () => {}, ...ev });
-    },
-  };
-
-  const win = {
-    document: doc,
-    navigator: {},
-    requestAnimationFrame: (cb) => {
-      const id = nextRafId++;
-      rafQueue.set(id, cb);
-      return id;
-    },
-    cancelAnimationFrame: (id) => rafQueue.delete(id),
-    addEventListener: (type, fn) => {
-      if (!winListeners.has(type)) winListeners.set(type, []);
-      winListeners.get(type).push(fn);
-    },
-    removeEventListener: (type, fn) => {
-      if (!winListeners.has(type)) return;
-      winListeners.set(type, winListeners.get(type).filter((f) => f !== fn));
-    },
-    dispatch: (type, ev = {}) => {
-      for (const fn of [...(winListeners.get(type) ?? [])]) fn({ type, preventDefault: () => {}, ...ev });
-    },
-    flushRaf: () => {
-      const batch = [...rafQueue.entries()];
-      rafQueue.clear();
-      for (const [, cb] of batch) cb(16);
-    },
-  };
-
-  globalThis.document = doc;
-  globalThis.window = win;
-  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-  globalThis.MutationObserver = class { observe() {} disconnect() {} };
-  globalThis.performance ??= { now: () => 100 };
-
-  return { root, doc, win, setHit: (el) => { hitElement = el; } };
-}
+import { createDomShim } from './domShim.mjs';
 
 test('#11735 / #11746 widescreen_bar CSS gives full-bleed viewport, compact .gb-inventory, and shrink-wraps .gb-overlay', async () => {
   const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
@@ -226,7 +21,7 @@ test('#11735 / #11746 widescreen_bar CSS gives full-bleed viewport, compact .gb-
 });
 
 test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mousemove per rAF', async () => {
-  const { root, doc, win } = createDomShim();
+  const { root, doc, win } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
 
   const commands = [];
@@ -325,7 +120,7 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
 });
 
 test('#11736 Generalized dragDrop + persistent Hotbar dispatches world, portrait, hotbar, and panel drops', async () => {
-  const { root, setHit } = createDomShim();
+  const { root, setHit } = createDomShim({ rect: { width: 100, height: 100 } });
   const { createDragDrop } = await import('../../src/ui/dragDrop.js');
   const { createHotbar } = await import('../../src/ui/panels/hotbar.js');
 
@@ -403,7 +198,7 @@ test('#11736 Generalized dragDrop + persistent Hotbar dispatches world, portrait
 });
 
 test('#11745 Isometric orthographic view dispatches pick-viewport, wheel zoom, and renders selection quad', async () => {
-  const { root } = createDomShim();
+  const { root } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   const payloads = [];
   let publish = null;
@@ -459,7 +254,7 @@ test('#11745 Isometric orthographic view dispatches pick-viewport, wheel zoom, a
 });
 
 test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spellbook drawer, and unclipped inventory drag', async () => {
-  const { root, win, setHit } = createDomShim();
+  const { root, win, setHit } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   const payloads = [];
   let publish = null;
@@ -638,7 +433,7 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
 });
 
 test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-height flanks, borderless circle minimap, SVG skin chrome, and per-school spellbook pages', async () => {
-  const { root, win } = createDomShim();
+  const { root, win } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
   let publish = null;
@@ -766,7 +561,7 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
 });
 
 test('#11780 Servo viewmodel computes explicit pixel width/height and fps_bar renders Game Over overlay when ended', async () => {
-  const { root } = createDomShim();
+  const { root } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
   let publish;
@@ -834,7 +629,7 @@ test('#11780 Servo viewmodel computes explicit pixel width/height and fps_bar re
 });
 
 test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors, terrain contour, and Map drawer', async () => {
-  const { root, win } = createDomShim();
+  const { root, win } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   let publish;
   const ui = mountProductUi(root, {
@@ -896,7 +691,7 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
 });
 
 test('#11787 & #11788 Widescreen HUD toggles (showControls, showHotbar, showPortraits, map_scale) and center_hud dock', async () => {
-  const { root } = createDomShim();
+  const { root } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   let publish;
   const ui = mountProductUi(root, {
@@ -1016,7 +811,7 @@ test('#11787 & #11788 Widescreen HUD toggles (showControls, showHotbar, showPort
 });
 
 test('#11816 FPS hold-and-release primary action dispatches act on mousedown/Control and release on mouseup/keyup/pointerlock-loss/blur', async () => {
-  const { root, doc, win } = createDomShim();
+  const { root, doc, win } = createDomShim({ rect: { width: 100, height: 100 } });
   const { mountProductUi } = await import('../../src/ui/main.js');
   const payloads = [];
   let publish = null;

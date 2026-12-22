@@ -297,6 +297,7 @@ Run what covers the change. The checks are:
 
 ```bash
 dotnet test tests/RustyTales.Tests
+node --test tests/ui/*.test.mjs
 dotnet run --project src/RustyTales.Cli -- module validate modules/<id>
 rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 ```

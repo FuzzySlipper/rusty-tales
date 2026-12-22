@@ -1,7 +1,7 @@
 name: ci
 
 # Checks every push and pull request on the pinned Engine pair: Core and CLI
-# tests, browser UI syntax, the Game build, and validation of every first-party
+# tests, browser UI syntax and tests, the Game build, and validation of every first-party
 # module.
 
 on:
@@ -40,6 +40,9 @@ jobs:
           for module in $(find src/ui -name '*.js'); do
             node --input-type=module --check < "$module"
           done
+
+      - name: Test the browser UI
+        run: node --test tests/ui/*.test.mjs
 
       - name: Build the Game
         run: rusty build --project src/RustyTales.Game/RustyTales.Game.csproj

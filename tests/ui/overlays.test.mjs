@@ -2,160 +2,12 @@
 // run by `node --test` from PanelTests over a minimal DOM shim.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-function createDomShim() {
-  class MockClassList {
-    constructor(node) {
-      this.node = node;
-    }
-    add(...names) {
-      const current = (this.node.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
-      for (const name of names) {
-        if (name && !current.includes(name)) {
-          current.push(name);
-        }
-      }
-      this.node.setAttribute('class', current.join(' '));
-    }
-    remove(...names) {
-      const current = (this.node.getAttribute('class') ?? '').split(/\s+/).filter((c) => c && !names.includes(c));
-      this.node.setAttribute('class', current.join(' '));
-    }
-    toggle(name, force) {
-      const has = this.contains(name);
-      const want = force === undefined ? !has : Boolean(force);
-      if (want) this.add(name);
-      else this.remove(name);
-      return want;
-    }
-    contains(name) {
-      return (this.node.getAttribute('class') ?? '').split(/\s+/).includes(name);
-    }
-  }
-
-  class MockNode {
-    constructor(tag) {
-      this.nodeType = 1;
-      this.tagName = tag.toUpperCase();
-      this.attributes = new Map();
-      this.children = [];
-      this.parentNode = null;
-      this.listeners = new Map();
-      this.style = { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; } };
-      this.dataset = {};
-      this.disabled = false;
-      this.hidden = false;
-      this.value = '';
-      this.title = '';
-      this.textContent = '';
-      this.classList = new MockClassList(this);
-    }
-    setAttribute(name, value) {
-      this.attributes.set(name, String(value));
-      if (name === 'disabled') {
-        this.disabled = true;
-      }
-      if (name === 'title') {
-        this.title = String(value);
-      }
-      if (name === 'value') {
-        this.value = String(value);
-      }
-    }
-    getAttribute(name) {
-      return this.attributes.has(name) ? this.attributes.get(name) : null;
-    }
-    append(...nodes) {
-      for (const child of nodes) {
-        if (child === null || child === undefined || child === '') {
-          continue;
-        }
-        if (typeof child === 'string' || typeof child === 'number') {
-          this.textContent += String(child);
-        } else {
-          child.parentNode = this;
-          this.children.push(child);
-        }
-      }
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.textContent = '';
-      this.append(...nodes);
-    }
-    addEventListener(type, fn) {
-      if (!this.listeners.has(type)) {
-        this.listeners.set(type, []);
-      }
-      this.listeners.get(type).push(fn);
-    }
-    removeEventListener(type, fn) {
-      const list = this.listeners.get(type);
-      if (!list) {
-        return;
-      }
-      const index = list.indexOf(fn);
-      if (index >= 0) {
-        list.splice(index, 1);
-      }
-    }
-    contains(other) {
-      let cur = other;
-      while (cur) {
-        if (cur === this) {
-          return true;
-        }
-        cur = cur.parentNode;
-      }
-      return false;
-    }
-    get firstChild() {
-      return this.children[0] ?? null;
-    }
-    get allText() {
-      return this.textContent + this.children.map((child) => child.allText).join('');
-    }
-    findAll(predicate) {
-      const matches = [];
-      const visit = (node) => {
-        if (predicate(node)) {
-          matches.push(node);
-        }
-        for (const child of node.children) {
-          visit(child);
-        }
-      };
-      visit(this);
-      return matches;
-    }
-    querySelectorAll() {
-      return [];
-    }
-    querySelector() {
-      return null;
-    }
-  }
-
-  globalThis.Node = MockNode;
-  globalThis.document = {
-    activeElement: null,
-    createElement: (tag) => new MockNode(tag),
-    createDocumentFragment: () => new MockNode('#fragment'),
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  globalThis.window = {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  };
-  globalThis.requestAnimationFrame = (fn) => {
-    fn();
-    return 0;
-  };
-  globalThis.cancelAnimationFrame = () => {};
-}
+import { createDomShim } from './domShim.mjs';
 
 createDomShim();
+// Overlays reveal themselves in an animation frame; run it at once.
+globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
+globalThis.cancelAnimationFrame = () => {};
 const { createOverlay } = await import('../../src/ui/panels/overlays.js');
 
 test('character sheet Tracks table renders track figure icons inline instead of stringifying DOM spans', () => {
@@ -205,7 +57,7 @@ test('character sheet Tracks table renders track figure icons inline instead of 
   }, { kind: 'member', index: 0 });
 
   assert.equal(overlay.node.hidden, false);
-  const fullText = overlay.node.allText;
+  const fullText = overlay.node.allText();
   assert.doesNotMatch(fullText, /\[object /);
 
   const tables = overlay.node.findAll((node) => node.tagName === 'TABLE');
@@ -293,9 +145,9 @@ test('#11769 / #11765 / #11766 tabbed Options menu renders 5 tabs and declarativ
 
   const modPanels = overlay.node.findAll((n) => n.getAttribute('data-opt-tab') === 'modules' && n.getAttribute('role') === 'tabpanel');
   assert.equal(modPanels.length, 1);
-  assert.match(modPanels[0].allText, /Enroth Rules/);
-  assert.match(modPanels[0].allText, /Hardcore Mode/);
-  assert.match(modPanels[0].allText, /Encounter Rate/);
+  assert.match(modPanels[0].allText(), /Enroth Rules/);
+  assert.match(modPanels[0].allText(), /Hardcore Mode/);
+  assert.match(modPanels[0].allText(), /Encounter Rate/);
 
   overlay.dispose();
 });
@@ -336,7 +188,7 @@ test('#11768 / #11767 Inventory polishes stats labels and renders multi-slot Tet
   });
 
   assert.equal(inv.node.hidden, false);
-  const statLabels = inv.node.findAll((n) => n.classList.contains('gb-inv-stat-label')).map((n) => n.allText);
+  const statLabels = inv.node.findAll((n) => n.classList.contains('gb-inv-stat-label')).map((n) => n.allText());
   assert.ok(statLabels.includes('Hit Points'), `Expected Title-Case 'Hit Points', got ${statLabels}`);
   assert.ok(statLabels.includes('Armor Class'), `Expected Title-Case 'Armor Class', got ${statLabels}`);
   assert.ok(statLabels.includes('Might'), `Expected Title-Case 'Might', got ${statLabels}`);
@@ -380,9 +232,7 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
 
   // Click star toggle on Fire Bolt -> sends quickspell set without casting.
   let stopped = false;
-  for (const fn of starBtns[0].listeners.get('click') ?? []) {
-    fn({ stopPropagation() { stopped = true; } });
-  }
+  starBtns[0].dispatch('click', { stopPropagation() { stopped = true; } });
   assert.equal(stopped, true);
   assert.deepEqual(sent, [{ action: 'play', command: 'quickspell set 1 rules:fire_bolt' }]);
 
@@ -399,12 +249,10 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
 
   const pills = sb.node.findAll((n) => n.classList.contains('gb-sb-quick-pill'));
   assert.equal(pills.length, 1);
-  assert.match(pills[0].allText, /Quick: Fire Bolt/);
+  assert.match(pills[0].allText(), /Quick: Fire Bolt/);
 
   const clearBtn = sb.node.findAll((n) => n.classList.contains('gb-sb-quick-clear'))[0];
-  for (const fn of clearBtn.listeners.get('click') ?? []) {
-    fn({ stopPropagation() {} });
-  }
+  clearBtn.dispatch('click', { stopPropagation() {} });
   assert.deepEqual(sent, [{ action: 'play', command: 'quickspell clear 1' }]);
 
   // Clicking another caster in the Spellbook header updates openState + ui.open so a subsequent hotbar projection refresh stays on that caster.
@@ -427,9 +275,7 @@ test('#11772 Spellbook drawer assigns, highlights, casts, and clears per-charact
   };
   multiSb.render(twoCasterView, openedState);
   const zoltanBtn = multiSb.node.findAll((n) => n.getAttribute('data-sb-member') === '1')[0];
-  for (const fn of zoltanBtn.listeners.get('click') ?? []) {
-    fn();
-  }
+  zoltanBtn.dispatch('click');
   assert.equal(openedState.member, 1);
   assert.deepEqual(sentSwitch, [{ action: 'play', command: 'hotbar select 2' }]);
   // Simulate server projection refresh arriving after hotbar select 2.

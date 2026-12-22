@@ -3,226 +3,7 @@
 // standard rebindable Controls menu with module hide/show/extra customization.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-function createDomShim() {
-  class MockClassList {
-    constructor(node) { this.node = node; }
-    _list() { return (this.node.getAttribute('class') ?? '').split(/\s+/).filter(Boolean); }
-    _save(arr) { this.node.setAttribute('class', arr.join(' ')); }
-    add(...names) {
-      const cur = this._list();
-      for (const n of names) if (n && !cur.includes(n)) cur.push(n);
-      this._save(cur);
-    }
-    remove(...names) { this._save(this._list().filter((c) => !names.includes(c))); }
-    toggle(name, force) {
-      const has = this.contains(name);
-      const want = force === undefined ? !has : Boolean(force);
-      if (want) this.add(name); else this.remove(name);
-      return want;
-    }
-    contains(name) { return this._list().includes(name); }
-  }
-
-  let activeElement = null;
-  let pointerLockElement = null;
-
-  class MockNode {
-    constructor(tag) {
-      this.nodeType = 1;
-      this.tagName = tag.toUpperCase();
-      this.attributes = new Map();
-      this.children = [];
-      this.parentNode = null;
-      this.listeners = new Map();
-      const props = new Map();
-      this.style = {
-        setProperty: (k, v) => props.set(k, String(v)),
-        removeProperty: (k) => props.delete(k),
-        getPropertyValue: (k) => props.get(k) ?? '',
-      };
-      this.dataset = {};
-      this.disabled = false;
-      this.hidden = false;
-      this.value = '';
-      this.title = '';
-      this.textContent = '';
-      this.clientWidth = 1440;
-      this.clientHeight = 900;
-      this.offsetWidth = 100;
-      this.classList = new MockClassList(this);
-    }
-    setAttribute(name, value) {
-      this.attributes.set(name, String(value));
-      if (name === 'disabled') this.disabled = true;
-      if (name === 'hidden') this.hidden = true;
-      if (name === 'tabindex') this.tabIndex = Number(value);
-    }
-    removeAttribute(name) {
-      this.attributes.delete(name);
-      if (name === 'disabled') this.disabled = false;
-    }
-    getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
-    hasAttribute(name) { return this.attributes.has(name); }
-    focus() { activeElement = this; }
-    blur() { if (activeElement === this) activeElement = null; }
-    requestPointerLock() { pointerLockElement = this; return Promise.resolve(); }
-    append(...nodes) {
-      for (const c of nodes) {
-        if (c === null || c === undefined || c === '') continue;
-        if (typeof c === 'string') { this.textContent += c; continue; }
-        c.parentNode = this;
-        this.children.push(c);
-      }
-    }
-    replaceChildren(...nodes) {
-      this.children = [];
-      this.textContent = '';
-      this.append(...nodes);
-    }
-    remove() {
-      if (this.parentNode) {
-        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
-        this.parentNode = null;
-      }
-    }
-    addEventListener(type, fn) {
-      if (!this.listeners.has(type)) this.listeners.set(type, []);
-      this.listeners.get(type).push(fn);
-    }
-    removeEventListener(type, fn) {
-      if (!this.listeners.has(type)) return;
-      this.listeners.set(type, this.listeners.get(type).filter((f) => f !== fn));
-    }
-    dispatchEvent(ev) {
-      ev.target ??= this;
-      ev.preventDefault ??= () => { ev.defaultPrevented = true; };
-      ev.stopImmediatePropagation ??= () => { ev._stopped = true; };
-      for (const fn of [...(this.listeners.get(ev.type) ?? [])]) {
-        if (ev._stopped) break;
-        fn(ev);
-      }
-    }
-    click() {
-      this.focus();
-      this.dispatchEvent({ type: 'click', target: this });
-    }
-    closest(selector) {
-      let cur = this;
-      while (cur) {
-        if (matches(cur, selector)) return cur;
-        cur = cur.parentNode;
-      }
-      return null;
-    }
-    querySelectorAll(selector) {
-      const out = [];
-      const walk = (n) => {
-        for (const c of n.children) {
-          if (matches(c, selector)) out.push(c);
-          walk(c);
-        }
-      };
-      walk(this);
-      return out;
-    }
-    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-    getElementsByTagName() { return []; }
-    contains(other) {
-      let cur = other;
-      while (cur) {
-        if (cur === this) return true;
-        cur = cur.parentNode;
-      }
-      return false;
-    }
-    getBoundingClientRect() { return { left: 0, top: 0, width: 1440, height: 900, right: 1440, bottom: 900 }; }
-    allText() {
-      let out = this.textContent ?? '';
-      for (const c of this.children) out += (out && c.allText() ? ' ' : '') + c.allText();
-      return out.trim();
-    }
-  }
-
-  function matches(node, selector) {
-    if (selector.startsWith('.')) return node.classList.contains(selector.slice(1));
-    if (selector.startsWith('[')) {
-      const m = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(selector);
-      if (!m) return false;
-      return m[2] === undefined ? node.hasAttribute(m[1]) : node.getAttribute(m[1]) === m[2];
-    }
-    return node.tagName === selector.toUpperCase();
-  }
-
-  const winCaptureListeners = new Map();
-  const winBubbleListeners = new Map();
-  const docListeners = new Map();
-
-  const rootNode = new MockNode('div');
-  let nextRafId = 1;
-  const rafQueue = new Map();
-  const windowShim = {
-    innerWidth: 1440,
-    innerHeight: 900,
-    navigator: {},
-    addEventListener(type, fn, capture = false) {
-      const map = capture ? winCaptureListeners : winBubbleListeners;
-      if (!map.has(type)) map.set(type, []);
-      map.get(type).push(fn);
-    },
-    removeEventListener(type, fn, capture = false) {
-      const map = capture ? winCaptureListeners : winBubbleListeners;
-      if (!map.has(type)) return;
-      map.set(type, map.get(type).filter((f) => f !== fn));
-    },
-    dispatchEvent(ev) {
-      ev.preventDefault ??= () => { ev.defaultPrevented = true; };
-      ev.stopImmediatePropagation ??= () => { ev._stopped = true; };
-      for (const fn of [...(winCaptureListeners.get(ev.type) ?? [])]) {
-        if (ev._stopped) return;
-        fn(ev);
-      }
-      for (const fn of [...(winBubbleListeners.get(ev.type) ?? [])]) {
-        if (ev._stopped) return;
-        fn(ev);
-      }
-    },
-    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
-    cancelAnimationFrame(id) { rafQueue.delete(id); },
-  };
-
-  const documentShim = {
-    body: rootNode,
-    get activeElement() { return activeElement; },
-    set activeElement(v) { activeElement = v; },
-    get pointerLockElement() { return pointerLockElement; },
-    set pointerLockElement(v) { pointerLockElement = v; },
-    exitPointerLock() { pointerLockElement = null; },
-    createElement: (tag) => new MockNode(tag),
-    createElementNS: (_ns, tag) => new MockNode(tag),
-    createTextNode: (text) => text,
-    querySelectorAll: (sel) => rootNode.querySelectorAll(sel),
-    querySelector: (sel) => rootNode.querySelector(sel),
-    addEventListener(type, fn) {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-    removeEventListener(type, fn) {
-      if (!docListeners.has(type)) return;
-      docListeners.set(type, docListeners.get(type).filter((f) => f !== fn));
-    },
-    dispatchEvent(ev) {
-      for (const fn of [...(docListeners.get(ev.type) ?? [])]) fn(ev);
-    },
-  };
-
-  globalThis.window = windowShim;
-  globalThis.document = documentShim;
-  globalThis.Node = MockNode;
-  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
-  globalThis.MutationObserver = class { observe() {} disconnect() {} };
-  return { root: rootNode, windowShim, documentShim };
-}
+import { createDomShim } from './domShim.mjs';
 
 function makeFpsProjection(overrides = {}) {
   return {
@@ -249,7 +30,7 @@ function makeFpsProjection(overrides = {}) {
 }
 
 test('#11858 FPS pointer-lock clears <button> focus trap so WASD and E work immediately after clicking Look button', async () => {
-  const { root, windowShim, documentShim } = createDomShim();
+  const { root, win, doc } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
   let rawPublish = null;
@@ -270,13 +51,13 @@ test('#11858 FPS pointer-lock clears <button> focus trap so WASD and E work imme
   mouselookBtn.click();
 
   // Even if the browser kept document.activeElement on the button, acquirePointerLock blurred it / focused viewSurface.
-  assert.notEqual(documentShim.activeElement, mouselookBtn, 'acquirePointerLock must clear focus off <button>');
+  assert.notEqual(doc.activeElement, mouselookBtn, 'acquirePointerLock must clear focus off <button>');
 
   // Also test worst-case: a keydown event whose ev.target is STILL a <button> while pointer-locked must NOT be dropped!
   sent.length = 0;
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyW', target: mouselookBtn });
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyE', target: mouselookBtn });
-  windowShim.dispatchEvent({ type: 'keyup', code: 'KeyW', target: mouselookBtn });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyW', target: mouselookBtn });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyE', target: mouselookBtn });
+  win.dispatchEvent({ type: 'keyup', code: 'KeyW', target: mouselookBtn });
 
   assert.deepEqual(
     sent.filter((cmd) => cmd.action === 'play').map((cmd) => cmd.command),
@@ -326,7 +107,7 @@ test('#11858 Reticle interaction prompt renders world_interaction.focused and up
 });
 
 test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/show/extra, and supports live rebinding + conflict clearing', async () => {
-  const { root, windowShim } = createDomShim();
+  const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const { resolveControls, formatKeyCode } = await import('../../src/ui/controlsRegistry.js');
 
@@ -370,7 +151,7 @@ test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/
   });
   publish(customView);
 
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyH', target: root });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyH', target: root });
   assert.ok(sent.some((c) => c.action === 'play' && c.command === 'use medkit'), 'Module extra control must dispatch its command');
 
   // 4. Open Menu -> Options -> Controls, click Interact bind button, rebind to KeyW (conflict with move_forward!)
@@ -386,7 +167,7 @@ test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/
   sent.length = 0;
   interactBtn.click();
   // Capture KeyW -> should unbind move_forward (conflict) and bind interact to KeyW!
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyW', target: interactBtn });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyW', target: interactBtn });
   assert.deepEqual(
     sent.filter((c) => c.action === 'set-keybind'),
     [
@@ -398,14 +179,14 @@ test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/
   // 5. Capture + Escape cancels without closing the menu or sending set-keybind!
   sent.length = 0;
   interactBtn.click();
-  windowShim.dispatchEvent({ type: 'keydown', code: 'Escape', target: interactBtn });
+  win.dispatchEvent({ type: 'keydown', code: 'Escape', target: interactBtn });
   assert.equal(sent.filter((c) => c.action === 'set-keybind').length, 0);
 
   mounted.dispose?.();
 });
 
 test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatches command exactly once (no double-toggle)', async () => {
-  const { root, windowShim } = createDomShim();
+  const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
   let rawPublish = null;
@@ -439,9 +220,9 @@ test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatche
   }));
 
   sent.length = 0;
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyE', key: 'e', target: root });
-  windowShim.dispatchEvent({ type: 'keydown', code: 'KeyP', key: 'p', target: root });
-  windowShim.dispatchEvent({ type: 'keydown', code: 'Digit1', key: '1', target: root });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyE', key: 'e', target: root });
+  win.dispatchEvent({ type: 'keydown', code: 'KeyP', key: 'p', target: root });
+  win.dispatchEvent({ type: 'keydown', code: 'Digit1', key: '1', target: root });
 
   assert.deepEqual(
     sent.filter((c) => c.action === 'play').map((c) => c.command),
@@ -453,7 +234,7 @@ test('#11859 Single KeyE / KeyP press with a matching HUD panel hotkey dispatche
 });
 
 test('#11865 Clicking a non-modal HUD panel button blurs it and Space triggers module extra hotkey instead of re-clicking the button', async () => {
-  const { root, windowShim } = createDomShim();
+  const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
   let rawPublish = null;
@@ -515,7 +296,7 @@ test('#11865 Clicking a non-modal HUD panel button blurs it and Space triggers m
   restartBtn.focus();
   sent.length = 0;
   let prevented = false;
-  windowShim.dispatchEvent({
+  win.dispatchEvent({
     type: 'keydown',
     code: 'Space',
     key: ' ',
