@@ -146,7 +146,7 @@ public sealed partial class CombatRunner
                 CompleteTurnEnd(actor);
             }
 
-            if (IsActionSlotsSchedule && !boundary.Downed)
+            if (TurnsEndWithRound && !boundary.Downed)
             {
                 _turn = null;
                 _activeActor = null;

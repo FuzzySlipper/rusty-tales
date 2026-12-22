@@ -343,8 +343,9 @@ public sealed partial class CampaignRunner
     /// <summary>
     /// Plays <paramref name="gameMs"/> of a turn-based fight: calendar time, with the clock's steps
     /// where the area runs them. <paramref name="left"/> hears how much is still to play each time it moves.
+    /// With <paramref name="leaveDue"/>, what is due at the very moment it reaches waits for the next time the clock moves.
     /// </summary>
-    internal void PlayFightTime(decimal gameMs, ITalesRandom random, List<PlayFact> facts, Action<decimal> left)
+    internal void PlayFightTime(decimal gameMs, ITalesRandom random, List<PlayFact> facts, Action<decimal> left, bool leaveDue = false)
     {
         DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
         List<OwedTime> owed = _owedInFight ?? [];
@@ -356,7 +357,7 @@ public sealed partial class CampaignRunner
 
         decimal target = ExactCalendarTime + gameMs;
         ClockDeadline deadline = new(ClockTimeBasis.Calendar, checked((long)decimal.Floor(target)));
-        ClockAdvanceResult result = AdvanceTimeline(deadline, target, dice, EvaluateClock().RunsClock ? random : null, facts, null, relative: true, left: left);
+        ClockAdvanceResult result = AdvanceTimeline(deadline, target, dice, EvaluateClock().RunsClock ? random : null, facts, null, relative: true, left: left, leaveDue: leaveDue);
         if (result.StopReason == FailedWake)
         {
             _state.Time.Owed.Add(new OwedTime(0, Passing.Fight));
@@ -388,7 +389,8 @@ public sealed partial class CampaignRunner
         bool relative = false,
         Action<decimal>? left = null,
         bool interruptible = false,
-        bool paced = false)
+        bool paced = false,
+        bool leaveDue = false)
     {
         bool mayInterrupt = _mayInterrupt;
         bool mayPause = _mayPause;
@@ -398,7 +400,7 @@ public sealed partial class CampaignRunner
         ClockAdvanceResult result;
         try
         {
-            result = MoveTimeline(requested, targetExactGame, dice, stepRandom, facts, stopReason, discretePassage, relative, left);
+            result = MoveTimeline(requested, targetExactGame, dice, stepRandom, facts, stopReason, discretePassage, relative, left, leaveDue);
         }
         finally
         {
@@ -422,7 +424,8 @@ public sealed partial class CampaignRunner
         Func<string?>? stopReason,
         bool discretePassage,
         bool relative,
-        Action<decimal>? reportLeft)
+        Action<decimal>? reportLeft,
+        bool leaveDue)
     {
         CalendarConfig calendar = Calendar;
         targetExactGame = Math.Max(ExactCalendarTime, targetExactGame);
@@ -438,6 +441,11 @@ public sealed partial class CampaignRunner
         // A hold raised while time moves takes effect once everything due at that moment has run.
         while (stopped is null)
         {
+            if (leaveDue && ExactCalendarTime >= targetExactGame)
+            {
+                break;
+            }
+
             RunDueClockWork(context);
             while (_unplayed is not null && _timelineDepth == 1 && !Halted && !_state.Ended && _state.Time.Interruptions.Count > 0)
             {

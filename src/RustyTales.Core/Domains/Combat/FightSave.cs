@@ -589,9 +589,68 @@ internal sealed class FightSave(StateReadContext context)
         ValidateTimeStop(continuation.TimeStop, participantIds, $"{root}.TimeStop");
         ValidateCombatLighting(continuation.Lighting, $"{root}.Lighting");
         ValidateSchedule(continuation, participantIds, root);
+        ValidatePlan(continuation, participantIds, $"{root}.Plan");
         ValidateBehaviorContinuation(continuation, participantIds, root);
         ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision", continuation.PendingInterrupt?.Action?.Use.SpellId);
         ValidateContinuationFrames(continuation, participantIds, root);
+    }
+
+    private void ValidatePlan(CombatContinuationState continuation, IReadOnlySet<string> participantIds, string root)
+    {
+        if (continuation.Plan is not RoundPlan plan)
+        {
+            return;
+        }
+
+        if (!Enum.IsDefined(plan.Stage))
+        {
+            Error($"{root}.Stage", $"Stage value {(int)plan.Stage} is not valid.");
+        }
+
+        foreach ((string list, IEnumerable<string> ids) in new (string, IEnumerable<string>)[]
+        {
+            (nameof(plan.Planners), plan.Planners),
+            (nameof(plan.Waiting), plan.Waiting),
+            (nameof(plan.LeftToThemselves), plan.LeftToThemselves),
+            (nameof(plan.Leaving), plan.Leaving),
+            (nameof(plan.HarmedBy), plan.HarmedBy.Keys.Concat(plan.HarmedBy.Values)),
+            (nameof(plan.Falls), plan.Falls.SelectMany(fall => new[] { fall.FallenId, fall.ById })),
+        })
+        {
+            foreach (string id in ids)
+            {
+                RequiredParticipant(id, $"{root}.{list}", participantIds);
+            }
+        }
+
+        ValidateOrders(plan.Orders, $"{root}.{nameof(plan.Orders)}");
+        ValidateOrders(plan.Landing.Select(landing => landing.Order).ToList(), $"{root}.{nameof(plan.Landing)}");
+
+        void ValidateOrders(IReadOnlyList<PlannedOrder> orders, string at)
+        {
+            for (int index = 0; index < orders.Count; index++)
+            {
+                PlannedOrder order = orders[index];
+                foreach (PlannedOrder checkedOrder in order.Otherwise is null ? [order] : new[] { order, order.Otherwise })
+                {
+                    RequiredParticipant(checkedOrder.ActorId, $"{at}[{index}].ActorId", participantIds);
+                    foreach (string target in checkedOrder.TargetIds)
+                    {
+                        RequiredParticipant(target, $"{at}[{index}].TargetIds", participantIds);
+                    }
+
+                    if (checkedOrder.Use is CombatUseState use)
+                    {
+                        ValidateUse(use, $"{at}[{index}].Use");
+                    }
+                }
+
+                if (order.LandsAtMs is null && plan.Stage == RoundPlanStage.Landing)
+                {
+                    Error($"{at}[{index}].LandsAtMs", "An order that is to land needs its moment.");
+                }
+            }
+        }
     }
 
     private void ValidateSchedule(CombatContinuationState continuation, IReadOnlySet<string> participantIds, string root)

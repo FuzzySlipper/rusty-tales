@@ -991,8 +991,10 @@ public sealed partial class CombatRunner
             return CombatCommandResult.AcceptedResult(Advance());
         }
 
-        if (_activeActor is null)
+        if (_activeActor is null || _plan is not null)
         {
+            // An order lands once: whoever carried it out takes no further action with it.
+            FinishCurrentTurn();
             _phase = CombatPhase.Advancing;
             return CombatCommandResult.AcceptedResult(Advance());
         }

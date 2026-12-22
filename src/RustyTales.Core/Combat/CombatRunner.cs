@@ -810,7 +810,7 @@ public sealed partial class CombatRunner
     {
         Definition action = use.Action;
         string kind = action.Json.GetProperty("target").GetString()!;
-        List<Combatant> enemies = Everyone.Where(member => !member.Defeated && member.Side != actor.Side && !Spares(actor, member)).ToList();
+        List<Combatant> enemies = Everyone.Where(member => !IsFalling(member) && member.Side != actor.Side && !Spares(actor, member)).ToList();
         List<Combatant> allies = Everyone.Where(member => !member.Defeated && member.Side == actor.Side).ToList();
         List<Combatant> candidates = kind switch
         {
@@ -1993,6 +1993,12 @@ public sealed partial class CombatRunner
     /// <summary>The creature leaves the fight, not felled: it can't be targeted or come back. Whoever on its side is bound to it goes too.</summary>
     private void Escape(Combatant creature)
     {
+        if (_plan is { Held: true } plan)
+        {
+            plan.Leaving.Add(creature.Id);
+            return;
+        }
+
         creature.Escaped = true;
         StopCountingTurns(creature);
         creature.Defeated = true;
@@ -2219,7 +2225,7 @@ public sealed partial class CombatRunner
     /// <summary>Re-evaluates the combat's defeated rule; a creature can fall or get back up. Returns whether it just fell.</summary>
     private bool CheckDefeated(Combatant combatant)
     {
-        if (combatant.Escaped)
+        if (combatant.Escaped || Held)
         {
             return false;
         }

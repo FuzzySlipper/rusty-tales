@@ -72,6 +72,25 @@ public sealed record TurnSkippedFact(string Who, string Reason) : CombatFact
     public override string Describe() => $"{Who} doesn't act ({Reason}).";
 }
 
+/// <summary>An order of simultaneous turns had become impossible when its moment came.</summary>
+/// <param name="Instead">The fallback it went over to, or null.</param>
+public sealed record OrderLostFact(string Who, string Order, string Reason, string? Instead = null) : CombatFact
+{
+    public override string Kind => "order_lost";
+
+    public override string Describe() => Instead is null
+        ? $"{Who}'s {Order} is lost ({Reason})."
+        : $"{Who} can't use {Order} ({Reason}) and turns to {Instead}.";
+}
+
+/// <summary>When an order of simultaneous turns lands, if that was rolled.</summary>
+public sealed record OrderMomentFact(string Who, string Order, decimal Seconds) : CombatFact
+{
+    public override string Kind => "order_moment";
+
+    public override string Describe() => FormattableString.Invariant($"{Who}'s {Order} lands {Seconds:0.##} s into the round.");
+}
+
 public sealed record ActionFact(
     string Who,
     string Action,

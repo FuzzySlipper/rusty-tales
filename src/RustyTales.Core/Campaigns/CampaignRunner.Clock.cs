@@ -558,7 +558,7 @@ public sealed partial class CampaignRunner
     /// In a stepped area, after a party command: runs the clock, as <c>wait</c> does, until every
     /// party actor is free again (no step, turn or timed action in progress), so the world moves as
     /// far as the party's own act takes. Stops when the game ends or waits on the player, the party
-    /// leaves the area, or the clock is paused.
+    /// leaves the area, or the clock is paused or held (as turns on the map hold it).
     /// </summary>
     private void RunUntilPartyFree(ITalesRandom random, List<PlayFact> facts)
     {
@@ -566,7 +566,7 @@ public sealed partial class CampaignRunner
         while (!_state.Ended
             && !Halted
             && !IsAwaitingInput()
-            && !Paused
+            && !ClockBlocked()
             && _state.Area == area
             && EvaluateClock(area).IsStepped
             && Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is long until)

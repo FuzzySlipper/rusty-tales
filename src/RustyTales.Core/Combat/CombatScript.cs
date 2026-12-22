@@ -10,7 +10,7 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public static class CombatScript
 {
-    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step | combat continue";
+    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] [--else <action-id> [target-id...]] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat take-back <actor-id> | combat ready | combat decide <decision-id> [option-id] | combat auto-step | combat continue";
 
     public static bool IsCombatCommand(string text) => text.Equals("combat", StringComparison.OrdinalIgnoreCase)
         || text.StartsWith("combat ", StringComparison.OrdinalIgnoreCase);
@@ -45,6 +45,10 @@ public static class CombatScript
             "end-turn" => words.Length == 3
                 ? (new CombatEndTurnCommand(words[2]), null)
                 : (null, Usage),
+            "take-back" => words.Length == 3
+                ? (new CombatTakeBackCommand(words[2]), null)
+                : (null, Usage),
+            "ready" => Exact(words, 2, new CombatReadyCommand()),
             "decide" => ParseDecision(words),
             _ => (null, $"Unknown combat script command '{words[1]}'. Use: {Usage}"),
         };
@@ -157,17 +161,17 @@ public static class CombatScript
         return (new CombatControlCommand(words[2], mode), null);
     }
 
-    private static (CombatScriptCommand? Command, string? Error) ParseAction(string[] words)
-    {
-        if (words.Length < 4)
-        {
-            return (null, Usage);
-        }
+    private static (CombatScriptCommand? Command, string? Error) ParseAction(string[] words) =>
+        words.Length < 4 ? (null, Usage) : ParseUse(words, 3);
 
+    /// <summary>One action and its options from <paramref name="start"/> on; what follows <c>--else</c> is its fallback.</summary>
+    private static (CombatUseActionCommand? Command, string? Error) ParseUse(string[] words, int start)
+    {
         List<string> targets = [];
         IReadOnlyList<Cell>? path = null;
         int? power = null;
-        for (int index = 4; index < words.Length; index++)
+        CombatUseActionCommand? otherwise = null;
+        for (int index = start + 1; index < words.Length; index++)
         {
             string word = words[index];
             if (word.Equals("--target", StringComparison.Ordinal))
@@ -213,6 +217,21 @@ public static class CombatScript
 
                 power = parsedPower;
             }
+            else if (word.Equals("--else", StringComparison.Ordinal))
+            {
+                if (index + 1 >= words.Length || words[index + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    return (null, "combat action --else needs an action ID, then that action's own targets and options.");
+                }
+
+                (otherwise, string? fallbackError) = ParseUse(words, index + 1);
+                if (otherwise is null)
+                {
+                    return (null, fallbackError);
+                }
+
+                break;
+            }
             else if (word.StartsWith("--", StringComparison.Ordinal))
             {
                 return (null, $"Unknown combat action option '{word}'. Use: {Usage}");
@@ -223,7 +242,7 @@ public static class CombatScript
             }
         }
 
-        return (new CombatUseActionCommand(words[2], words[3], targets, path, power), null);
+        return (new CombatUseActionCommand(words[2], words[start], targets, path, power, otherwise), null);
     }
 
     private static (CombatScriptCommand? Command, string? Error) ParseMove(string[] words)
@@ -317,7 +336,14 @@ public sealed record CombatInspectCommand : CombatScriptCommand;
 public sealed record CombatAutoStepCommand : CombatScriptCommand;
 public sealed record CombatContinueCommand : CombatScriptCommand;
 public sealed record CombatControlCommand(string ActorId, CombatControlMode Mode) : CombatScriptCommand;
-public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null) : CombatScriptCommand;
+public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null, CombatUseActionCommand? Otherwise = null) : CombatScriptCommand
+{
+    public CombatCommand.UseAction ToAction() => new(ActorId, ActionId, TargetIds, Path, Power, Otherwise?.ToAction());
+}
+
+
 public sealed record CombatMoveCommand(string ActorId, string ActionId, string TargetId, IReadOnlyList<Cell> Path) : CombatScriptCommand;
 public sealed record CombatEndTurnCommand(string ActorId) : CombatScriptCommand;
+public sealed record CombatTakeBackCommand(string ActorId) : CombatScriptCommand;
+public sealed record CombatReadyCommand : CombatScriptCommand;
 public sealed record CombatDecisionCommand(string DecisionId, string? OptionId) : CombatScriptCommand;

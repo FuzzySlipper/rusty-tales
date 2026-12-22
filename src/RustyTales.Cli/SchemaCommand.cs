@@ -2140,13 +2140,16 @@ internal static class SchemaCommand
                 {
                     new { command = "combat inspect", description = "Observe phase, active actor, legal actions, targets, moves, budgets and tracks without advancing." },
                     new { command = "combat control <actor-id> auto|manual", description = "Change the controller for one stable Core actor ID." },
-                    new { command = "combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>]", description = "Submit one legal Core action and explicit targets/path." },
+                    new { command = "combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] [--else <action-id> [target-id...]]", description = "Submit one legal Core action and explicit targets/path. In simultaneous turns it is an order, and --else gives what the fighter does instead if it has become impossible at its moment; everything after --else belongs to that second action." },
                     new { command = "combat move <actor-id> <action-id> <target-id> <x,y;x,y>", description = "Submit an authored movement action and path exactly as written." },
-                    new { command = "combat end-turn <actor-id>", description = "End the active actor's turn." },
+                    new { command = "combat end-turn <actor-id>", description = "End the active actor's turn; in simultaneous turns, that fighter has given all its orders." },
+                    new { command = "combat take-back <actor-id>", description = "In simultaneous turns, take back every order the fighter has given this round, and give others. It works until everyone is ready." },
+                    new { command = "combat ready", description = "In simultaneous turns, no player's fighter has more orders to give, and the round plays out." },
                     new { command = "combat decide <decision-id> [option-id]", description = "Accept or decline a pending interrupt/post-roll option." },
                     new { command = "combat auto-step", description = "Advance the active manual actor through one automatic Core turn, then restore manual control." },
                     new { command = "combat continue", description = "Go on with a fight that stopped partway through a turn's time, because something due then failed. The turn itself isn't taken again." },
                 },
+                simultaneous = "In a combat with \"turns\": \"simultaneous\" the clock holds while orders are given. combat.plan lists the orders given and who may still give one (waitingIds). Any of the players' fighters can be named in any order; the round plays out once each has spent its budget or said end-turn.",
                 path = "A path is a semicolon-separated list of x,y cells. Each offered move lists targetIds; choose a path associated with the action's first selected target. A mismatched pair is refused before movement, spending or random price commitment. IDs and choices come from combat.pendingDecision; action IDs are stable machine IDs and do not include display names. CLI does not resolve rules.",
                 spellCosts = "SpellCosts contains known or committed resource prices. A random price remains null until a legal spell is selected, then is retained across save/resume. An accepted selection can report an unaffordable price without casting or spending; inspect the updated choice before retrying.",
                 example = System.Text.Json.JsonDocument.Parse(LiveCombatExample).RootElement,
@@ -2162,6 +2165,7 @@ internal static class SchemaCommand
         output.Line("Each offered move lists targetIds. Choose the target first and use its associated path; mismatched pairs are refused before movement, spending or random price commitment.");
         output.Line("`--combat-control manual` suspends the party at a decision; enemies remain automatic. The default is automatic.");
         output.Line("`combat auto-step` assists one manual turn and restores manual control; use `combat control <actor-id> auto` for a persistent takeover.");
+        output.Line("With \"turns\": \"simultaneous\" these commands give orders while the clock holds: any of the players' fighters may be named, `combat action ... --else <action-id> [target-id...]` adds a fallback, `combat take-back <actor-id>` takes a fighter's orders back, and the round plays out once each has spent its budget or said end-turn, or at `combat ready`.");
         output.Line("Add `--trace` for a side-effect-free decision projection; inspection and trace do not roll dice.");
         output.Line("SpellCosts contains known or committed prices; a random price stays null until a legal spell is selected. An accepted unaffordable price leaves resources unchanged, and retries use the same saved quote.");
         output.Line();

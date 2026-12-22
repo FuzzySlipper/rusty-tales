@@ -576,10 +576,27 @@ internal static class ConsoleCommands
                 return TryShortMove(decision, words, out payload, out notice);
 
             case "act" or "attack" or "strike" or "shoot" or "use" or "cast":
-                return TryShortAction(session, combat, decision, verb, words, out payload, out notice);
+                return TryShortOrder(session, combat, decision, verb, words, out payload, out notice);
+
+            case "take-back":
+                string? takeBackActor = words.Length >= 2
+                    ? ResolveCombatActor(session, combat, string.Join(' ', words[1..]), out notice)
+                    : decision?.ActorId;
+                if (takeBackActor is null)
+                {
+                    notice ??= "Name whose orders to take back.";
+                    return false;
+                }
+
+                payload = new JsonObject { ["action"] = "combat-take-back", ["actor"] = takeBackActor };
+                return true;
+
+            case "ready":
+                payload = new JsonObject { ["action"] = "combat-ready" };
+                return true;
 
             default:
-                notice = $"In combat, type `inspect`, `attack [target]`, `act <action> [target]`, `move <x,y>`, `end`, `auto`/`manual`, `decide <option|decline>`, `continue`, or full `combat ...` commands. Type `help` for details.";
+                notice = $"In combat, type `inspect`, `attack [target]`, `act <action> [target]`, `move <x,y>`, `end`, `auto`/`manual`, `decide <option|decline>`, `continue`, or full `combat ...` commands. In simultaneous turns, also `take-back [actor]`, `ready` and `act <action> [target] --else <action> [target]`. Type `help` for details.";
                 return false;
         }
     }
@@ -686,34 +703,18 @@ internal static class ConsoleCommands
                 };
                 return true;
             }
-            case CombatUseActionCommand useAction:
+            case CombatTakeBackCommand takeBack:
             {
-                string? actor = ResolveCombatActor(session, combat, useAction.ActorId, out notice);
-                if (actor is null)
-                {
-                    return false;
-                }
-
-                CombatActionChoice? matchedChoice = null;
-                if (decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal))
-                {
-                    matchedChoice = ResolveActionChoice(decision.Actions, useAction.ActionId, out string? ambiguityNotice);
-                    if (ambiguityNotice is not null)
-                    {
-                        notice = ambiguityNotice;
-                        return false;
-                    }
-                }
-                string choiceId = matchedChoice?.Id ?? useAction.ActionId;
-                List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, useAction.TargetIds, out notice);
-                if (notice is not null)
-                {
-                    return false;
-                }
-
-                payload = BuildCombatActionPayload(actor, choiceId, targets, useAction.Path, useAction.Power);
-                return true;
+                string? actor = ResolveCombatActor(session, combat, takeBack.ActorId, out notice);
+                payload = actor is null ? null : new JsonObject { ["action"] = "combat-take-back", ["actor"] = actor };
+                return payload is not null;
             }
+            case CombatReadyCommand:
+                payload = new JsonObject { ["action"] = "combat-ready" };
+                return true;
+            case CombatUseActionCommand useAction:
+                payload = ActionPayload(session, combat, decision, useAction, out notice);
+                return payload is not null;
             case CombatMoveCommand move:
             {
                 string? actor = ResolveCombatActor(session, combat, move.ActorId, out notice);
@@ -746,6 +747,44 @@ internal static class ConsoleCommands
                 notice = CombatScript.Usage;
                 return false;
         }
+    }
+
+    /// <summary>An action's payload with its names resolved, its fallback's too, or null and why there is none.</summary>
+    private static JsonObject? ActionPayload(GameSession session, CombatObservation combat, CombatDecision? decision, CombatUseActionCommand useAction, out string? notice)
+    {
+        if (ResolveCombatActor(session, combat, useAction.ActorId, out notice) is not string actor)
+        {
+            return null;
+        }
+
+        CombatActionChoice? matchedChoice = null;
+        if (decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal))
+        {
+            matchedChoice = ResolveActionChoice(decision.Actions, useAction.ActionId, out notice);
+            if (notice is not null)
+            {
+                return null;
+            }
+        }
+
+        List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, useAction.TargetIds, out notice);
+        if (notice is not null)
+        {
+            return null;
+        }
+
+        JsonObject payload = BuildCombatActionPayload(actor, matchedChoice?.Id ?? useAction.ActionId, targets, useAction.Path, useAction.Power);
+        if (useAction.Otherwise is CombatUseActionCommand otherwise)
+        {
+            if (ActionPayload(session, combat, decision, otherwise, out notice) is not JsonObject fallback)
+            {
+                return null;
+            }
+
+            payload["otherwise"] = fallback;
+        }
+
+        return payload;
     }
 
     private static bool TryShortDecide(CombatDecision? decision, string[] words, out JsonObject? payload, out string? notice)
@@ -866,6 +905,33 @@ internal static class ConsoleCommands
         return false;
     }
 
+    /// <summary>A short action, with after <c>--else</c> the one to fall back on in simultaneous turns.</summary>
+    private static bool TryShortOrder(
+        GameSession session,
+        CombatObservation combat,
+        CombatDecision? decision,
+        string verb,
+        string[] words,
+        out JsonObject? payload,
+        out string? notice)
+    {
+        int split = Array.IndexOf(words, "--else");
+        if (split < 0)
+        {
+            return TryShortAction(session, combat, decision, verb, words, out payload, out notice);
+        }
+
+        if (!TryShortAction(session, combat, decision, verb, words[..split], out payload, out notice)
+            || !TryShortAction(session, combat, decision, "act", ["act", .. words[(split + 1)..]], out JsonObject? fallback, out notice))
+        {
+            payload = null;
+            return false;
+        }
+
+        payload!["otherwise"] = fallback;
+        return true;
+    }
+
     private static bool TryShortAction(
         GameSession session,
         CombatObservation combat,
@@ -966,7 +1032,9 @@ internal static class ConsoleCommands
                     {
                         string activeName = combat.Combatants.FirstOrDefault(c => c.Id == decision.ActorId)?.Name ?? decision.ActorId;
                         string otherName = combat.Combatants.FirstOrDefault(c => c.Id == namedActor)?.Name ?? namedActor;
-                        notice = $"It is {activeName}'s turn, not {otherName}'s.";
+                        notice = combat.Plan is null
+                            ? $"It is {activeName}'s turn, not {otherName}'s."
+                            : $"{activeName} is asked for orders first. For {otherName}, use `combat action {namedActor} <action-id> [target-id...]`.";
                         return false;
                     }
 
@@ -1376,7 +1444,14 @@ internal static class ConsoleCommands
         }
 
         string endHint = decision.CanEndTurn ? " | end" : "";
-        return $"Round {combat.Round} · {who}: {string.Join("; ", parts)}{endHint}";
+        string line = $"Round {combat.Round} · {who}: {string.Join("; ", parts)}{endHint}";
+        if (combat.Plan is not { Orders.Count: > 0 } plan)
+        {
+            return line;
+        }
+
+        string NameOf(string id) => combat.Combatants.FirstOrDefault(member => member.Id == id)?.Name ?? id;
+        return $"{line} | take-back | ready\nOrders: {string.Join("; ", plan.Orders.Select(order => $"{NameOf(order.ActorId)}: {order.Describe(NameOf)}"))}";
     }
 
     private static string ShortActionId(CombatActionChoice action) => LocalId(action.ActionId);
@@ -1627,7 +1702,7 @@ internal static class ConsoleCommands
 
         return session.Screen switch
         {
-            Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack tale.goblin.4'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack tale.goblin.4'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, take-back [actor] and ready (orders of simultaneous turns, where act takes --else <action> [target]), continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }

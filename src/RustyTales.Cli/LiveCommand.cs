@@ -56,13 +56,14 @@ internal static class LiveCommand
           inv [member|close], equip party1 C5, unequip <member> <item|slot>, move A1 1/worn,
           use <member> <item|C5> [target], cast <member> <spell> [target],
           combatmode <auto|manual> [member], save [slot], load [slot], say <msg>, help,
-          attack Skeleton 2, act <action> <target>, move <x,y>, end, auto [actor|all], continue
+          attack Skeleton 2, act <action> <target> [--else <action> <target>], move <x,y>, end, take-back [actor], ready, auto [actor|all], continue
 
         Act payloads (`tales live act`, tales.command.v1 JSON):
           {"action":"open","campaign":"ultima-vale","seed":"7"}
           {"action":"play","command":"choose 1"}
           {"action":"combat-action","actor":"ada.2","choice":"...","targets":["tale.goblin.4"]}
           {"action":"combat-end-turn","actor":"ada.2"}
+          {"action":"combat-take-back","actor":"ada.2"}  {"action":"combat-ready"}   (orders of simultaneous turns; combat-action also takes "otherwise": {"choice","targets"})
           {"action":"continue"}
 
         External companion seats (`tales live seat`):

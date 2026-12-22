@@ -2035,6 +2035,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             winner = observation.Winner,
             fledSide = observation.FledSide,
             pendingDecision = observation.PendingDecision is CombatDecision decision ? DecisionJson(decision) : null,
+            plan = observation.Plan is RoundPlanObservation plan ? PlanJson(plan) : null,
             combatants = observation.Combatants.Select(CombatantJson),
             facts = observation.Facts.Select(fact => new { kind = fact.Kind, text = fact.Describe(), rolls = fact.Rolls.Select(RollJson) }),
         };
@@ -2127,6 +2128,25 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         };
     }
 
+    private static object PlanJson(RoundPlanObservation plan) => new
+    {
+        stage = plan.Stage.ToString(),
+        waitingIds = plan.WaitingIds,
+        orders = plan.Orders.Select(OrderJson),
+    };
+
+    private static object OrderJson(PlannedOrder order) => new
+    {
+        actorId = order.ActorId,
+        name = order.Name,
+        actionId = order.Use?.ActionId,
+        targetIds = order.TargetIds,
+        path = order.Path?.Select(point => CellJson(point)),
+        power = order.Power,
+        landsAtMs = order.LandsAtMs,
+        otherwise = order.Otherwise is PlannedOrder otherwise ? OrderJson(otherwise) : null,
+    };
+
     private static object CombatantJson(CombatantObservation combatant)
     {
         return new
@@ -2193,6 +2213,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 .ThenBy(member => member.Board!.Value.X)
                 .Select(member => $"{member.Name} ({member.Id}) at {member.Board!.Value.X},{member.Board!.Value.Y} row {member.Row} depth {member.Depth}{(member.Defeated ? " down" : "")}");
             writer.WriteLine($"    board side {side.Key}: {string.Join("; ", places)}");
+        }
+
+        foreach (PlannedOrder order in observation.Plan?.Orders ?? [])
+        {
+            writer.WriteLine($"    order {order.ActorId}: {order.Describe(id => id)}");
         }
 
         if (observation.PendingDecision is CombatDecision decision)

@@ -2442,9 +2442,21 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <summary>Submits an ordinary action through the Core live combat owner.</summary>
-    public void CombatAction(IEngineContext engine, string actorId, string actionId, IReadOnlyList<string> targetIds, IReadOnlyList<Cell>? path, int? power = null)
+    public void CombatAction(IEngineContext engine, CombatCommand.UseAction action)
     {
-        SubmitCombat(engine, new CombatCommand.UseAction(actorId, actionId, targetIds, path, power));
+        SubmitCombat(engine, action);
+    }
+
+    /// <summary>Takes back a fighter's orders for a round of simultaneous turns.</summary>
+    public void CombatTakeBack(IEngineContext engine, string actorId)
+    {
+        SubmitCombat(engine, new CombatCommand.TakeBack(actorId));
+    }
+
+    /// <summary>Starts a round of simultaneous turns with the orders given so far.</summary>
+    public void CombatReady(IEngineContext engine)
+    {
+        SubmitCombat(engine, new CombatCommand.Ready());
     }
 
     /// <summary>Ends the active actor's turn without spending a future action.</summary>

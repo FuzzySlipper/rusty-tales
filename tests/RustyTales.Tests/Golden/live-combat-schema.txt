@@ -1,11 +1,12 @@
 $ tales schema live-combat
 Live combat commands are script lines under `tales play`:
-  combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat decide <decision-id> [option-id] | combat auto-step | combat continue
+  combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] [--else <action-id> [target-id...]] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat take-back <actor-id> | combat ready | combat decide <decision-id> [option-id] | combat auto-step | combat continue
 
 Use `combat inspect` to discover stable actor/action/target IDs. Paths are semicolon-separated x,y cells; submit the copied machine IDs.
 Each offered move lists targetIds. Choose the target first and use its associated path; mismatched pairs are refused before movement, spending or random price commitment.
 `--combat-control manual` suspends the party at a decision; enemies remain automatic. The default is automatic.
 `combat auto-step` assists one manual turn and restores manual control; use `combat control <actor-id> auto` for a persistent takeover.
+With "turns": "simultaneous" these commands give orders while the clock holds: any of the players' fighters may be named, `combat action ... --else <action-id> [target-id...]` adds a fallback, `combat take-back <actor-id>` takes a fighter's orders back, and the round plays out once each has spent its budget or said end-turn, or at `combat ready`.
 Add `--trace` for a side-effect-free decision projection; inspection and trace do not roll dice.
 SpellCosts contains known or committed prices; a random price stays null until a legal spell is selected. An accepted unaffordable price leaves resources unchanged, and retries use the same saved quote.
 

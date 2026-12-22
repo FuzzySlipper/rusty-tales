@@ -1908,6 +1908,7 @@ public sealed partial class CombatRunner
         state.PendingRoundStartSchedule = _pendingRoundStartSchedule;
         state.LastTickEventRound = _lastTickEventRound;
         state.LastTickEventTick = _lastTickEventTick;
+        state.Plan = _plan?.Copy();
     }
 
     private void RestoreScheduleAndEffects(CombatContinuationState state)
@@ -1934,5 +1935,6 @@ public sealed partial class CombatRunner
         _pendingRoundStartSchedule = state.PendingRoundStartSchedule;
         _lastTickEventRound = state.LastTickEventRound;
         _lastTickEventTick = state.LastTickEventTick;
+        _plan = state.Plan?.Copy();
     }
 }

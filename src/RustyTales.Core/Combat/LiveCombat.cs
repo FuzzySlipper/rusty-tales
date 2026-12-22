@@ -319,6 +319,9 @@ public sealed record CombatObservation(
 
     /// <summary>Active first-class timed combat effects (wards, clouds, barriers, auras, countdowns).</summary>
     public IReadOnlyList<CombatTimedEffectState> TimedEffects { get; init; } = [];
+
+    /// <summary>The round's orders, in a fight of simultaneous turns.</summary>
+    public RoundPlanObservation? Plan { get; init; }
 }
 
 /// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
@@ -497,16 +500,27 @@ public sealed record CombatantObservation(
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
 {
-    /// <summary>Take one action with explicit targets and, when applicable, a path and optional spell cast power level.</summary>
+    /// <summary>
+    /// Take one action with explicit targets and, when applicable, a path and optional spell cast power level.
+    /// In simultaneous turns it is an order for the round, and <paramref name="Otherwise"/> is what the same actor
+    /// does at that moment if it has become impossible.
+    /// </summary>
     public sealed record UseAction(
         string ActorId,
         string ActionId,
         IReadOnlyList<string> TargetIds,
         IReadOnlyList<Cell>? Path = null,
-        int? Power = null) : CombatCommand;
+        int? Power = null,
+        UseAction? Otherwise = null) : CombatCommand;
 
-    /// <summary>Finish the active actor's turn, even when some budget remains.</summary>
+    /// <summary>Finish the active actor's turn, even when some budget remains. In simultaneous turns, the actor has given all its orders.</summary>
     public sealed record EndTurn(string ActorId) : CombatCommand;
+
+    /// <summary>In simultaneous turns, take back every order the actor has given this round.</summary>
+    public sealed record TakeBack(string ActorId) : CombatCommand;
+
+    /// <summary>In simultaneous turns, every player's fighter has given all its orders.</summary>
+    public sealed record Ready : CombatCommand;
 
     /// <summary>
     /// Accept one currently offered option, or decline when
@@ -729,6 +743,9 @@ public sealed class CombatContinuationState
 
     /// <summary>Tick on which combat.tick was last raised (R12004-15).</summary>
     public int LastTickEventTick { get; set; } = int.MinValue;
+
+    /// <summary>The open round's orders, in a fight of simultaneous turns.</summary>
+    public RoundPlan? Plan { get; set; }
 
     public List<CombatantState> Combatants { get; set; } = [];
 

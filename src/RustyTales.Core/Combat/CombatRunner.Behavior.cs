@@ -190,7 +190,7 @@ public sealed partial class CombatRunner
                 RecordBehaviorTrace();
                 if (proposal.Flees)
                 {
-                    Escape(actor);
+                    Flee(actor);
                 }
 
                 EndBehaviorTurn(actor);

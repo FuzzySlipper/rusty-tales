@@ -591,7 +591,7 @@ public sealed partial class CombatRunner
         Func<Definition, bool>? fits = null,
         PendingDamage? damage = null)
     {
-        if (_interrupted.Count > 1 || reactor.Defeated || reactor == source || HasPreventingCondition(reactor))
+        if (_interrupted.Count > 1 || IsFalling(reactor) || reactor == source || HasPreventingCondition(reactor))
         {
             return;
         }
@@ -747,6 +747,11 @@ public sealed partial class CombatRunner
         if (target.Side == source.Side)
         {
             return;
+        }
+
+        if (_plan is { Held: true } plan)
+        {
+            plan.HarmedBy[target.Id] = source.Id;
         }
 
         if (damage > 0m)

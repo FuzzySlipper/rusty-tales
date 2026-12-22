@@ -27,7 +27,8 @@ playtest them in the local **Tales Workbench**, verify them headlessly with the
   steps and time jumps, including when a calendar changes the clock speed.
   Use on-map tactics bodies (with physics ragdolls, active motor drives, and
   severable figure parts), structured systemic interactions (substances, tags,
-  and environmental propagation), or event-driven turn-based combat in
+  and environmental propagation), or event-driven turn-based combat (one fighter
+  at a time, or simultaneous turns planned together and resolved at once) in
   orthographic 3D `tactical` grids, eye-level `first_person` lineups, and
   `side_view` formations — all sharing `IGridTopology` + `GridSearch` and
   `"layout": "from_area"` projection.

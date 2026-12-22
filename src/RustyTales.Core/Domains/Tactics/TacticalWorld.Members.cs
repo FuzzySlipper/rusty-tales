@@ -369,8 +369,18 @@ internal sealed partial class TacticalWorld
             long roll = _context.Dice.Roll(1, 10000);
             if (roll <= threshold)
             {
-                if (pain.Interrupt && struck.Actors.TryGetValue(hitActor.Id, out ActorState? actorState) && actorState.Action is RunningAction running)
+                if (pain.Interrupt && !LandsFirst(hitActor, CutByPain))
                 {
+                    CutByPain();
+                }
+
+                void CutByPain()
+                {
+                    if (!struck.Actors.TryGetValue(hitActor.Id, out ActorState? actorState) || actorState.Action is not RunningAction running)
+                    {
+                        return;
+                    }
+
                     TimedAction runningDef = ActionNamed(running.Action);
                     string phaseName = running.Phase >= 0 && running.Phase < TacticsActionTypes.Phases.Count ? TacticsActionTypes.Phases[running.Phase] : "";
                     bool canInterrupt = pain.ForceInterrupt || runningDef.Interruptible.Any(p => string.Equals(p, phaseName, StringComparison.Ordinal));
@@ -429,6 +439,16 @@ internal sealed partial class TacticalWorld
     /// </summary>
     private void Fall(Actor actor, Actor? by)
     {
+        if (_state.Moment is RoundMoment moment)
+        {
+            if (!moment.IsFalling(actor.Id))
+            {
+                moment.Falls.Add((actor, by));
+            }
+
+            return;
+        }
+
         TacticalBody body = actor.Body;
         BodyPlacement placement = PlacementOf(body);
         if (body.Actors.TryGetValue(actor.Id, out ActorState? state) && state.Action is RunningAction running)

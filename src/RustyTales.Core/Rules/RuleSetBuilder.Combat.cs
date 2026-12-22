@@ -131,11 +131,17 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
+            bool simultaneous = combat.Json.TryGetProperty("turns", out JsonElement turns) && turns.GetString() == "simultaneous";
+            if (simultaneous && (elective || actionSlots))
+            {
+                Error(combat, "combat.turns", "$.turns", $"In simultaneous turns nobody goes first, so they can't be combined with {(elective ? "initiative_mode \"elective\"" : "schedule.mode \"action_slots\"")}. Remove one of the two.");
+            }
+
             bool hasAnyRolledInitiativeField = combat.Json.TryGetProperty("initiative", out _)
                 || combat.Json.TryGetProperty("initiative_by", out _)
                 || combat.Json.TryGetProperty("initiative_order", out _)
                 || combat.Json.TryGetProperty("initiative_each", out _);
-            if ((!elective && !actionSlots) || (actionSlots && hasAnyRolledInitiativeField))
+            if ((!elective && !actionSlots && !simultaneous) || (actionSlots && hasAnyRolledInitiativeField))
             {
                 foreach (string field in new[] { "initiative", "initiative_by", "initiative_order", "initiative_each" })
                 {

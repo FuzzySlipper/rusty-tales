@@ -302,6 +302,24 @@ internal sealed partial class TacticalWorld
         return null;
     }
 
+    /// <summary>
+    /// While turns on the map hold the clock, the party's step or turn is done as soon as it starts: a turn is free, and a
+    /// step takes its time from the round's movement.
+    /// </summary>
+    internal void MoveWhileHeld(TacticalBody body)
+    {
+        if (body.Motion is not BodyMotion motion || !TacticsPacing.IsHoldingClock(_context.Runner))
+        {
+            return;
+        }
+
+        Commit(body);
+        if (motion.Kind != "turn")
+        {
+            TacticsPacing.SpendMovement(_context.Runner, Math.Max(1, motion.EndMs - motion.StartMs), _context.Dice, _context.FactSink);
+        }
+    }
+
     /// <summary>Asks <see cref="Sdk.TacticsHooks.MayMove"/> whether <paramref name="body"/> may start a move now; returns the refusal reason or null.</summary>
     private string? MayMoveReason(TacticalBody body, BodyPlacement placement, string kind, Facing direction, bool fromScript = false)
     {

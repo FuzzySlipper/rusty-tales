@@ -682,6 +682,30 @@ choosing the highest score and retaining listing order for ties. The choice is
 recorded as an `initiative_choice` combat fact, so a transcript exposes the
 policy's result.
 
+**Simultaneous turns.** With `"turns": "simultaneous"` nobody waits for a turn.
+The clock holds while every fighter is given orders, and then the round passes
+at once, `round_seconds` long, with each order landing at its own moment: the
+action's `lands_at`, in hundredths of the round (50 when it says nothing). The
+rules that make this fair and repeatable:
+
+- Whoever is at the keyboard may order their fighters in any sequence, and take
+  orders back until the last one is ready. The sequence never changes the
+  result, and neither does a save made while planning. Fighters who choose for
+  themselves do so last, from the same starting position.
+- Everything that lands at one moment lands before anyone falls to it, so two
+  equally fast killing blows both kill. Whether an order is possible is asked
+  once for the whole moment, before any of it is carried out. Reactions happen
+  inside the order they answer.
+- What the clock had due at that moment (a poison's pulse, a timer) comes after
+  the orders of the moment. What was due earlier has already happened, and may
+  have stopped them.
+- An order that has become impossible (its target gone, its fighter down or
+  stunned) is lost and reported as `order_lost`, unless it was given with
+  another to fall back on.
+- A fight in which everyone falls is lost for the party.
+
+The same way to play exists on the map, as a pacing (see Runtime).
+
 A combat can declare `flee` rules that test at the start of a creature's turn,
 and an action can use the `flee` operation. Escaping marks the creature out of
 the fight without treating it as felled; when every member of a side has
@@ -1493,6 +1517,17 @@ advances the clock, as `wait` does, until the party's actors are free again
 (no step, turn or timed action in progress), so the world moves as far as the
 party's act takes. `wait <duration>` passes more; the Game never advances it
 between commands, and `hold` and `tick` are refused there.
+
+A fight on the map can also be taken in turns without leaving it, in any clocked
+area: `pacing turn` holds the clock at whoever of the party is ready next, and
+`pacing simultaneous` holds it until each of the party has an order (`act`, with
+`--else` for a fallback; `pass`; `take-back`), then plays one round for everyone.
+Actions keep the timing they have in real time, so a quick one lands before a
+slow one, and the rules for one moment are those of simultaneous turns on a
+separate screen: all blows of a moment land, then the fallen fall, then what else
+was due happens. A foe that isn't in reach comes closer and acts in the same
+round if it still can. A shot in flight strikes when it arrives. After either
+kind of round the party may move for `turn_movement_ms`.
 
 Rest, travel and training take time and have their result at the end of it. The fare or fee is paid first, and the party
 arrives, or the level comes, once the time has passed, if that is still possible: `arrive_when` can find a harbour closed, and a

@@ -678,13 +678,14 @@ internal static class GameCommands
                     return emittedControlLines;
                 }
                 case "combat-action":
-                {
-                    int? power = payload.TryGetProperty("power", out JsonElement powerEl) && powerEl.ValueKind == JsonValueKind.Number && powerEl.TryGetInt32(out int parsedPower)
-                        ? parsedPower
-                        : null;
-                    session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power);
+                    session.CombatAction(engine, CombatUse(payload, Text(payload, "actor")));
                     break;
-                }
+                case "combat-take-back":
+                    session.CombatTakeBack(engine, Text(payload, "actor"));
+                    break;
+                case "combat-ready":
+                    session.CombatReady(engine);
+                    break;
                 case "combat-continue":
                     session.CombatContinue();
                     break;
@@ -1009,6 +1010,18 @@ internal static class GameCommands
             "manual" => CombatControlMode.Manual,
             string mode => throw new PayloadException($"\"mode\" must be auto or manual, not '{mode}'"),
         };
+    }
+
+    /// <summary>An action's payload; <c>"otherwise"</c> holds its fallback, with a choice, targets, path and power of its own.</summary>
+    private static CombatCommand.UseAction CombatUse(JsonElement payload, string actorId)
+    {
+        int? power = payload.TryGetProperty("power", out JsonElement powerEl) && powerEl.ValueKind == JsonValueKind.Number && powerEl.TryGetInt32(out int parsedPower)
+            ? parsedPower
+            : null;
+        CombatCommand.UseAction? otherwise = payload.TryGetProperty("otherwise", out JsonElement fallback) && fallback.ValueKind == JsonValueKind.Object
+            ? CombatUse(fallback, actorId)
+            : null;
+        return new CombatCommand.UseAction(actorId, CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power, otherwise);
     }
 
     private static string CombatActionId(JsonElement payload)

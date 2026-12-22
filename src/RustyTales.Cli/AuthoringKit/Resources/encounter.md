@@ -206,10 +206,16 @@ combat end-turn <actor-id>
 combat decide <decision-id> [option-id]
 combat auto-step
 combat continue
+combat take-back <actor-id>
+combat ready
 ```
 
 `combat continue` goes on with a fight that stopped partway through a turn's
 time, because something due then failed.
+In a combat with `"turns": "simultaneous"`, `combat action` gives an order that
+lands later in the round. Add `--else <action-id> [target-id...]` for what to do
+if it has become impossible. `combat take-back` takes a fighter's orders back, and
+`combat ready` starts the round before everyone's budget is spent.
 `combat auto-step` takes one automatic turn and restores manual control;
 `combat control ... auto` is a persistent takeover. Resource prices and tracks
 are part of `combat inspect`. An invalid command or path is refused before

@@ -252,7 +252,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         Playing = true;
         try
         {
-            runner.PlayFightTime(fight.OwedMs ?? 0, _combatDice!.Random, _facts, left => fight.OwedMs = left);
+            runner.PlayFightTime(fight.OwedMs ?? 0, _combatDice!.Random, _facts, left => fight.OwedMs = left, fight.OrdersLandNext);
         }
         catch
         {
@@ -875,13 +875,16 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         CombatResult result = _combat.Result();
         EndFightConditions(result.Sides.SelectMany(side => side.Members).Select(member => member.Character), facts);
-        bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
+
+        // When everyone has fallen nobody has won, and the party has lost.
+        bool allFell = result.Winner is null && result.FledSide is null && result.Sides[0].Members.All(member => member.Defeated);
+        bool drawFlees = result.Winner is null && !allFell && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
             : result.Winner switch
             {
                 0 => FightOutcome.Won,
-                null => FightOutcome.Undecided,
+                null when !allFell => FightOutcome.Undecided,
                 _ => FightOutcome.Lost,
             };
         List<FightMember> members = pending.Members

@@ -54,8 +54,18 @@ public sealed record AreaRespawnedFact(string AreaId, int Generation, int Spawne
         string.Create(CultureInfo.InvariantCulture, $"Area {AreaId} respawned (generation {Generation}, {SpawnedCount} encounters, day {Day:0.##}).");
 }
 
+/// <summary>An order of a round of simultaneous turns was given, or was lost because it had become impossible (then <paramref name="Reason"/> says why, and what the fighter does instead).</summary>
+public sealed record RoundOrderFact(string AreaId, string ActorId, string Name, string Order, string State, string? Reason, long AtMs) : PlayFact
+{
+    public override string Kind => "round_order";
+
+    public override string Describe() => State == "given"
+        ? $"{Name} will {Order}."
+        : $"{Name}'s order to {Order} is lost: {Reason!.TrimEnd('.')}.";
+}
+
 /// <summary>Emitted when live combat pacing switches between real-time and turn-based, or advances round/phase.</summary>
-public sealed record TacticsPacingFact(string AreaId, bool TurnBased, int Round, string Phase, string? CurrentActor, long MovementLeftMs) : PlayFact
+public sealed record TacticsPacingFact(string AreaId, bool TurnBased, int Round, string Phase, string? CurrentActor, long MovementLeftMs, bool Simultaneous = false) : PlayFact
 {
     public override string Kind => "tactics_pacing";
 
@@ -74,6 +84,16 @@ public sealed record TacticsPacingFact(string AreaId, bool TurnBased, int Round,
         if (Phase == "action" && CurrentActor is not null)
         {
             return $"Turn-based Round {Round} — {CurrentActor}'s turn.";
+        }
+
+        if (Phase == "orders")
+        {
+            return $"Simultaneous Round {Round} — orders wanted from {CurrentActor}.";
+        }
+
+        if (Phase == "landing")
+        {
+            return $"Simultaneous Round {Round} — everyone acts at once.";
         }
 
         return "Combat pacing: turn-based (idle — no active foes).";

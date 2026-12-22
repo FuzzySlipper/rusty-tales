@@ -109,8 +109,18 @@ internal sealed partial class TacticalWorld
     internal void ThinkSingleBody(TacticalBody body, long nowMs)
     {
         _state.NowMs = nowMs;
-        if (!_bodies.ContainsKey(body.Id) || BehaviorOf(body) is not TacticalBehavior behavior)
+        if (!_bodies.ContainsKey(body.Id))
         {
+            return;
+        }
+
+        if (BehaviorOf(body) is not TacticalBehavior behavior)
+        {
+            if (IsContinuous && PlacementOf(body).CompanionId is not null)
+            {
+                ThinkDefaultCompanion(body);
+            }
+
             return;
         }
 
@@ -697,7 +707,7 @@ internal sealed partial class TacticalWorld
                 if (MemberOf(body, place) is Character member)
                 {
                     anyone = true;
-                    if (!DefeatedRule.Holds(_context.Rules, member))
+                    if (!DownNow(member))
                     {
                         return false;
                     }

@@ -428,6 +428,17 @@ internal sealed class SessionRecorder
 
                 return [];
 
+            case "combat-ready":
+                return ["combat ready"];
+
+            case "combat-take-back":
+                if (payload.TryGetProperty("actor", out JsonElement takeBackActorEl) && takeBackActorEl.ValueKind == JsonValueKind.String)
+                {
+                    return [$"combat take-back {QuoteToken(takeBackActorEl.GetString()!)}"];
+                }
+
+                return [];
+
             case "combat-decide":
                 if (payload.TryGetProperty("decision", out JsonElement decEl) && decEl.ValueKind == JsonValueKind.String)
                 {
@@ -471,6 +482,19 @@ internal sealed class SessionRecorder
         StringBuilder line = new();
         line.Append("combat action ");
         line.Append(QuoteToken(actorEl.GetString()!));
+        AppendUse(line, payload, choiceEl);
+        if (payload.TryGetProperty("otherwise", out JsonElement otherwise) && otherwise.ValueKind == JsonValueKind.Object
+            && otherwise.TryGetProperty("choice", out JsonElement fallbackEl) && fallbackEl.ValueKind == JsonValueKind.String)
+        {
+            line.Append(" --else");
+            AppendUse(line, otherwise, fallbackEl);
+        }
+
+        return line.ToString();
+    }
+
+    private static void AppendUse(StringBuilder line, JsonElement payload, JsonElement choiceEl)
+    {
         line.Append(' ');
         line.Append(QuoteToken(choiceEl.GetString()!));
 
@@ -510,8 +534,6 @@ internal sealed class SessionRecorder
         {
             line.Append(CultureInfo.InvariantCulture, $" --power {power}");
         }
-
-        return line.ToString();
     }
 
     private void AppendLine(JsonObject entry)

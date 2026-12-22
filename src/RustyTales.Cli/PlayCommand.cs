@@ -420,9 +420,11 @@ internal static class PlayCommand
         {
             CombatContinueCommand => runner.Fights.ResumeCombat(random),
             CombatControlCommand control => runner.Fights.SetCombatController(control.ActorId, control.Mode, random),
-            CombatUseActionCommand action => runner.Fights.SubmitCombat(new CombatCommand.UseAction(action.ActorId, action.ActionId, action.TargetIds, action.Path, action.Power), random),
+            CombatUseActionCommand action => runner.Fights.SubmitCombat(action.ToAction(), random),
             CombatMoveCommand move => runner.Fights.SubmitCombat(new CombatCommand.UseAction(move.ActorId, move.ActionId, [move.TargetId], move.Path), random),
             CombatEndTurnCommand endTurn => runner.Fights.SubmitCombat(new CombatCommand.EndTurn(endTurn.ActorId), random),
+            CombatTakeBackCommand takeBack => runner.Fights.SubmitCombat(new CombatCommand.TakeBack(takeBack.ActorId), random),
+            CombatReadyCommand => runner.Fights.SubmitCombat(new CombatCommand.Ready(), random),
             CombatDecisionCommand decision => runner.Fights.SubmitCombat(new CombatCommand.Decide(decision.DecisionId, decision.OptionId), random),
             _ => new CampaignCombatCommandResult(false, "The combat script command is not supported.", CombatScript.EmptyObservation(), []),
         };

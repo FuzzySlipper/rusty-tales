@@ -28,7 +28,10 @@ internal sealed partial class TacticalWorld
     /// Whether <paramref name="actor"/> is a member out of the fight: the combat's defeated rule
     /// holds for it now (<see cref="DefeatedRule"/>).
     /// </summary>
-    private bool Down(Actor actor) => actor.Member is Character member && DefeatedRule.Holds(_context.Rules, member);
+    private bool Down(Actor actor) => actor.Member is Character member && DownNow(member);
+
+    /// <summary>Whether <paramref name="member"/> is down, and didn't only fall to something of the moment still being played.</summary>
+    private bool DownNow(Character member) => DefeatedRule.Holds(_context.Rules, member) && _state.Moment?.IsFalling(member.Id) != true;
 
     internal bool IsActorDown(Actor actor) => Down(actor);
 
@@ -195,9 +198,25 @@ internal sealed partial class TacticalWorld
     /// short first when the new action interrupts it (and the hooks agree); otherwise the
     /// actor is busy.
     /// </summary>
-    public string? StartAction(Actor actor, TimedAction action, bool followUp = false, string? at = null)
+    /// <param name="ordered">Whether it begins as a round of simultaneous turns plays; otherwise, while orders are being given, it becomes one.</param>
+    public string? StartAction(Actor actor, TimedAction action, bool followUp = false, string? at = null, bool ordered = false, (TimedAction Action, string? At)? otherwise = null)
     {
-        if (!followUp && TacticsPacing.ActionTurnRefusal(this, _state, actor) is string turnRefusal)
+        if (!followUp && !ordered && _state.Pacing.Phase == "orders" && PlacementOf(actor.Body).Player)
+        {
+            string key = TacticsRounds.KeyOf(actor);
+            RoundOrder? fallback = otherwise is (TimedAction second, string secondAt) ? new RoundOrder(key, second.Id, secondAt)
+                : otherwise is (TimedAction only, null) ? new RoundOrder(key, only.Id)
+                : null;
+            string words = $"{action.Name}{(at is null ? "" : $" at {at}")}{(otherwise is null ? "" : $", else {otherwise.Value.Action.Name}")}";
+            return TacticsRounds.Give(this, _context.Runner, actor, new RoundOrder(key, action.Id, at, fallback), words, _context.FactSink);
+        }
+
+        if (otherwise is not null)
+        {
+            return "only an order of simultaneous turns can have a fallback (pacing simultaneous).";
+        }
+
+        if (!followUp && !ordered && TacticsPacing.ActionTurnRefusal(this, _state, actor) is string turnRefusal)
         {
             return $"{actor.Name} can't {action.Name}: {turnRefusal}";
         }
@@ -255,7 +274,14 @@ internal sealed partial class TacticalWorld
             durations[0] = maxHoldMs > 0 ? maxHoldMs : 0;
         }
 
-        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target, holding, fullChargeMs, maxHoldMs);
+        decimal charge = 0m;
+        if (holding && ordered)
+        {
+            // No one is asked to release it as the round plays, so it goes off fully charged.
+            (holding, charge, durations[0]) = (false, 1m, fullChargeMs);
+        }
+
+        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target, holding, fullChargeMs, maxHoldMs, charge, charge > 0 ? fullChargeMs : 0);
         EmitPhase(actor, action, state.Action);
         if (target is not null && action.Target is TargetShape targetShape)
         {
@@ -281,6 +307,11 @@ internal sealed partial class TacticalWorld
         foreach (Actor actor in ActorsOf(body).Where(actor => actorId is null || actor.Id.Equals(actorId, StringComparison.OrdinalIgnoreCase)))
         {
             if (!body.Actors.TryGetValue(actor.Id, out ActorState? state) || state.Action is not RunningAction running)
+            {
+                continue;
+            }
+
+            if (LandsFirst(actor, () => Interrupt(body, actor.Id, cause, by)))
             {
                 continue;
             }
@@ -459,21 +490,22 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/> now (a clause, such as "cooling down until 900 ms"), setting aside an action in progress; null when it can.</summary>
-    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item, bool checkAim = true)
+    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item, bool checkAim = true, long? atMs = null)
     {
         slot = null;
         item = null;
+        long now = atMs ?? NowMs;
         if (Down(actor))
         {
             return "down";
         }
 
-        if (state.ReadyMs > NowMs)
+        if (state.ReadyMs > now)
         {
             return $"acts again at {state.ReadyMs} ms";
         }
 
-        if (state.Cooldowns.TryGetValue(action.Id, out long until) && until > NowMs)
+        if (state.Cooldowns.TryGetValue(action.Id, out long until) && until > now)
         {
             return $"cooling down until {until} ms";
         }
@@ -631,6 +663,13 @@ internal sealed partial class TacticalWorld
     private void Advance(Actor actor, ActorState state)
     {
         RunningAction running = state.Action!;
+        if (Down(actor))
+        {
+            // Felled by something other than a blow here: poison, an event.
+            CutShort(actor, state, ActionNamed(running.Action), "down", null);
+            return;
+        }
+
         if (running.Holding && running.Phase == 0)
         {
             CompleteHeldWindup(actor, state, running);
@@ -696,6 +735,8 @@ internal sealed partial class TacticalWorld
                     Strike(actor, action, entered);
                 }
 
+                _state.Moment?.Landing.Remove(TacticsRounds.KeyOf(actor));
+
                 if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
                 {
                     FormationEffect(actor, action);
@@ -716,7 +757,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Offers the follow-ups of a finished action that hold and are ready; the hooks choose one, which starts at once.</summary>
     private void FollowUp(Actor actor, ActorState state, TimedAction action, RunningAction finished)
     {
-        if (action.FollowUps.Count == 0 || finished.Durations.Sum() == 0)
+        if (action.FollowUps.Count == 0 || finished.Durations.Sum() == 0 || _state.Moment?.IsFalling(actor.Id) == true)
         {
             return;
         }

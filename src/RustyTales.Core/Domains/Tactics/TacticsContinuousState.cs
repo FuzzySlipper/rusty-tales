@@ -11,10 +11,19 @@ public sealed class TacticsPacingState
 {
     public bool TurnBased { get; set; }
 
+    /// <summary>Whether turn-based rounds are played with everyone's orders at once (<see cref="TacticsRounds"/>).</summary>
+    public bool Simultaneous { get; set; }
+
+    /// <summary>The orders given for a round of simultaneous turns, then those still to begin as it plays.</summary>
+    public List<RoundOrder> Orders { get; } = [];
+
+    /// <summary>When the round of simultaneous turns being played ends, on the simulation clock.</summary>
+    public long RoundEndsMs { get; set; }
+
     /// <summary>Current round number (1+ when engaged in turn-based mode, 0 otherwise).</summary>
     public int Round { get; set; }
 
-    /// <summary>Current round phase: <c>"none"</c>, <c>"action"</c>, or <c>"movement"</c>.</summary>
+    /// <summary>Current round phase: <c>"none"</c>, <c>"action"</c> or <c>"movement"</c>; in simultaneous turns <c>"orders"</c>, <c>"landing"</c>, then <c>"movement"</c>.</summary>
     public string Phase { get; set; } = "none";
 
     public long RoundElapsedMs { get; set; }
@@ -43,6 +52,8 @@ public sealed class TacticsPacingState
         RoundLengthMs = 0;
         MovementLeftMs = 0;
         CurrentActor = null;
+        Orders.Clear();
+        RoundEndsMs = 0;
         ActedAtMoment.Clear();
         SkippedThisRound.Clear();
         WaitingThisRound.Clear();
@@ -117,6 +128,9 @@ public sealed partial class TacticsState
 {
     /// <summary>Live real-time / turn-based pacing state (persisted when turn-based is active).</summary>
     public TacticsPacingState Pacing { get; } = new();
+
+    /// <summary>What lands at the moment of a round of simultaneous turns being played now; not saved, since nothing waits inside one.</summary>
+    internal RoundMoment? Moment { get; set; }
 
     /// <summary>The defeated bodies that can still be searched, in every area.</summary>
     public List<FallenBody> Fallen { get; } = [];
@@ -213,6 +227,15 @@ public sealed partial class TacticsSection
             TacticsPacingState p = state.Pacing;
             writer.WriteStartObject("pacing");
             writer.WriteBoolean("turn_based", true);
+            if (p.Simultaneous) writer.WriteBoolean("simultaneous", true);
+            if (p.RoundEndsMs > 0) writer.WriteNumber("round_ends_ms", p.RoundEndsMs);
+            if (p.Orders.Count > 0)
+            {
+                writer.WriteStartArray("orders");
+                p.Orders.ForEach(order => WriteOrder(writer, order));
+                writer.WriteEndArray();
+            }
+
             if (p.Round > 0) writer.WriteNumber("round", p.Round);
             if (p.Phase != "none") writer.WriteString("phase", p.Phase);
             if (p.RoundElapsedMs > 0) writer.WriteNumber("round_elapsed_ms", p.RoundElapsedMs);
@@ -379,12 +402,44 @@ public sealed partial class TacticsSection
         }
     }
 
+    private static void WriteOrder(Utf8JsonWriter writer, RoundOrder order)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("actor", order.Key);
+        if (order.Action is not null) writer.WriteString("action", order.Action);
+        if (order.Target is not null) writer.WriteString("target", order.Target);
+        if (order.AtMs > 0) writer.WriteNumber("at_ms", order.AtMs);
+        if (order.Begun) writer.WriteBoolean("begun", true);
+        if (order.Otherwise is RoundOrder otherwise)
+        {
+            writer.WritePropertyName("otherwise");
+            WriteOrder(writer, otherwise);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static RoundOrder ReadOrder(JsonElement json) => new(
+        json.GetProperty("actor").GetString()!,
+        json.TryGetProperty("action", out JsonElement action) ? action.GetString() : null,
+        json.TryGetProperty("target", out JsonElement target) ? target.GetString() : null,
+        json.TryGetProperty("otherwise", out JsonElement otherwise) ? ReadOrder(otherwise) : null,
+        json.TryGetProperty("at_ms", out JsonElement at) ? at.GetInt64() : 0,
+        json.TryGetProperty("begun", out JsonElement begun) && begun.GetBoolean());
+
     private static void ReadContinuousExtensions(JsonElement json, TacticsState state, StateReadContext context)
     {
         if (json.TryGetProperty("pacing", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.Object)
         {
             TacticsPacingState p = state.Pacing;
             p.TurnBased = pEl.TryGetProperty("turn_based", out JsonElement tbEl) && tbEl.GetBoolean();
+            p.Simultaneous = pEl.TryGetProperty("simultaneous", out JsonElement simEl) && simEl.GetBoolean();
+            p.RoundEndsMs = pEl.TryGetProperty("round_ends_ms", out JsonElement endsEl) ? endsEl.GetInt64() : 0;
+            if (pEl.TryGetProperty("orders", out JsonElement ordersEl))
+            {
+                p.Orders.AddRange(ordersEl.EnumerateArray().Select(ReadOrder));
+            }
+
             p.Round = pEl.TryGetProperty("round", out JsonElement rEl) ? rEl.GetInt32() : 0;
             p.Phase = pEl.TryGetProperty("phase", out JsonElement phEl) && phEl.ValueKind == JsonValueKind.String ? phEl.GetString()! : "none";
             p.RoundElapsedMs = pEl.TryGetProperty("round_elapsed_ms", out JsonElement reEl) ? reEl.GetInt64() : 0;

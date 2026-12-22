@@ -60,8 +60,11 @@ internal sealed class LoneFightWorld : IFightWorld
     public bool Play(CombatRunner fight)
     {
         _nowMs += fight.OwedMs ?? 0;
-        fight.EndDueConditions(NowMs);
-        foreach (string id in _stays.Where(stay => stay.Value.EndsMs <= NowMs).OrderBy(stay => stay.Value.EndsMs).Select(stay => stay.Key).ToList())
+
+        // Orders that land now come before what is due at this very moment.
+        long dueMs = fight.OrdersLandNext ? (long)decimal.Ceiling(_nowMs) - 1 : NowMs;
+        fight.EndDueConditions(dueMs);
+        foreach (string id in _stays.Where(stay => stay.Value.EndsMs <= dueMs).OrderBy(stay => stay.Value.EndsMs).Select(stay => stay.Key).ToList())
         {
             _stays.Remove(id);
             fight.Depart(fight.CombatantById(id)!);

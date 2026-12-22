@@ -34,3 +34,10 @@ that relied on a fight stopping the clock should check timers set shortly before
 
 **`combat continue`** goes on with a fight that stopped partway through a turn's time, because something due then
 failed. The turn isn't taken again.
+
+## When everyone falls
+
+A fight in which every fighter on both sides is defeated is now lost for the party: the event runs `on_lose`, and
+the party's defeat is dealt with as in any lost fight. Before, it ran `on_draw`. `on_draw` is left for fights that
+run out of rounds with someone standing on both sides. If a module's `on_draw` dealt with both sides falling, move
+that part to `on_lose`.

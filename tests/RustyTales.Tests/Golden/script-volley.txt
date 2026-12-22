@@ -474,7 +474,7 @@ Operations:
   { "op": "restore_pools", "member": "aria.1" }: Restores one or all named resource pools toward their maximum for one party member or the whole party.
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "tale.ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
-  { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.
+  { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns over the current tactical area.
   { "op": "spawn_body", "id": "ambush_1", "body": "rules:skeleton_body", "character": "rules:skeleton", "count": 2, "pos": [12.5, 8.5, 0], "behavior": "rules:chaser" }: Spawns a runtime tactical body (wave reinforcement, ambush, pursuit unit, or hazard spawn) in the current tactical area and persists it across save/load.
   { "op": "set_attitude", "character": "camp.patrol.anna", "toward": "party", "attitude": "neutral", "reason": "they freed her" }: Gives a character an attitude of its own toward someone, which comes before what its party and faction say. It goes one way and is saved with the character.
   { "op": "set_place_door", "door": "portcullis", "action": "open" }: Opens, closes, or toggles a place_mesh sliding door from a script.

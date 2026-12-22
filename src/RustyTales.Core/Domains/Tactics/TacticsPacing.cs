@@ -36,12 +36,12 @@ internal static class TacticsPacing
             return false;
         }
 
-        // Hold during action phase (awaiting player action) and during movement phase (until player steps or ends phase).
-        return state.Pacing.Phase is "action" or "movement";
+        // Hold while the player chooses an action or gives orders, and during the movement phase (until they step or end it).
+        return state.Pacing.Phase is "action" or "orders" or "movement";
     }
 
-    /// <summary>Whether continuous horizontal movement is currently blocked (waiting for an action order in action phase).</summary>
-    public static string? ContinuousMoveRefusal(CampaignRunner runner)
+    /// <summary>Why the party can't walk now: it is time to act or to give orders, or its movement is spent.</summary>
+    public static string? MoveRefusal(CampaignRunner runner)
     {
         if (TacticsDomain.Find(runner.State.Domains) is not TacticsState state || !state.Pacing.IsHolding)
         {
@@ -55,6 +55,11 @@ internal static class TacticsPacing
             return $"Turn-based action phase: waiting for {who} to act (or pass/wait-turn; turning is free).";
         }
 
+        if (state.Pacing.Phase is "orders" or "landing")
+        {
+            return "Simultaneous turns: everyone moves after the round's orders have played out (turning is free).";
+        }
+
         if (state.Pacing.Phase == "movement" && state.Pacing.MovementLeftMs <= 0)
         {
             return "No movement budget left this round; use end-move to begin the next round.";
@@ -63,7 +68,7 @@ internal static class TacticsPacing
         return null;
     }
 
-    /// <summary>Spends continuous movement budget during the turn-based movement phase; starts next round when exhausted.</summary>
+    /// <summary>Spends movement budget during the turn-based movement phase; starts next round when exhausted.</summary>
     public static void SpendMovement(CampaignRunner runner, long spentMs, DiceRoller dice, List<PlayFact> facts)
     {
         if (TacticsDomain.Find(runner.State.Domains) is not TacticsState state
@@ -85,10 +90,21 @@ internal static class TacticsPacing
         }
     }
 
-    /// <summary>Switches between real-time and turn-based pacing live over the same <see cref="TacticsState"/>.</summary>
-    public static void SetMode(TacticalWorld world, CampaignRunner runner, bool turnBased, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>
+    /// Switches between real time, recovery-ordered turns (<c>turn</c>) and simultaneous turns over the same
+    /// <see cref="TacticsState"/>; <c>toggle</c> leaves turns, or takes them one by one. A change drops the round and its orders; actions already begun go on.
+    /// </summary>
+    public static void SetMode(TacticalWorld world, CampaignRunner runner, string mode, DiceRoller dice, List<PlayFact> facts)
     {
         TacticsPacingState p = TacticsDomain.StateOf(runner.State.Domains).Pacing;
+        bool turnBased = mode == "toggle" ? !p.TurnBased : mode != "real_time";
+        bool simultaneous = turnBased && mode == "simultaneous";
+        if (p.Simultaneous != simultaneous)
+        {
+            p.ResetRoundState();
+            p.Simultaneous = simultaneous;
+        }
+
         if (!turnBased)
         {
             p.TurnBased = false;
@@ -163,6 +179,11 @@ internal static class TacticsPacing
     public static string? WaitCurrentTurn(TacticalWorld world, CampaignRunner runner, DiceRoller dice, List<PlayFact> facts)
     {
         TacticsPacingState p = TacticsDomain.StateOf(runner.State.Domains).Pacing;
+        if (p.Simultaneous)
+        {
+            return "simultaneous turns have no order to wait in; pass does nothing this round.";
+        }
+
         if (!p.IsHolding || p.Phase != "action" || p.CurrentActor is null)
         {
             return "not waiting for a party turn in turn-based mode.";
@@ -205,6 +226,11 @@ internal static class TacticsPacing
         if (p.Phase == "movement")
         {
             return "currently in the movement phase; finish moving or use end-move to start the next round.";
+        }
+
+        if (p.Phase == "landing")
+        {
+            return "this round's orders are playing out.";
         }
 
         string key = ActorKey(actor.Body.Id, actor.Id);
@@ -253,6 +279,13 @@ internal static class TacticsPacing
             ["round_length_ms"] = p.RoundLengthMs,
             ["movement_left_ms"] = p.MovementLeftMs,
         };
+        if (p.Simultaneous)
+        {
+            obj["simultaneous"] = true;
+            obj["waiting"] = new JsonArray(p.Phase == "orders" ? TacticsRounds.Waiting(world, p).Select(actor => (JsonNode)actor.Id).ToArray() : []);
+            obj["orders"] = new JsonArray(p.Orders.Where(order => order.Action is not null).Select(order => (JsonNode)OrderJson(order)).ToArray());
+        }
+
         if (p.CurrentActor is string cur)
         {
             obj["current_actor_id"] = DisplayActorKey(cur);
@@ -278,6 +311,29 @@ internal static class TacticsPacing
         return obj;
     }
 
+    private static JsonObject OrderJson(RoundOrder order)
+    {
+        JsonObject json = new() { ["actor_id"] = DisplayActorKey(order.Key), ["action"] = order.Action };
+        if (order.Target is not null)
+        {
+            json["target"] = order.Target;
+        }
+
+        if (order.Otherwise is RoundOrder otherwise)
+        {
+            json["otherwise"] = OrderJson(otherwise);
+        }
+
+        return json;
+    }
+
+    /// <summary>Whether the party and someone it is at odds with both still stand here.</summary>
+    public static bool IsEngaged(TacticalWorld world)
+    {
+        List<(TacticalWorld.Actor Actor, bool IsParty)> engaged = EngagedActors(world);
+        return engaged.Any(e => e.IsParty) && engaged.Any(e => !e.IsParty);
+    }
+
     private static void BeginRound(TacticalWorld world, TacticsPacingState p, int round, long nowMs)
     {
         List<(TacticalWorld.Actor Actor, bool IsParty)> engaged = EngagedActors(world);
@@ -300,7 +356,8 @@ internal static class TacticsPacing
         }
 
         p.Round = round;
-        p.Phase = "action";
+        p.Phase = p.Simultaneous ? "orders" : "action";
+        p.Orders.Clear();
         p.RoundElapsedMs = 0;
         p.RoundLengthMs = maxRecovery;
         p.MovementLeftMs = 0;
@@ -317,6 +374,12 @@ internal static class TacticsPacing
         TacticsPacingState p = state.Pacing;
         if (!p.TurnBased)
         {
+            return;
+        }
+
+        if (p.Simultaneous)
+        {
+            TacticsRounds.Ask(world, runner, facts);
             return;
         }
 
@@ -514,7 +577,7 @@ internal static class TacticsPacing
         return (null, false);
     }
 
-    private static long RemainingRecoveryMs(TacticalWorld.Actor actor, long nowMs)
+    internal static long RemainingRecoveryMs(TacticalWorld.Actor actor, long nowMs)
     {
         if (!actor.Body.Actors.TryGetValue(actor.Id, out ActorState? st))
         {

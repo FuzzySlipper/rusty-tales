@@ -190,7 +190,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         // In turn-based pacing: turning/pitching is always free, while horizontal/vertical movement is gated by phase & budget.
         bool wantsSpatialMove = Math.Abs(forward) > 1e-6 || Math.Abs(strafe) > 1e-6 || Math.Abs(vertical) > 1e-6 || jumpPressed;
-        if (wantsSpatialMove && Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+        if (wantsSpatialMove && Tactics.TacticsPacing.MoveRefusal(runner) is string moveRefused)
         {
             SyncGridPosition(state, area, pose);
             if (emitMovedFact)
@@ -1299,7 +1299,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double vertical = dir == "up" ? 1 : dir == "down" ? -1 : 0;
 
             Definition startArea = runner.State.Area;
-            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+            if (Tactics.TacticsPacing.MoveRefusal(runner) is string moveRefused)
             {
                 campaign.FactSink.Add(new RefusedFact(moveRefused));
                 return;
@@ -1307,7 +1307,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
             for (int i = 0; i < steps; i++)
             {
-                if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
+                if (Tactics.TacticsPacing.MoveRefusal(runner) is not null)
                 {
                     break;
                 }
@@ -1665,7 +1665,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double startX = pose.X;
             double startY = pose.Y;
 
-            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string gotoRefused)
+            if (Tactics.TacticsPacing.MoveRefusal(runner) is string gotoRefused)
             {
                 campaign.FactSink.Add(new RefusedFact(gotoRefused));
                 return;
@@ -1673,7 +1673,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
             for (int i = 0; i < maxSteps; i++)
             {
-                if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
+                if (Tactics.TacticsPacing.MoveRefusal(runner) is not null)
                 {
                     break;
                 }
@@ -1896,7 +1896,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         List<PlayFact> facts,
         bool refuseIfBlocked = false)
     {
-        if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is string moveRefused)
+        if (Tactics.TacticsPacing.MoveRefusal(runner) is string moveRefused)
         {
             facts.Add(new RefusedFact(moveRefused));
             return;
@@ -1918,7 +1918,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         bool doorRefused = false;
         for (int i = 0; i < steps; i++)
         {
-            if (Tactics.TacticsPacing.ContinuousMoveRefusal(runner) is not null)
+            if (Tactics.TacticsPacing.MoveRefusal(runner) is not null)
             {
                 break;
             }

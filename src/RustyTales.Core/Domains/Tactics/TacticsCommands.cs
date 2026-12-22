@@ -26,6 +26,7 @@ internal static partial class TacticsCommands
         new ReadyCommand(),
         new PacingCommand(),
         new PassTurnCommand(),
+        new TakeBackCommand(),
         new WaitTurnCommand(),
         new EndMoveCommand(),
         new LootCorpseCommand(),
@@ -71,6 +72,7 @@ internal static partial class TacticsCommands
     private static void Run(DomainContext context, Order order)
     {
         TacticalWorld world = World(context)!;
+        CampaignRunner runner = CampaignContext.Of(context).Runner;
         BodyPlacement placement = order.Body is null ? world.Setup.Party! : world.Setup.Placement(order.Body)!;
         if (world.Body(placement.Id) is not TacticalBody body)
         {
@@ -93,7 +95,13 @@ internal static partial class TacticsCommands
                 "right" => Facings.Turn(body.Facing, 1),
                 _ => Enum.Parse<Facing>(order.Direction, ignoreCase: true),
             };
-            why = world.StartStep(body, direction, order.Motion, body.Facing);
+            why = placement.Party ? TacticsPacing.MoveRefusal(runner) : null;
+            why ??= world.StartStep(body, direction, order.Motion, body.Facing);
+        }
+
+        if (why is null && placement.Party)
+        {
+            world.MoveWhileHeld(body);
         }
 
         if (why is not null)
@@ -276,18 +284,35 @@ internal static partial class TacticsCommands
         }
     }
 
+    /// <summary>What <c>act</c> was given: an action, who does it, whom at, and in simultaneous turns what they do if it has become impossible.</summary>
+    private sealed record ActWords(string Action, string? Actor, string? At, (string Action, string? At)? Otherwise);
+
     /// <summary><c>act &lt;action&gt; [actor]</c>: starts a timed action.</summary>
-    private sealed class ActCommand : Command<(string Action, string? Actor, string? At)>
+    private sealed class ActCommand : Command<ActWords>
     {
         public override string Verb => "act";
 
-        public override IReadOnlyList<string> Syntax => ["act <action> [actor|all] [at <body>]"];
+        public override IReadOnlyList<string> Syntax => ["act <action> [actor|all] [at <body>] [--else <action> [at <body>]]"];
 
-        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). With all, every actor you order whose body lists the action starts it, and each that can't is reported with the reason (refused only when none starts). It runs windup, commit, effect and recovery on the game clock. An action with a target aims at the body at names (which it must reach and see), else at the one its select policy picks.";
+        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). With all, every actor you order whose body lists the action starts it, and each that can't is reported with the reason (refused only when none starts). It runs windup, commit, effect and recovery on the game clock. An action with a target aims at the body at names (which it must reach and see), else at the one its select policy picks. While orders of simultaneous turns are being given it gives one instead (in place of any before it), and --else adds what the actor does if it can't begin or no longer reaches its target as it lands.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Action, string? Actor, string? At) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out ActWords payload)
         {
-            payload = ("", null, null);
+            payload = new ActWords("", null, null, null);
+            (string, string?)? otherwise = null;
+            int split = words.ToList().FindIndex(word => word == "--else");
+            if (split >= 0)
+            {
+                IReadOnlyList<string> second = [.. words.Skip(split + 1)];
+                if (second.Count is not (1 or 3) || (second.Count == 3 && !second[1].Equals("at", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+
+                otherwise = (second[0], second.Count == 3 ? second[2] : null);
+                words = [.. words.Take(split)];
+            }
+
             if (words.Count is < 2 or > 5 || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
                 || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup)
             {
@@ -307,26 +332,25 @@ internal static partial class TacticsCommands
                 return false;
             }
 
-            payload = (words[1], at == 3 ? words[2] : null, at < words.Count ? words[^1] : null);
+            payload = new ActWords(words[1], at == 3 ? words[2] : null, at < words.Count ? words[^1] : null, otherwise);
             return true;
         }
 
-        public override string? Refusal(DomainContext context, (string Action, string? Actor, string? At) payload) => RealTimeRefusal(context);
+        public override string? Refusal(DomainContext context, ActWords payload) => RealTimeRefusal(context);
 
-        public override void Run(DomainContext context, (string Action, string? Actor, string? At) payload)
+        public override void Run(DomainContext context, ActWords payload)
         {
             TacticalWorld world = World(context)!;
             if (payload.Actor is not null && payload.Actor.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
-                ActAll(context, world, payload.Action, payload.At);
+                ActAll(context, world, payload);
                 return;
             }
 
             (TacticalWorld.Actor? actor, string? why) = world.FindActor(payload.Actor, ordered: true);
             if (actor is not null)
             {
-                TimedAction? action = TacticalWorld.FindAction(context.Definitions, [world.PlacementOf(actor.Body).Body], payload.Action);
-                why = action is null ? world.NoAction(actor, payload.Action) : world.StartAction(actor, action, at: payload.At);
+                why = Act(context, world, actor, payload);
             }
 
             if (why is not null)
@@ -336,13 +360,33 @@ internal static partial class TacticsCommands
         }
     }
 
+    /// <summary>Starts or orders what <paramref name="words"/> say for <paramref name="actor"/>. Returns why they can't.</summary>
+    private static string? Act(DomainContext context, TacticalWorld world, TacticalWorld.Actor actor, ActWords words)
+    {
+        TimedAction? Named(string word) => TacticalWorld.FindAction(context.Definitions, [world.PlacementOf(actor.Body).Body], word);
+        if (Named(words.Action) is not TimedAction action)
+        {
+            return world.NoAction(actor, words.Action);
+        }
+
+        if (words.Otherwise is not (string second, var secondAt))
+        {
+            return world.StartAction(actor, action, at: words.At);
+        }
+
+        return Named(second) is TimedAction fallback
+            ? world.StartAction(actor, action, at: words.At, otherwise: (fallback, secondAt))
+            : world.NoAction(actor, second);
+    }
+
     /// <summary>
     /// <c>act &lt;action&gt; all</c>: every actor the player orders whose body lists the action
     /// starts it, in the order <c>ready</c> lists them; each that can't is reported with why.
     /// Refused when none lists it or none could start it.
     /// </summary>
-    private static void ActAll(DomainContext context, TacticalWorld world, string word, string? at)
+    private static void ActAll(DomainContext context, TacticalWorld world, ActWords words)
     {
+        string word = words.Action;
         List<ActSkippedFact> skipped = [];
         int listed = 0;
         int started = 0;
@@ -354,7 +398,7 @@ internal static partial class TacticsCommands
             }
 
             listed++;
-            if (world.StartAction(actor, action, at: at) is string why)
+            if (Act(context, world, actor, words) is string why)
             {
                 skipped.Add(new ActSkippedFact(world.Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, why, world.NowMs));
             }
@@ -449,16 +493,16 @@ internal static partial class TacticsCommands
         }
     }
 
-    /// <summary><c>pacing [turn|real_time|toggle|status]</c>: toggles live real-time &lt;-&gt; turn-based combat pacing.</summary>
+    /// <summary><c>pacing [turn|simultaneous|real_time|toggle|status]</c>: chooses how combat on the map is paced.</summary>
     private sealed class PacingCommand : Command<string>
     {
         public override string Verb => "pacing";
 
         public override bool CostsTime(IReadOnlyList<string> words) => false;
 
-        public override IReadOnlyList<string> Syntax => ["pacing [turn|real_time|toggle|status]"];
+        public override IReadOnlyList<string> Syntax => ["pacing [turn|simultaneous|real_time|toggle|status]"];
 
-        public override string Description => "Switches live combat pacing between real-time and recovery-ordered turn-based rounds, or reports the current pacing state.";
+        public override string Description => "Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns (the clock holds while everyone is given an order with act, then all act at once over one round), or reports the current pacing state.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {
@@ -470,8 +514,13 @@ internal static partial class TacticsCommands
 
             if (words.Count == 2)
             {
-                string mode = words[1].ToLowerInvariant().Replace('-', '_');
-                if (mode is not ("turn" or "turn_based" or "tb" or "real_time" or "realtime" or "rt" or "toggle" or "status"))
+                string mode = words[1].ToLowerInvariant().Replace('-', '_') switch
+                {
+                    "turn_based" or "tb" => "turn",
+                    "realtime" or "rt" => "real_time",
+                    string other => other,
+                };
+                if (mode is not ("turn" or "simultaneous" or "real_time" or "toggle" or "status"))
                 {
                     return false;
                 }
@@ -487,44 +536,66 @@ internal static partial class TacticsCommands
             CampaignContext campaign = CampaignContext.Of(context);
             TacticalWorld world = World(context)!;
             TacticsPacingState p = TacticsDomain.StateOf(context.State).Pacing;
-            switch (payload)
+            if (payload != "status")
             {
-                case "turn" or "turn_based" or "tb":
-                    TacticsPacing.SetMode(world, campaign.Runner, true, campaign.Dice!, campaign.FactSink);
-                    break;
-                case "real_time" or "realtime" or "rt":
-                    TacticsPacing.SetMode(world, campaign.Runner, false, campaign.Dice!, campaign.FactSink);
-                    break;
-                case "toggle":
-                    TacticsPacing.SetMode(world, campaign.Runner, !p.TurnBased, campaign.Dice!, campaign.FactSink);
-                    break;
-                default:
-                    context.Emit(new TacticsPacingFact(world.Setup.Area.QualifiedId, p.TurnBased, p.Round, p.Phase, p.CurrentActor, p.MovementLeftMs));
-                    break;
+                TacticsPacing.SetMode(world, campaign.Runner, payload, campaign.Dice!, campaign.FactSink);
+                return;
+            }
+
+            context.Emit(p.Simultaneous
+                ? TacticsRounds.State(world, p)
+                : new TacticsPacingFact(world.Setup.Area.QualifiedId, p.TurnBased, p.Round, p.Phase, p.CurrentActor, p.MovementLeftMs));
+        }
+    }
+
+    /// <summary><c>pass [actor|all]</c>: passes the active party actor's turn, or leaves someone without an order in simultaneous turns.</summary>
+    private sealed class PassTurnCommand : Command<string?>
+    {
+        public override string Verb => "pass";
+
+        public override IReadOnlyList<string> Syntax => ["pass [actor|all]"];
+
+        public override string Description => "Forfeits the active party actor's turn in turn-based combat pacing (charging default recovery). In simultaneous turns, the next actor asked, the one named, or all still without an order do nothing this round.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2 && words[0].Equals("pass", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            TacticalWorld world = World(context)!;
+            string? why = TacticsDomain.StateOf(context.State).Pacing.Simultaneous ? TacticsRounds.Pass(world, campaign.Runner, payload, campaign.FactSink)
+                : payload is not null ? "only simultaneous turns can name who passes."
+                : TacticsPacing.SkipCurrentTurn(world, campaign.Runner, campaign.Dice!, campaign.FactSink);
+            if (why is not null)
+            {
+                context.Emit(new RefusedFact(why));
             }
         }
     }
 
-    /// <summary><c>pass</c>: passes the active party actor's turn in turn-based pacing.</summary>
-    private sealed class PassTurnCommand : Command<bool>
+    /// <summary><c>take-back [actor|all]</c>: takes back an order of simultaneous turns before the round plays.</summary>
+    private sealed class TakeBackCommand : Command<string?>
     {
-        public override string Verb => "pass";
+        public override string Verb => "take-back";
 
-        public override IReadOnlyList<string> Syntax => ["pass"];
+        public override IReadOnlyList<string> Syntax => ["take-back [actor|all]"];
 
-        public override string Description => "Forfeits the active party actor's turn in turn-based combat pacing (charging default recovery).";
+        public override string Description => "In simultaneous turns, takes back the last order given, the one of the actor named, or all of them, until the last one starts the round.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
         {
-            payload = true;
-            return words.Count == 1 && words[0].Equals("pass", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2 && words[0].Equals("take-back", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
         }
 
-        public override void Run(DomainContext context, bool payload)
+        public override void Run(DomainContext context, string? payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            TacticalWorld world = World(context)!;
-            if (TacticsPacing.SkipCurrentTurn(world, campaign.Runner, campaign.Dice!, campaign.FactSink) is string why)
+            if (TacticsRounds.TakeBack(World(context)!, campaign.Runner, payload, campaign.FactSink) is string why)
             {
                 context.Emit(new RefusedFact(why));
             }

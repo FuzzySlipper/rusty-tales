@@ -456,7 +456,8 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        List<Reach> aimable = Aimable(actor, shape, running.Target);
+        // What lands at one moment of simultaneous turns reaches whoever it could as that moment began.
+        List<Reach> aimable = _state.Moment?.Landing.GetValueOrDefault(TacticsRounds.KeyOf(actor)) ?? Aimable(actor, shape, running.Target);
         if (shape.IsArea)
         {
             if (aimable.Count == 0)
@@ -481,6 +482,11 @@ internal sealed partial class TacticalWorld
         TacticalBody? target = aimable.FirstOrDefault(reach => reach.Body.Id == running.Target)?.Body;
         if (target is null)
         {
+            if (FallBack(actor, actor.Body.Actors[actor.Id]))
+            {
+                return;
+            }
+
             if (Select(actor, action, aimable) is not string chosen)
             {
                 _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "no target", NowMs));

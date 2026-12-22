@@ -143,6 +143,13 @@ public sealed partial class CombatRunner
                 int? winner = Winner();
                 if (winner is not null || StandingSides() <= 1 || (_round >= _maxRounds && !_roundOpen))
                 {
+                    // A round of simultaneous turns passes whole, even when it ends the fight.
+                    if (_plan is { Stage: not RoundPlanStage.Over } plan)
+                    {
+                        EndPlan(plan);
+                        continue;
+                    }
+
                     EndCombat(winner);
                     break;
                 }
@@ -209,6 +216,7 @@ public sealed partial class CombatRunner
             ScheduledSlots = ObserveScheduledSlots(),
             CombatantOrders = ObserveCombatantOrders(),
             TimedEffects = ObserveTimedEffects(),
+            Plan = ObservePlan(),
         };
     }
 
@@ -232,6 +240,12 @@ public sealed partial class CombatRunner
                 // A nested optional choice remains visible to the caller.
             }
 
+            return true;
+        }
+
+        if (_plan is { Stage: RoundPlanStage.Ordering } && _pendingDecision?.ActorId == actorId && mode == CombatControlMode.Automatic)
+        {
+            PassOver();
             return true;
         }
 
@@ -286,6 +300,12 @@ public sealed partial class CombatRunner
         }
 
         Combatant actor = _activeActor;
+        if (_plan is RoundPlan plan)
+        {
+            plan.LeftToThemselves.Add(actorId);
+            return CombatCommandResult.AcceptedResult(PassOver());
+        }
+
         CombatControlMode controller = actor.Controller;
         try
         {
@@ -393,6 +413,16 @@ public sealed partial class CombatRunner
             return CombatCommandResult.Refused("Combat is not waiting for an action command.", Observe());
         }
 
+        if (_plan is RoundPlan plan)
+        {
+            return SubmitToPlan(plan, command);
+        }
+
+        if (command is CombatCommand.TakeBack or CombatCommand.Ready)
+        {
+            return Refused("Orders are only given, and taken back, in simultaneous turns.");
+        }
+
         if (_pendingTargetUse is not null && command is CombatCommand.EndTurn)
         {
             return Refused("Choose the committed action's targets before ending the turn.");
@@ -425,23 +455,23 @@ public sealed partial class CombatRunner
         return CombatCommandResult.AcceptedResult(Advance());
     }
 
-    private CombatCommandResult SubmitAction(CombatCommand.UseAction command)
+    /// <summary>A use a command asks for, found and checked against the choices its actor has.</summary>
+    /// <param name="Candidates">Every target the use could be given.</param>
+    /// <param name="FreeMove">Whether it is only a move along the command's path, at no one.</param>
+    private sealed record CheckedUse(UseOption Use, CombatActionChoice Choice, List<Combatant> Targets, List<Combatant> Candidates, bool FreeMove);
+
+    /// <summary>
+    /// Checks <paramref name="command"/> against <paramref name="decision"/>, what <paramref name="actor"/> can do now,
+    /// changing nothing and rolling nothing. Returns why it can't be done, or null and the use. What power a spell is
+    /// cast at, and so how far it can move someone, is left to whoever commits it.
+    /// </summary>
+    private string? CheckUse(Combatant actor, CombatDecision decision, CombatCommand.UseAction command, out CheckedUse? result)
     {
-        if (!IsActiveActor(command.ActorId))
-        {
-            return Refused("That actor does not own the pending turn.");
-        }
-
-        if (_pendingTargetUse is not null)
-        {
-            return SubmitCommittedTargets(command);
-        }
-
-        Combatant actor = _activeActor!;
-        CombatActionChoice? choice = _pendingDecision!.Actions.FirstOrDefault(candidate => candidate.Id == command.ActionId);
+        result = null;
+        CombatActionChoice? choice = decision.Actions.FirstOrDefault(candidate => candidate.Id == command.ActionId);
         if (choice is null)
         {
-            List<CombatActionChoice> byActionId = _pendingDecision.Actions
+            List<CombatActionChoice> byActionId = decision.Actions
                 .Where(candidate => candidate.ActionId == command.ActionId)
                 .ToList();
             if (byActionId.Count > 1)
@@ -462,7 +492,7 @@ public sealed partial class CombatRunner
                 if (distinct.Count > 1)
                 {
                     string options = string.Join(", ", distinct.Select(candidate => $"{candidate.Name} ({candidate.Id})"));
-                    return Refused($"Action '{command.ActionId}' is ambiguous for {actor.Name}: {options}. Specify an exact choice id.");
+                    return $"Action '{command.ActionId}' is ambiguous for {actor.Name}: {options}. Specify an exact choice id.";
                 }
 
                 choice = distinct.FirstOrDefault();
@@ -474,203 +504,184 @@ public sealed partial class CombatRunner
         }
         if (choice is null)
         {
-            return Refused($"Action '{command.ActionId}' is not a legal action for {actor.Name}.");
+            return $"Action '{command.ActionId}' is not a legal action for {actor.Name}.";
         }
 
         UseOption? use = FindUse(actor, choice.Id);
         if (use is null)
         {
-            return Refused("That action is no longer available to the active actor.");
+            return "That action is no longer available to the active actor.";
         }
 
-        // Contemporary free tactical movement: a pure movement action with an explicit
-        // path to any reachable cell does not need an enemy target.
-        bool freeMoveCandidate = choice.IsMoveAction
+        // A pure movement action with an explicit path to any reachable cell needs no enemy target.
+        bool freeMove = choice.IsMoveAction
             && command.Path is not null
             && command.Path.Count > 0
             && (command.TargetIds.Count == 0 || (command.TargetIds.Count == 1 && command.TargetIds[0] == actor.Id));
-        if (freeMoveCandidate)
-        {
-            if (!Affordable(actor, use.Action))
-            {
-                return Refused($"{actor.Name} cannot afford {use.Name}.");
-            }
-
-            if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
-            {
-                return Refused("Magic fails in an anti-magic zone.");
-            }
-
-            if (use.Spell is Definition moveSpell && !actor.CanCast(moveSpell))
-            {
-                return Refused($"{actor.Name} cannot cast {use.Name}.");
-            }
-
-            if (use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
-            {
-                return Refused($"{actor.Name} does not know {use.DeviceSpell.Name}.");
-            }
-
-            if (!actor.CanUseItem(use))
-            {
-                return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
-            }
-
-            if (!TryChooseUsePower(actor, use, command.Power, out int movePower, out int moveMaxPower, out string? movePowerProblem))
-            {
-                return Refused(movePowerProblem!);
-            }
-
-            using SpellInUse moveSpellInUse = UseSpell(use.Spell ?? use.DeviceSpell, movePower, moveMaxPower);
-            // Validate path reachability at the chosen power (not power 1) so power-scaled
-            // movement spells like Blink accept legal higher-power destinations and reject
-            // destinations beyond the selected power (R12003-15).
-            bool validPath = (use.Spell is not null || use.DeviceSpell is not null)
-                ? FreeMoveChoices(actor, use, preview: false, powerOverride: movePower, maxPowerOverride: moveMaxPower)
-                    .Any(move => move.Path.SequenceEqual(command.Path!))
-                : HasFreeMovementPath(choice, command.Path!);
-            if (!validPath)
-            {
-                return Refused("The requested movement path is obstructed, out of range or unaffordable for the selected power.");
-            }
-
-            if (CommitPrice(actor, use, ref choice, movePower, moveMaxPower, out IReadOnlyDictionary<string, decimal>? moveCosts, out IReadOnlyDictionary<string, decimal>? movePoolCosts) is CombatCommandResult moveUnpaid)
-            {
-                return moveUnpaid;
-            }
-
-            ResolveChosenAction(
-                actor,
-                use,
-                [actor],
-                command.Path,
-                committedPortions: choice.PortionCount,
-                committedSpellCosts: moveCosts,
-                committedSpellPoolCosts: movePoolCosts,
-                explicitTargets: true);
-            _pendingDecision = null;
-            return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
-        }
-
-        string targetKind = use.Action.Json.GetProperty("target").GetString()!;
-        bool hasMaximumTargets = HasMaximumTargets(use.Action);
-        bool hasPortions = use.Action.Json.TryGetProperty("portions", out _);
-        if (!hasMaximumTargets
-            && !hasPortions
-            && targetKind is not ("all_enemies" or "all_allies" or "enemy_group" or "ally_group")
-            && command.TargetIds.Count != 1)
-        {
-            return Refused($"Action '{use.Name}' accepts exactly one target.");
-        }
-
-        if (hasPortions && choice.PortionCount is int portionCount && command.TargetIds.Count > portionCount)
-        {
-            return Refused($"Action '{use.Name}' has only {portionCount} portion{(portionCount == 1 ? "" : "s")}; choose at most one target per portion.");
-        }
-
         List<Combatant> candidates = [];
-        foreach (CombatTargetChoice offered in choice.Targets)
-        {
-            Combatant? candidate = Find(offered.Id);
-            if (candidate is null)
-            {
-                return Refused($"Target '{offered.Id}' is no longer in the combat.");
-            }
-
-            candidates.Add(candidate);
-        }
-
         List<Combatant> targets = [];
-        foreach (string targetId in command.TargetIds)
+        if (freeMove)
         {
-            Combatant? target = candidates.FirstOrDefault(candidate => candidate.Id == targetId);
-            if (target is null)
-            {
-                return Refused($"Target '{targetId}' is not legal for {use.Name}.");
-            }
-
-            targets.Add(target);
-        }
-
-        if (targets.Count == 0 && !HasMaximumTargets(use.Action))
-        {
-            return Refused($"Action '{use.Name}' needs at least one target.");
-        }
-
-        if (targets.Count == 0)
-        {
-            if (command.Path is not null && !ActionHasMove(use.Action))
-            {
-                return Refused($"Action '{use.Name}' does not move.");
-            }
-
-            if (command.Path is not null)
-            {
-                return Refused("Choose targets before selecting a movement path.");
-            }
+            targets.Add(actor);
         }
         else
         {
-            if (targetKind is "enemy_group" or "ally_group" && !hasMaximumTargets && !hasPortions && targets.Count == 1)
+            string targetKind = use.Action.Json.GetProperty("target").GetString()!;
+            bool hasMaximumTargets = HasMaximumTargets(use.Action);
+            bool hasPortions = use.Action.Json.TryGetProperty("portions", out _);
+            if (!hasMaximumTargets
+                && !hasPortions
+                && targetKind is not ("all_enemies" or "all_allies" or "enemy_group" or "ally_group")
+                && command.TargetIds.Count != 1)
             {
-                int chosenGroup = targets[0].Group;
-                targets = candidates.Where(candidate => candidate.Group == chosenGroup).ToList();
+                return $"Action '{use.Name}' accepts exactly one target.";
             }
 
-            if (!TryValidateExplicitTargets(actor, use, targets, candidates, choice.PortionCount, out string? cardinalityReason))
+            if (hasPortions && choice.PortionCount is int portionCount && command.TargetIds.Count > portionCount)
             {
-                return Refused(cardinalityReason!);
+                return $"Action '{use.Name}' has only {portionCount} portion{(portionCount == 1 ? "" : "s")}; choose at most one target per portion.";
             }
 
-            if (command.Path is not null && !ActionHasMove(use.Action))
+            foreach (CombatTargetChoice offered in choice.Targets)
             {
-                return Refused($"Action '{use.Name}' does not move.");
+                Combatant? candidate = Find(offered.Id);
+                if (candidate is null)
+                {
+                    return $"Target '{offered.Id}' is no longer in the combat.";
+                }
+
+                candidates.Add(candidate);
             }
 
-            if (command.Path is not null
-                && !HasMovementPath(choice, targets[0].Id, command.Path))
+            foreach (string targetId in command.TargetIds)
             {
-                return Refused("The requested movement path is obstructed, out of range or unaffordable for the selected target.");
+                Combatant? target = candidates.FirstOrDefault(candidate => candidate.Id == targetId);
+                if (target is null)
+                {
+                    return $"Target '{targetId}' is not legal for {use.Name}.";
+                }
+
+                targets.Add(target);
+            }
+
+            if (targets.Count == 0 && !HasMaximumTargets(use.Action))
+            {
+                return $"Action '{use.Name}' needs at least one target.";
+            }
+
+            if (targets.Count == 0)
+            {
+                if (command.Path is not null && !ActionHasMove(use.Action))
+                {
+                    return $"Action '{use.Name}' does not move.";
+                }
+
+                if (command.Path is not null)
+                {
+                    return "Choose targets before selecting a movement path.";
+                }
+            }
+            else
+            {
+                if (targetKind is "enemy_group" or "ally_group" && !hasMaximumTargets && !hasPortions && targets.Count == 1)
+                {
+                    int chosenGroup = targets[0].Group;
+                    targets = candidates.Where(candidate => candidate.Group == chosenGroup).ToList();
+                }
+
+                if (!TryValidateExplicitTargets(actor, use, targets, candidates, choice.PortionCount, out string? cardinalityReason))
+                {
+                    return cardinalityReason!;
+                }
+
+                if (command.Path is not null && !ActionHasMove(use.Action))
+                {
+                    return $"Action '{use.Name}' does not move.";
+                }
+
+                if (command.Path is not null
+                    && !HasMovementPath(choice, targets[0].Id, command.Path))
+                {
+                    return "The requested movement path is obstructed, out of range or unaffordable for the selected target.";
+                }
             }
         }
 
         if (!Affordable(actor, use.Action))
         {
-            return Refused($"{actor.Name} cannot afford {use.Name}.");
+            return $"{actor.Name} cannot afford {use.Name}.";
         }
 
         if ((use.Spell is not null || use.DeviceSpell is not null) && _setup?.AntiMagic == true)
         {
-            return Refused("Magic fails in an anti-magic zone.");
+            return "Magic fails in an anti-magic zone.";
         }
 
         if (use.Spell is Definition spell && !actor.CanCast(spell))
         {
-            return Refused($"{actor.Name} cannot cast {use.Name}.");
+            return $"{actor.Name} cannot cast {use.Name}.";
         }
 
         if (use.DeviceSpell is not null && !CanKnowDeviceSpell(actor, use))
         {
-            return Refused($"{actor.Name} does not know {use.DeviceSpell.Name}.");
+            return $"{actor.Name} does not know {use.DeviceSpell.Name}.";
         }
 
         if (!actor.CanUseItem(use))
         {
-            return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
+            return $"{actor.Name} has no uses remaining for {use.Name}.";
         }
 
-        if (!TryChooseUsePower(actor, use, command.Power, out int chosenPower, out int chosenMaxPower, out string? powerProblem))
+        result = new CheckedUse(use, choice, targets, candidates, freeMove);
+        return null;
+    }
+
+    private CombatCommandResult SubmitAction(CombatCommand.UseAction command)
+    {
+        if (!IsActiveActor(command.ActorId))
+        {
+            return Refused("That actor does not own the pending turn.");
+        }
+
+        if (_pendingTargetUse is not null)
+        {
+            return SubmitCommittedTargets(command);
+        }
+
+        Combatant actor = _activeActor!;
+        if (CheckUse(actor, _pendingDecision!, command, out CheckedUse? asked) is string refusal)
+        {
+            return Refused(refusal);
+        }
+
+        if (_plan is not null)
+        {
+            return PlaceOrder(actor, asked!, command);
+        }
+
+        if (command.Otherwise is not null)
+        {
+            return Refused("Only an order in simultaneous turns can have a fallback; this action happens now.");
+        }
+
+        (UseOption use, CombatActionChoice choice, List<Combatant> targets, List<Combatant> candidates, bool freeMove) = asked!;
+        if (!TryChooseUsePower(actor, use, command.Power, out int power, out int maxPower, out string? powerProblem))
         {
             return Refused(powerProblem!);
         }
 
-        using SpellInUse spellInUse = UseSpell(use.Spell ?? use.DeviceSpell, chosenPower, chosenMaxPower);
-        if (targets.Count == 0 && HasMaximumTargets(use.Action))
+        using SpellInUse spellInUse = UseSpell(use.Spell ?? use.DeviceSpell, power, maxPower);
+        if (freeMove && !CanMoveAlong(actor, use, choice, command.Path!, power, maxPower, preview: false))
         {
-            return CommitTargetSelection(actor, use, choice, candidates, chosenPower, chosenMaxPower);
+            return Refused(PathRefusal);
         }
 
-        if (CommitPrice(actor, use, ref choice, chosenPower, chosenMaxPower, out IReadOnlyDictionary<string, decimal>? committedSpellCosts, out IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts) is CombatCommandResult unpaid)
+        if (targets.Count == 0 && HasMaximumTargets(use.Action))
+        {
+            return CommitTargetSelection(actor, use, choice, candidates, power, maxPower);
+        }
+
+        if (CommitPrice(actor, use, ref choice, power, maxPower, out IReadOnlyDictionary<string, decimal>? committedSpellCosts, out IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts) is CombatCommandResult unpaid)
         {
             return unpaid;
         }
@@ -687,6 +698,17 @@ public sealed partial class CombatRunner
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
+
+    private const string PathRefusal = "The requested movement path is obstructed, out of range or unaffordable for the selected power.";
+
+    /// <summary>
+    /// Whether a use that only moves can take its actor along <paramref name="path"/>. A spell's reach depends on the
+    /// power it is cast at, so its paths are worked out for that power rather than read from the choice (R12003-15).
+    /// </summary>
+    private bool CanMoveAlong(Combatant actor, UseOption use, CombatActionChoice choice, IReadOnlyList<Cell> path, int power, int maxPower, bool preview) =>
+        use.Spell is not null || use.DeviceSpell is not null
+            ? FreeMoveChoices(actor, use, preview, powerOverride: power, maxPowerOverride: maxPower).Any(move => move.Path.SequenceEqual(path))
+            : HasFreeMovementPath(choice, path);
 
     /// <summary>The power a use is cast or invoked at: the one asked for, if it allows it, or its default.</summary>
     private bool TryChooseUsePower(Combatant actor, UseOption use, int? requested, out int power, out int maxPower, out string? problem)
@@ -1246,7 +1268,7 @@ public sealed partial class CombatRunner
         actions = FilterActionChoicesWithHook(actor, actions, unavailable);
 
         return new CombatDecision(
-            $"decision:{actor.Id}:{_round}:{_facts.Count}",
+            $"decision:{actor.Id}:{_round}:{_facts.Count}{(_plan is null ? "" : $":{_plan.Orders.Count(order => order.ActorId == actor.Id)}")}",
             CombatDecisionKind.Action,
             actor.Id,
             _round,
@@ -1839,7 +1861,12 @@ public sealed partial class CombatRunner
 
     private void FinishBeginRoundSetup()
     {
-        if (!IsActionSlotsSchedule)
+        if (Simultaneous)
+        {
+            _order = Everyone.ToList();
+            _plan = new RoundPlan();
+        }
+        else if (!IsActionSlotsSchedule)
         {
             bool rollEachRound = _combat.Json.TryGetProperty("initiative_each", out JsonElement initiativeEach) && initiativeEach.GetString() == "round";
             if (!ElectiveInitiative && (_order.Count == 0 || rollEachRound))
@@ -1855,7 +1882,11 @@ public sealed partial class CombatRunner
 
     private void TakeNextTurn()
     {
-        if (NextActor() is Combatant next)
+        if (_plan is RoundPlan plan)
+        {
+            TakePlanStep(plan);
+        }
+        else if (NextActor() is Combatant next)
         {
             BeginTurn(next);
         }
@@ -1969,14 +2000,12 @@ public sealed partial class CombatRunner
 
         if (ShouldFlee(actor))
         {
-            Escape(actor);
+            Flee(actor);
             FinishCurrentTurn();
             return;
         }
 
-        Definition? preventing = actor.Creature.Conditions.FirstOrDefault(condition =>
-            condition.Json.TryGetProperty("prevents_actions", out JsonElement prevents) && prevents.GetBoolean());
-        if (preventing is not null)
+        if (PreventingCondition(actor) is Definition preventing)
         {
             Record(new TurnSkippedFact(actor.DisplayName, preventing.Name.ToLowerInvariant()), subject: actor);
             FinishCurrentTurn();
@@ -1984,6 +2013,14 @@ public sealed partial class CombatRunner
         }
 
         Refill(actor);
+        if (_plan is RoundPlan plan)
+        {
+            plan.Planners.Add(actor.Id);
+            plan.Waiting.Add(actor.Id);
+            FinishCurrentTurn();
+            return;
+        }
+
         if (AskCombatOrderHook("execute", actor, ActiveSlot?.ActionId, null, ActiveSlot?.TargetIds))
         {
             FinishCurrentTurn();
@@ -2021,6 +2058,12 @@ public sealed partial class CombatRunner
         if (HasBehavior(actor))
         {
             ResolveBehaviorAutomaticTurn(actor);
+            return;
+        }
+
+        if (_plan is RoundPlan plan)
+        {
+            ChooseOrders(plan, actor);
             return;
         }
 
@@ -2126,10 +2169,22 @@ public sealed partial class CombatRunner
             return;
         }
 
-        if (_turnPrepared && !IsActionSlotsSchedule)
+        if (_turnPrepared && !TurnsEndWithRound)
         {
             _turnPrepared = false;
             EndTurn(_activeActor);
+        }
+
+        if (_plan is RoundPlan plan)
+        {
+            // Only a turn that started ends with the round.
+            if (plan.Stage == RoundPlanStage.Starting && !_turnPrepared)
+            {
+                _endedTurns.Add(_activeActor);
+            }
+
+            plan.Waiting.RemoveAll(id => plan.Stage == RoundPlanStage.Ordering && id == _activeActor.Id);
+            _turnTime = CombatTurnTime.None;
         }
 
         if (ActiveSlot is CombatScheduleSlotState slot)
@@ -2149,7 +2204,7 @@ public sealed partial class CombatRunner
 
     private void FinishRound()
     {
-        if (IsActionSlotsSchedule)
+        if (TurnsEndWithRound)
         {
             foreach (Combatant actedMember in _tookTurns.ToList())
             {
@@ -2179,6 +2234,7 @@ public sealed partial class CombatRunner
         _order = ElectiveInitiative ? [] : _order;
         _tookTurns.Clear();
         _endedTurns.Clear();
+        _plan = null;
         int? winner = Winner();
         if (winner is not null || StandingSides() <= 1 || _round >= _maxRounds)
         {
@@ -2220,6 +2276,7 @@ public sealed partial class CombatRunner
         _pendingDecision = null;
         _turn = null;
         _activeActor = null;
+        _plan = null;
         _phase = CombatPhase.Ended;
         Record(new EndFact(winner is int side ? _sides[side].Name : null, _round));
     }

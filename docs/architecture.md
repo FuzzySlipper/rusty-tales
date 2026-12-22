@@ -1165,7 +1165,22 @@ over `ISpatialSession`:
   scene. World time pauses while awaiting party orders (`CampaignRunner.ClockBlocked`);
   fast actors act multiple times per round, turning/facing is always free,
   `wait-turn` defers an actor's turn, `pass` skips it, and each round ends
-  with a party movement-budget phase (`turn_movement_ms`, `end-move`).
+  with a party movement-budget phase (`turn_movement_ms`, `end-move`). While the
+  clock is held, a step in a grid area is done at once and paid from that budget.
+- **Simultaneous turns on the map** (`TacticsRounds.cs`,
+  `TacticalWorld.Rounds.cs`): `pacing simultaneous` works in grid and
+  continuous areas alike. `TacticsPacingState` goes through `orders` (clock
+  held; `Orders` saved), `landing` and `movement`. When nobody is left to ask,
+  `TacticsRounds.Play` sets the orders in body and actor order, adds one for
+  every other fighter to choose for themselves, and advances the clock by the
+  round. The clock work `tactics.moment` (phase Actions) is due at the next
+  order or action phase, so blows land at their exact moment and before the
+  conditions, timers and wakes due then; `tactics.round_end` closes the round.
+  `TacticalWorld.PlayMoment` lands what is due together: a `RoundMoment` holds
+  back falls and interruptions, and whom each blow could reach, until all of the
+  moment has landed. It is never saved, since nothing waits inside a moment. A
+  clock failure after it leaves the round to go on from there.
+  `round_order` facts report orders given and lost.
 - **3D navigation AI, factions & provocation:** Ground bodies steer through
   Engine `ISpatialSession.BuildNavigation` / `EvaluateNavigationStep`
   (`EngineSpatialBackend.cs`) while `flying: true` bodies steer in 3D space.
@@ -1624,7 +1639,15 @@ definition). An `initiative_mode: "elective"` definition uses deterministic
 popcorn order instead: the first listing member acts first, then the previous
 actor chooses the next unacted member by the optional `initiative_score`
 expression (highest score, listing order for ties), recording an
-`initiative_choice` fact. A creature's turn runs start-of-turn condition
+`initiative_choice` fact. With `"turns": "simultaneous"` there is no order of
+turns (`CombatRunner.Plans.cs`, `RoundPlan.cs`): every turn starts at the
+round's start and ends with it. The `RoundPlan` (saved with the fight) collects
+`PlannedOrder`s while the clock is held, works out their moments once everyone is
+ready, and lands them moment by moment: the clock moves to the moment, the
+orders that are still possible are carried out in listing order with falls and
+escapes held back, those are settled, and only then does the clock run what was
+due there. Budgets are spent as orders are given; spells, pools and items as
+they land. A creature's turn runs start-of-turn condition
 operations, a flee rule when one matches, a skip if a condition prevents
 actions, actions while the turn's budget (an expression, worked out at the
 turn's start) lasts, then end-of-turn condition operations and durations. The

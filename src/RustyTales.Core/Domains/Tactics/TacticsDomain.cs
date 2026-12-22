@@ -56,9 +56,9 @@ public sealed class TacticsDomain : ITalesDomain
     /// <summary><c>{ "op": "set_tactics_pacing", "mode": "turn" }</c>.</summary>
     public static DefinitionType SetPacingOp { get; } = new(
         "set_tactics_pacing",
-        "Switches live combat pacing between real-time and recovery-ordered turn-based rounds over the current tactical area.",
+        "Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns over the current tactical area.",
         [
-            new("mode", new EnumKind(["turn", "real_time", "toggle"]), true, "Target pacing mode: \"turn\", \"real_time\", or \"toggle\"."),
+            new("mode", new EnumKind(["turn", "simultaneous", "real_time", "toggle"]), true, "Target pacing mode: \"turn\" (one fighter at a time, by recovery), \"simultaneous\" (everyone is given an order, then all act at once), \"real_time\", or \"toggle\" (between real time and \"turn\")."),
         ],
         """{ "op": "set_tactics_pacing", "mode": "turn" }""");
 
@@ -206,7 +206,8 @@ public sealed class TacticsDomain : ITalesDomain
             return null;
         }
 
-        long? until = body.Motion?.EndMs;
+        long? until = StateOf(context.State).Pacing is { Phase: "landing" } pacing ? pacing.RoundEndsMs : null;
+        until = body.Motion?.EndMs is long moving && !(until >= moving) ? moving : until;
         foreach (ActorState actor in body.Actors.Values)
         {
             if (actor.Action is RunningAction running && running.EndMs < long.MaxValue && (until is null || running.EndMs > until))
@@ -398,6 +399,11 @@ public sealed class TacticsDomain : ITalesDomain
             CampaignRunner runner = CampaignContext.Of(context).Runner;
             return !runner.InPacingAdvance && TacticsPacing.IsHoldingClock(runner);
         }));
+        // In simultaneous turns every action moves on at its exact moment, before whatever else is due then.
+        domain.ClockWork(new ClockWork("tactics.moment", ClockPhase.Actions, context => TacticsRounds.NextMoment(CampaignContext.Of(context)), context =>
+            TacticalWorld.Open(CampaignContext.Of(context), context.NowMs)?.PlayMoment(context.NowMs)));
+        domain.ClockWork(new ClockWork("tactics.round_end", ClockPhase.Events, context => TacticsRounds.NextRoundEnd(CampaignContext.Of(context)), context =>
+            TacticsRounds.EndRound(CampaignContext.Of(context))));
         domain.ClockWork(new ClockWork("tactics.corpse", ClockPhase.Effects, NextCorpseExpiry, context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
@@ -424,7 +430,8 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("corpse_looted", "The party searched and looted a defeated character corpse.");
         domain.Fact("corpse_expired", "An unlooted corpse faded away on the game clock.");
         domain.Fact("area_respawned", "A tactical area respawned defeated encounters after multi-day absence.");
-        domain.Fact("tactics_pacing", "Live combat pacing switched between real-time and turn-based, or advanced round/phase.");
+        domain.Fact("tactics_pacing", "Live combat pacing switched between real time, turns one by one and simultaneous turns, or advanced round/phase; in simultaneous turns' orders phase, current_actor names those still to be given one.");
+        domain.Fact("round_order", "An order of a round of simultaneous turns was given, or was lost as it became impossible: reason says why, and what the fighter does instead.");
         domain.HookPoint(TacticsHooks.MayMove);
         domain.HookPoint(TacticsHooks.Interrupt);
         domain.HookPoint(TacticsHooks.FollowUp);
@@ -761,15 +768,13 @@ public sealed class TacticsDomain : ITalesDomain
 
         string mode = json.TryGetProperty("mode", out JsonElement mEl) && mEl.ValueKind == JsonValueKind.String
             ? mEl.GetString()!.ToLowerInvariant()
-            : throw new ScriptValueException("set_tactics_pacing needs mode (\"turn\", \"real_time\", or \"toggle\").");
-        bool next = mode switch
+            : throw new ScriptValueException("set_tactics_pacing needs mode (\"turn\", \"simultaneous\", \"real_time\", or \"toggle\").");
+        if (mode is not ("turn" or "simultaneous" or "real_time" or "toggle"))
         {
-            "turn" => true,
-            "real_time" => false,
-            "toggle" => !tactics.Pacing.TurnBased,
-            _ => throw new ScriptValueException($"invalid pacing mode '{mode}'."),
-        };
-        TacticsPacing.SetMode(world, campaign.Runner, next, campaign.Dice!, campaign.FactSink);
+            throw new ScriptValueException($"invalid pacing mode '{mode}'.");
+        }
+
+        TacticsPacing.SetMode(world, campaign.Runner, mode, campaign.Dice!, campaign.FactSink);
     }
 
     private static JsonNode? Project(CampaignContext context)
