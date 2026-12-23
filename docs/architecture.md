@@ -457,7 +457,7 @@ reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`
 block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
 `PlaceMeshDomain` (the `place_mesh` area renderer kind, binary `PRMESH02` / inline
 multi-part 3D geometry composable onto `terrain` heightfields via `PlaceMeshOverlay`,
-animated sliding doors, which wait rather than move onto the party or a tactical body, synced with Engine `ApplyCollisionResidency` and
+animated sliding doors, which wait rather than move onto the party or a tactical body and carry whoever stands on them up and down, synced with Engine `ApplyCollisionResidency` and
 `CharacterMeshInstance`, event-addressable switchable face groups, distance-budgeted
 stationary point lights in `SceneLights`, and 3D world trigger volumes with costed
 `travel`),

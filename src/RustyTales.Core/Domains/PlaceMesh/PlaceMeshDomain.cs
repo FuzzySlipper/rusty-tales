@@ -182,7 +182,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("id", new TextKind(), true, "Unique door ID within this area."),
         new("part_index", new IntegerKind(), false, "Optional binary PRMESH02 door index mapped to this ID."),
         new("travel", new ListKind(new NumberKind(), 3), false, "Uniform [dx, dy, dz] travel vector in Tales axes when part has no per-vertex travel."),
-        new("duration_ms", new IntegerKind(), false, "Slide travel duration in milliseconds (default 500; 0 = instant). A door about to move onto the party or a tactical body waits until they are out of the way, unless it rises from under them, as a lift does."),
+        new("duration_ms", new IntegerKind(), false, "Slide travel duration in milliseconds (default 500; 0 = instant). A door about to move onto the party or a tactical body waits until they are out of the way. Whoever stands on a part that rises or sinks, such as a lift, goes with it; a lift waits rather than press them against a ceiling."),
         new("starts_open", new BooleanKind(), false, "Whether the door starts open (default false)."),
         new("rest_state", new EnumKind(["closed", "open"]), false, "Which state the authored rest vertices represent (default closed for inline parts, open for PRMESH02)."),
         new("auto_close_ms", new IntegerKind(), false, "Optional delay in milliseconds before an opened door closes automatically (0 = stay open)."),
@@ -612,7 +612,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         live.TargetOpen = nextTarget;
         // With someone in the way even an instant door waits for them, and then slides.
         if ((instant || def.DurationMs <= 0)
-            && !MeetsSomeone(runner, area, mesh, areaState, doorId, live.Progress, nextTarget ? 1.0 : 0.0))
+            && MovesPeople(runner, area, mesh, areaState, doorId, live.Progress, nextTarget ? 1.0 : 0.0))
         {
             live.Progress = nextTarget ? 1.0 : 0.0;
             live.NextMotionAtMs = null;
@@ -1308,7 +1308,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 double before = live.Progress;
                 double delta = def.DurationMs <= 0 ? 1.0 : (double)stepMs / def.DurationMs;
                 double next = target > before ? Math.Min(1.0, before + delta) : Math.Max(0.0, before - delta);
-                if (MeetsSomeone(runner, area, mesh, areaState, doorId, before, next))
+                if (!MovesPeople(runner, area, mesh, areaState, doorId, before, next))
                 {
                     live.NextMotionAtMs = checked(nowMs + stepMs);
                     continue;
@@ -1343,11 +1343,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
     }
 
     /// <summary>
-    /// Whether a door's next move, from one open progress to another, would run into the party or a tactical body, so that
-    /// it has to wait. A part that rises, such as a lift with somebody on it, doesn't wait, and neither does one that
-    /// somebody is already inside of.
+    /// Clears the way for a door's next move, from one open progress to another. Whoever stands on a part that goes up or
+    /// down goes with it: Tales moves a door by replacing its geometry, which the Engine doesn't see as a support that
+    /// moves. False, with nobody moved, when the door has to wait: it would run into the party or a tactical body, or
+    /// press somebody it lifts against something. Somebody already inside a part doesn't hold it.
     /// </summary>
-    private static bool MeetsSomeone(
+    private static bool MovesPeople(
         CampaignRunner runner,
         Definition area,
         CompiledPlaceMesh mesh,
@@ -1359,41 +1360,84 @@ public sealed class PlaceMeshDomain : ITalesDomain
         // Only the area being played has a collision session, and only there do bodies move.
         if (runner.SpatialBackend is null || runner.State.Area != area || !ContinuousAreaConfig.IsContinuous(area))
         {
-            return false;
+            return true;
         }
 
-        List<(SpatialVec3 Center, double Radius, double Height)> bodies = runner.Continuous.BodyCapsules(area);
+        List<BodyCapsule> bodies = runner.Continuous.BodyCapsules(area);
         if (bodies.Count == 0)
         {
-            return false;
+            return true;
         }
 
         ISpatialSession session = runner.Continuous.SyncPlaceCollision(area, out _);
-        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        List<(ulong Id, Vector3 Move)> parts = mesh.Parts
+            .Where(part => part.DoorId == doorId && mesh.IsPartSolid(part, areaState))
+            .Select(part => (part.CollisionPartId, part.LeadingTravel() * (float)(part.RestOpen ? from - to : to - from)))
+            .Where(part => part.Item2.LengthSquared() > 1e-12f)
+            .ToList();
+        List<(BodyCapsule Body, double Rise)> riders = [];
+        foreach (BodyCapsule body in bodies)
         {
-            if (part.DoorId != doorId || !mesh.IsPartSolid(part, areaState))
+            double rise = 0;
+            foreach ((ulong id, Vector3 move) in parts)
             {
-                continue;
-            }
-
-            Vector3 move = part.LeadingTravel() * (float)(part.RestOpen ? from - to : to - from);
-            if (move.Y > 1e-6f || move.LengthSquared() < 1e-12f)
-            {
-                continue;
-            }
-
-            // The part moving onto a body is the body moving the other way onto the part.
-            foreach ((SpatialVec3 center, double radius, double height) in bodies)
-            {
-                SpatialVec3 end = new(center.X - move.X, center.Y - move.Y, center.Z - move.Z);
-                if (session.SweepCapsule(center, end, radius, height).Any(c => c.PartId == part.CollisionPartId && !c.StartsInside))
+                if (Math.Abs(move.Y) > 1e-6f && MeetsVertically(session, body, -0.1).Any(met => met.PartId == id))
                 {
-                    return true;
+                    rise = move.Y;
+                }
+                else if (move.Y <= 1e-6f && Meets(session, body.Center, -move, body.Radius, body.Height).Any(met => met.PartId == id))
+                {
+                    // The part moving onto a body is the body moving the other way onto the part.
+                    return false;
                 }
             }
+
+            if (rise == 0)
+            {
+                continue;
+            }
+
+            // What the rider meets that isn't the lift: a ceiling above it, or the floor it sets them down on.
+            double reach = rise > 0 ? rise + 0.02 : rise;
+            List<double> others = MeetsVertically(session, body, reach)
+                .Where(met => parts.All(part => part.Id != met.PartId))
+                .Select(met => met.Distance)
+                .ToList();
+            if (rise > 0 && others.Count > 0)
+            {
+                return false;
+            }
+
+            riders.Add((body, others.Count > 0 ? -others.Min() : rise));
         }
 
-        return false;
+        foreach ((BodyCapsule body, double rise) in riders)
+        {
+            runner.Continuous.Carry(area, body, rise);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The collision parts somebody would run into going straight up or down, and how far off each is. It starts a little
+    /// behind them, so that what they already touch counts, and is a little narrower, so that a wall beside them doesn't.
+    /// </summary>
+    private static IEnumerable<(ulong PartId, double Distance)> MeetsVertically(ISpatialSession session, BodyCapsule body, double rise)
+    {
+        const double Behind = 0.05;
+        double way = Math.Sign(rise);
+        double length = Math.Abs(rise) + Behind;
+        SpatialVec3 start = body.Center with { Y = body.Center.Y - (way * Behind) };
+        return Meets(session, start, new Vector3(0, (float)(way * length), 0), body.Radius * 0.9, body.Height)
+            .Select(met => (met.PartId, Math.Max(0, (met.Fraction * length) - Behind)));
+    }
+
+    /// <summary>The collision parts a capsule would run into by moving; not the ones it is already inside of.</summary>
+    private static IEnumerable<SpatialPartContact> Meets(ISpatialSession session, SpatialVec3 center, Vector3 move, double radius, double height)
+    {
+        SpatialVec3 end = new(center.X + move.X, center.Y + move.Y, center.Z + move.Z);
+        return session.SweepCapsule(center, end, radius, height).Where(met => !met.StartsInside);
     }
 
     private static long NextDoorStep(long nowMs, int stepMs) => checked(((nowMs / stepMs) + 1) * stepMs);

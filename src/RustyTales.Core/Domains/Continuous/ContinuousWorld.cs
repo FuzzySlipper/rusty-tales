@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
@@ -340,15 +341,15 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         return occupants;
     }
 
-    /// <summary>The capsules (Engine axes, by their centers) of the party and the tactical bodies that stand in <paramref name="area"/>.</summary>
-    internal List<(SpatialVec3 Center, double Radius, double Height)> BodyCapsules(Definition area)
+    /// <summary>Who stands in <paramref name="area"/> and is moved by its collision: the party and the tactical bodies.</summary>
+    internal List<BodyCapsule> BodyCapsules(Definition area)
     {
-        List<(SpatialVec3 Center, double Radius, double Height)> capsules = [];
+        List<BodyCapsule> capsules = [];
         CampaignState state = runner.State;
         if (ContinuousWorldDomain.Find(state.Domains) is { Active: true } pose && pose.Area == area && state.Party.Count > 0)
         {
             ContinuousAreaConfig config = ConfigOf(area);
-            capsules.Add((ToEngineBodyCenter(pose.Pose.Point, config.BodyCenterHeight), config.BodyRadius, config.BodyHeight));
+            capsules.Add(new BodyCapsule(null, ToEngineBodyCenter(pose.Pose.Point, config.BodyCenterHeight), config.BodyRadius, config.BodyHeight));
         }
 
         if (Tactics.TacticsDomain.Find(state.Domains) is Tactics.TacticsState tactics
@@ -360,12 +361,31 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
                 if (tacticsArea.ResolvePlacement(body.Id, tactics, state) is Tactics.BodyPlacement { Party: false } placement)
                 {
                     WorldPoint feet = new(area.QualifiedId, body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value);
-                    capsules.Add((ToEngineBodyCenter(feet, placement.Height * 0.5), placement.Radius, placement.Height));
+                    capsules.Add(new BodyCapsule(body, ToEngineBodyCenter(feet, placement.Height * 0.5), placement.Radius, placement.Height));
                 }
             }
         }
 
         return capsules;
+    }
+
+    /// <summary>Moves someone standing in <paramref name="area"/> up or down with what they stand on.</summary>
+    internal void Carry(Definition area, BodyCapsule rider, double rise)
+    {
+        if (rider.Body is not Tactics.TacticalBody body)
+        {
+            ContinuousWorldDomain.StateOf(runner.State.Domains).Z += rise;
+            return;
+        }
+
+        SpatialVec3 at = new(body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value + rise);
+        body.SetWorldPose(at.X, at.Y, at.Z, body.Yaw ?? 0.0);
+        if (body.IsPerson)
+        {
+            runner.Actors.Stand(body.Id, new CharacterPosition(area, body.X, body.Y, body.Facing, at));
+        }
+
+        Tactics.TacticsDomain.StateOf(runner.State.Domains).VisualVersion++;
     }
 
     public double Ground(WorldPoint point)
@@ -469,3 +489,6 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
     private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;
 }
+
+/// <summary>The upright capsule (Engine axes, by its center) of a tactical body, or of the party when <paramref name="Body"/> is null.</summary>
+internal sealed record BodyCapsule(Tactics.TacticalBody? Body, SpatialVec3 Center, double Radius, double Height);

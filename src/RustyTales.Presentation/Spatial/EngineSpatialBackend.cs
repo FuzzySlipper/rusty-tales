@@ -392,7 +392,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             {
                 if (contact.Kind == SpatialHitKind.StaticMesh)
                 {
-                    parts.Add(new SpatialPartContact(contact.Instance, contact.StartSolid));
+                    parts.Add(new SpatialPartContact(contact.Instance, contact.Fraction, contact.StartSolid));
                 }
             }
 

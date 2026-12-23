@@ -109,8 +109,9 @@ public sealed record SpatialStepResult(
 
 /// <summary>One collision part a capsule meets in <see cref="ISpatialSession.SweepCapsule"/>.</summary>
 /// <param name="PartId">The <see cref="SpatialCollisionPart.PartId"/> it meets.</param>
+/// <param name="Fraction">How far along the way it meets it, from 0 to 1.</param>
 /// <param name="StartsInside">Whether the capsule was already inside the part before it moved.</param>
-public readonly record struct SpatialPartContact(ulong PartId, bool StartsInside);
+public readonly record struct SpatialPartContact(ulong PartId, double Fraction, bool StartsInside);
 
 /// <summary>Result of a 3D line-segment collision cast through <see cref="ISpatialSession.CastSegment"/>.</summary>
 public readonly record struct SpatialSegmentHit(

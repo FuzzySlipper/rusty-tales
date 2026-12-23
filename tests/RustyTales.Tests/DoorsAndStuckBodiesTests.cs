@@ -14,7 +14,7 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// Moving <c>place_mesh</c> doors and the bodies in their way (#12127): a door waits rather than close onto someone, a
-/// lift doesn't wait for its rider, and a body that is stuck inside geometry stays there, says so, and lets the game go on.
+/// lift carries whoever stands on it, and a body that is stuck inside geometry stays there, says so, and lets the game go on.
 /// </summary>
 public sealed class DoorsAndStuckBodiesTests
 {
@@ -56,21 +56,69 @@ public sealed class DoorsAndStuckBodiesTests
         Assert.Equal(0.0, Door(runner, area).Progress);
     });
 
-    [Fact]
-    public void RisingLift_DoesNotWaitForItsRider_AndCarriesThem() => Play(
-        """{ "id": "gate", "travel": [0, 0, -2], "duration_ms": 1000, "starts_open": true }""",
-        "[15, 5.5, 0]",
-        (runner, area) =>
+    [Theory]
+    [InlineData(1000, "")]
+    [InlineData(1000, "hold turn_right")]
+    [InlineData(0, "")]
+    public void Lift_CarriesThePartyUpAndDown(int durationMs, string held) => Play(Lift(durationMs), "[15, 5.5, 0]", (runner, area) =>
+    {
+        PlaceParty(runner, area, 10.5, 5.5);
+        if (held.Length > 0)
         {
-            PlaceParty(runner, area, 10.5, 5.5);
-            runner.Execute("hold turn_right", DeterministicRandom.Shared);
-            Assert.True(PlaceMeshDomain.SetDoor(runner, area, "gate", "close", instant: false, []));
-            runner.Execute("wait 2s", DeterministicRandom.Shared);
+            runner.Execute(held, DeterministicRandom.Shared);
+        }
 
-            Assert.Equal(0.0, Door(runner, area).Progress);
-            Assert.InRange(ContinuousWorldDomain.StateOf(runner.State.Domains).Z, 1.9, 2.1);
-        },
-        lift: true);
+        Assert.True(PlaceMeshDomain.SetDoor(runner, area, "gate", "close", instant: false, []));
+        runner.Execute("wait 2s", DeterministicRandom.Shared);
+        Assert.Equal(0.0, Door(runner, area).Progress);
+        Assert.InRange(ContinuousWorldDomain.StateOf(runner.State.Domains).Z, 1.95, 2.05);
+
+        Assert.True(PlaceMeshDomain.SetDoor(runner, area, "gate", "open", instant: false, []));
+        runner.Execute("wait 2s", DeterministicRandom.Shared);
+        Assert.Equal(1.0, Door(runner, area).Progress);
+        Assert.InRange(ContinuousWorldDomain.StateOf(runner.State.Domains).Z, -0.05, 0.05);
+    }, lift: true);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Lift_CarriesACreature_WhoCanStillWalkOff(bool behavior) => Play(Lift(1000), "[10.5, 5.5, 0]", (runner, area) =>
+    {
+        TacticalBody ogre = TacticsDomain.StateOf(runner.State.Domains).Areas[area.QualifiedId]["ogre"];
+        Assert.True(PlaceMeshDomain.SetDoor(runner, area, "gate", "close", instant: false, []));
+        double highest = 0;
+        List<PlayFact> facts = [];
+        for (int step = 0; step < 40; step++)
+        {
+            facts.AddRange(runner.Execute("wait 50ms", DeterministicRandom.Shared));
+            highest = Math.Max(highest, ogre.WorldZ!.Value);
+        }
+
+        Assert.DoesNotContain(facts, fact => fact is BodyBlockedFact);
+        Assert.Equal(0.0, Door(runner, area).Progress);
+        if (behavior)
+        {
+            Assert.True(highest > 0.1, "The lift left the ogre behind.");
+            Assert.True(ogre.WorldX!.Value < 9.5, $"The ogre stayed at X={ogre.WorldX:F2}.");
+        }
+        else
+        {
+            Assert.InRange(ogre.WorldZ!.Value, 1.95, 2.05);
+        }
+    }, lift: true, behavior: behavior);
+
+    [Fact]
+    public void Lift_WaitsRatherThanPressItsRiderAgainstTheCeiling() => Play(Lift(1000), "[15, 5.5, 0]", (runner, area) =>
+    {
+        PlaceParty(runner, area, 10.5, 5.5);
+        Assert.True(PlaceMeshDomain.SetDoor(runner, area, "gate", "close", instant: false, []));
+        runner.Execute("wait 2s", DeterministicRandom.Shared);
+        Assert.InRange(Door(runner, area).Progress, 0.01, 0.99);
+        Assert.InRange(ContinuousWorldDomain.StateOf(runner.State.Domains).Z, 0.8, 1.2);
+
+        runner.Execute("goto 4 5.5", DeterministicRandom.Shared);
+        Assert.InRange(ContinuousWorldDomain.StateOf(runner.State.Domains).X, 3.8, 4.2);
+    }, lift: true, ceiling: 3.0);
 
     [Fact]
     public void BodyInsideGeometry_StaysAndSaysWhyOnce_AndTheGameGoesOn() => Play(DropGate, "[10.5, 1.5, 0]", (runner, area) =>
@@ -89,6 +137,10 @@ public sealed class DoorsAndStuckBodiesTests
         Assert.True(ogre.WorldX!.Value < 14.5, $"The ogre stayed at X={ogre.WorldX:F2}.");
     }, behavior: true);
 
+    /// <summary>A lift that starts at the floor and closes upward to a height of 2.</summary>
+    private static string Lift(int durationMs) =>
+        $$"""{ "id": "gate", "travel": [0, 0, -2], "duration_ms": {{durationMs}}, "starts_open": true }""";
+
     private static PlaceDoorState Door(CampaignRunner runner, Definition area) =>
         PlaceMeshDomain.StateOf(runner.State.Domains).Area(area.QualifiedId).Doors["gate"];
 
@@ -99,7 +151,7 @@ public sealed class DoorsAndStuckBodiesTests
     /// Plays a hall split at x 10 to 11 by a wall with a doorway at y 4 to 7, where the gate is. As a lift, the gate is
     /// a slab whose top is at height 2 when closed.
     /// </summary>
-    private static void Play(string gate, string ogreAt, Action<CampaignRunner, Definition> play, bool lift = false, bool behavior = false)
+    private static void Play(string gate, string ogreAt, Action<CampaignRunner, Definition> play, bool lift = false, bool behavior = false, double ceiling = 6.0)
     {
         using TempModules scratch = new();
         Rules.WriteSmallRuleset(scratch);
@@ -137,6 +189,9 @@ public sealed class DoorsAndStuckBodiesTests
                     { "min": [0, 0, -0.5], "max": [20, 11, 0] },
                     { "min": [10, 0, 0], "max": [11, 4, 6] },
                     { "min": [10, 7, 0], "max": [11, 11, 6] }
+                  ] },
+                  { "id": "ceiling", "material": "stone", "boxes": [
+                    { "min": [0, 0, {{ceiling.ToString(System.Globalization.CultureInfo.InvariantCulture)}}], "max": [20, 11, 7] }
                   ] },
                   { "id": "gate_mesh", "material": "stone", "door": "gate", "boxes": [
                     {{(lift ? """{ "min": [10, 4, 1.5], "max": [11, 7, 2] }""" : """{ "min": [10.25, 4, 0], "max": [10.75, 7, 3] }""")}}
