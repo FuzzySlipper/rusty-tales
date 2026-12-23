@@ -1,0 +1,15 @@
+seed 11
+> prime satchel charge
+  Can't: Satchel Charge is already burning.
+> wait 1s
+> wait 1s
+  powder-fuse:timed_explosive on board_object:mines:bunker@satchel: timer fuse (tag fuse) runs.
+  Satchel Charge explodes!
+  Vell loses 5 hit points (15 left).  [1d6: 5 = 5]
+  Removed satchel (satchel) from [1, 0].
+  Behaviors on board_object:mines:bunker@satchel cleared (1 instance(s), 0 pending timer(s) cancelled).
+  A crater opens at 1,0 in mines:bunker (1 hurt, 0 more destroyed).
+> count
+  Craters: 1; powder-fuse counts 1.
+> look
+  Sapper Bunker [1, 1], facing north. north: open; east: open; south: wall; west: open.

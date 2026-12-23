@@ -1,0 +1,4 @@
+# After reloading the count carries over and the action still runs.
+tally
+drill
+tally

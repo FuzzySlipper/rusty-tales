@@ -1,0 +1,34 @@
+seed 11
+  The party is in Minefield at [0, 1], facing east.
+  A sapper picks her way into the old minefield.
+> forward
+  The party moves to [1, 1], facing east.
+> forward
+  The party moves to [2, 1], facing east.
+> forward
+  The party moves to [3, 1], facing east.
+> trip old charge
+  powder-fuse:timed_explosive on board_object:mines:field@old_charge: armed is now true.
+  powder-fuse:timed_explosive on board_object:mines:field@old_charge: timer fuse (tag fuse) is due at 1500 ms.
+  Old Charge starts to hiss.
+> trip rusty charge
+  powder-fuse:timed_explosive on board_object:mines:field@rusty_charge: armed is now true.
+  powder-fuse:timed_explosive on board_object:mines:field@rusty_charge: timer fuse (tag fuse) is due at 1500 ms.
+  Rusty Charge starts to hiss.
+> wait 2s
+  powder-fuse:timed_explosive on board_object:mines:field@old_charge: timer fuse (tag fuse) runs.
+  Old Charge explodes!
+  Vell loses 6 hit points (14 left).  [1d6: 6 = 6]
+  Removed satchel (satchel) from [2, 0].
+  Removed north_mine (north_mine) from [1, 0].
+  Removed rusty_charge (rusty_charge) from [3, 2].
+  Behaviors on board_object:mines:field@rusty_charge cleared (1 instance(s), 1 pending timer(s) cancelled).
+  The blast destroys satchel, north_mine, rusty_charge.
+  Removed old_charge (old_charge) from [3, 0].
+  Behaviors on board_object:mines:field@old_charge cleared (1 instance(s), 0 pending timer(s) cancelled).
+  A crater opens at 3,0 in mines:field (1 hurt, 3 more destroyed).
+> wait 5s
+> count
+  Craters: 1; powder-fuse counts 1.
+> look
+  Minefield [3, 1], facing south. south: open; west: open; north: open; east: open.

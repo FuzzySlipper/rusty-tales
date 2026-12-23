@@ -1,0 +1,6 @@
+# After reloading in the yard the green keg is still lit; it goes off at 6 s, in the yard.
+light green keg
+wait 2s
+wait 2s
+tally
+look

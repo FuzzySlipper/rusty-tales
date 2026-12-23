@@ -1,0 +1,394 @@
+{
+  "format": 2,
+  "modules": [
+    {
+      "id": "powder-rules",
+      "version": "0.1.0",
+      "identity": "5863651267c8cecd2ad1e04fce6276fc3b715a744b1034468d87770cf9a38f11"
+    },
+    {
+      "id": "powder-art",
+      "version": "0.1.0",
+      "identity": "3be26210f740641abe0c73cd9a1e3daf0eca6bc8b8ba916a88e55013a3621d5d"
+    },
+    {
+      "id": "powder-fuse",
+      "version": "0.1.0",
+      "identity": "9a33bbc6401d88987343163b08573033440b8e3875914e13dd011e7b4085022e"
+    },
+    {
+      "id": "powder",
+      "version": "0.1.0",
+      "identity": "111f140f082a29b116a493283c2ce5dae0c179cbdba9aa4707a704bfc2c9ca77"
+    }
+  ],
+  "extensions": [],
+  "sections": {
+    "generated": {
+      "version": 1,
+      "state": {
+        "areas": []
+      }
+    },
+    "vault": {
+      "version": 1,
+      "state": {}
+    },
+    "modifiers": {
+      "version": 1,
+      "state": {}
+    },
+    "actors": {
+      "version": 4,
+      "state": {}
+    },
+    "world_interaction": {
+      "version": 1,
+      "state": {}
+    },
+    "automap": {
+      "version": 1,
+      "state": {}
+    },
+    "features": {
+      "version": 2,
+      "state": {
+        "object_states": {
+          "powder:magazine@black_keg": {},
+          "powder:magazine@blue_keg": {},
+          "powder:magazine@crate": {},
+          "powder:magazine@green_keg": {},
+          "powder:magazine@red_keg": {},
+          "powder:magazine@white_keg": {}
+        },
+        "explored_cells": [
+          "powder:magazine@0,0",
+          "powder:magazine@0,1",
+          "powder:magazine@0,2",
+          "powder:magazine@1,0",
+          "powder:magazine@1,1",
+          "powder:magazine@1,2",
+          "powder:magazine@2,0",
+          "powder:magazine@2,1",
+          "powder:magazine@2,2",
+          "powder:magazine@3,0",
+          "powder:magazine@3,1",
+          "powder:magazine@3,2",
+          "powder:magazine@4,0",
+          "powder:magazine@4,1",
+          "powder:magazine@4,2",
+          "powder:magazine@5,0",
+          "powder:magazine@5,1",
+          "powder:magazine@5,2"
+        ]
+      }
+    },
+    "events": {
+      "version": 1,
+      "state": {
+        "fired": []
+      }
+    },
+    "clock": {
+      "version": 5,
+      "state": {
+        "days": 0.0000115740740740740740740741,
+        "steps": 5,
+        "turns": 6,
+        "elapsed_ms": 1000,
+        "remainder_ms": 0,
+        "game_ms": 1000
+      }
+    },
+    "variables": {
+      "version": 1,
+      "state": {
+        "campaign": {
+          "captain_defeated": false,
+          "gate_cleared": false
+        },
+        "areas": {
+          "powder:crypt": {},
+          "powder:magazine": {},
+          "powder:outpost": {},
+          "powder:yard": {}
+        }
+      }
+    },
+    "choice": {
+      "version": 1,
+      "state": {}
+    },
+    "systemic_runtime": {
+      "version": 1,
+      "state": {}
+    },
+    "ask": {
+      "version": 1,
+      "state": {}
+    },
+    "shop": {
+      "version": 2,
+      "state": {}
+    },
+    "temple": {
+      "version": 1,
+      "state": {}
+    },
+    "training": {
+      "version": 1,
+      "state": {}
+    },
+    "tavern": {
+      "version": 1,
+      "state": {}
+    },
+    "travel_service": {
+      "version": 1,
+      "state": {}
+    },
+    "party": {
+      "version": 9,
+      "state": {
+        "player": {
+          "party": "party.1"
+        },
+        "next_character_number": 2,
+        "used_character_ids": [
+          {
+            "definition": "powder:brom"
+          },
+          {
+            "definition": "powder:mira"
+          }
+        ],
+        "characters": [
+          {
+            "format": 1,
+            "id": "powder.brom",
+            "name": "Brom",
+            "definition": "powder:brom",
+            "modules": [
+              {
+                "id": "powder-rules",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-art",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-fuse",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder",
+                "version": "0.1.0"
+              }
+            ],
+            "creation": "powder-rules:standard",
+            "levels": [
+              {
+                "class": "powder-rules:fighter",
+                "gain": 12
+              }
+            ],
+            "experience": 0,
+            "class_experience": {
+              "powder-rules:fighter": 0
+            },
+            "attributes": {
+              "str": 16,
+              "dex": 12,
+              "con": 14,
+              "wis": 10
+            },
+            "tracks": {
+              "hit_points": {
+                "current": 14,
+                "max": 14
+              },
+              "spells_1": {
+                "current": 0
+              }
+            },
+            "balances": {
+              "gold": 40
+            },
+            "equipment": [
+              "powder-rules:longsword",
+              "powder-rules:chain_mail"
+            ],
+            "conditions": [],
+            "portrait": "powder-art:hero_icon"
+          },
+          {
+            "format": 1,
+            "id": "powder.mira",
+            "name": "Mira",
+            "definition": "powder:mira",
+            "modules": [
+              {
+                "id": "powder-rules",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-art",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder-fuse",
+                "version": "0.1.0"
+              },
+              {
+                "id": "powder",
+                "version": "0.1.0"
+              }
+            ],
+            "creation": "powder-rules:standard",
+            "levels": [
+              {
+                "class": "powder-rules:cleric",
+                "gain": 10
+              }
+            ],
+            "experience": 0,
+            "class_experience": {
+              "powder-rules:cleric": 0
+            },
+            "attributes": {
+              "str": 12,
+              "dex": 10,
+              "con": 14,
+              "wis": 16
+            },
+            "tracks": {
+              "hit_points": {
+                "current": 12,
+                "max": 12
+              },
+              "spells_1": {
+                "current": 2
+              }
+            },
+            "balances": {
+              "gold": 30
+            },
+            "equipment": [
+              "powder-rules:mace",
+              "powder-rules:chain_mail"
+            ],
+            "spells": [
+              "powder-rules:mend_wounds"
+            ],
+            "conditions": [],
+            "portrait": "powder-art:hero_icon"
+          }
+        ],
+        "parties": [
+          {
+            "id": "party.1",
+            "name": "The party",
+            "members": [
+              "powder.brom",
+              "powder.mira"
+            ],
+            "together": true,
+            "on_route": true,
+            "fallen": "carried"
+          }
+        ],
+        "waiting": {},
+        "positions": {}
+      }
+    },
+    "skill_teacher": {
+      "version": 1,
+      "state": {}
+    },
+    "pack": {
+      "version": 1,
+      "state": {
+        "cells": []
+      }
+    },
+    "hotbar": {
+      "version": 2,
+      "state": {
+        "seeded": true
+      }
+    },
+    "loot": {
+      "version": 1,
+      "state": {}
+    },
+    "combat": {
+      "version": 4,
+      "state": {
+        "sequence": 0
+      }
+    },
+    "tactics": {
+      "version": 9,
+      "state": {
+        "areas": {}
+      }
+    },
+    "formation": {
+      "version": 2,
+      "state": {
+        "committed": {}
+      }
+    },
+    "place_mesh": {
+      "version": 1,
+      "state": {}
+    },
+    "continuous_position": {
+      "version": 1,
+      "state": {}
+    },
+    "position": {
+      "version": 1,
+      "state": {
+        "area": "powder:magazine",
+        "x": 5,
+        "y": 1,
+        "facing": "south"
+      }
+    },
+    "world_camera": {
+      "version": 1,
+      "state": {}
+    },
+    "scripts": {
+      "version": 1,
+      "state": {
+        "@behaviors": {
+          "board_object:powder:magazine@white_keg": {
+            "powder-fuse:timed_explosive": {
+              "state": {
+                "armed": true
+              },
+              "timers": [
+                {
+                  "at_ms": 3000,
+                  "timer": "fuse",
+                  "tag": "fuse"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "simulations": {
+      "version": 2,
+      "state": {}
+    }
+  },
+  "campaign": "powder:powder",
+  "seed": "7",
+  "commands": 6,
+  "ended": false
+}

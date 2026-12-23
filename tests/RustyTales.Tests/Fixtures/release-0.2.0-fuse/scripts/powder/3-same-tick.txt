@@ -1,0 +1,10 @@
+# Red and blue are both due at 3000 ms. Behavior timers due together run by owner key, so blue goes first;
+# its blast destroys red, whose fuse never fires.
+forward
+forward
+light red keg
+light blue keg
+wait 4s
+wait 5s
+tally
+look
