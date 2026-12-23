@@ -69,6 +69,13 @@ public static partial class DefinitionTypes
         new("hit_recoil", new NumberKind(), false, "On timed_action hit: brief knockback recoil and squash/stretch impulse on a struck 3D billboard sprite (0..1; default 0.35; 0 disables)."),
     ]);
 
+    private static readonly ObjectKind FxShotKind = new(
+    [
+        new("mesh", new TextKind(), true, "Relative path to a binary glTF (.glb) model inside this module to draw the timed_action's projectile in flight, with its own materials."),
+        new("scale", new NumberKind(), false, "Uniform scale multiplier for the projectile mesh (> 0; defaults to 1)."),
+        new("spin_deg_per_sec", new NumberKind(), false, "Optional tumble/spin rate in degrees per second around the projectile's pitch axis in flight (default 0: faces along the flight path)."),
+    ]);
+
     public static DefinitionType FxCue { get; } = new(
         "fx_cue",
         "Binds declarative FX recipes (and optional phase sounds) to ruleset combat subjects — an action, spell, item, damage_type, condition, a real-time timed_action, or global defaults — mirroring how \"figure\" and \"sound_cue\" keep presentation out of rulesets. Lives in assets, extension or campaign modules (never rulesets). Give exactly one of action, spell, item, damage_type, condition, timed_action, or defaults: true. "
@@ -93,6 +100,7 @@ public static partial class DefinitionTypes
             new("recovery", FxActionPhaseKind, false, "With timed_action: played as its recovery starts (smoke, a settle)."),
             new("hit", FxActionPhaseKind, false, "With timed_action: played where its blow or shot strikes a body (sparks at the impact), at the struck body; no lunge."),
             new("world_hit", FxActionPhaseKind, false, "With timed_action: optional beat played when a blow or shot strikes world geometry (wall/floor ricochet sparks/scorch); falls back to \"hit\" when omitted; no lunge."),
+            new("shot", FxShotKind, false, "With timed_action: optional custom 3D model (.glb), scale, and optional flight spin for this action's projectile in flight (defaults to the standard bolt when omitted)."),
         ],
         """
         {

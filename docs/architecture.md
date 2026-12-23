@@ -1257,9 +1257,14 @@ How it is drawn (`Presentation/Scene/TacticalFigures.cs`, owned by
 - A shot in flight (`TacticsState.Projectiles`) is drawn as a bolt published
   at the end of its flight and tweened there on the World clock from the
   shooter's side, edge to edge, so it reaches each cell's near side as it
-  enters it and strikes short of a body standing there. A `body_hit` fact
-  plays the action's `hit` beat at the struck body (ahead of the camera for
-  the party).
+  enters it and strikes short of a body standing there — or as an optional
+  custom `.glb` model declared on the timed action's `fx_cue.shot` (`mesh`,
+  `scale`, `spin_deg_per_sec`), shared across shots and retired with the
+  module set. A `body_hit` fact plays the action's `hit` beat at the struck
+  body (ahead of the camera for the party); when a party hit's cue gives
+  `hit_stop_ms`, the rigged first-person body and the struck figure's flinch
+  hold for that presentation time while the rules clock and camera shake/kick
+  keep running.
 
 `wizardry-delve`'s Clockwork Gallery shows it; `TacticalChoreographyTests`
 covers the data and the tweens a step starts.

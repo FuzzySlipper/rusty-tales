@@ -56,6 +56,7 @@ public sealed class TacticalFigures : IDisposable
     private readonly Dictionary<(string Body, string Actor), List<TweenHandle>> _lunges = [];
     private float _pendingCameraShake;
     private float _pendingCameraKick;
+    private float _pendingHitStopSec;
 
     /// <summary>Consumes any real-time camera shake / kick impulse triggered by recent <c>BodyHitFact</c> cues (#11882).</summary>
     public bool ConsumeCameraImpulse(out float shake, out float kick)
@@ -67,13 +68,31 @@ public sealed class TacticalFigures : IDisposable
         return shake > 0f || MathF.Abs(kick) > 1e-4f;
     }
 
+    /// <summary>Consumes any real-time hit-stop freeze duration triggered by a confirmed party hit (#12153).</summary>
+    public bool ConsumeHitStop(out float seconds)
+    {
+        seconds = _pendingHitStopSec;
+        _pendingHitStopSec = 0f;
+        return seconds > 0f;
+    }
+
     /// <summary>Exposes whether the drawn figure for <paramref name="bodyId"/> currently displays a hit-flash (for tests, #11882).</summary>
     internal bool IsBodyHitFlashing(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && d.Figure.IsHitFlashing;
-    private readonly List<(ulong ObjectId, Vector3 Offset, float Seconds, float Elapsed)> _pendingShots = [];
+
+    /// <summary>Exposes whether the drawn figure for <paramref name="bodyId"/> is currently paused by hit-stop (for tests, #12153).</summary>
+    internal bool IsBodyPaused(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && (d.HitStopRemaining > 0f || d.Figure.IsPaused);
+
+    /// <summary>Exposes how many shared custom projectile mesh appearances are cached for the active module set (for tests, #12147).</summary>
+    internal int ShotMeshCacheCount => _shotMeshCache.Count;
+
+    private readonly List<(ulong ObjectId, Vector3 Offset, float Seconds, float Elapsed, float SpinDegPerSec)> _pendingShots = [];
     private readonly List<IDisposable> _retired = [];
     private readonly List<TweenReadout> _started = [];
     private readonly Appearance _partyShot;
     private readonly Appearance _hostileShot;
+    private ModuleSet? _shotVisualSet;
+    private readonly Dictionary<(string Module, string File), Appearance?> _shotMeshCache = [];
+    private readonly List<IDisposable> _shotMeshHandles = [];
     private readonly IdBlock _shotIds;
 
     /// <summary>The shots in flight drawn, by shot ID.</summary>
@@ -434,7 +453,11 @@ public sealed class TacticalFigures : IDisposable
                     FinishAction(done.Body, done.Actor);
                     break;
                 case BodyHitFact hit when hit.Area == areaId:
-                    (float hitFlashMs, float hitRecoil, float hitShake, float hitKick) = ReadHitFeel(rules, hit, isPartyStruck: hit.Struck == partyBody);
+                    bool isPartyStruck = hit.Struck == partyBody;
+                    bool isPartyHit = partyBody is not null
+                        && string.Equals(hit.ByBody, partyBody, StringComparison.Ordinal)
+                        && !isPartyStruck;
+                    (float hitFlashMs, float hitRecoil, float hitShake, float hitKick, float hitStopMs) = ReadHitFeel(rules, hit, isPartyStruck);
                     if (hitShake > 0f)
                     {
                         _pendingCameraShake = MathF.Max(_pendingCameraShake, hitShake);
@@ -443,6 +466,12 @@ public sealed class TacticalFigures : IDisposable
                     if (MathF.Abs(hitKick) > 1e-4f)
                     {
                         _pendingCameraKick = hitKick;
+                    }
+
+                    float hitStopSec = isPartyHit && hitStopMs > 0f ? hitStopMs / 1000f : 0f;
+                    if (hitStopSec > 0f)
+                    {
+                        _pendingHitStopSec = MathF.Max(_pendingHitStopSec, hitStopSec);
                     }
 
                     if (bodies.ContainsKey(hit.Struck)
@@ -455,8 +484,14 @@ public sealed class TacticalFigures : IDisposable
                         if (painClip is not null)
                         {
                             struckDrawn.PainUntilMs = nowMs + 300;
-                            struckDrawn.Standing = null;
+                            struckDrawn.Standing = painClip;
                             struckDrawn.Figure.Play(painClip, loop: false);
+                        }
+
+                        if (hitStopSec > 0f)
+                        {
+                            struckDrawn.HitStopRemaining = MathF.Max(struckDrawn.HitStopRemaining, hitStopSec);
+                            struckDrawn.Figure.SetPaused(true);
                         }
 
                         if (hitFlashMs > 0f)
@@ -527,30 +562,33 @@ public sealed class TacticalFigures : IDisposable
                 drawn.MotionKey = null;
             }
 
-            bool acting = body.Actors.Values.Any(actor => actor.Action is not null);
-            bool pained = nowMs < drawn.PainUntilMs
-                || body.Members.Values.Select(runner.State.Characters.AllCharacters.Find).OfType<Character>().Any(member =>
-                    member.Conditions.Any(condition => condition.Id is "pained" or "pain"));
-            if (pained && !acting && !drawn.Dead)
+            if (drawn.HitStopRemaining <= 0f)
             {
-                string? painClip = drawn.Figure.HasAnimation("pain") ? "pain"
-                    : drawn.Figure.HasAnimation("hit") ? "hit"
-                    : null;
-                if (painClip is not null && drawn.Standing != painClip)
+                bool acting = body.Actors.Values.Any(actor => actor.Action is not null);
+                bool pained = nowMs < drawn.PainUntilMs
+                    || body.Members.Values.Select(runner.State.Characters.AllCharacters.Find).OfType<Character>().Any(member =>
+                        member.Conditions.Any(condition => condition.Id is "pained" or "pain"));
+                if (pained && !acting && !drawn.Dead)
                 {
-                    drawn.Standing = painClip;
-                    drawn.Figure.Play(painClip, loop: false);
+                    string? painClip = drawn.Figure.HasAnimation("pain") ? "pain"
+                        : drawn.Figure.HasAnimation("hit") ? "hit"
+                        : null;
+                    if (painClip is not null && drawn.Standing != painClip)
+                    {
+                        drawn.Standing = painClip;
+                        drawn.Figure.Play(painClip, loop: false);
+                    }
                 }
-            }
-            else if (!acting && !drawn.Dead)
-            {
-                bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow || nowMs < drawn.WalkHoldUntilMs)
-                    && drawn.Figure.HasAnimation("walk");
-                drawn.Stand(walking ? "walk" : "idle");
+                else if (!acting && !drawn.Dead)
+                {
+                    bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow || nowMs < drawn.WalkHoldUntilMs)
+                        && drawn.Figure.HasAnimation("walk");
+                    drawn.Stand(walking ? "walk" : "idle");
+                }
             }
         }
 
-        ShowShots(state, areaId, partyBody, nowMs, groundAt);
+        ShowShots(ctx, state, areaId, partyBody, nowMs, groundAt);
     }
 
     /// <summary>
@@ -558,16 +596,49 @@ public sealed class TacticalFigures : IDisposable
     /// there on world time from where it was loosed, joined where it already is.
     /// A shot that struck or stopped is gone from the state, and from the scene.
     /// </summary>
-    private void ShowShots(TacticsState state, string areaId, string? partyBody, long nowMs, Func<float, float, float> groundAt)
+    private void ShowShots(GameAreaContext ctx, TacticsState state, string areaId, string? partyBody, long nowMs, Func<float, float, float> groundAt)
     {
+        if (!ReferenceEquals(_shotVisualSet, ctx.Set))
+        {
+            RetireShotMeshes();
+            _shotVisualSet = ctx.Set;
+        }
+
         HashSet<long> flying = [];
         foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && shot.Continuous))
         {
             flying.Add(shot.Id);
-            Appearance look = shot.Body == partyBody ? _partyShot : _hostileShot;
+            (Appearance Look, float Scale, float SpinDegPerSec)? custom = ResolveShotVisual(ctx.Rules, ctx.Set, shot);
+            Appearance look = custom?.Look ?? (shot.Body == partyBody ? _partyShot : _hostileShot);
+            Vector3 scale = custom is not null ? new Vector3(custom.Value.Scale) : new Vector3(0.25f);
+            Quaternion rotation = Quaternion.Identity;
+            if (custom is not null)
+            {
+                Vector3 vel = new((float)shot.VelX, (float)shot.VelZ, (float)shot.VelY);
+                if (vel.LengthSquared() < 1e-6f)
+                {
+                    vel = new Vector3((float)shot.DirX, (float)shot.DirZ, (float)shot.DirY);
+                }
+
+                if (vel.LengthSquared() >= 1e-6f)
+                {
+                    float yaw = MathF.Atan2(vel.X, vel.Z);
+                    float horiz = MathF.Sqrt((vel.X * vel.X) + (vel.Z * vel.Z));
+                    float pitch = -MathF.Atan2(vel.Y, MathF.Max(1e-5f, horiz));
+                    rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitch);
+                }
+
+                if (MathF.Abs(custom.Value.SpinDegPerSec) > 1e-4f)
+                {
+                    float elapsedSec = MathF.Max(0f, (nowMs - shot.StartMs) / 1000f);
+                    float spinRad = elapsedSec * custom.Value.SpinDegPerSec * (MathF.PI / 180f);
+                    rotation *= Quaternion.CreateFromAxisAngle(Vector3.UnitX, spinRad);
+                }
+            }
+
             ulong objId = _shotIds.Cycle((ulong)shot.Id);
             Vector3 pos = new((float)shot.PosX, (float)shot.PosZ, (float)shot.PosY);
-            _shots[shot.Id] = new AppearanceFact(objId, false, 0, new Transform(pos, Quaternion.Identity, new Vector3(0.25f)), look, true, RenderLayer.Scene);
+            _shots[shot.Id] = new AppearanceFact(objId, false, 0, new Transform(pos, rotation, scale), look, true, RenderLayer.Scene);
         }
 
         foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && !shot.Continuous && shot.Path.Count > 0))
@@ -589,15 +660,65 @@ public sealed class TacticalFigures : IDisposable
             Vector3 to = new Vector3(toX + 0.5f, groundAt(toX + 0.5f, toY + 0.5f) + ShotHeight, toY + 0.5f) - edgeOffset;
             Quaternion along = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(span.X, span.Z));
             ulong objectId = _shotIds.Cycle((ulong)shot.Id);
-            Appearance look = shot.Body is not null && shot.Body == partyBody ? _partyShot : _hostileShot;
-            _shots[shot.Id] = new AppearanceFact(objectId, false, 0, new Transform(to, along, new Vector3(0.14f, 0.14f, 0.32f)), look, true, RenderLayer.Scene);
-            _pendingShots.Add((objectId, from - to, (shot.EndMs - shot.StartMs) / 1000f, Elapsed(nowMs, shot.StartMs)));
+            (Appearance Look, float Scale, float SpinDegPerSec)? custom = ResolveShotVisual(ctx.Rules, ctx.Set, shot);
+            Appearance look = custom?.Look ?? (shot.Body is not null && shot.Body == partyBody ? _partyShot : _hostileShot);
+            Vector3 scale = custom is not null ? new Vector3(custom.Value.Scale) : new Vector3(0.14f, 0.14f, 0.32f);
+            float spin = custom?.SpinDegPerSec ?? 0f;
+            _shots[shot.Id] = new AppearanceFact(objectId, false, 0, new Transform(to, along, scale), look, true, RenderLayer.Scene);
+            _pendingShots.Add((objectId, from - to, (shot.EndMs - shot.StartMs) / 1000f, Elapsed(nowMs, shot.StartMs), spin));
         }
 
         foreach (long gone in _shots.Keys.Where(id => !flying.Contains(id)).ToList())
         {
             _shots.Remove(gone);
         }
+    }
+
+    private (Appearance Look, float Scale, float SpinDegPerSec)? ResolveShotVisual(RuleSet rules, ModuleSet set, Projectile shot)
+    {
+        if (shot.FromEvent
+            || _attachmentHost is null
+            || rules.Find(TacticsActionTypes.TimedAction, shot.Source, out _) is not Definition action
+            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
+            || !cue.Json.TryGetProperty("shot", out JsonElement shotEl))
+        {
+            return null;
+        }
+
+        string file = shotEl.GetProperty("mesh").GetString()!;
+        (string Module, string File) key = (cue.Module, file);
+        if (!_shotMeshCache.TryGetValue(key, out Appearance? appearance))
+        {
+            appearance = SocketAttachments.LoadStaticMesh(
+                _attachmentHost,
+                set,
+                cue.Module,
+                file,
+                new Color(1f, 1f, 1f, 1f),
+                _shotMeshHandles);
+            _shotMeshCache[key] = appearance;
+        }
+
+        if (appearance is null)
+        {
+            return null;
+        }
+
+        float scale = shotEl.TryGetProperty("scale", out JsonElement scaleEl) ? (float)scaleEl.GetDouble() : 1f;
+        float spin = shotEl.TryGetProperty("spin_deg_per_sec", out JsonElement spinEl) ? (float)spinEl.GetDouble() : 0f;
+        return (appearance, scale, spin);
+    }
+
+    private void RetireShotMeshes()
+    {
+        if (_shotMeshHandles.Count > 0)
+        {
+            _retired.AddRange(_shotMeshHandles);
+            _shotMeshHandles.Clear();
+        }
+
+        _shotMeshCache.Clear();
+        _shotVisualSet = null;
     }
 
     /// <summary>Adds the bodies' figures, the shots in flight and the phase FX playing to <paramref name="facts"/>.</summary>
@@ -617,12 +738,18 @@ public sealed class TacticalFigures : IDisposable
     public void StartTweens()
     {
         _started.Clear();
-        foreach ((ulong objectId, Vector3 offset, float seconds, float elapsed) in _pendingShots)
+        foreach ((ulong objectId, Vector3 offset, float seconds, float elapsed, float spinDegPerSec) in _pendingShots)
         {
             if (elapsed < seconds)
             {
-                TweenSegment[] flight = [TweenSegment.Move(offset, Vector3.Zero, seconds, TweenEasing.Linear)];
-                _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, flight, ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Replace, elapsed)));
+                List<TweenSegment> flight = [TweenSegment.Move(offset, Vector3.Zero, seconds, TweenEasing.Linear)];
+                if (MathF.Abs(spinDegPerSec) > 1e-4f)
+                {
+                    float totalRad = spinDegPerSec * seconds * (MathF.PI / 180f);
+                    flight.Add(TweenSegment.Rotate(Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitX, totalRad), seconds, TweenEasing.Linear));
+                }
+
+                _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, flight.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Replace, elapsed)));
             }
         }
 
@@ -717,16 +844,22 @@ public sealed class TacticalFigures : IDisposable
     /// and the figures' own frames; true when what they publish changed. <paramref name="emit"/>
     /// is true when an FX ended, so the facts must be emitted again.
     /// </summary>
-    public bool Tick(float worldSeconds, PlaybackFrames frames, out bool emit)
+    public bool Tick(float worldSeconds, PlaybackFrames frames, out bool emit, float presentSeconds = 0f)
     {
         int playing = _fx.TransientCount;
         bool changed = _fx.Tick(worldSeconds, frames);
         changed |= AdvanceWalkHolds(worldSeconds);
         bool flashChanged = AdvanceHitFlashes(worldSeconds);
+        float holdDt = presentSeconds > 0f ? presentSeconds : worldSeconds;
+        AdvanceHitStops(holdDt);
         bool despawned = AdvanceDespawns(worldSeconds);
         foreach (Drawn drawn in _bodies.Values)
         {
-            changed |= drawn.Figure.Tick(frames);
+            if (drawn.HitStopRemaining <= 0f)
+            {
+                changed |= drawn.Figure.Tick(frames);
+            }
+
             if (drawn.Attachments is not null)
             {
                 changed |= drawn.Attachments.Tick(frames, worldSeconds, drawn.Figure, visible: !drawn.Dead);
@@ -735,6 +868,26 @@ public sealed class TacticalFigures : IDisposable
 
         emit = _fx.TransientCount != playing || despawned || flashChanged;
         return changed || emit;
+    }
+
+    private void AdvanceHitStops(float presentSeconds)
+    {
+        if (presentSeconds <= 0f)
+        {
+            return;
+        }
+
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            if (drawn.HitStopRemaining > 0f)
+            {
+                drawn.HitStopRemaining = MathF.Max(0f, drawn.HitStopRemaining - presentSeconds);
+                if (drawn.HitStopRemaining <= 0f && drawn.Figure.IsPaused)
+                {
+                    drawn.Figure.SetPaused(false);
+                }
+            }
+        }
     }
 
     internal bool AdvanceHitFlashes(float worldSeconds)
@@ -1011,6 +1164,7 @@ public sealed class TacticalFigures : IDisposable
     public void Dispose()
     {
         Clear();
+        RetireShotMeshes();
         ReleaseRetired();
         _fx.Dispose();
     }
@@ -1253,12 +1407,13 @@ public sealed class TacticalFigures : IDisposable
     /// A blow or shot from a timed action struck a body: the action's <c>hit</c> beat plays
     /// at it (its figure's middle, the party's ahead of the camera, or else its cell).
     /// </summary>
-    private static (float HitFlashMs, float HitRecoil, float Shake, float CameraKick) ReadHitFeel(RuleSet rules, BodyHitFact hit, bool isPartyStruck)
+    private static (float HitFlashMs, float HitRecoil, float Shake, float CameraKick, float HitStopMs) ReadHitFeel(RuleSet rules, BodyHitFact hit, bool isPartyStruck)
     {
         float flashMs = 85f;
         float recoil = 0.35f;
         float shake = isPartyStruck ? 0.24f : 0f;
         float kick = 0f;
+        float hitStopMs = 0f;
         if (rules.Find(TacticsActionTypes.TimedAction, hit.Source, out _) is Definition action
             && rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
             && cue.Json.TryGetProperty("hit", out JsonElement beat))
@@ -1282,9 +1437,14 @@ public sealed class TacticalFigures : IDisposable
             {
                 kick = Math.Clamp((float)kickEl.GetDouble(), -1f, 1f);
             }
+
+            if (beat.TryGetProperty("hit_stop_ms", out JsonElement hsEl))
+            {
+                hitStopMs = Math.Clamp((float)hsEl.GetDouble(), 0f, 250f);
+            }
         }
 
-        return (flashMs, recoil, shake, kick);
+        return (flashMs, recoil, shake, kick, hitStopMs);
     }
 
     private void PlayHit(AreaScene scene, BodyHitFact hit, Vector3 cell, Vector3? party)
@@ -1477,6 +1637,9 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Remaining world seconds to keep the white additive hit-flash active on this figure (#11882).</summary>
         public float HitFlashRemaining { get; set; }
+
+        /// <summary>Remaining presentation seconds to hold this figure's flinch animation paused for hit-stop (#12153).</summary>
+        public float HitStopRemaining { get; set; }
 
         /// <summary>Cached facing polarity for socket attachment emission (#11952).</summary>
         public bool FaceRight { get; set; } = true;

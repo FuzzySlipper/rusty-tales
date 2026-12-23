@@ -181,6 +181,12 @@ public interface IFigure
     /// <summary>Whether this figure is currently displaying a hit-flash (#11882, #11956).</summary>
     bool IsHitFlashing => false;
 
+    /// <summary>Holds the figure's current animation pose while <paramref name="paused"/> is true, then resumes where it left off (#12153).</summary>
+    void SetPaused(bool paused) { }
+
+    /// <summary>Whether this figure's animation playback is currently held paused (for tests, #12153).</summary>
+    bool IsPaused => false;
+
     /// <summary>Sets the logical part/slot/joint names currently collapsed on this rigged figure (#11961, #11962).</summary>
     void SetHiddenParts(IEnumerable<string> parts) { }
 

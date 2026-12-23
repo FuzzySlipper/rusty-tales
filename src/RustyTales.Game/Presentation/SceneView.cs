@@ -140,6 +140,21 @@ internal sealed class SceneView : IDisposable
     /// <summary>Exposes the current FPS body locomotion state ("idle", "walk", or null during timed actions) for tests (#12001).</summary>
     internal string? FpsBodyStanding => _fpsBodyStanding;
 
+    /// <summary>The action clip of its own the first-person body is playing, and when that action began (#12142).</summary>
+    internal (string Clip, long StartMs)? FpsBodyAction => _fpsBodyAction;
+
+    /// <summary>Remaining presentation seconds the rigged FPS body is held paused for hit-stop (for tests, #12153).</summary>
+    internal float FpsHitStopRemaining => _fpsHitStopRemaining;
+
+    /// <summary>Whether the named tactical body figure is currently paused by hit-stop (for tests, #12153).</summary>
+    internal bool IsTacticalBodyPaused(string bodyId) => _tactical.IsBodyPaused(bodyId);
+
+    /// <summary>How many shared custom projectile mesh appearances are cached in tactical presentation (for tests, #12147).</summary>
+    internal int TacticalShotMeshCacheCount => _tactical.ShotMeshCacheCount;
+
+    /// <summary>Default party projectile bolt appearance (for tests, #12147).</summary>
+    internal Appearance PartyProjectileAppearance => _partyProjectileAppearance;
+
     /// <summary>Exposes the party leader's socket attachments for presentation tests (#12001).</summary>
     internal SocketAttachments PartyLeaderAttachments => _partyLeaderAttachments;
 
@@ -237,6 +252,8 @@ internal sealed class SceneView : IDisposable
     private bool _hasLastFpsBodyPos;
     private float _fpsBodyWalkHold;
     private float _fpsBodyActionRemaining;
+    private (string Clip, long StartMs)? _fpsBodyAction;
+    private float _fpsHitStopRemaining;
     private float _fpsBodyEyeHeight;
     private Vector3 _fpsBodyOffset;
     private Vector3 _lastFpsCameraEye;
@@ -674,6 +691,12 @@ internal sealed class SceneView : IDisposable
                     TriggerRealtimeCameraImpulse(rtShake, rtKick);
                 }
 
+                if (_tactical.ConsumeHitStop(out float rtHitStop) && _showingFpsBody && _partyLeader is not null)
+                {
+                    _fpsHitStopRemaining = MathF.Max(_fpsHitStopRemaining, rtHitStop);
+                    _partyLeader.SetPaused(true);
+                }
+
                 TacticalFigures.PartyMove? party = _tactical.Party;
                 bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
                     && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
@@ -970,7 +993,21 @@ internal sealed class SceneView : IDisposable
             }
             else if (_showingFpsBody && _partyLeader is IFigure fpsLeader)
             {
-                if (_fpsBodyActionRemaining > 0f)
+                bool hitStopHeld = false;
+                if (_fpsHitStopRemaining > 0f)
+                {
+                    _fpsHitStopRemaining = MathF.Max(0f, _fpsHitStopRemaining - (float)_presentSeconds);
+                    if (_fpsHitStopRemaining > 0f)
+                    {
+                        hitStopHeld = true;
+                    }
+                    else if (fpsLeader.IsPaused)
+                    {
+                        fpsLeader.SetPaused(false);
+                    }
+                }
+
+                if (!hitStopHeld && _fpsBodyActionRemaining > 0f)
                 {
                     _fpsBodyActionRemaining = MathF.Max(0f, _fpsBodyActionRemaining - (float)_admittedSeconds);
                 }
@@ -1008,12 +1045,15 @@ internal sealed class SceneView : IDisposable
                     }
                 }
 
-                changed |= fpsLeader.Tick(_frames);
+                if (!hitStopHeld)
+                {
+                    changed |= fpsLeader.Tick(_frames);
+                }
             }
 
             if (!_showingPaperdoll)
             {
-                changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
+                changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical, (float)_presentSeconds);
                 if (_pendingLeaderPhysicsRunner is CampaignRunner pendingLeaderRunner && _partyLeaderPublishedInWorld)
                 {
                     SyncLeaderRagdollPhysics(pendingLeaderRunner);
@@ -1811,25 +1851,52 @@ internal sealed class SceneView : IDisposable
         {
             if (fact is ActionPhaseFact phase
                 && phase.Area == state.Area.QualifiedId
-                && phase.Body == partyBodyId
-                && phase.Phase is "windup" or "commit" or "effect")
+                && phase.Body == partyBodyId)
             {
                 string local = phase.Action[(phase.Action.IndexOf(':') + 1)..];
-                string clip = _partyLeader.HasAnimation($"fps_{local}") ? $"fps_{local}"
-                    : _partyLeader.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}"
-                    : _partyLeader.HasAnimation("fps_attack") ? "fps_attack"
-                    : _partyLeader.HasAnimation("attack") ? "attack"
-                    : phase.Phase;
-                float dur = MathF.Max(0.08f, phase.DurationMs / 1000f);
-                _partyLeader.PlayTimed(clip, dur, 0f);
-                _fpsBodyActionRemaining = dur;
-                _fpsBodyStanding = null;
-                startedActionClip = true;
+                string own = $"fps_{local}";
+                if (_partyLeader.HasAnimation(own))
+                {
+                    // The action's own clip plays once, from the windup to the end of the recovery: later phases carry on in it (#12142).
+                    if (_fpsBodyAction != (own, phase.ActionStartMs))
+                    {
+                        float into = (phase.StartMs - phase.ActionStartMs) / 1000f;
+                        float whole = MathF.Max(0.08f, phase.ActionMs / 1000f);
+                        _partyLeader.PlayTimed(own, whole, into);
+                        _fpsBodyAction = (own, phase.ActionStartMs);
+                        _fpsBodyActionRemaining = MathF.Max(0.08f, whole - into);
+                    }
+
+                    _fpsBodyStanding = null;
+                    startedActionClip = true;
+                    continue;
+                }
+
+                if (phase.Phase is "windup" or "commit" or "effect")
+                {
+                    string clip = _partyLeader.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}"
+                        : _partyLeader.HasAnimation("fps_attack") ? "fps_attack"
+                        : _partyLeader.HasAnimation("attack") ? "attack"
+                        : phase.Phase;
+                    float dur = MathF.Max(0.08f, phase.DurationMs / 1000f);
+                    _partyLeader.PlayTimed(clip, dur, 0f);
+                    _fpsBodyAction = null;
+                    _fpsBodyActionRemaining = dur;
+                    _fpsBodyStanding = null;
+                    startedActionClip = true;
+                }
             }
             else if ((fact is ActionDoneFact done && done.Area == state.Area.QualifiedId && done.Body == partyBodyId)
                 || (fact is ActionInterruptedFact interrupted && interrupted.Area == state.Area.QualifiedId && interrupted.Body == partyBodyId))
             {
                 _fpsBodyActionRemaining = 0f;
+                _fpsBodyAction = null;
+                _fpsHitStopRemaining = 0f;
+                if (_partyLeader.IsPaused)
+                {
+                    _partyLeader.SetPaused(false);
+                }
+
                 string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
                 _partyLeader.Play(idleClip, loop: true);
                 _fpsBodyStanding = "idle";
@@ -1838,8 +1905,30 @@ internal sealed class SceneView : IDisposable
 
         if (!startedActionClip)
         {
+            RunningAction? activeRunning = ActivePartyRunningAction(state, partyBodyId);
+            if (_fpsBodyAction is null && activeRunning is not null)
+            {
+                string local = activeRunning.Action[(activeRunning.Action.IndexOf(':') + 1)..];
+                string own = $"fps_{local}";
+                if (_partyLeader.HasAnimation(own))
+                {
+                    long actionStartMs = activeRunning.PhaseStartMs - activeRunning.Durations.Take(activeRunning.Phase).Sum();
+                    long actionMs = activeRunning.Durations.Sum();
+                    float into = MathF.Max(0f, (state.Clock.ElapsedMs - actionStartMs) / 1000f);
+                    float whole = MathF.Max(0.08f, actionMs / 1000f);
+                    _partyLeader.PlayTimed(own, whole, into);
+                    _fpsBodyAction = (own, actionStartMs);
+                    _fpsBodyActionRemaining = MathF.Max(0.08f, whole - into);
+                    _fpsBodyStanding = null;
+                    startedActionClip = true;
+                }
+            }
+        }
+
+        if (!startedActionClip)
+        {
             // Keep an in-progress timed action clip playing across look-only republishes until its phase/action ends (#12001).
-            bool actionActive = _fpsBodyActionRemaining > 0f || HasActivePartyAction(state, partyBodyId);
+            bool actionActive = _fpsBodyActionRemaining > 0f || ActivePartyRunningAction(state, partyBodyId) is not null;
             if (!actionActive)
             {
                 if (moved)
@@ -1899,29 +1988,29 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private static bool HasActivePartyAction(CampaignState state, string? partyBodyId)
+    private static RunningAction? ActivePartyRunningAction(CampaignState state, string? partyBodyId)
     {
         if (partyBodyId is null)
         {
-            return false;
+            return null;
         }
 
         TacticsState tactics = TacticsDomain.StateOf(state.Domains);
         if (!tactics.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? bodies)
             || !bodies.TryGetValue(partyBodyId, out TacticalBody? partyBody))
         {
-            return false;
+            return null;
         }
 
         int leaderIdx = TacticsDomain.ActiveLeaderIndex(state);
         if (leaderIdx >= 0 && leaderIdx < state.Party.Count
             && partyBody.Actors.TryGetValue(state.Party[leaderIdx].Id, out ActorState? leaderActor)
-            && leaderActor.Action is not null)
+            && leaderActor.Action is RunningAction leaderAction)
         {
-            return true;
+            return leaderAction;
         }
 
-        return partyBody.Actors.Values.Any(a => a.Action is not null);
+        return partyBody.Actors.Values.Select(a => a.Action).FirstOrDefault(a => a is not null);
     }
 
     private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
@@ -1994,6 +2083,8 @@ internal sealed class SceneView : IDisposable
         _hasLastFpsBodyPos = false;
         _fpsBodyWalkHold = 0f;
         _fpsBodyActionRemaining = 0f;
+        _fpsBodyAction = null;
+        _fpsHitStopRemaining = 0f;
         _hasLastFpsCamera = false;
     }
 

@@ -158,7 +158,8 @@ public sealed class CameraDrivenFpsRigTests
                   "clips": {
                     "idle": { "clip": "idle", "loop": true },
                     "walk": { "clip": "walk", "loop": true },
-                    "attack": { "clip": "attack", "loop": false }
+                    "attack": { "clip": "attack", "loop": false },
+                    "fps_bash": { "clip": "attack", "loop": false }
                   }
                 }
               },
@@ -212,6 +213,17 @@ public sealed class CameraDrivenFpsRigTests
               },
               {
                 "type": "timed_action",
+                "id": "bash",
+                "name": "Bash",
+                "windup_ms": "200",
+                "commit_ms": "200",
+                "effect_ms": "100",
+                "recovery_ms": "300",
+                "target": { "shape": "line", "range": 6, "hits": "foes" },
+                "hit": [{ "op": "damage", "track": "hp", "amount": "1" }]
+              },
+              {
+                "type": "timed_action",
                 "id": "rally",
                 "name": "Rally",
                 "windup_ms": "200",
@@ -219,7 +231,7 @@ public sealed class CameraDrivenFpsRigTests
                 "effect_ms": "50",
                 "recovery_ms": "50"
               },
-              { "type": "body", "id": "marine_body", "name": "Marine", "faction": "party", "step_ms": 200, "actions": ["shoot"] },
+              { "type": "body", "id": "marine_body", "name": "Marine", "faction": "party", "step_ms": 200, "actions": ["shoot", "bash"] },
               { "type": "body", "id": "dummy_body", "name": "Dummy", "faction": "foes", "step_ms": 400, "actions": ["rally"] }
             ]
             """));
@@ -484,6 +496,25 @@ public sealed class CameraDrivenFpsRigTests
                 session.Execute(engine, "wait 700ms");
                 view.Show(session);
                 Assert.Equal("idle", rig.Clip);
+                Assert.Equal("idle", view.FpsBodyStanding);
+
+                // An action with a clip of its own (`fps_bash`) plays it once over all its phases: commit and effect carry on
+                // in it instead of starting it again, and it hands back to idle when the recovery ends (#12142).
+                session.Execute(engine, "act bash");
+                view.Show(session);
+                (string Clip, long StartMs) bash = Assert.NotNull(view.FpsBodyAction);
+                Assert.Equal("fps_bash", bash.Clip);
+                foreach (int ms in new[] { 250, 200 })
+                {
+                    session.Execute(engine, $"wait {ms}ms");
+                    view.Show(session);
+                    Assert.Equal(bash, view.FpsBodyAction);
+                    Assert.Null(view.FpsBodyStanding);
+                }
+
+                session.Execute(engine, "wait 500ms");
+                view.Show(session);
+                Assert.Null(view.FpsBodyAction);
                 Assert.Equal("idle", view.FpsBodyStanding);
 
                 // Actual horizontal movement still triggers `fps_walk` / `walk`!

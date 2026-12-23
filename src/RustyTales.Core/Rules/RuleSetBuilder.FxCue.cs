@@ -50,6 +50,11 @@ public sealed partial class RuleSetBuilder
             Error(cue, "fx_cue.phase", $"$.{beat}", $"\"{beat}\" is a timed action's beat: only an fx_cue with \"timed_action\" gives it.");
         }
 
+        if (json.TryGetProperty("shot", out _))
+        {
+            Error(cue, "fx_cue.phase", "$.shot", "\"shot\" is for a timed_action projectile: only an fx_cue with \"timed_action\" gives it.");
+        }
+
         bool hasCast = json.TryGetProperty("cast", out JsonElement castEl);
         bool hasTravel = json.TryGetProperty("travel", out JsonElement travelEl);
         bool hasImpact = json.TryGetProperty("impact", out JsonElement impactEl);
@@ -156,10 +161,29 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        if (beats.Count == 0)
+        bool hasShot = cue.Json.TryGetProperty("shot", out JsonElement shotEl);
+        if (beats.Count == 0 && !hasShot)
         {
-            Error(cue, "fx_cue.empty", "$", "A timed_action fx_cue must give at least one beat: \"windup\", \"commit\", \"effect\", \"recovery\", \"hit\", or \"world_hit\".");
+            Error(cue, "fx_cue.empty", "$", "A timed_action fx_cue must give at least one beat (\"windup\", \"commit\", \"effect\", \"recovery\", \"hit\", \"world_hit\") or \"shot\".");
             return;
+        }
+
+        if (hasShot)
+        {
+            CheckAttachmentBinaryFile(cue, shotEl.GetProperty("mesh").GetString()!, "$.shot.mesh", ".glb", "glTF", "fx_cue.shot.mesh");
+            if (shotEl.TryGetProperty("scale", out JsonElement scaleEl))
+            {
+                double scale = scaleEl.GetDouble();
+                if (!double.IsFinite(scale) || scale <= 0)
+                {
+                    Error(cue, "fx_cue.shot.scale", "$.shot.scale", "shot.scale must be > 0.");
+                }
+            }
+
+            if (shotEl.TryGetProperty("spin_deg_per_sec", out JsonElement spinEl) && !double.IsFinite(spinEl.GetDouble()))
+            {
+                Error(cue, "fx_cue.shot.spin", "$.shot.spin_deg_per_sec", "shot.spin_deg_per_sec must be finite.");
+            }
         }
 
         foreach (string beat in beats)

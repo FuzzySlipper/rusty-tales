@@ -125,7 +125,9 @@ public sealed record BodiesFact(string Area, long NowMs, IReadOnlyList<BodiesFac
 /// </summary>
 /// <param name="Actor">A party character's permanent ID, or the body's ID for a body acting as itself.</param>
 /// <param name="FollowUp">The actor started the action on its own after another one.</param>
-public sealed record ActionPhaseFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, string Phase, long StartMs, long DurationMs, bool FollowUp) : PlayFact
+/// <param name="ActionStartMs">When the action's first phase began.</param>
+/// <param name="ActionMs">How long all the action's phases last together.</param>
+public sealed record ActionPhaseFact(string Area, string Body, string Actor, string Name, string Action, string ActionName, string Phase, long StartMs, long DurationMs, bool FollowUp, long ActionStartMs, long ActionMs) : PlayFact
 {
     public override string Kind => "action_phase";
 

@@ -111,6 +111,7 @@ public abstract class SkinnedFigure : IFigure
     private string? _clip;
     private string? _requestedAnimation;
     private bool _loop;
+    private bool _paused;
     private Vector3 _ground;
     private Quaternion? _orientation;
     private bool _faceRight = true;
@@ -254,6 +255,34 @@ public abstract class SkinnedFigure : IFigure
         ApplyMaterialFactors();
     }
 
+    public bool IsPaused => _paused;
+
+    public void SetPaused(bool paused)
+    {
+        if (_paused == paused)
+        {
+            return;
+        }
+
+        _paused = paused;
+        if (_instance is null || _clip is null)
+        {
+            return;
+        }
+
+        Animation.SetPlayback(new AnimationPlaybackRequest(
+            _instance,
+            paused ? AnimationPlaybackKind.Pause : AnimationPlaybackKind.Resume,
+            _clip,
+            _loop ? AnimationLoopMode.Repeat : AnimationLoopMode.Once,
+            1f,
+            1f,
+            false,
+            0f,
+            false,
+            0f));
+    }
+
     public void Emit(bool visible, SceneFacts facts)
     {
         facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, facts.Layer));
@@ -378,6 +407,7 @@ public abstract class SkinnedFigure : IFigure
 
         _clip = clip;
         _loop = repeat;
+        _paused = false;
         Animation.SetPlayback(new AnimationPlaybackRequest(
             _instance,
             AnimationPlaybackKind.Play,

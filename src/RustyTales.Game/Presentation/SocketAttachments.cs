@@ -410,11 +410,14 @@ public sealed class SocketAttachments : IDisposable
         };
     }
 
-    private Appearance? LoadStaticMesh(ModuleSet set, string moduleId, string file, Color tint, List<IDisposable> graphicsHandles, List<GlbMaterialSlot>? slots)
+    private Appearance? LoadStaticMesh(ModuleSet set, string moduleId, string file, Color tint, List<IDisposable> graphicsHandles, List<GlbMaterialSlot>? slots) =>
+        LoadStaticMesh(_host, set, moduleId, file, tint, graphicsHandles, slots);
+
+    internal static Appearance? LoadStaticMesh(AttachmentHost host, ModuleSet set, string moduleId, string file, Color tint, List<IDisposable> graphicsHandles, List<GlbMaterialSlot>? slots = null)
     {
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == moduleId).Manifest.Source;
-        byte[]? bytes = _host.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
-        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine.Graphics, _host.Engine.Content, bytes, tint, graphicsHandles, materialOverride: null, slots);
+        byte[]? bytes = host.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
+        return bytes is null ? null : LoadGlbStaticMesh(host.Engine.Graphics, host.Engine.Content, bytes, tint, graphicsHandles, materialOverride: null, slots);
     }
 
     internal static Appearance? LoadGlbStaticMesh(IGraphicsService graphics, byte[] bytes, Color tint, List<IDisposable> graphicsHandles) =>

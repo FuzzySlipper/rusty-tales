@@ -803,5 +803,7 @@ internal sealed partial class TacticalWorld
             running.PhaseName,
             running.PhaseStartMs,
             running.Durations[running.Phase],
-            running.FollowUp));
+            running.FollowUp,
+            running.PhaseStartMs - running.Durations.Take(running.Phase).Sum(),
+            running.Durations.Sum()));
 }
