@@ -434,7 +434,7 @@ public sealed partial class Asking(CampaignRunner runner)
         facts.Add(AskPrompt()!);
     }
 
-    internal void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts, string? parsedKeyword = null)
+    internal void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts, string? parsedKeyword = null, string verb = "")
     {
         if (State.PendingAsk is not Definition ask)
         {
@@ -455,7 +455,7 @@ public sealed partial class Asking(CampaignRunner runner)
             return;
         }
 
-        if (TryHandleDialogueInputHook(ask, rawKeyword, query, dice, facts))
+        if (TryHandleDialogueInputHook(ask, rawKeyword, query, dice, facts, verb))
         {
             return;
         }

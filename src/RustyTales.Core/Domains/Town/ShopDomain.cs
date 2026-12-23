@@ -634,7 +634,25 @@ public sealed class ShopDomain : ITalesDomain
                     continue;
                 }
 
-                string initial = stock.Json.GetProperty("initial").GetString()!;
+                JsonElement initialEl = stock.Json.GetProperty("initial");
+                if (initialEl.ValueKind != JsonValueKind.String)
+                {
+                    if (initialEl.ValueKind == JsonValueKind.Number)
+                    {
+                        if (!initialEl.TryGetDecimal(out decimal numericInitial) || numericInitial < 0 || decimal.Truncate(numericInitial) != numericInitial)
+                        {
+                            Error(definition, "event.shop.stock-integral", stockPath, "A shop stock variable must start at a nonnegative whole number.");
+                        }
+                    }
+                    else
+                    {
+                        Error(definition, "event.shop.stock-integral", stockPath, $"Shop stock variable '{stock.QualifiedId}' must have a numeric expression string as its initial value.");
+                    }
+
+                    continue;
+                }
+
+                string initial = initialEl.GetString()!;
                 if (rules.TryExpression(stock, "$.initial", out CompiledExpression? initialExpression)
                     && initialExpression!.Type == ExprType.Number)
                 {

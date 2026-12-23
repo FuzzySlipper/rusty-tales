@@ -32,7 +32,7 @@ public sealed partial class Asking
             || (ask.Json.TryGetProperty("allow_free_text", out JsonElement ftEl) && ftEl.ValueKind == JsonValueKind.True);
     }
 
-    private bool TryHandleDialogueInputHook(Definition ask, string rawInput, string normalizedInput, DiceRoller dice, List<PlayFact> facts)
+    private bool TryHandleDialogueInputHook(Definition ask, string rawInput, string normalizedInput, DiceRoller dice, List<PlayFact> facts, string verb = "")
     {
         string? speakerId = ResolveSpeakerId(ask);
         DialogueSession session = Ask.Session ??= new DialogueSession
@@ -58,7 +58,8 @@ public sealed partial class Asking
             normalizedInput.ToLowerInvariant(),
             nextTurn,
             SerializeDialogueSession(session),
-            SerializeSpeakerMemory(speakerMem));
+            SerializeSpeakerMemory(speakerMem),
+            verb);
 
         CampaignContext context = new(runner, dice, facts);
         bool claimed = Rules.Domains.TryAsk(RpgHooks.DialogueInput, context, query, out DialogueInputAnswer? answer);

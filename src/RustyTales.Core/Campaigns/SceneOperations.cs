@@ -714,16 +714,50 @@ public sealed class SceneOperations(CampaignRunner runner)
                         ? ownEl.GetString()
                         : null;
                     bool hasStateOverrides = operation.TryGetProperty("state", out JsonElement stateMap) && stateMap.ValueKind == JsonValueKind.Object;
-                    Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
-                    Pack targetPack = recipient is null ? State.Inventory : runner.Packs.PackOf(State, recipient);
-                    Domains.Goods? there = null;
-                    if (operation.TryGetProperty("place", out JsonElement put)
-                        && (there = GoodsAt(put.GetString()!, facts)) is null)
+                    bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
+
+                    string? holderSpec = null;
+                    if (operation.TryGetProperty("place", out JsonElement putEl) && putEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(putEl.GetString()))
                     {
-                        break;
+                        holderSpec = putEl.GetString()!.Trim();
+                    }
+                    else if (operation.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(toEl.GetString()))
+                    {
+                        string rawTo = toEl.GetString()!.Trim();
+                        if (!string.Equals(rawTo, "target", StringComparison.OrdinalIgnoreCase)
+                            && !string.Equals(rawTo, "self", StringComparison.OrdinalIgnoreCase))
+                        {
+                            holderSpec = rawTo;
+                        }
                     }
 
-                    ItemCopy? lastCopy = null;
+                    Domains.Goods? goodsHolder = null;
+                    Domains.ItemDestination? itemDest = null;
+                    bool isPartyPackDest = false;
+                    if (holderSpec is not null)
+                    {
+                        if (string.Equals(holderSpec, "own", StringComparison.OrdinalIgnoreCase))
+                        {
+                            goodsHolder = GoodsAt(holderSpec, facts);
+                            if (goodsHolder is null)
+                            {
+                                break;
+                            }
+                        }
+                        else if (!Domains.ItemPlaces.TryFindDestination(runner, State.Area, worldTarget, holderSpec, facts, out Domains.ItemDestination resolvedDest))
+                        {
+                            break;
+                        }
+                        else
+                        {
+                            itemDest = resolvedDest;
+                            isPartyPackDest = string.Equals(holderSpec, "pack", StringComparison.OrdinalIgnoreCase)
+                                || holderSpec.StartsWith("pack:", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(holderSpec, $"party:{State.Characters.Id}", StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    List<ItemCopy> created = new(count);
                     for (int n = 0; n < count; n++)
                     {
                         ItemCopy copy = ItemCopy.Default(itemDef);
@@ -746,29 +780,72 @@ public sealed class SceneOperations(CampaignRunner runner)
                             }
                         }
 
-                        if (there is not null)
+                        created.Add(copy);
+                    }
+
+                    if (goodsHolder is not null)
+                    {
+                        foreach (ItemCopy copy in created)
                         {
-                            there.Put(copy, runner);
-                            continue;
+                            goodsHolder.Put(copy, runner);
                         }
 
-                        targetPack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
-                        lastCopy = copy;
+                        Domains.Systemic.SystemicDomain.MarkClockIndexDirty(State);
+                        break;
                     }
 
-                    if (there is not null)
+                    if (itemDest is Domains.ItemDestination dest)
                     {
-                        Domains.Systemic.SystemicDomain.MarkClockIndexDirty(State);
+                        if (created.Count > 0 && !dest.CanAccept(created, facts))
+                        {
+                            break;
+                        }
+
+                        int placed = 0;
+                        foreach (ItemCopy copy in created)
+                        {
+                            if (!dest.TryAdd(copy, facts))
+                            {
+                                break;
+                            }
+
+                            placed++;
+                        }
+
+                        if (placed > 0)
+                        {
+                            Domains.Systemic.SystemicDomain.MarkClockIndexDirty(State);
+                            if (dest.FloorArea is Definition floorArea)
+                            {
+                                runner.Puzzles.SyncWeightedTriggers(floorArea, dice, facts);
+                            }
+
+                            if (isPartyPackDest && !silent)
+                            {
+                                facts.Add(new TextFact($"Received {placed}x {created[placed - 1].DisplayName}."));
+                            }
+                        }
+
+                        break;
                     }
-                    else if (count > 0)
+
+                    Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
+                    Pack targetPack = recipient is null ? State.Inventory : runner.Packs.PackOf(State, recipient);
+                    foreach (ItemCopy copy in created)
                     {
-                        facts.Add(new TextFact($"Received {count}x {lastCopy?.DisplayName ?? itemDef.Name}."));
+                        targetPack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
+                    }
+
+                    if (created.Count > 0 && !silent)
+                    {
+                        facts.Add(new TextFact($"Received {created.Count}x {created[^1].DisplayName}."));
                     }
 
                     break;
                 }
                 case "take_item":
                 {
+                    bool silent = operation.TryGetProperty("silent", out JsonElement takeSilentEl) && takeSilentEl.ValueKind == JsonValueKind.True;
                     if (operation.TryGetProperty("place", out JsonElement placeEl) && placeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(placeEl.GetString()))
                     {
                         string placeKey = placeEl.GetString()!;
@@ -800,7 +877,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                             runner.Puzzles.SyncWeightedTriggers(floorArea, dice, facts);
                         }
 
-                        facts.Add(new TextFact($"Consumed 1x {takenName}."));
+                        if (!silent)
+                        {
+                            facts.Add(new TextFact($"Consumed 1x {takenName}."));
+                        }
+
                         break;
                     }
 
@@ -815,7 +896,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         break;
                     }
 
-                    if (count > 0)
+                    if (count > 0 && !silent)
                     {
                         facts.Add(new TextFact($"Consumed {count}x {itemDef.Name}."));
                     }

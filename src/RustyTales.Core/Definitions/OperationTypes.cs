@@ -638,14 +638,15 @@ public static class OperationTypes
 
     public static DefinitionType GiveItem { get; } = new(
         "give_item",
-        "Creates one or more copies of an item and stows them into the party's shared pack or the recipient's pack, with optional per-copy initial item_state overrides.",
+        "Creates one or more copies of an item and stows them into the party's shared pack, a recipient's pack, or directly into any item holder (object container, floor cell, character pack, party stash, or vault), with optional per-copy initial item_state overrides.",
         [
             new("item", new ReferenceKind("item"), true, "The item definition to grant."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to grant (whole number >= 1; default 1)."),
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
             new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
-            To,
-            new("place", new TextKind(), false, "Give them to someone outside the party, or put them in an object, instead: \"character:<id>\", \"party:<id>\" for what a party carries in common, or \"object:<area>@<id>\"."),
+            new("to", new TextKind(), false, "Optional recipient or destination holder: \"target\" (default), \"self\", \"pack\", \"pack:<member>\", \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", or \"vault\"."),
+            new("place", new TextKind(), false, "Alias for destination holder: \"own\", \"character:<id>\", \"party:<id>\", \"object:<id>\", \"object:<area>@<id>\", \"floor:<x>,<y>\", or \"vault\"."),
+            new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Received ...\" text fact (default false; non-party destinations already emit no received line)."),
         ],
         """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "state": { "prefix": "'Fine'", "bonus_dmg": "2" } }""");
 
@@ -657,6 +658,7 @@ public static class OperationTypes
             new("item", new ReferenceKind("item"), false, "Item definition to consume (required unless \"place\" is given; if both are given, verifies the copy at \"place\" has this item ID)."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to remove when targeting by \"item\" (whole number >= 1; default 1)."),
             To,
+            new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Consumed ...\" text fact (default false)."),
         ],
         """{ "op": "take_item", "item": "rules:pure_might", "count": "1" }""");
 

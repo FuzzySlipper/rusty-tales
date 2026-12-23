@@ -373,9 +373,9 @@ public sealed class InteractionDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             string rawPayload = ExtractRawAskPayload(campaign.Runner.CurrentRawCommand, verb, payload);
-            if (!campaign.Runner.AreaObjects.TryAskAbout(payload, context.Dice, campaign.FactSink, rawPayload))
+            if (!campaign.Runner.AreaObjects.TryAskAbout(payload, context.Dice, campaign.FactSink, rawPayload, verb))
             {
-                campaign.Runner.Asking.AskTopic(rawPayload, context.Dice, campaign.FactSink, parsedKeyword: payload);
+                campaign.Runner.Asking.AskTopic(rawPayload, context.Dice, campaign.FactSink, parsedKeyword: payload, verb: verb);
             }
 
             campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);

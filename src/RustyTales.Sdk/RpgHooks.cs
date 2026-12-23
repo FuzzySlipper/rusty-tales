@@ -1049,6 +1049,7 @@ public static class RpgHooks
             new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude (0 when none)."),
             new("raw_input", ExprType.Text, "Exact player-entered text."),
             new("normalized_input", ExprType.Text, "Trimmed, punctuation-stripped lowercase text."),
+            new("verb", ExprType.Text, "Dialogue command verb used by the player: \"ask\", \"tell\", or \"\" for bare typed text."),
             new("turn", ExprType.Number, "1-based turn number in the active conversation session."),
             new("session_json", ExprType.Text, "Serialized JSON of the active conversation session ({ turn, speaker, prompt, topics, data })."),
             new("persistent_json", ExprType.Text, "Serialized JSON of the speaker's persisted memory ({ attitude, meetings, asked_topics, once_topics, data })."),
@@ -1063,6 +1064,7 @@ public static class RpgHooks
             ("attitude", ScriptArg.Of(query.Attitude)),
             ("raw_input", ScriptArg.Of(query.RawInput)),
             ("normalized_input", ScriptArg.Of(query.NormalizedInput)),
+            ("verb", ScriptArg.Of(query.Verb)),
             ("turn", ScriptArg.Of(query.Turn)),
             ("session_json", ScriptArg.Of(query.SessionJson)),
             ("persistent_json", ScriptArg.Of(query.PersistentJson)),
@@ -2363,7 +2365,8 @@ public sealed record DialogueInputQuery(
     string NormalizedInput,
     int Turn,
     string SessionJson,
-    string PersistentJson);
+    string PersistentJson,
+    string Verb = "");
 
 /// <summary>Optional JSON response returned by <see cref="RpgHooks.DialogueInput"/>.</summary>
 public sealed record DialogueInputAnswer(string? ResponseJson);

@@ -18,7 +18,7 @@ internal sealed class SeatSlots : IDisposable
 
     public SeatSlots(IEngineContext engine)
     {
-        _store = new ProductStateStore<byte[]>(engine, Scope, new Bytes());
+        _store = new ProductStateStore<byte[]>(engine.Persistence, Scope, new Bytes());
     }
 
     public void Write(string slot, string json) => _store.Save(slot, System.Text.Encoding.UTF8.GetBytes(json));

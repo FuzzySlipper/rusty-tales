@@ -215,7 +215,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
             Vector3.Zero,
             scale,
             HeightfieldFocus.At(0, 0)));
-        _heights = new HeightfieldStreamer(_engine, _heightfield, new GroundSampler(terrain), 8, 0);
+        _heights = new HeightfieldStreamer(_engine.Heightfield, _heightfield, new GroundSampler(terrain), 8, 0);
 
         if (terrain.Vegetation.Count == 0)
         {
@@ -230,7 +230,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
             Grow(ctx, area, growth);
         }
 
-        _vegetation = new VegetationStreamer(_engine, _field, new GrowthSampler(terrain), _ => { }, 8, 0);
+        _vegetation = new VegetationStreamer(_engine.Vegetation, _field, new GrowthSampler(terrain), _ => { }, 8, 0);
     }
 
     /// <summary>Sets one vegetation layer growing: its picture standing upright on its bottom edge, sized in metres.</summary>
@@ -253,7 +253,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
             SpriteAlphaMode.Mask,
             0.5f,
             growth.Shadows ? SpriteShadowPolicy.Cast : SpriteShadowPolicy.None);
-        VegetationSprite sprite = new(_engine, new RenderResourceReference(texture), Vector2.Zero, Vector2.One, size, new Vector2(0.5f, 0), material, BillboardMode.Cylindrical);
+        VegetationSprite sprite = new(_engine.Graphics, new RenderResourceReference(texture), Vector2.Zero, Vector2.One, size, new Vector2(0.5f, 0), material, BillboardMode.Cylindrical);
         _sprites.Add(sprite);
         float reach = (float)growth.Reach;
         _engine.Vegetation.SetLayer(new VegetationLayerRequest(

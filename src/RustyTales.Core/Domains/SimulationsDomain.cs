@@ -54,6 +54,13 @@ public sealed class SimulationsDomain : ITalesDomain
         ],
         """{ "op": "send", "simulation": "floors", "group": "cellar", "message": { "kind": "stolen", "food": 100 } }""");
 
+    /// <summary>Script operation <c>{ "op": "settle_moment" }</c>.</summary>
+    public static DefinitionType SettleMomentOp { get; } = new(
+        "settle_moment",
+        "Wakes any simulation groups (and chained due clock work) already due at the current moment without advancing the clock, printing time-advance text, or raising clock.jumped. Preserves the approved pass order and deterministic scheduled dice.",
+        [],
+        """{ "op": "settle_moment" }""");
+
     private const string DirectsWhom = "A group directs a character, or a party that travels together as one; a party whose members go their own ways is each of its living members.";
 
     private static readonly Field ClaimedCharacter = new("character", new TextKind(), false, "The character's ID. Give this or party.");
@@ -133,6 +140,7 @@ public sealed class SimulationsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(StartGroupOp, ApplyStart));
         domain.ScriptOperation(new ScriptOperation(StopGroupOp, ApplyStop));
         domain.ScriptOperation(new ScriptOperation(SendOp, ApplySend));
+        domain.ScriptOperation(new ScriptOperation(SettleMomentOp, ApplySettleMoment));
         domain.ScriptOperation(new ScriptOperation(ClaimOp, (context, json) =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
@@ -358,6 +366,22 @@ public sealed class SimulationsDomain : ITalesDomain
         return ms is >= 0 and <= long.MaxValue
             ? (long)Math.Ceiling(ms)
             : throw new ScriptValueException($"{field} must be a calendar time in milliseconds, 0 or more, not {ms}");
+    }
+
+    private static void ApplySettleMoment(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Runner.TimeRefusal is string refusal)
+        {
+            throw new ScriptRefusedException(refusal);
+        }
+
+        if (campaign.Campaign.PendingCombat is not null)
+        {
+            throw new ScriptRefusedException("settle_moment cannot run while a turn-based combat is active.");
+        }
+
+        campaign.Runner.SettleCurrentMoment(context.Dice?.Random ?? Kernel.Random.DeterministicRandom.Shared, campaign.FactSink);
     }
 
     /// <summary>Which groups there are, when each is next due and what stopped time, without their states.</summary>

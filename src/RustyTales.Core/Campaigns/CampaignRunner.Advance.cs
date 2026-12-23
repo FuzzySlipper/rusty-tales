@@ -550,6 +550,36 @@ public sealed partial class CampaignRunner
         };
     }
 
+    /// <summary>
+    /// Runs any simulation groups (and chained scheduled clock work) already due at the current moment
+    /// without advancing the clock, emitting time-advance text, or raising <c>clock.jumped</c> (#12152).
+    /// </summary>
+    internal void SettleCurrentMoment(ITalesRandom random, List<PlayFact> facts)
+    {
+        if (_state.Ended || Halted || _state.PendingCombat is not null || ClockIsMoving)
+        {
+            return;
+        }
+
+        if (_state.Domains.Find(SimulationsSection.Instance) is null)
+        {
+            return;
+        }
+
+        CampaignContext probe = new(this, null, facts);
+        if (!Groups.InPass(probe) && !(Groups.NextDueMs(probe) is long dueAt && dueAt <= _state.Time.GameMs))
+        {
+            return;
+        }
+
+        DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
+        WithinAnAdvance(() => RunDueClockWork(new CampaignContext(this, dice, facts)));
+        if (_pausedForWork)
+        {
+            Owe(new OwedTime(0, Passing.Calendar));
+        }
+    }
+
     private void RunDueClockWork(CampaignContext context, ClockPhase? throughPhase = null)
     {
         bool pausable = _mayPause && throughPhase is null;

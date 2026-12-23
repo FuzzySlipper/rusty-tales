@@ -778,7 +778,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// Handles natural one-shot or in-conversation <c>ask &lt;name&gt; about &lt;topic&gt;</c>
     /// and <c>tell &lt;name&gt; about &lt;topic&gt;</c> phrases.
     /// </summary>
-    internal bool TryAskAbout(string parsedRest, DiceRoller dice, List<PlayFact> facts, string? rawRest = null)
+    internal bool TryAskAbout(string parsedRest, DiceRoller dice, List<PlayFact> facts, string? rawRest = null, string verb = "")
     {
         int aboutIdx = parsedRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
         if (aboutIdx <= 0)
@@ -813,7 +813,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             string? speaker = currentAsk.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
             if (speaker is not null && MatchesActorName(nameToken, speaker, speaker))
             {
-                runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
+                runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken, verb: verb);
                 return true;
             }
         }
@@ -899,7 +899,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         Definition openedAsk = State.PendingAsk;
-        runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken);
+        runner.Asking.AskTopic(rawTopicToken, dice, facts, parsedKeyword: topicToken, verb: verb);
 
         // One-shot `ask <name> about <topic>` from exploration should not trap the player in a modal ask prompt,
         // unless the topic itself handed off to a menu, shop, combat, or a different ask prompt.

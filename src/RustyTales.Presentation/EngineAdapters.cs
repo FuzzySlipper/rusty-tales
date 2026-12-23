@@ -11,7 +11,7 @@ namespace RustyTales.Presentation;
 /// <summary>Adapts Rusty Engine's <see cref="ProductStateStore{T}"/> to Core's <see cref="IStateStore"/>.</summary>
 public sealed class EngineStateStore(IEngineContext engine, string scope) : IStateStore
 {
-    private readonly ProductStateStore<byte[]> _store = new(engine, scope, new Utf8Codec());
+    private readonly ProductStateStore<byte[]> _store = new(engine.Persistence, scope, new Utf8Codec());
 
     public byte[]? Load(string key)
     {

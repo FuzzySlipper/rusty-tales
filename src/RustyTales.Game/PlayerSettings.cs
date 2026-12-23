@@ -49,7 +49,7 @@ internal static class PlayerSettings
                 }).ToArray())
                 : null,
         };
-        using ProductStateStore<byte[]> store = new(engine, Scope, new Utf8Codec());
+        using ProductStateStore<byte[]> store = new(engine.Persistence, Scope, new Utf8Codec());
         store.Save(Key, System.Text.Encoding.UTF8.GetBytes(settings.ToJsonString()));
     }
 
@@ -59,7 +59,7 @@ internal static class PlayerSettings
         byte[]? bytes;
         try
         {
-            using ProductStateStore<byte[]> store = new(engine, Scope, new Utf8Codec());
+            using ProductStateStore<byte[]> store = new(engine.Persistence, Scope, new Utf8Codec());
             ProductStateLoad<byte[]> load = store.Load(Key);
             bytes = load.Present ? load.State : null;
         }
