@@ -2,7 +2,7 @@ name: ci
 
 # Checks every push and pull request on the pinned Engine pair: Core and CLI
 # tests, browser UI syntax and tests, the Game build, and validation of every first-party
-# module.
+# module. The jobs run side by side; `check` at the end is the one result reviews wait for.
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,8 +32,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/rusty" install
 
-      - name: Test
-        run: dotnet test tests/RustyTales.Tests
+      # The analyzers run here, over every project; the test jobs leave them out.
+      - name: Build everything
+        run: dotnet build tests/RustyTales.Tests
 
       - name: Check the browser UI modules
         run: |
@@ -53,6 +54,49 @@ jobs:
           status=0
           for manifest in modules/*/module.json; do
             module=$(dirname "$manifest")
-            dotnet run --project src/RustyTales.Cli -- module validate "$module" || status=1
+            dotnet run --no-build --project src/RustyTales.Cli -- module validate "$module" || status=1
           done
           exit $status
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Test classes by first letter, in parts that take about as long; the last one has whatever the others don't.
+        include:
+          - part: F, R, S
+            filter: FullyQualifiedName~RustyTales.Tests.F|FullyQualifiedName~RustyTales.Tests.R|FullyQualifiedName~RustyTales.Tests.S
+          - part: C, G, I, P
+            filter: FullyQualifiedName~RustyTales.Tests.C|FullyQualifiedName~RustyTales.Tests.G|FullyQualifiedName~RustyTales.Tests.I|FullyQualifiedName~RustyTales.Tests.P
+          - part: the rest
+            filter: FullyQualifiedName!~RustyTales.Tests.F&FullyQualifiedName!~RustyTales.Tests.R&FullyQualifiedName!~RustyTales.Tests.S&FullyQualifiedName!~RustyTales.Tests.C&FullyQualifiedName!~RustyTales.Tests.G&FullyQualifiedName!~RustyTales.Tests.I&FullyQualifiedName!~RustyTales.Tests.P
+    name: test (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Get rusty and the pinned pair
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/FuzzySlipper/rusty-engine/main/scripts/install-rusty.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/rusty" install
+
+      - name: Build the tests
+        run: dotnet build tests/RustyTales.Tests -p:RunAnalyzers=false
+
+      - name: Test
+        run: dotnet test tests/RustyTales.Tests --no-build --filter "${{ matrix.filter }}"
+
+  # Always runs and says so when a job above didn't succeed: GitHub skips a job whose needs failed, and a skipped
+  # check counts as passed.
+  check:
+    runs-on: ubuntu-latest
+    needs: [build, test]
+    if: always()
+    steps:
+      - name: Every job succeeded
+        run: test "${{ needs.build.result }} ${{ needs.test.result }}" = "success success"
