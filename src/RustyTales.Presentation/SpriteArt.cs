@@ -441,6 +441,10 @@ public sealed class SpriteArt : IDisposable
     public SheetPlayback PlaySheet(Appearance figure, SheetAnimationClip clip) =>
         SheetPlayback.Start(_graphics, figure, Atlas, FrameCount, clip);
 
+    /// <summary>Locks <paramref name="figure"/> onto a static atlas <paramref name="frameIndex"/>.</summary>
+    public SheetPlayback StaticFrame(Appearance figure, int frameIndex = 0) =>
+        SheetPlayback.StaticFrame(_graphics, figure, Atlas, FrameCount, frameIndex);
+
     /// <summary>Looks up a declared animation's frame sequence and loop flag.</summary>
     public bool TryGetAnimation(string animation, out SpritePlaybackFrame[] frames, out bool loop)
     {

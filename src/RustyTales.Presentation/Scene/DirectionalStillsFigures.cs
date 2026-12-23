@@ -228,6 +228,29 @@ public sealed class DirectionalStillsFigure : IFigure
         Show(pose, _view);
     }
 
+    public void SeekAnimation(double elapsedSeconds)
+    {
+        if (_activeClip is null || _activeClip.Frames.Length == 0)
+        {
+            return;
+        }
+
+        _elapsed = Math.Max(0.0, elapsedSeconds);
+        int pose = SheetAnimationTiming.SampleFrameAtSeconds(_activeClip, _elapsed);
+        Show(pose, _view);
+    }
+
+    public void ShowStaticFrame(int frameIndex = 0)
+    {
+        _animation = null;
+        _activeClip = null;
+        _poses = null;
+        _loop = false;
+        _timed = false;
+        _elapsed = 0;
+        Show(Math.Max(0, frameIndex), _view);
+    }
+
     public Transform Place(FigurePose pose)
     {
         _yaw = pose.Yaw;

@@ -1336,6 +1336,11 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private Definition? _pendingVideo;
     private bool _skipVideoRequested;
+    private int _vignetteNextRequested;
+    private bool _vignetteSkipRequested;
+
+    /// <summary>Live playback state of the currently active vignette (synced by <c>SceneView</c>).</summary>
+    public LiveVignetteState? ActiveVignette { get; internal set; }
 
     /// <summary>The latest cutscene video asset play triggered since the last call, or null.</summary>
     public Definition? TakeVideo()
@@ -1356,6 +1361,38 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         bool requested = _skipVideoRequested;
         _skipVideoRequested = false;
+        return requested;
+    }
+
+    /// <summary>Queues a manual advance to the next beat on an active timed vignette.</summary>
+    public void RequestVignetteNext()
+    {
+        _vignetteNextRequested++;
+    }
+
+    /// <summary>Queues a skip request on an active timed vignette (honoring per-beat <c>skippable</c>).</summary>
+    public void RequestVignetteSkip()
+    {
+        _vignetteSkipRequested = true;
+    }
+
+    /// <summary>Consumes one queued manual vignette beat advance request.</summary>
+    internal bool TakeVignetteNextRequested()
+    {
+        if (_vignetteNextRequested <= 0)
+        {
+            return false;
+        }
+
+        _vignetteNextRequested--;
+        return true;
+    }
+
+    /// <summary>Consumes a queued vignette skip request.</summary>
+    internal bool TakeVignetteSkipRequested()
+    {
+        bool requested = _vignetteSkipRequested;
+        _vignetteSkipRequested = false;
         return requested;
     }
 

@@ -523,7 +523,8 @@ internal static class SceneLowerer
                     {
                         new JsonObject { ["label"] = continueLabel },
                     };
-                    if (skippable && !isLastBeat)
+                    bool beatSkippable = beat.TryGetProperty("skippable", out JsonElement bSkipEl) ? bSkipEl.GetBoolean() : skippable;
+                    if (beatSkippable && !isLastBeat)
                     {
                         beatOptions.Add((JsonNode?)new JsonObject { ["label"] = "Skip" });
                     }

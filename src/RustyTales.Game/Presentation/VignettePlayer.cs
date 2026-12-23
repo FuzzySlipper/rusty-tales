@@ -36,6 +36,7 @@ public sealed class VignettePlayer : IDisposable
     private ModuleSet? _activeSet;
     private Func<ModuleSet, Definition, RenderResource?>? _activeTextureFor;
     private VignetteSequence? _sequence;
+    private bool _appearancesChanged;
     private double _elapsed;
     private double _duration = 6.0;
     private bool _loop = true;
@@ -75,8 +76,22 @@ public sealed class VignettePlayer : IDisposable
     /// <summary>Whether the active vignette sequence has finished playing (or was skipped).</summary>
     public bool IsFinished => _sequence?.IsFinished ?? false;
 
-    /// <summary>Optional callback fired when a multi-beat vignette enters a beat with audio cues (sound/voice, music).</summary>
-    public Action<ModuleSet, Definition?, Definition?>? OnBeatAudio { get; set; }
+    /// <summary>Whether skipping is allowed on the active beat.</summary>
+    public bool CanSkip => _sequence?.CanSkip ?? false;
+
+    /// <summary>Returns the live playback snapshot for projection and UI controls, or null when stopped.</summary>
+    public LiveVignetteState? CurrentState() => _sequence?.Snapshot();
+
+    /// <summary>Returns true if beat layers/particles were rebuilt since the last consume call.</summary>
+    public bool ConsumeAppearancesChanged()
+    {
+        bool dirty = _appearancesChanged;
+        _appearancesChanged = false;
+        return dirty;
+    }
+
+    /// <summary>Optional callback fired when a vignette enters a beat with audio cues (set, sound, voice, music).</summary>
+    public Action<ModuleSet, Definition?, Definition?, Definition?>? OnBeatAudio { get; set; }
 
     /// <summary>
     /// Ensures <paramref name="vignette"/> is loaded and emits all active layer and
@@ -117,14 +132,23 @@ public sealed class VignettePlayer : IDisposable
     }
 
     /// <summary>Advances vignette camera motion, beats, fades, sheet layers, and foreground FX particles.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds) =>
+        Tick(frames, deltaSeconds, out _);
+
+    /// <summary>
+    /// Advances vignette camera motion, beats, fades, sheet layers, and foreground FX particles.
+    /// Sets <paramref name="beatChanged"/> when a beat transition rebuilt appearances.
+    /// </summary>
+    public bool Tick(PlaybackFrames frames, double deltaSeconds, out bool beatChanged)
     {
+        beatChanged = false;
         if (!IsActive)
         {
             return false;
         }
 
-        bool beatChanged = _sequence is not null && _sequence.Step(deltaSeconds);
+        bool wasFinished = _sequence?.IsFinished ?? false;
+        beatChanged = _sequence is not null && _sequence.Step(deltaSeconds);
         if (beatChanged && _activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
         {
             LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
@@ -132,7 +156,7 @@ public sealed class VignettePlayer : IDisposable
         }
 
         _elapsed = _sequence is not null ? _sequence.BeatElapsed : (_elapsed + deltaSeconds);
-        bool changed = false;
+        bool changed = !wasFinished && (_sequence?.IsFinished ?? false);
 
         foreach (LayerState layer in _layers)
         {
@@ -202,6 +226,7 @@ public sealed class VignettePlayer : IDisposable
         _activeSet = null;
         _activeTextureFor = null;
         _sequence = null;
+        _appearancesChanged = false;
         _elapsed = 0;
     }
 
@@ -326,10 +351,11 @@ public sealed class VignettePlayer : IDisposable
             BuildFxOverlay(rules, set, beat.Fx[fxIdx], textureFor, fxIdx);
         }
 
-        Definition? cueSound = beat.Sound ?? beat.Voice;
-        if (cueSound is not null || beat.Music is not null)
+        _appearancesChanged = true;
+
+        if (beat.Sound is not null || beat.Voice is not null || beat.Music is not null)
         {
-            OnBeatAudio?.Invoke(set, cueSound, beat.Music);
+            OnBeatAudio?.Invoke(set, beat.Sound, beat.Voice, beat.Music);
         }
     }
 

@@ -39,6 +39,8 @@ internal sealed record GameAction(string Name, bool Local, bool Recorded, Func<T
         Own("overlay"),
         Own("inventory"),
         Own("skip-video"),
+        Own("vignette-next"),
+        Own("vignette-skip"),
         Own("volume"),
         Own("ui-sound"),
         Own("skin"),

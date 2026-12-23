@@ -227,6 +227,47 @@ public sealed class BillboardFigure : IFigure
             Math.Max(0, _art.FrameCount - 1));
     }
 
+    public void SeekAnimation(double elapsedSeconds)
+    {
+        double clampedMs = Math.Max(0.0, elapsedSeconds * 1000.0);
+        if (_art.IsLit)
+        {
+            if (_litClip is null || _litClip.Frames.Length == 0)
+            {
+                return;
+            }
+
+            _litElapsedMs = clampedMs;
+            _litFrameIndex = Math.Clamp(
+                SheetAnimationTiming.SampleFrame(_litClip, _litElapsedMs),
+                0,
+                Math.Max(0, _art.FrameCount - 1));
+            return;
+        }
+
+        _playback?.SeekToMs(clampedMs);
+    }
+
+    public void ShowStaticFrame(int frameIndex = 0)
+    {
+        int clamped = Math.Clamp(frameIndex, 0, Math.Max(0, _art.FrameCount - 1));
+        _animation = null;
+        if (_art.IsLit)
+        {
+            _litClip = null;
+            _litElapsedMs = 0;
+            _litFrameIndex = clamped;
+            return;
+        }
+
+        if (_appearance is not null)
+        {
+            SheetPlayback next = _art.StaticFrame(_appearance, clamped);
+            _playback?.Dispose();
+            _playback = next;
+        }
+    }
+
     public Transform Place(FigurePose pose)
     {
         _faceRight = pose.FaceRight;

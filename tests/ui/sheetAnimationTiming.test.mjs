@@ -198,3 +198,87 @@ test('sampleTimedAnimationFrame and viewmodel timed action phases honor frameDel
 
   vmPanel.dispose();
 });
+
+test('vignette caption bar tracks live beat text/speaker and dispatches vignette-next/skip honoring skippable (#12159)', async () => {
+  const { root, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let publish = null;
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { publish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+    viewport: { observe: () => () => {} },
+  });
+
+  try {
+    // Beat 0: skippable=false -> Skip button hidden, Escape ignored, Space advances.
+    publish({
+      value: {
+        screen: 'play',
+        position: { name: 'Hall', x: 0, y: 0, facing: 'north' },
+        commands: [],
+        log: [],
+        party: [],
+        vignette: {
+          id: 'vig:chronicle',
+          name: 'Chronicle',
+          beatIndex: 0,
+          beatCount: 3,
+          speaker: 'Chronicler',
+          text: 'First beat cannot be skipped.',
+          skippable: false,
+          finished: false,
+        },
+      },
+    });
+
+    const bar = root.querySelector('.gb-vignette-bar');
+    const speaker = root.querySelector('.gb-vignette-speaker');
+    const text = root.querySelector('.gb-vignette-text');
+    const nextBtn = root.querySelector('.gb-vignette-next');
+    const skipBtn = root.querySelector('.gb-vignette-skip');
+    assert.equal(bar.hidden, false);
+    assert.equal(speaker.textContent, 'Chronicler');
+    assert.equal(text.textContent, 'First beat cannot be skipped.');
+    assert.equal(nextBtn.hidden, false);
+    assert.equal(skipBtn.hidden, true);
+
+    win.dispatchEvent({ type: 'keydown', code: 'Escape', key: 'Escape', target: root, preventDefault() {} });
+    assert.deepEqual(sent, []);
+
+    win.dispatchEvent({ type: 'keydown', code: 'Space', key: ' ', target: root, preventDefault() {} });
+    assert.deepEqual(sent, [{ action: 'vignette-next' }]);
+
+    // Beat 1: skippable=true -> caption updates live, Skip button visible, Escape dispatches vignette-skip.
+    sent.length = 0;
+    publish({
+      value: {
+        screen: 'play',
+        position: { name: 'Hall', x: 0, y: 0, facing: 'north' },
+        commands: [],
+        log: [],
+        party: [],
+        vignette: {
+          id: 'vig:chronicle',
+          name: 'Chronicle',
+          beatIndex: 1,
+          beatCount: 3,
+          speaker: 'Oracle',
+          text: 'Second beat switches music and voice.',
+          skippable: true,
+          finished: false,
+        },
+      },
+    });
+
+    assert.equal(speaker.textContent, 'Oracle');
+    assert.equal(text.textContent, 'Second beat switches music and voice.');
+    assert.equal(skipBtn.hidden, false);
+
+    win.dispatchEvent({ type: 'keydown', code: 'Escape', key: 'Escape', target: root, preventDefault() {} });
+    assert.deepEqual(sent, [{ action: 'vignette-skip' }]);
+  } finally {
+    mounted.dispose?.();
+  }
+});

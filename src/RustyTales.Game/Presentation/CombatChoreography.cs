@@ -494,28 +494,26 @@ public sealed class CombatChoreography : IDisposable
             return;
         }
 
-        // Impact complete: return combatants to idle unless another beat is queued.
+        // Impact complete: always return finished beat's living participants to idle before starting the next queued beat.
         Beat finished = _active;
         _active = null;
         _phase = BeatPhase.None;
         _phaseElapsed = 0f;
         _phaseDuration = 0f;
 
+        if (finished.CasterId is string cid)
+        {
+            playAnimation?.Invoke(cid, "idle");
+        }
+
+        foreach (string tid in finished.DamagedTargetIds)
+        {
+            playAnimation?.Invoke(tid, "idle");
+        }
+
         if (_queue.Count > 0)
         {
             StartBeat(_queue.Dequeue(), playAnimation);
-        }
-        else
-        {
-            if (finished.CasterId is string cid)
-            {
-                playAnimation?.Invoke(cid, "idle");
-            }
-
-            foreach (string tid in finished.DamagedTargetIds)
-            {
-                playAnimation?.Invoke(tid, "idle");
-            }
         }
     }
 

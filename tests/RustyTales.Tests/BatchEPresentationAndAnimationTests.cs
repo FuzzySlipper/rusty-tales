@@ -349,7 +349,7 @@ public sealed class BatchEPresentationAndAnimationTests
         Assert.Empty(validated.Diagnostics);
 
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
@@ -1003,7 +1003,7 @@ public sealed class BatchEPresentationAndAnimationTests
         Assert.Empty(validated.Diagnostics);
 
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
@@ -1184,7 +1184,7 @@ public sealed class BatchEPresentationAndAnimationTests
         Assert.Empty(validated.Diagnostics);
 
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
@@ -1320,57 +1320,90 @@ public sealed class BatchEPresentationAndAnimationTests
         Assert.Empty(validated.Diagnostics);
 
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
             GameSession session = new(library);
             session.Refresh();
-            using SceneView scene = new(engine, library);
-
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "prop-camp");
-            RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
-            RunUi(session, engine, """{ "action": "begin" }""");
-            scene.Show(session);
+            using (SceneView scene = new(engine, library))
+            {
+                RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
+                RunUi(session, engine, """{ "action": "begin" }""");
+                scene.Show(session);
 
-            Assert.Equal(3, scene.PropFigures.Count);
-            IFigure torchCellProp = scene.PropFigures[0];
-            IFigure staticPillar = scene.PropFigures[1];
-            IFigure brazierObject = scene.PropFigures[2];
+                Assert.Equal(3, scene.PropFigures.Count);
+                IFigure torchCellProp = scene.PropFigures[0];
+                IFigure staticPillar = scene.PropFigures[1];
+                IFigure brazierObject = scene.PropFigures[2];
 
-            // Cell prop defaulted to first declared animation "burn" (no "idle" declared!)
-            Assert.Equal("burn", torchCellProp.ActiveAnimation);
-            Assert.Equal(0, torchCellProp.CurrentFrame);
+                // Cell prop defaulted to first declared animation "burn" (no "idle" declared!)
+                Assert.Equal("burn", torchCellProp.ActiveAnimation);
+                Assert.Equal(0, torchCellProp.CurrentFrame);
 
-            // Static sheet falls back cleanly to frame 0
-            Assert.Null(staticPillar.ActiveAnimation);
-            Assert.Equal(0, staticPillar.CurrentFrame);
+                // Static sheet falls back cleanly to frame 0
+                Assert.Null(staticPillar.ActiveAnimation);
+                Assert.Equal(0, staticPillar.CurrentFrame);
 
-            // Area object explicitly plays one-shot "ignite"
-            Assert.Equal("ignite", brazierObject.ActiveAnimation);
-            Assert.Equal(0, brazierObject.CurrentFrame);
+                // Area object explicitly plays one-shot "ignite"
+                Assert.Equal("ignite", brazierObject.ActiveAnimation);
+                Assert.Equal(0, brazierObject.CurrentFrame);
 
-            // Advance world time deterministically
-            scene.Advance(1, 1, 0.100, 0.100);
-            scene.Tick();
-            Assert.Equal(1, torchCellProp.CurrentFrame); // 100ms -> frame 1
-            Assert.Equal(2, brazierObject.CurrentFrame); // 100ms -> frames[1] == 2
+                // Advance world time deterministically
+                scene.Advance(1, 1, 0.100, 0.100);
+                scene.Tick();
+                Assert.Equal(1, torchCellProp.CurrentFrame); // 100ms -> frame 1
+                Assert.Equal(2, brazierObject.CurrentFrame); // 100ms -> frames[1] == 2
 
-            scene.Advance(2, 1, 0.350, 0.350);
-            scene.Tick();
-            // torch total 450ms -> loops from frame index 1 (frame 1)!
-            Assert.Equal(1, torchCellProp.CurrentFrame);
-            // brazier total 450ms >= 240ms -> one-shot completed and holding last frame 3!
-            Assert.Equal(3, brazierObject.CurrentFrame);
-            Assert.True(brazierObject.IsAnimationComplete);
-            Assert.Equal(0, staticPillar.CurrentFrame);
+                scene.Advance(2, 1, 0.350, 0.350);
+                scene.Tick();
+                // torch total 450ms -> loops from frame index 1 (frame 1)!
+                Assert.Equal(1, torchCellProp.CurrentFrame);
+                // brazier total 450ms >= 240ms -> one-shot completed and holding last frame 3!
+                Assert.Equal(3, brazierObject.CurrentFrame);
+                Assert.True(brazierObject.IsAnimationComplete);
+                Assert.Equal(0, staticPillar.CurrentFrame);
 
-            // Save & load preserves prop animation cleanly
+                // Save while props have progressed 450ms
+                session.Save(engine, "prop-slot");
+                Assert.Null(session.LastRefusal);
+            }
+
+            // Save & load preserves prop animation progress in a fresh scene across the next frame boundary (R12159-1)
             string savedJson = SaveFile.ToJson(session.Runner!.State, session.Set!);
             List<ModuleDiagnostic> saveProblems = [];
             CampaignState? restored = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(savedJson), "prop-save.json", session.Set!, saveProblems);
             Assert.Empty(saveProblems);
             Assert.NotNull(restored);
+
+            GameSession reloadedSession = new(library);
+            reloadedSession.Refresh();
+            RunUi(reloadedSession, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
+            RunUi(reloadedSession, engine, """{ "action": "load", "slot": "prop-slot" }""");
+            Assert.Null(reloadedSession.LastRefusal);
+            Assert.Equal(Screen.Play, reloadedSession.Screen);
+            using SceneView freshScene = new(engine, library);
+            freshScene.Show(reloadedSession);
+
+            Assert.NotEmpty(session.Runner!.State.Features.PropAnimationElapsedMs);
+            Assert.NotEmpty(restored.Features.PropAnimationElapsedMs);
+            Assert.NotEmpty(reloadedSession.Runner!.State.Features.PropAnimationElapsedMs);
+            Assert.Equal(3, freshScene.PropFigures.Count);
+            IFigure freshTorch = freshScene.PropFigures[0];
+            IFigure freshStatic = freshScene.PropFigures[1];
+            IFigure freshBrazier = freshScene.PropFigures[2];
+            Assert.Equal(1, freshTorch.CurrentFrame);
+            Assert.Equal(3, freshBrazier.CurrentFrame);
+            Assert.True(freshBrazier.IsAnimationComplete);
+            Assert.Equal(0, freshStatic.CurrentFrame);
+
+            // Advance 50 ms across the next frame boundary (450 ms -> 500 ms): burn moves 1 -> 2, ignite stays at 3!
+            freshScene.Advance(1, 1, 0.050, 0.050);
+            freshScene.Tick();
+            Assert.Equal(2, freshTorch.CurrentFrame);
+            Assert.Equal(3, freshBrazier.CurrentFrame);
+            Assert.True(freshBrazier.IsAnimationComplete);
         });
     }
 
@@ -1463,7 +1496,7 @@ public sealed class BatchEPresentationAndAnimationTests
         Assert.True(rules.FigureAnimations.ContainsKey(ratDef));
 
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
@@ -1579,6 +1612,182 @@ public sealed class BatchEPresentationAndAnimationTests
             frames.SetDelta(0.100);
             combatScene.Tick(frames, 0.100f);
             Assert.Equal(4, combatScene.ActiveFrameOf("rat"));
+        });
+    }
+
+    [Fact]
+    public void CombatScene_StaticIdleFallback_And_QueuedChoreographyResetsEarlierParticipants()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("cbt-choreo-art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "sheet.png"), MakeSolidRgbaPng(160, 32));
+        scratch.Write("cbt-choreo-art/assets.json", """
+            [
+              {
+                "type": "asset",
+                "id": "static_sheet",
+                "media": "sheet",
+                "file": "sheet.png",
+                "frame_size": [32, 32],
+                "faces": "right",
+                "height": 0.9
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("cbt-choreo-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("cbt-choreo-art", "*")}");
+        scratch.Write("cbt-choreo-camp/campaign.json", """
+            [
+              {
+                "type": "figure",
+                "id": "no_idle_fig",
+                "class": "classic:fighter",
+                "sprite": "cbt-choreo-art:static_sheet",
+                "animations": {
+                  "death": { "frames": [3, 4], "frame_delays_ms": [100, 100], "loop": false },
+                  "attack": { "frames": [1, 2], "frame_delays_ms": [80, 80], "loop": false }
+                }
+              },
+              {
+                "type": "figure",
+                "id": "full_fig",
+                "character": "classic:giant_rat",
+                "sprite": "cbt-choreo-art:static_sheet",
+                "animations": {
+                  "idle": { "frames": [0], "fps": 4, "loop": true },
+                  "attack": { "frames": [1, 2], "frame_delays_ms": [80, 80], "loop": true },
+                  "hurt": { "frames": [3], "fps": 4, "loop": true },
+                  "death": { "frames": [4], "fps": 4, "loop": false }
+                }
+              },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": [ "+--+", "|  |", "+--+" ],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "cbt_choreo",
+                "name": "Combat Choreography Test",
+                "start": { "area": "arena", "entry": "in" },
+                "party": { "min": 0, "max": 0 }
+              }
+            ]
+            """);
+
+        ModuleSet validated = ModuleLoader.Load(campDir, [scratch.Root, ModulesRoot]);
+        Assert.Empty(validated.Diagnostics);
+        List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
+            library.Present();
+            ModuleSet libSet = library.Load(library.NewestBundleOf("cbt-choreo-camp")!, []);
+            RuleSet libRules = libSet.Rules!;
+            Definition fighterClass = libRules.Find(DefinitionTypes.Class, "classic:fighter", out _)!;
+            Definition ratDef = libRules.Find(DefinitionTypes.Character, "classic:giant_rat", out _)!;
+            Definition sheet = libRules.Find(DefinitionTypes.Asset, "cbt-choreo-art:static_sheet", out _)!;
+            Definition hpTrack = libRules.OfType(DefinitionTypes.Track).First();
+
+            SceneIds ids = new();
+            using SceneArt art = new(engine, library);
+            SceneServices services = new(engine, ids, art);
+            using SceneRenderers renderers = GameRenderers.BuiltIn().Open(services);
+            using EnvironmentalFx envFx = new(engine, ids);
+            AttachmentHost attHost = new(engine, library, envFx, art.TextureFor);
+            using CombatChoreography choreography = new(engine, ids, envFx, art.TextureFor);
+            using Material plain = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.25f, 0.25f, 1), default, 0.9f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+            using CombatScene combatScene = new(engine.Graphics, ids, plain, renderers, attHost, choreography);
+
+            CombatLook? LookFor(string id) => id switch
+            {
+                "hero1" => new CombatLook(libRules, libSet, sheet, new Dictionary<string, int>(), AnimationOverrides: libRules.FigureAnimations[fighterClass]),
+                "hero2" => new CombatLook(libRules, libSet, sheet, new Dictionary<string, int>(), AnimationOverrides: libRules.FigureAnimations[ratDef]),
+                "rat1" => new CombatLook(libRules, libSet, sheet, new Dictionary<string, int>(), AnimationOverrides: libRules.FigureAnimations[ratDef]),
+                "rat2" => new CombatLook(libRules, libSet, sheet, new Dictionary<string, int>(), AnimationOverrides: libRules.FigureAnimations[ratDef]),
+                _ => null,
+            };
+
+            CombatantObservation Make(string id, string name, int side, int x, int hp, bool defeated = false) => new(
+                id,
+                name,
+                side,
+                side == 0 ? CombatControlMode.Manual : CombatControlMode.Automatic,
+                defeated,
+                false,
+                0m,
+                new Cell(x, 2),
+                new Dictionary<string, int>(),
+                new Dictionary<string, decimal?> { ["hp"] = hp });
+
+            List<AppearanceFact> facts = [];
+            PlaybackFrames frames = new(engine.Graphics);
+
+            // R12159-4: hero1 has ONLY death + attack (no idle clip) -> must rest on static frame 0 at start, NOT play death!
+            CombatObservation startObs = new(CombatPhase.AwaitingAction, 1, "hero1", null, null, null, [],
+                [Make("hero1", "Hero 1", 0, 1, 10), Make("hero2", "Hero 2", 0, 1, 10), Make("rat1", "Rat 1", 1, 4, 10), Make("rat2", "Rat 2", 1, 4, 10)]);
+            combatScene.Show("fight-choreo", "tactical", startObs, LookFor, _ => null, null, null, null, null, facts, rules: libRules, set: libSet);
+            Assert.Null(combatScene.ActiveAnimationOf("hero1"));
+            Assert.Equal(0, combatScene.ActiveFrameOf("hero1"));
+            Assert.Equal("idle", combatScene.ActiveAnimationOf("hero2"));
+            Assert.Equal("idle", combatScene.ActiveAnimationOf("rat1"));
+            Assert.Equal("idle", combatScene.ActiveAnimationOf("rat2"));
+
+            // R12159-5: Two distinct actors act in succession before playback catches up (Beat 1: hero1 -> rat1, Beat 2 queued: hero2 -> rat2, defeating rat2).
+            CombatFact[] twoActions =
+            [
+                new ActionFact("Hero 1", "attack", "Rat 1") { SubjectIds = ["hero1"], TargetIds = ["rat1"] },
+                new DamageFact("Rat 1", hpTrack, 3m, 7m, "slashing") { SubjectIds = ["rat1"] },
+                new ActionFact("Hero 2", "attack", "Rat 2") { SubjectIds = ["hero2"], TargetIds = ["rat2"] },
+                new DamageFact("Rat 2", hpTrack, 10m, 0m, "slashing") { SubjectIds = ["rat2"] },
+            ];
+            CombatObservation queuedObs = new(CombatPhase.AwaitingAction, 1, "hero1", null, null, null, twoActions,
+                [Make("hero1", "Hero 1", 0, 1, 10), Make("hero2", "Hero 2", 0, 1, 10), Make("rat1", "Rat 1", 1, 4, 7), Make("rat2", "Rat 2", 1, 4, 0, defeated: true)]);
+            facts.Clear();
+            combatScene.Show("fight-choreo", "tactical", queuedObs, LookFor, _ => null, null, null, null, null, facts, rules: libRules, set: libSet);
+
+            // First tick starts Beat 1 from the choreography queue: hero1 attacks, rat1 plays hurt, defeated rat2 stays in death.
+            frames.SetDelta(0.016);
+            combatScene.Tick(frames, 0.016f);
+            Assert.Equal("attack", combatScene.ActiveAnimationOf("hero1"));
+            Assert.Equal("hurt", combatScene.ActiveAnimationOf("rat1"));
+            Assert.Equal("death", combatScene.ActiveAnimationOf("rat2"));
+
+            // Tick through Beat 1 until Beat 2 begins (hero2 starts attacking).
+            bool sawBeat2 = false;
+            for (int step = 0; step < 30; step++)
+            {
+                frames.SetDelta(0.100);
+                combatScene.Tick(frames, 0.100f);
+                if (combatScene.ActiveAnimationOf("hero2") == "attack")
+                {
+                    sawBeat2 = true;
+                    // Beat 1's participants MUST already be reset (hero1 -> static idle null/frame 0, rat1 -> idle)!
+                    Assert.Null(combatScene.ActiveAnimationOf("hero1"));
+                    Assert.Equal(0, combatScene.ActiveFrameOf("hero1"));
+                    Assert.Equal("idle", combatScene.ActiveAnimationOf("rat1"));
+                    break;
+                }
+            }
+
+            Assert.True(sawBeat2, "Queued second beat should start after Beat 1 finishes.");
+
+            // Tick through Beat 2 to completion: hero2 returns to idle, defeated rat2 stays in death!
+            for (int step = 0; step < 30; step++)
+            {
+                frames.SetDelta(0.100);
+                combatScene.Tick(frames, 0.100f);
+            }
+
+            Assert.Null(combatScene.ActiveAnimationOf("hero1"));
+            Assert.Equal(0, combatScene.ActiveFrameOf("hero1"));
+            Assert.Equal("idle", combatScene.ActiveAnimationOf("hero2"));
+            Assert.Equal("idle", combatScene.ActiveAnimationOf("rat1"));
+            Assert.Equal("death", combatScene.ActiveAnimationOf("rat2"));
         });
     }
 
@@ -1716,7 +1925,7 @@ public sealed class BatchEPresentationAndAnimationTests
 
         // 4. Multi-beat VignettePlayer live inside EngineTestHost
         List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
-        using EngineTestHost host = EngineTestHost.Create();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
         host.Call(engine =>
         {
             ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
@@ -1730,11 +1939,16 @@ public sealed class BatchEPresentationAndAnimationTests
             using EnvironmentalFx fx = new(engine, ids);
             using VignettePlayer player = new(engine, ids, fx);
             List<string> audioCues = [];
-            player.OnBeatAudio = (_, sound, _) =>
+            player.OnBeatAudio = (_, sound, voice, _) =>
             {
                 if (sound is not null)
                 {
                     audioCues.Add(sound.QualifiedId);
+                }
+
+                if (voice is not null)
+                {
+                    audioCues.Add(voice.QualifiedId);
                 }
             };
 
@@ -1752,6 +1966,180 @@ public sealed class BatchEPresentationAndAnimationTests
 
             Assert.True(player.Skip());
             Assert.True(player.IsFinished);
+        });
+    }
+
+    [Fact]
+    public void TimedVignette_LiveTransitions_PublishNewAppearances_RouteAudioAndCaptions_AndHonorPerBeatSkip()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("vig-live-art", "assets");
+        byte[] png1 = MakeSolidRgbaPng(64, 64, 180, 40, 40);
+        byte[] png2 = MakeSolidRgbaPng(64, 64, 40, 180, 40);
+        byte[] png3 = MakeSolidRgbaPng(64, 64, 40, 40, 180);
+        byte[] wav = MinimalWav();
+        File.WriteAllBytes(Path.Combine(artDir, "p1.png"), png1);
+        File.WriteAllBytes(Path.Combine(artDir, "p2.png"), png2);
+        File.WriteAllBytes(Path.Combine(artDir, "p3.png"), png3);
+        File.WriteAllBytes(Path.Combine(artDir, "sfx1.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "voice1.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "song1.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "sfx2.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "voice2.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "song2.wav"), wav);
+
+        scratch.Write("vig-live-art/assets.json", """
+            [
+              { "type": "asset", "id": "p1", "media": "image", "file": "p1.png" },
+              { "type": "asset", "id": "p2", "media": "image", "file": "p2.png" },
+              { "type": "asset", "id": "p3", "media": "image", "file": "p3.png" },
+              { "type": "asset", "id": "sfx1", "media": "audio", "file": "sfx1.wav" },
+              { "type": "asset", "id": "voice1", "media": "audio", "file": "voice1.wav" },
+              { "type": "asset", "id": "song1", "media": "audio", "file": "song1.wav" },
+              { "type": "asset", "id": "sfx2", "media": "audio", "file": "sfx2.wav" },
+              { "type": "asset", "id": "voice2", "media": "audio", "file": "voice2.wav" },
+              { "type": "asset", "id": "song2", "media": "audio", "file": "song2.wav" },
+              {
+                "type": "vignette",
+                "id": "chronicle",
+                "name": "Chronicle",
+                "skippable": true,
+                "beats": [
+                  {
+                    "picture": "p1",
+                    "duration": 2.0,
+                    "speaker": "Chronicler",
+                    "text": "First beat cannot be skipped.",
+                    "sound": "sfx1",
+                    "voice": "voice1",
+                    "music": "song1",
+                    "skippable": false
+                  },
+                  {
+                    "picture": "p2",
+                    "duration": 1.5,
+                    "speaker": "Oracle",
+                    "text": "Second beat switches music and voice.",
+                    "sound": "sfx2",
+                    "voice": "voice2",
+                    "music": "song2",
+                    "skippable": true
+                  },
+                  {
+                    "layers": [{ "asset": "p3" }, { "asset": "p1", "depth": 0.4 }],
+                    "duration": 2.0,
+                    "speaker": "Oracle",
+                    "text": "Final beat has two layers."
+                  }
+                ]
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("vig-live-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("vig-live-art", "*")}");
+        scratch.Write("vig-live-camp/campaign.json", """
+            [
+              {
+                "type": "event",
+                "id": "open_chronicle",
+                "kind": "text",
+                "text": "The chronicle unfolds.",
+                "picture": "vig-live-art:chronicle"
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": [ "+--+", "|  |", "+--+" ],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "vig_camp",
+                "name": "Live Vignette Test",
+                "start": { "area": "hall", "entry": "in" },
+                "intro": "open_chronicle",
+                "party": { "min": 0, "max": 0 }
+              }
+            ]
+            """);
+
+        ModuleSet validated = ModuleLoader.Load(campDir, [scratch.Root, ModulesRoot]);
+        Assert.Empty(validated.Diagnostics);
+        List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView scene = new(engine, library);
+            using UiImages uiImages = new(engine, library);
+
+            CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "vig-live-camp");
+            RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "11" }));
+            RunUi(session, engine, """{ "action": "begin" }""");
+            scene.Show(session);
+
+            // R12159-2: Beat 0 delivers BOTH sound and voice AND sets music; projection reflects Beat 0 + skippable=false!
+            List<string> beat0Sounds = session.TakeSounds().Select(s => s.Sound.QualifiedId).ToList();
+            Assert.Contains("vig-live-art:sfx1", beat0Sounds);
+            Assert.Contains("vig-live-art:voice1", beat0Sounds);
+            Assert.Equal("vig-live-art:song1", session.Runner!.State.Music?.QualifiedId);
+
+            JsonObject proj0 = SessionProjection.Build(session, uiImages.Url);
+            Assert.Equal(0, proj0["vignette"]!["beatIndex"]!.GetValue<int>());
+            Assert.Equal("Chronicler", proj0["vignette"]!["speaker"]!.GetValue<string>());
+            Assert.Equal("First beat cannot be skipped.", proj0["vignette"]!["text"]!.GetValue<string>());
+            Assert.False(proj0["vignette"]!["skippable"]!.GetValue<bool>());
+
+            // R12159-3: Trying to skip Beat 0 (skippable: false despite root skippable: true) via player console command MUST be refused!
+            RunUi(session, engine, """{ "action": "console", "command": "skip" }""");
+            scene.Advance(1, 1, 0.05, 0.05);
+            scene.Tick();
+            Assert.Equal(0, scene.Vignette.BeatIndex);
+            Assert.False(scene.Vignette.IsFinished);
+
+            // Capture Beat 0's published UI appearances before timer-only transition.
+            Appearance beat0Appearance = Assert.Single(scene.PublishedAppearances, f => f.Layer == RenderLayer.Ui).Appearance;
+
+            // R12159-6 & R12159-2: Timer-only transition (no Show() call, no input) into Beat 1!
+            scene.Advance(2, 1, 2.05, 2.05);
+            scene.Tick();
+            Assert.Equal(1, scene.Vignette.BeatIndex);
+            Assert.True(scene.NeedsOverlayRepublish());
+
+            // Published UI appearance handle changed to Beat 1's fresh layer (old handle replaced & retired)!
+            Appearance beat1Appearance = Assert.Single(scene.PublishedAppearances, f => f.Layer == RenderLayer.Ui).Appearance;
+            Assert.NotEqual(beat0Appearance, beat1Appearance);
+
+            // Beat 1 delivered distinct sfx2 + voice2 AND switched music to song2!
+            List<string> beat1Sounds = session.TakeSounds().Select(s => s.Sound.QualifiedId).ToList();
+            Assert.Contains("vig-live-art:sfx2", beat1Sounds);
+            Assert.Contains("vig-live-art:voice2", beat1Sounds);
+            Assert.Equal("vig-live-art:song2", session.Runner.State.Music?.QualifiedId);
+
+            // Live projection updated to Beat 1's speaker, caption, and skippable=true!
+            JsonObject proj1 = SessionProjection.Build(session, uiImages.Url);
+            Assert.Equal(1, proj1["vignette"]!["beatIndex"]!.GetValue<int>());
+            Assert.Equal("Oracle", proj1["vignette"]!["speaker"]!.GetValue<string>());
+            Assert.Equal("Second beat switches music and voice.", proj1["vignette"]!["text"]!.GetValue<string>());
+            Assert.True(proj1["vignette"]!["skippable"]!.GetValue<bool>());
+            Assert.Equal("vig-live-art:song2", proj1["music"]!.GetValue<string>());
+
+            // R12159-3: Skip succeeds on Beat 1 via player console command -> jumps to Beat 2 (2 UI layers) and finishes!
+            RunUi(session, engine, """{ "action": "console", "command": "skip" }""");
+            scene.Advance(3, 1, 0.016, 0.016);
+            scene.Tick();
+            Assert.Equal(2, scene.Vignette.BeatIndex);
+            Assert.True(scene.Vignette.IsFinished);
+            Assert.Equal(2, scene.PublishedAppearances.Count(f => f.Layer == RenderLayer.Ui));
+
+            JsonObject proj2 = SessionProjection.Build(session, uiImages.Url);
+            Assert.Equal(2, proj2["vignette"]!["beatIndex"]!.GetValue<int>());
+            Assert.Equal("Final beat has two layers.", proj2["vignette"]!["text"]!.GetValue<string>());
+            Assert.True(proj2["vignette"]!["finished"]!.GetValue<bool>());
         });
     }
 

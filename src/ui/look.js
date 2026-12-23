@@ -1984,6 +1984,12 @@ div.gb-mp-cell { border: 1px solid var(--gb-border); background: var(--gb-inset)
 .gb-wb-code { margin: 0 0 14px 0; padding: 8px 12px; background: #0c0f14; border: 1px solid #2c3444; border-radius: 6px; color: #ece6d9; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .gb-video-skip { position: fixed; right: 18px; bottom: 18px; z-index: 40; padding: 8px 14px; font-size: 13px; background: rgba(12, 15, 20, 0.82); color: #ece6d9; border: 1px solid rgba(228, 169, 76, 0.7); border-radius: 4px; cursor: pointer; }
 .gb-video-skip[hidden] { display: none; }
+.gb-vignette-bar { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 25; display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; background: rgba(10, 12, 18, 0.86); color: #f0eadc; border: 1px solid rgba(228, 169, 76, 0.6); border-radius: 6px; pointer-events: auto; }
+.gb-vignette-bar[hidden] { display: none; }
+.gb-vignette-speaker { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #e4a94c; }
+.gb-vignette-text { font-size: 14px; line-height: 1.45; }
+.gb-vignette-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.gb-vignette-progress { margin-right: auto; font-size: 12px; opacity: 0.75; }
 
 /* Fullscreen module panels (placement: "fullscreen") cover all HUD chrome cleanly */
 .gb-frame[data-fullscreen-panel="true"] > .gb-status,

@@ -135,8 +135,23 @@ internal static class ConsoleCommands
             case "continue" when words.Length == 1 && session.Screen == Screen.Combat:
                 payload = new JsonObject { ["action"] = "continue" };
                 return true;
-            case "skip" or "skip-video" when words.Length == 1:
+            case "skip-video" when words.Length == 1:
                 payload = new JsonObject { ["action"] = "skip-video" };
+                return true;
+            case "skip" when words.Length == 1:
+                payload = new JsonObject
+                {
+                    ["action"] = session.ActiveVignette is { Finished: false } ? "vignette-skip" : "skip-video",
+                };
+                return true;
+            case "next" when words.Length == 1 && session.ActiveVignette is { Finished: false }:
+                payload = new JsonObject { ["action"] = "vignette-next" };
+                return true;
+            case "vignette" when words.Length == 2 && words[1].Equals("next", StringComparison.OrdinalIgnoreCase):
+                payload = new JsonObject { ["action"] = "vignette-next" };
+                return true;
+            case "vignette" when words.Length == 2 && words[1].Equals("skip", StringComparison.OrdinalIgnoreCase):
+                payload = new JsonObject { ["action"] = "vignette-skip" };
                 return true;
             case "decide" when words.Length == 1 && session.Screen == Screen.Play && session.Table is not null:
                 payload = new JsonObject { ["action"] = "decide" };

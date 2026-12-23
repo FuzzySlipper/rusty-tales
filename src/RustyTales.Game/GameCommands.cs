@@ -71,6 +71,12 @@ internal static class GameCommands
                 return true;
             }
 
+            if (IsPress(input) && view?.Vignette is { IsActive: true, IsFinished: false })
+            {
+                session.RequestVignetteSkip();
+                return true;
+            }
+
             return false;
         }
 
@@ -79,6 +85,12 @@ internal static class GameCommands
             if (IsPress(input) && engine.Video.Read().Active)
             {
                 session.RequestSkipVideo();
+                return true;
+            }
+
+            if (IsPress(input) && view?.Vignette is { IsActive: true, IsFinished: false, BeatCount: > 1 } && !session.OverlayOpen)
+            {
+                session.RequestVignetteNext();
                 return true;
             }
 
@@ -662,6 +674,12 @@ internal static class GameCommands
                     break;
                 case "skip-video":
                     session.RequestSkipVideo();
+                    break;
+                case "vignette-next":
+                    session.RequestVignetteNext();
+                    break;
+                case "vignette-skip":
+                    session.RequestVignetteSkip();
                     break;
                 case "combat-control":
                     session.SetCombatController(engine, Text(payload, "actor"), CombatMode(payload));

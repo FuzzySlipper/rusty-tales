@@ -277,6 +277,9 @@ internal sealed class SceneView : IDisposable
     private readonly EnvironmentalFx _fx;
     private readonly FxPreviewStage _fxPreview;
     private readonly VignettePlayer _vignette;
+    private int _vignetteFrom;
+    private int _vignetteCount;
+    private bool _vignetteOverlayDirty;
     private readonly PrefabRenderer _prefabs;
     private readonly AttachmentHost _attachmentHost;
     private readonly CombatChoreography _combatChoreography;
@@ -345,11 +348,26 @@ internal sealed class SceneView : IDisposable
         _fx = new EnvironmentalFx(engine, _ids);
         _fxPreview = new FxPreviewStage(engine, _ids, _fx);
         _vignette = new VignettePlayer(engine, _ids, _fx);
-        _vignette.OnBeatAudio = (set, sound, _) =>
+        _vignette.OnBeatAudio = (set, sound, voice, music) =>
         {
+            if (_activeSession is not GameSession session)
+            {
+                return;
+            }
+
             if (sound is not null)
             {
-                _activeSession?.EnqueueSfx(set, sound);
+                session.EnqueueSfx(set, sound);
+            }
+
+            if (voice is not null)
+            {
+                session.EnqueueSfx(set, voice);
+            }
+
+            if (music is not null && session.Runner is CampaignRunner runner)
+            {
+                runner.State.Music = music;
             }
         };
         _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor);
@@ -836,11 +854,18 @@ internal sealed class SceneView : IDisposable
                 if (shown is not null && shown.Type == DefinitionTypes.Vignette)
                 {
                     StopPicture();
+                    _vignetteFrom = facts.Count;
                     _vignette.Show(rules, session.Set, shown, _art.TextureFor, facts);
+                    _vignetteCount = facts.Count - _vignetteFrom;
+                    _vignette.ConsumeAppearancesChanged();
+                    SyncActiveVignette(session);
                 }
                 else
                 {
                     _vignette.Stop();
+                    _vignetteFrom = 0;
+                    _vignetteCount = 0;
+                    SyncActiveVignette(session);
                     if (shown is not null && _art.PictureOf(rules, session.Set, shown) is PictureArt picture)
                     {
                         if (shown != _shownPicture || shownFrame != _shownPictureFrame)
@@ -920,6 +945,9 @@ internal sealed class SceneView : IDisposable
 
             StopPicture();
             _vignette.Stop();
+            _vignetteFrom = 0;
+            _vignetteCount = 0;
+            SyncActiveVignette(session);
             RetirePartyLeader();
             ForgetCamera();
         }
@@ -1155,15 +1183,54 @@ internal sealed class SceneView : IDisposable
                 changed |= picture.Tick(_frames, usePresentClock: true);
             }
 
+            bool rebuildVignette = false;
             if (_vignette.IsActive)
             {
-                changed |= _vignette.Tick(_frames, _presentSeconds);
+                if (_activeSession is GameSession vignetteSession)
+                {
+                    while (vignetteSession.TakeVignetteNextRequested())
+                    {
+                        if (_vignette.NextBeat())
+                        {
+                            changed = true;
+                            rebuildVignette = true;
+                        }
+                    }
+
+                    if (vignetteSession.TakeVignetteSkipRequested())
+                    {
+                        if (_vignette.Skip())
+                        {
+                            changed = true;
+                            rebuildVignette = true;
+                        }
+                        else if (!_vignette.IsFinished)
+                        {
+                            vignetteSession.Notes.Add("This vignette beat cannot be skipped.");
+                            _vignetteOverlayDirty = true;
+                        }
+                    }
+                }
+
+                changed |= _vignette.Tick(_frames, _presentSeconds, out bool vignetteBeatChanged);
+                rebuildVignette |= vignetteBeatChanged || _vignette.ConsumeAppearancesChanged();
+                SyncActiveVignette(_activeSession);
             }
 
             changed |= _areaRenderer?.Tick(_frames) == true;
+            double propDt = _frames.DeltaSeconds > 0 ? _frames.DeltaSeconds : _frames.PresentDeltaSeconds;
+            CampaignState? propState = _activeSession?.Runner?.State;
             foreach (Prop prop in _props)
             {
                 changed |= prop.Figure.Tick(_frames);
+                if (propDt > 0 && prop.SaveKey is string saveKey && prop.Figure.ActiveAnimation is not null)
+                {
+                    prop.ElapsedMs += propDt * 1000.0;
+                    if (propState is not null)
+                    {
+                        propState.Features.PropAnimationElapsedMs[saveKey] = prop.ElapsedMs;
+                    }
+                }
             }
 
             foreach (DynamicPropVisual dyn in _dynamicProps.Values)
@@ -1194,6 +1261,59 @@ internal sealed class SceneView : IDisposable
                     Transform? worldFrame = _showingFpsBody && !_fpsBodyInWorldSpace ? CurrentFirstPersonCameraTransform() : null;
                     changed |= _partyLeaderAttachments.Tick(_frames, _admittedSeconds, _partyLeader, visible: true, worldFrame: worldFrame);
                 }
+            }
+
+            if (rebuildVignette)
+            {
+                int beforeCount = Math.Clamp(_vignetteFrom, 0, _published.Length);
+                int oldEnd = Math.Clamp(_vignetteFrom + _vignetteCount, beforeCount, _published.Length);
+                List<AppearanceFact> facts = [.. _published.AsSpan(0, beforeCount)];
+                _vignette.EmitFacts(facts);
+                int newVignetteCount = facts.Count - beforeCount;
+                int delta = newVignetteCount - _vignetteCount;
+                _vignetteCount = newVignetteCount;
+
+                List<MeshJointAttachment> jointAttachments = [.. _publishedAttachments];
+                if (!_renderingView2D && (emitTactical || emitFormation || emitFpsBody))
+                {
+                    int tailStart = Math.Clamp(_tacticalFrom.Appearances, oldEnd, _published.Length);
+                    if (tailStart > oldEnd)
+                    {
+                        facts.AddRange(_published.AsSpan(oldEnd, tailStart - oldEnd));
+                    }
+
+                    _tacticalFrom = (facts.Count, Math.Min(_tacticalFrom.Attachments, jointAttachments.Count));
+                    jointAttachments = [.. _publishedAttachments.AsSpan(0, _tacticalFrom.Attachments)];
+                    SceneFacts tail = new(facts, jointAttachments);
+                    _tactical.Emit(tail);
+                    _formationView.Emit(tail);
+                    if (_showingFpsBody && !_showingPaperdoll && _partyLeader is IFigure fpsLeaderFig)
+                    {
+                        EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
+                    }
+
+                    emitTactical = false;
+                    emitFormation = false;
+                    emitFpsBody = false;
+                }
+                else
+                {
+                    if (oldEnd < _published.Length)
+                    {
+                        facts.AddRange(_published.AsSpan(oldEnd));
+                    }
+
+                    _tacticalFrom = (Math.Max(facts.Count - (_published.Length - _tacticalFrom.Appearances), Math.Max(0, _tacticalFrom.Appearances + delta)), _tacticalFrom.Attachments);
+                }
+
+                PublishScene(facts, jointAttachments);
+                _frames.Published();
+                _vignette.ReleaseRetired();
+                _tactical.ReleaseRetired();
+                _formationView.ReleaseRetired();
+                _partyLeaderAttachments.ReleaseRetired();
+                _vignetteOverlayDirty = true;
+                return;
             }
         }
 
@@ -1715,12 +1835,28 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    /// <summary>Whether the projected selected-cell overlay or area-load cover changed since the last UI projection.</summary>
+    private void SyncActiveVignette(GameSession? session)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        LiveVignetteState? next = _vignette.IsActive ? _vignette.CurrentState() : null;
+        if (!Equals(session.ActiveVignette, next))
+        {
+            session.ActiveVignette = next;
+            _vignetteOverlayDirty = true;
+        }
+    }
+
+    /// <summary>Whether the projected selected-cell overlay, vignette beat caption, or area-load cover changed since the last UI projection.</summary>
     public bool NeedsOverlayRepublish()
     {
-        if (_coverDirty)
+        if (_coverDirty || _vignetteOverlayDirty)
         {
             _coverDirty = false;
+            _vignetteOverlayDirty = false;
             return true;
         }
 
@@ -2400,7 +2536,7 @@ internal sealed class SceneView : IDisposable
         {
             RetireAreaFigures();
             _figuresKey = figuresKey;
-            BuildProps(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead);
+            BuildProps(ctx.Rules, ctx.Set, ctx.Area, area.View == AreaViewMode.Overhead, ctx.Runner.State);
         }
 
         return _layout;
@@ -2439,7 +2575,7 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>Each cell's prop and each area object, standing at its cell's centre.</summary>
-    private void BuildProps(RuleSet rules, ModuleSet set, Definition area, bool overhead)
+    private void BuildProps(RuleSet rules, ModuleSet set, Definition area, bool overhead, CampaignState? state)
     {
         if (area.Json.TryGetProperty("cells", out JsonElement cells))
         {
@@ -2458,9 +2594,10 @@ internal sealed class SceneView : IDisposable
                 JsonElement at = cell.GetProperty("at");
                 int cellX = at[0].GetInt32();
                 int cellY = at[1].GetInt32();
-                StartPropAnimation(figure, propEl);
+                string saveKey = $"{area.QualifiedId}|cell:{cellX},{cellY}";
+                double restoredMs = StartPropAnimation(figure, propEl, state, saveKey);
                 figure.Place(new FigurePose(new Vector3(cellX + 0.5f, Floor(cellX, cellY) + (overhead ? 0.04f : 0f), cellY + 0.5f), PropYaw(propEl), figure.FacesRight));
-                _props.Add(new Prop(figure, cellIndex, cellX, cellY));
+                _props.Add(new Prop(figure, cellIndex, cellX, cellY, SaveKey: saveKey) { ElapsedMs = restoredMs });
             }
         }
 
@@ -2482,7 +2619,8 @@ internal sealed class SceneView : IDisposable
                 int objY = at[1].GetInt32();
                 (int objW, int objH) = BoardObjects.ReadFootprint(obj);
                 string objId = obj.GetProperty("id").GetString()!;
-                StartPropAnimation(figure, obj);
+                string saveKey = $"{area.QualifiedId}|obj:{objId}";
+                double restoredMs = StartPropAnimation(figure, obj, state, saveKey);
                 Vector3 initialPos = ContinuousAreaConfig.IsContinuous(area)
                     && obj.TryGetProperty("pos", out JsonElement objPosEl)
                     && objPosEl.ValueKind == JsonValueKind.Array
@@ -2490,12 +2628,12 @@ internal sealed class SceneView : IDisposable
                     ? new Vector3((float)objPosEl[0].GetDouble(), (float)objPosEl[2].GetDouble() + (overhead ? 0.05f : 0f), (float)objPosEl[1].GetDouble())
                     : new Vector3(objX + (objW * 0.5f), Floor(objX, objY) + (overhead ? 0.05f : 0f), objY + (objH * 0.5f));
                 figure.Place(new FigurePose(initialPos, 0f, figure.FacesRight));
-                _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true, ObjectId: objId, Width: objW, Height: objH));
+                _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true, ObjectId: objId, Width: objW, Height: objH, SaveKey: saveKey) { ElapsedMs = restoredMs });
             }
         }
     }
 
-    private static void StartPropAnimation(IFigure figure, JsonElement placement)
+    private static double StartPropAnimation(IFigure figure, JsonElement placement, CampaignState? state, string saveKey)
     {
         string? requested = placement.TryGetProperty("animation", out JsonElement animEl) && animEl.ValueKind == JsonValueKind.String
             ? animEl.GetString()
@@ -2506,10 +2644,21 @@ internal sealed class SceneView : IDisposable
         string? clip = !string.IsNullOrEmpty(requested) && figure.HasAnimation(requested)
             ? requested
             : figure.DefaultAnimation;
-        if (clip is not null)
+        if (clip is null)
         {
-            figure.Play(clip, loopOverride);
+            return 0.0;
         }
+
+        figure.Play(clip, loopOverride);
+        if (state is not null
+            && state.Features.PropAnimationElapsedMs.TryGetValue(saveKey, out double savedMs)
+            && savedMs > 0.0)
+        {
+            figure.SeekAnimation(savedMs / 1000.0);
+            return savedMs;
+        }
+
+        return 0.0;
     }
 
     private bool IsWithinOverheadCull(int x, int y, CampaignState state)
@@ -3450,7 +3599,10 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A cell's prop or area object: its figure, and the cell whose condition hides it.</summary>
-    private sealed record Prop(IFigure Figure, int CellIndex, int X, int Y, bool IsAreaObject = false, string? ObjectId = null, int Width = 1, int Height = 1);
+    private sealed record Prop(IFigure Figure, int CellIndex, int X, int Y, bool IsAreaObject = false, string? ObjectId = null, int Width = 1, int Height = 1, string? SaveKey = null)
+    {
+        public double ElapsedMs { get; set; }
+    }
 
     private sealed record DynamicPropVisual(string SpriteId, IFigure Figure);
 

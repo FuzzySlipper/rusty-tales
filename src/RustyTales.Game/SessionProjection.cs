@@ -802,7 +802,7 @@ internal static partial class SessionProjection
                 }
                 : null;
             projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
-                ? VignetteMetadata(session.Rules!, activeVignette)
+                ? VignetteMetadata(session, session.Rules!, activeVignette)
                 : null;
             projection["music"] = state.Music?.QualifiedId;
             projection["viewEvent"] = state.ViewEvent?.QualifiedId;
@@ -2608,28 +2608,34 @@ internal static partial class SessionProjection
         return obj;
     }
 
-    private static JsonObject VignetteMetadata(RuleSet rules, Definition vignette)
+    private static JsonObject VignetteMetadata(GameSession session, RuleSet rules, Definition vignette)
     {
-        VignetteSequence seq = VignetteSequence.Create(rules, vignette);
+        LiveVignetteState? live = session.ActiveVignette is LiveVignetteState active
+            && string.Equals(active.VignetteId, vignette.QualifiedId, StringComparison.Ordinal)
+            ? active
+            : null;
+        if (live is null)
+        {
+            live = VignetteSequence.Create(rules, vignette).Snapshot();
+        }
+
         JsonObject obj = new()
         {
             ["id"] = vignette.QualifiedId,
             ["name"] = vignette.Json.TryGetProperty("name", out JsonElement vn) ? vn.GetString() : vignette.Id,
-            ["beatCount"] = seq.BeatCount,
-            ["skippable"] = seq.Skippable,
+            ["beatIndex"] = live.BeatIndex,
+            ["beatCount"] = live.BeatCount,
+            ["skippable"] = live.BeatSkippable,
+            ["finished"] = live.Finished,
         };
-        if (seq.BeatCount > 0)
+        if (!string.IsNullOrEmpty(live.Text))
         {
-            VignetteBeatSpec first = seq.Beats[0];
-            if (!string.IsNullOrEmpty(first.Text))
-            {
-                obj["text"] = first.Text;
-            }
+            obj["text"] = live.Text;
+        }
 
-            if (!string.IsNullOrEmpty(first.Speaker))
-            {
-                obj["speaker"] = first.Speaker;
-            }
+        if (!string.IsNullOrEmpty(live.Speaker))
+        {
+            obj["speaker"] = live.Speaker;
         }
 
         return obj;

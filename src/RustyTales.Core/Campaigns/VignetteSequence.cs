@@ -5,6 +5,17 @@ using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Campaigns;
 
+/// <summary>Live playback snapshot of an active vignette sequence for UI projection and controls.</summary>
+public sealed record LiveVignetteState(
+    string VignetteId,
+    int BeatIndex,
+    int BeatCount,
+    string? Text,
+    string? Speaker,
+    bool Skippable,
+    bool BeatSkippable,
+    bool Finished);
+
 /// <summary>One authored beat of a declarative <see cref="DefinitionTypes.Vignette"/> sequence.</summary>
 public sealed record VignetteBeatSpec(
     int Index,
@@ -224,10 +235,28 @@ public sealed class VignetteSequence
         return true;
     }
 
-    /// <summary>Skips to the end of the sequence when skippable; returns true when state changed.</summary>
+    /// <summary>Whether skipping is permitted on the currently active beat.</summary>
+    public bool CanSkip => !_finished && (_beats.Count > 0 ? CurrentBeat.Skippable : Skippable);
+
+    /// <summary>Returns an immutable snapshot of the active beat's caption, progress, and resolved skip policy.</summary>
+    public LiveVignetteState Snapshot()
+    {
+        VignetteBeatSpec? beat = _beats.Count > 0 ? _beats[_beatIndex] : null;
+        return new LiveVignetteState(
+            Vignette.QualifiedId,
+            _beatIndex,
+            _beats.Count,
+            beat?.Text,
+            beat?.Speaker,
+            Skippable,
+            beat?.Skippable ?? Skippable,
+            _finished);
+    }
+
+    /// <summary>Skips to the end of the sequence when the active beat is skippable; returns true when state changed.</summary>
     public bool Skip()
     {
-        if (_finished || (!Skippable && (_beats.Count == 0 || !CurrentBeat.Skippable)))
+        if (!CanSkip)
         {
             return false;
         }

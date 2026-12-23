@@ -300,7 +300,47 @@ export function mountProductUi(root, context) {
     }
   };
   const boardTooltip = element('div', { class: 'gb-board-tooltip', hidden: true, role: 'tooltip' });
-  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, boardTooltip, sceneCover, gameOverOverlay);
+  const vignetteSpeaker = element('div', { class: 'gb-vignette-speaker' });
+  const vignetteText = element('div', { class: 'gb-vignette-text' });
+  const vignetteProgress = element('span', { class: 'gb-vignette-progress' });
+  const vignetteNextBtn = button('Continue', () => send({ action: 'vignette-next' }), { class: 'gb-vignette-next' });
+  const vignetteSkipBtn = button('Skip', () => send({ action: 'vignette-skip' }), { class: 'gb-vignette-skip' });
+  const vignetteActions = element('div', { class: 'gb-vignette-actions' }, vignetteProgress, vignetteNextBtn, vignetteSkipBtn);
+  const vignetteBar = element(
+    'div',
+    {
+      class: 'gb-vignette-bar',
+      role: 'region',
+      'aria-label': 'Vignette caption',
+      'data-rusty-ui-interactive': '',
+      hidden: true,
+    },
+    vignetteSpeaker,
+    vignetteText,
+    vignetteActions,
+  );
+  const renderVignetteBar = (projection) => {
+    const vig = projection?.screen === 'play' ? projection.vignette : null;
+    const hasCaption = Boolean(vig?.text || vig?.speaker);
+    const multiBeat = (vig?.beatCount ?? 0) > 1;
+    const show = Boolean(vig && (hasCaption || (multiBeat && !vig.finished)));
+    vignetteBar.hidden = !show;
+    if (!show) {
+      return;
+    }
+
+    vignetteSpeaker.textContent = vig.speaker ?? '';
+    vignetteSpeaker.hidden = !vig.speaker;
+    vignetteText.textContent = vig.text ?? '';
+    vignetteText.hidden = !vig.text;
+    const beatNum = Math.min(vig.beatCount ?? 1, (vig.beatIndex ?? 0) + 1);
+    vignetteProgress.textContent = multiBeat ? `${beatNum} / ${vig.beatCount}` : '';
+    vignetteProgress.hidden = !multiBeat;
+    vignetteNextBtn.hidden = !multiBeat || Boolean(vig.finished);
+    vignetteSkipBtn.hidden = !vig.skippable || Boolean(vig.finished);
+    vignetteActions.hidden = vignetteProgress.hidden && vignetteNextBtn.hidden && vignetteSkipBtn.hidden;
+  };
+  const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface, boardTooltip, sceneCover, vignetteBar, gameOverOverlay);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
   const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
   const besideLogDock = element('aside', {
@@ -537,6 +577,7 @@ export function mountProductUi(root, context) {
     applyCursorMode(wantedCursor);
 
     videoSkip.hidden = !projection.video?.active;
+    renderVignetteBar(projection);
     workbench.render(projection);
     applySkin(projection.skin);
     frame.dataset.layoutPreset = projection.skin?.layoutPreset ?? 'classic';
@@ -560,7 +601,7 @@ export function mountProductUi(root, context) {
         frame.replaceChildren(fxPreviewFrame);
       } else {
         if (viewSurface.parentNode !== view) {
-          view.replaceChildren(viewSurface, boardTooltip, sceneCover, gameOverOverlay);
+          view.replaceChildren(viewSurface, boardTooltip, sceneCover, vignetteBar, gameOverOverlay);
         }
         if (screen === 'campaigntitle') {
           campaignTitle.reset();
@@ -894,6 +935,18 @@ export function mountProductUi(root, context) {
     }
     const tag = ev.target?.tagName;
     const isTextEntry = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable;
+    if (lastView?.screen === 'play' && lastView?.vignette && !lastView.vignette.finished && !isTextEntry && open === null) {
+      if (ev.code === 'Escape' && lastView.vignette.skippable) {
+        ev.preventDefault();
+        send({ action: 'vignette-skip' });
+        return;
+      }
+      if ((ev.code === 'Space' || ev.code === 'Enter') && (lastView.vignette.beatCount ?? 0) > 1) {
+        ev.preventDefault();
+        send({ action: 'vignette-next' });
+        return;
+      }
+    }
     if (ev.code === 'Escape' && !isTextEntry) {
       if (open !== null) {
         ev.preventDefault();

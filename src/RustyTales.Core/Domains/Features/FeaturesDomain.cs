@@ -811,6 +811,9 @@ public sealed class FeatureState
     /// <summary>Saved runtime figure clip overrides set by <c>set_figure_clips</c>, keyed by target key ("character:kara.1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, Dictionary<string, string>> FigureClipOverrides { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Saved world prop sheet animation elapsed times in milliseconds, keyed by "module:area|cell:x,y" or "module:area|obj:id".</summary>
+    public Dictionary<string, double> PropAnimationElapsedMs { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Saved runtime physics ragdoll states set by <c>ragdoll_figure</c>, keyed by target key ("character:kara.1" or "body:areaId@bodyId").</summary>
     public Dictionary<string, FigureRagdollState> FigureRagdolls { get; } = new(StringComparer.Ordinal);
 
@@ -940,7 +943,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -965,6 +968,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteScriptDecals(writer, state.ScriptDecals);
         WriteFigureHiddenParts(writer, state.FigureHiddenParts);
         WriteFigureClipOverrides(writer, state.FigureClipOverrides);
+        WritePropAnimationElapsedMs(writer, state.PropAnimationElapsedMs);
         WriteFigureRagdolls(writer, state.FigureRagdolls);
         WriteFigureSeveredParts(writer, state.FigureSeveredParts);
         if (state.NextFigurePhysicsSeq > 0)
@@ -1107,6 +1111,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadScriptDecals(json, state.ScriptDecals);
         ReadFigureHiddenParts(json, state.FigureHiddenParts);
         ReadFigureClipOverrides(json, state.FigureClipOverrides);
+        ReadPropAnimationElapsedMs(json, state.PropAnimationElapsedMs);
         ReadFigureRagdolls(json, state.FigureRagdolls);
         ReadFigureSeveredParts(json, state.FigureSeveredParts);
         if (json.TryGetProperty("next_figure_physics_seq", out JsonElement pSeqEl) && pSeqEl.ValueKind == JsonValueKind.Number && pSeqEl.TryGetUInt64(out ulong pSeq))
@@ -2709,6 +2714,55 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         }
 
         writer.WriteEndObject();
+    }
+
+    private static void WritePropAnimationElapsedMs(Utf8JsonWriter writer, Dictionary<string, double> propElapsedMs)
+    {
+        if (propElapsedMs.Count == 0)
+        {
+            return;
+        }
+
+        bool any = false;
+        foreach ((string key, double ms) in propElapsedMs.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (double.IsFinite(ms) && ms > 0)
+            {
+                if (!any)
+                {
+                    writer.WritePropertyName("prop_animation_elapsed_ms");
+                    writer.WriteStartObject();
+                    any = true;
+                }
+
+                writer.WriteNumber(key, ms);
+            }
+        }
+
+        if (any)
+        {
+            writer.WriteEndObject();
+        }
+    }
+
+    private static void ReadPropAnimationElapsedMs(JsonElement json, Dictionary<string, double> propElapsedMs)
+    {
+        if (!json.TryGetProperty("prop_animation_elapsed_ms", out JsonElement obj) || obj.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.Number)
+            {
+                double ms = prop.Value.GetDouble();
+                if (double.IsFinite(ms) && ms >= 0)
+                {
+                    propElapsedMs[prop.Name] = ms;
+                }
+            }
+        }
     }
 
     private static void ReadFigureClipOverrides(JsonElement json, Dictionary<string, Dictionary<string, string>> clipOverrides)

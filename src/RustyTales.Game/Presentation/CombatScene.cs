@@ -664,12 +664,24 @@ public sealed class CombatScene : IDisposable
 
     private static bool PlayResolvedAnimation(Figure figure, string animation, bool? loop = null)
     {
+        if (animation == "idle")
+        {
+            if (figure.HasAnimation("idle"))
+            {
+                figure.Play("idle", loop);
+                return true;
+            }
+
+            // No authored idle clip: rest on static frame 0 instead of falling back to an attack or death sequence.
+            figure.Drawn.ShowStaticFrame(0);
+            return false;
+        }
+
         string? resolved = animation switch
         {
             "hurt" or "hit" => figure.HasAnimation("hurt") ? "hurt" : (figure.HasAnimation("hit") ? "hit" : null),
             "death" or "die" => figure.HasAnimation("death") ? "death" : (figure.HasAnimation("die") ? "die" : null),
             "cast" => figure.HasAnimation("cast") ? "cast" : (figure.HasAnimation("attack") ? "attack" : null),
-            "idle" => figure.HasAnimation("idle") ? "idle" : figure.Drawn.DefaultAnimation,
             _ => figure.HasAnimation(animation) ? animation : null,
         };
         if (resolved is null)

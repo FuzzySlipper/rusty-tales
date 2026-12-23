@@ -152,6 +152,16 @@ public interface IFigure
     /// </summary>
     void PlayTimed(string animation, float durationSeconds, float elapsedSeconds);
 
+    /// <summary>Seeks the active animation clock to <paramref name="elapsedSeconds"/> (for deterministic save/load restoration).</summary>
+    void SeekAnimation(double elapsedSeconds)
+    {
+    }
+
+    /// <summary>Shows a static resting atlas frame and clears any active animation clip (used when combat idle is absent).</summary>
+    void ShowStaticFrame(int frameIndex = 0)
+    {
+    }
+
     /// <summary>The objects it adds at <see cref="Emit"/>, its root first: a timed move tweens them together.</summary>
     IReadOnlyList<ulong> Objects { get; }
 
