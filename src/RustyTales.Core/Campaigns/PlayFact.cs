@@ -365,21 +365,25 @@ public sealed record ItemUseFact(int Member, string Who, Definition Item, string
 }
 
 /// <summary>An unidentified item copy was identified.</summary>
-public sealed record ItemIdentifiedFact(string Who, Definition Item, string? UnknownName) : PlayFact
+public sealed record ItemIdentifiedFact(string Who, Definition Item, string? UnknownName, string? DisplayName = null) : PlayFact
 {
     public override string Kind => "item_identified";
 
-    public override string Describe() => UnknownName is null
-        ? $"{Who} identifies {Item.Name}."
-        : $"{Who} identifies {UnknownName} as {Item.Name}.";
+    public override string Describe()
+    {
+        string revealed = DisplayName ?? Item.Name;
+        return UnknownName is null
+            ? $"{Who} identifies {revealed}."
+            : $"{Who} identifies {UnknownName} as {revealed}.";
+    }
 }
 
 /// <summary>A curse was lifted from a carried or equipped item copy.</summary>
-public sealed record ItemUncursedFact(string Who, Definition Item) : PlayFact
+public sealed record ItemUncursedFact(string Who, Definition Item, string? DisplayName = null) : PlayFact
 {
     public override string Kind => "item_uncursed";
 
-    public override string Describe() => $"{Who}'s {Item.Name} is uncursed.";
+    public override string Describe() => $"{Who}'s {DisplayName ?? Item.Name} is uncursed.";
 }
 
 /// <summary>An item copy's state changed through set_item_state.</summary>

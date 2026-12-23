@@ -653,8 +653,9 @@ public sealed class Equipment(CampaignRunner runner)
 
         if (force)
         {
-            replace(copy.WithIdentified(true));
-            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
+            ItemCopy revealed = copy.WithIdentified(true);
+            replace(revealed);
+            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, copy.EffectiveUnknownName, revealed.DisplayName));
             return true;
         }
 
@@ -689,8 +690,9 @@ public sealed class Equipment(CampaignRunner runner)
 
         if (result.Success)
         {
-            replace(copy.WithIdentified(true));
-            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
+            ItemCopy revealed = copy.WithIdentified(true);
+            replace(revealed);
+            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, copy.EffectiveUnknownName, revealed.DisplayName));
         }
 
         return true;

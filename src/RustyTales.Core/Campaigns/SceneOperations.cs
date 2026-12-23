@@ -2280,8 +2280,9 @@ public sealed class SceneOperations(CampaignRunner runner)
             ItemCopy copy = character.Equipment.CopyAt(index);
             if (!copy.Identified)
             {
-                character.Equipment.SetCopy(index, copy.WithIdentified(true));
-                facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
+                ItemCopy revealed = copy.WithIdentified(true);
+                character.Equipment.SetCopy(index, revealed);
+                facts.Add(new ItemIdentifiedFact(who, copy.Item, copy.EffectiveUnknownName, revealed.DisplayName));
             }
         }
 
@@ -2298,8 +2299,9 @@ public sealed class SceneOperations(CampaignRunner runner)
         {
             if (pack.CopyAt(cell) is ItemCopy { Identified: false } copy)
             {
-                pack.Put(cell, copy.WithIdentified(true));
-                facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
+                ItemCopy revealed = copy.WithIdentified(true);
+                pack.Put(cell, revealed);
+                facts.Add(new ItemIdentifiedFact(who, copy.Item, copy.EffectiveUnknownName, revealed.DisplayName));
             }
         }
     }
@@ -2312,7 +2314,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             if (copy.Cursed)
             {
                 character.Equipment.SetCopy(index, copy.WithCursed(false));
-                facts.Add(new ItemUncursedFact(who, copy.Item));
+                facts.Add(new ItemUncursedFact(who, copy.Item, copy.DisplayName));
             }
         }
 
@@ -2330,7 +2332,7 @@ public sealed class SceneOperations(CampaignRunner runner)
             if (pack.CopyAt(cell) is ItemCopy { Cursed: true } copy)
             {
                 pack.Put(cell, copy.WithCursed(false));
-                facts.Add(new ItemUncursedFact(who, copy.Item));
+                facts.Add(new ItemUncursedFact(who, copy.Item, copy.DisplayName));
             }
         }
     }

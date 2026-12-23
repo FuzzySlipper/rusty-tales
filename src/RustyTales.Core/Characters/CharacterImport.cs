@@ -728,7 +728,7 @@ public static class CharacterImport
             {
                 if (byClass.TryGetValue(held, out decimal earned))
                 {
-                    character.ClassExperience[held] = Math.Min(earned, CharacterRules.ClassLevelExperience(rules, character, held, level) ?? 0);
+                    character.ClassExperience[held] = Math.Min(earned, CharacterRules.ClassLevelExperience(rules, character, held, level, enforceCap: false) ?? 0);
                 }
             }
         }
@@ -770,11 +770,11 @@ public static class CharacterImport
 
         if (rules.ExperienceByCharacter && rules.Advancement is not null)
         {
-            return CharacterRules.CharacterLevelExperience(rules, character, character.Level) ?? 0;
+            return CharacterRules.CharacterLevelExperience(rules, character, character.Level, enforceCap: false) ?? 0;
         }
 
         return character.Class is Definition held
-            ? CharacterRules.ClassLevelExperience(rules, character, held, character.Level) ?? 0
+            ? CharacterRules.ClassLevelExperience(rules, character, held, character.Level, enforceCap: false) ?? 0
             : 0;
     }
 

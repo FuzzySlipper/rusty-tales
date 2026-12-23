@@ -160,7 +160,7 @@ public sealed partial class Shop(CampaignRunner runner)
 
     /// <summary>A row for each different thing worth something in the shop's stock.</summary>
     private IEnumerable<ShopStockRow> KeptRows(Definition shop, ShopSession? session) =>
-        Stock(session) is not Goods stock ? [] : stock.Items.Where(copy => ItemCost(copy.Item) > 0).GroupBy(copy => copy).Select(same =>
+        Stock(session) is not Goods stock ? [] : stock.Items.Where(copy => ItemCost(copy) > 0).GroupBy(copy => copy).Select(same =>
         {
             ItemCopy copy = same.Key;
             ShopStockRow row = new()
@@ -188,7 +188,8 @@ public sealed partial class Shop(CampaignRunner runner)
     private ShopOffer BuildDynamicOffer(Definition shop, ShopSession session, ShopStockRow row, int displayNumber)
     {
         decimal markup = session.Markup ?? 1m;
-        decimal baseUnit = checked(ItemCost(row.Item) * row.Count);
+        decimal unitCost = row.Kept is ItemCopy kept ? ItemCost(kept) : ItemCost(row.Item);
+        decimal baseUnit = checked(unitCost * row.Count);
         decimal price = row.ExplicitPrice is decimal explicitPrice
             ? explicitPrice
             : ApplyPriceMultiplier(shop, "buy", row.Item, RoundCurrency(checked(baseUnit * markup)), row.Currency);
@@ -277,6 +278,8 @@ public sealed partial class Shop(CampaignRunner runner)
         return value.Number;
     }
 
+    private decimal ItemCost(ItemCopy copy) => copy.CustomCost ?? ItemCost(copy.Item);
+
     private decimal ItemCost(Definition item)
     {
         if (item.Json.GetProperty("cost").TryGetDecimal(out decimal cost))
@@ -343,7 +346,7 @@ public sealed partial class Shop(CampaignRunner runner)
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
-            decimal unitCost = copy.CustomCost ?? ItemCost(item);
+            decimal unitCost = ItemCost(copy);
             decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(unitCost * copy.Count * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
             decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
@@ -555,11 +558,16 @@ public sealed partial class Shop(CampaignRunner runner)
         string? recipientOverride,
         DiceRoller? dice)
     {
-        if (OfferOf(shop, session, line, out _, facts) is not ShopOffer first
-            || !AskTransaction(
+        if (OfferOf(shop, session, line, out _, facts) is not ShopOffer first)
+        {
+            return;
+        }
+
+        decimal buyBaseUnit = line.Row?.Kept is ItemCopy keptCopy ? ItemCost(keptCopy) : ItemCost(first.Item);
+        if (!AskTransaction(
                 shop, session, "buy", actingMember, requestedPayer,
                 first.Item, "", first.OfferKey ?? "", quantity, first.Count,
-                checked(ItemCost(first.Item) * first.Count), first.Price, checked(first.Price * quantity),
+                checked(buyBaseUnit * first.Count), first.Price, checked(first.Price * quantity),
                 first.Currency, first.Remaining, "", "the merchant refuses the purchase.", dice, facts,
                 out ShopTransactionDecision? decision))
         {
@@ -695,7 +703,7 @@ public sealed partial class Shop(CampaignRunner runner)
         Character? seller = actingMember ?? HolderOf(held);
         string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride) ? payerOverride! : "party";
 
-        decimal baseItemPrice = checked(ItemCost(held.Item) * held.Copy.Count);
+        decimal baseItemPrice = checked(ItemCost(held.Copy) * held.Copy.Count);
         if (!AskTransaction(
             shop, session, "sell", seller, requestedPayer,
             held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
@@ -841,7 +849,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Copy) * fractionValue.GetDecimal()));
         bool hookClaimed = Rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemIdentify,
             runner.Context(dice, facts),
@@ -874,8 +882,9 @@ public sealed partial class Shop(CampaignRunner runner)
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
         Till(CurrentSession)?.Pay(currency.Id, price);
-        held.Replace(held.Copy.WithIdentified(true));
-        facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
+        ItemCopy revealed = held.Copy.WithIdentified(true);
+        held.Replace(revealed);
+        facts.Add(new ItemIdentifiedFact("The shop", held.Item, held.Copy.EffectiveUnknownName, revealed.DisplayName));
         facts.Add(Snapshot()!);
     }
 
@@ -907,7 +916,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal baseItemPrice = ItemCost(held.Item);
+        decimal baseItemPrice = ItemCost(held.Copy);
         decimal price = CampaignRunner.Located(shop, "$.uncurse_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
         Definition currency = Rules.Reference(held.Item, "$.currency");
         ShopSession session = CurrentOrEmptySession(shop);
@@ -948,7 +957,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         held.Replace(held.Copy.WithCursed(false));
-        facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
+        facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item, held.Copy.DisplayName));
         if (decision is not null)
         {
             Finish(session, decision, null, facts);
@@ -988,7 +997,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal baseItemPrice = ItemCost(held.Item);
+        decimal baseItemPrice = ItemCost(held.Copy);
         decimal price = CampaignRunner.Located(shop, "$.repair_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
         Definition currency = Rules.Reference(held.Item, "$.currency");
         ShopSession session = CurrentOrEmptySession(shop);
@@ -1114,7 +1123,8 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal baseUnitPrice = checked(ItemCost(offer.Item) * offer.Count);
+        decimal stealUnitCost = dynamicRow?.Kept is ItemCopy keptSteal ? ItemCost(keptSteal) : ItemCost(offer.Item);
+        decimal baseUnitPrice = checked(stealUnitCost * offer.Count);
         if (!AskTransaction(
             shop, session, "pilfer", actor, "member",
             offer.Item, "", offer.OfferKey ?? "", 1, offer.Count,
@@ -1315,7 +1325,8 @@ public sealed partial class Shop(CampaignRunner runner)
             return $"{held.Copy.DisplayName} is cursed and cannot be removed.";
         }
 
-        if (ItemCost(held.Item) <= 0)
+        decimal unitCost = ItemCost(held.Copy);
+        if (unitCost <= 0)
         {
             return $"{held.Copy.DisplayName} cannot be sold.";
         }
@@ -1327,12 +1338,12 @@ public sealed partial class Shop(CampaignRunner runner)
 
         if (currency.Id != buyingCurrency.Id)
         {
-            return $"this shop buys only {buyingCurrency.Name.ToLowerInvariant()}; {item.Name} is priced in {currency.Name.ToLowerInvariant()}.";
+            return $"this shop buys only {buyingCurrency.Name.ToLowerInvariant()}; {held.Copy.DisplayName} is priced in {currency.Name.ToLowerInvariant()}.";
         }
 
-        if (maximum is decimal maxValue && ItemCost(item) > maxValue)
+        if (maximum is decimal maxValue && unitCost > maxValue)
         {
-            return $"this shop buys items costing at most {CampaignRunner.Fact(maxValue)} {buyingCurrency.Name.ToLowerInvariant()}; {item.Name} costs {CampaignRunner.Fact(ItemCost(item))}.";
+            return $"this shop buys items costing at most {CampaignRunner.Fact(maxValue)} {buyingCurrency.Name.ToLowerInvariant()}; {held.Copy.DisplayName} costs {CampaignRunner.Fact(unitCost)}.";
         }
 
         return null;

@@ -3,6 +3,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -373,8 +374,11 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Equal(1m, evaluator.Stat(liveHero, "frost_equipped").Number);
         Assert.Equal(3m, liveHero.EquippedWeight);
 
-        // Identify all items -> Red Gem reveals "Star Ruby", Cold Blade reveals "Frost Blade +2".
-        runner.Execute("reveal-all", Random);
+        // Identify all items -> Red Gem reveals "Star Ruby", Cold Blade reveals "Frost Blade +2" (R12249-3).
+        List<PlayFact> revealedFacts = runner.Execute("reveal-all", Random);
+        string revealedText = string.Join("\n", revealedFacts.Select(f => f.Describe()));
+        Assert.Contains("identifies Red Gem as Star Ruby.", revealedText, StringComparison.Ordinal);
+        Assert.Contains("identifies Cold Blade as Frost Blade +2.", revealedText, StringComparison.Ordinal);
         Assert.Equal("Star Ruby", pack.Copies.ElementAt(0).DisplayName);
         Assert.Equal("Frost Blade +2", hero.Equipment.CopyAt(0).DisplayName);
 
@@ -428,6 +432,475 @@ public sealed class CreationAdvancementAndItemCopyTests
         Definition gemDef = rules.Find(DefinitionTypes.Item, "rules:gem", out _)!;
         Assert.True(ItemCopy.Default(gemDef).IsDefault);
         Assert.False(reloadedRuby.IsDefault);
+    }
+
+    [Fact]
+    public void Lifepath_CreationFinalizeAgeOverride_RoundTripsInCharacterNewAndShow()
+    {
+        // R12243-1: A one-term lifepath character whose creation.finalize returns { age: q.character.age + 1 }
+        // must remain readable through ReadMode.Made (tales character show & CharacterFile.Read) while preserving career_terms.
+        using TempModules scratch = new();
+        string fixtureDir = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "lifepath");
+        string rulesDir = Path.Combine(scratch.Root, "lifepath-hooked");
+        Directory.CreateDirectory(rulesDir);
+        foreach (string file in Directory.EnumerateFiles(fixtureDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(fixtureDir, file);
+            string dest = Path.Combine(rulesDir, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(file, dest);
+        }
+
+        string manifestPath = Path.Combine(rulesDir, "module.json");
+        string manifestText = File.ReadAllText(manifestPath);
+        int lastBrace = manifestText.LastIndexOf('}');
+        File.WriteAllText(manifestPath, manifestText[..lastBrace].TrimEnd() + ",\n  \"scripts\": { \"files\": [\"scripts/age_after_service.ts\"] }\n}\n");
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "age_after_service.ts"), """
+            hook("creation.finalize", (q) => ({ age: q.character.age + 1 }));
+            """);
+
+        ModuleSet set = LoadCompiled(scratch, rulesDir);
+        string charPath = Path.Combine(scratch.Root, "vet.json");
+        (int newCode, string newOut) = CampaignTests.Run(
+            scratch,
+            "character", "new",
+            "--module", rulesDir,
+            "--name", "Vet",
+            "--lifepath", "careers",
+            "--career", "maker",
+            "--terms", "1",
+            "--skill-table", "professional,professional",
+            "--benefit", "cash",
+            "--seed", "2",
+            "--out", charPath,
+            "--json");
+        Assert.True(newCode == 0, newOut);
+
+        (int showCode, string showOut) = CampaignTests.Run(
+            scratch,
+            "character", "show", charPath,
+            "--module", rulesDir,
+            "--json");
+        Assert.True(showCode == 0, showOut);
+
+        using JsonDocument doc = JsonDocument.Parse(showOut);
+        JsonElement ch = doc.RootElement.GetProperty("character");
+        int lastTermAge = ch.GetProperty("career_terms")[0].GetProperty("age_after").GetInt32();
+        Assert.Equal(lastTermAge + 1, ch.GetProperty("age").GetInt32());
+
+        List<ModuleDiagnostic> problems = [];
+        Character? loaded = CharacterFile.Read(charPath, set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loaded);
+        Assert.Equal(lastTermAge + 1, loaded!.Age);
+        Assert.Single(loaded.CareerTerms);
+        Assert.Equal(lastTermAge, loaded.CareerTerms[0].AgeAfter);
+    }
+
+    [Fact]
+    public void MaxLevelSchemaExamples_UseParseableIfThenElseSyntax()
+    {
+        // R12244-1: Both class.max_level and advancement.max_level schema examples must parse under Tales expression grammar.
+        string classDesc = DefinitionTypes.Class.Fields.Single(f => f.Name == "max_level").Description;
+        string advDesc = DefinitionTypes.Advancement.Fields.Single(f => f.Name == "max_level").Description;
+        Assert.DoesNotContain("?", classDesc, StringComparison.Ordinal);
+        Assert.DoesNotContain("?", advDesc, StringComparison.Ordinal);
+
+        string classExample = ExtractExampleExpression(classDesc);
+        string advExample = ExtractExampleExpression(advDesc);
+        Assert.NotNull(Parser.Parse(classExample));
+        Assert.NotNull(Parser.Parse(advExample));
+    }
+
+    [Fact]
+    public void CharacterXp_DynamicAdvancementCap_EvaluatesAgainstChosenClassInBothDirections()
+    {
+        // R12244-2: With experience "character" and advancement.max_level = "if class.id == 'vanguard' then 3 else 10":
+        // - At total level 3 (latest mage), choosing vanguard must NOT bypass the level-3 cap.
+        // - At total level 3 (latest vanguard), choosing mage MUST remain eligible and reach level 4.
+        using TempModules scratch = new();
+        string rulesDir = WriteModule(
+            scratch,
+            "rules",
+            """
+            {
+              "format": 1,
+              "id": "rules",
+              "title": "Char XP Cap Rules",
+              "version": "1.0.0",
+              "kind": "ruleset",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """,
+            ("stats.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" }
+            ]
+            """),
+            ("rules.json", """
+            [
+              {
+                "type": "advancement", "id": "adv", "name": "By Character",
+                "experience": "character",
+                "levels": [0, 100, 200, 300, 400, 500],
+                "max_level": "if class.id == 'vanguard' then 3 else 10"
+              },
+              { "type": "race", "id": "human", "name": "Human" },
+              {
+                "type": "class", "id": "vanguard", "name": "Vanguard",
+                "levels": [{ "hp": "10" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }]
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }]
+              },
+              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+            ]
+            """));
+
+        ModuleSet set = LoadCompiled(scratch, rulesDir);
+        RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> problems = [];
+
+        // Direction 1: Latest class is mage at total level 3 -> choosing vanguard must stop at level 3 (no bypass to 4).
+        Character mage3 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Lyra", "mage", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new DiceRoller(Random, 1, "test.lyra"),
+            problems)!;
+        Assert.Empty(problems);
+        CharacterRules.AddExperience(rules, mage3, 200, new DiceRoller(Random, 2, "test.lyra.xp"), problems, nextClass: "mage");
+        Assert.Equal(3, mage3.Level);
+
+        List<LevelGain>? blockedVanguard = CharacterRules.AddExperience(rules, mage3, 1000, new DiceRoller(Random, 3, "test.lyra.van"), problems, nextClass: "vanguard");
+        Assert.Empty(problems);
+        Assert.NotNull(blockedVanguard);
+        Assert.Empty(blockedVanguard!);
+        Assert.Equal(3, mage3.Level);
+
+        // Direction 2: Latest class is vanguard at total level 3 -> choosing mage MUST reach level 4!
+        Character van3 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Garr", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new DiceRoller(Random, 1, "test.garr"),
+            problems)!;
+        Assert.Empty(problems);
+        CharacterRules.AddExperience(rules, van3, 200, new DiceRoller(Random, 2, "test.garr.xp"), problems, nextClass: "vanguard");
+        Assert.Equal(3, van3.Level);
+
+        List<LevelGain>? legalMage = CharacterRules.AddExperience(rules, van3, 100, new DiceRoller(Random, 3, "test.garr.mage"), problems, nextClass: "mage");
+        Assert.Empty(problems);
+        Assert.NotNull(legalMage);
+        Assert.Single(legalMage!);
+        Assert.Equal(4, van3.Level);
+        Assert.Equal("mage", van3.LatestClass!.Id);
+    }
+
+    [Fact]
+    public void ImportTrimming_AboveDynamicLevelCap_PreservesLevelThresholdXp_WhileBlockingFurtherAdvancement()
+    {
+        // R12244-3: Trimming an imported L6 character to policy max_level 5 (above dynamic cap 3)
+        // must keep level 5's threshold XP (400) rather than resetting XP to 0, for both class-XP and split-XP.
+        using TempModules scratch = new();
+        string rulesDir = WriteDynamicLevelLimitRuleset(scratch, putOnAdvancement: false);
+        ModuleSet set = LoadCompiled(scratch, rulesDir);
+        RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> problems = [];
+
+        Character human6 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Alden", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
+            new DiceRoller(Random, 1, "test.alden"),
+            problems)!;
+        Assert.Empty(problems);
+        CharacterRules.Award(rules, human6, 100_000, new DiceRoller(Random, 2, "test.alden.xp"));
+        Assert.Equal(6, human6.Level);
+
+        // Turn Alden into a stonekin L6 Vanguard (dynamic cap 3) and import with policy AllowHigherLevel + MaxLevel 5.
+        string overCapJson = CharacterFile.ToJson(human6).Replace("\"race\": \"rules:human\"", "\"race\": \"rules:stonekin\"", StringComparison.Ordinal);
+        using JsonDocument doc = JsonDocument.Parse(overCapJson);
+        CharacterImportResult imported = CharacterImport.Import(
+            doc.RootElement,
+            "stonekin-l6.json",
+            set,
+            policy: new CharacterImportPolicy(AllowHigherLevel: true, MaxLevel: 5));
+        Assert.Empty(imported.Problems);
+        Assert.NotNull(imported.Character);
+        Assert.Equal(5, imported.Character!.Level);
+        Definition vanguardDef = rules.Find(DefinitionTypes.Class, "rules:vanguard", out _)!;
+        Assert.Equal(400m, imported.Character.ClassExperience[vanguardDef]);
+
+        // Further leveling remains blocked by the dynamic cap (3).
+        List<LevelGain> further = CharacterRules.Award(rules, imported.Character, 50_000, new DiceRoller(Random, 3, "test.imp.xp"));
+        Assert.Empty(further);
+        Assert.Equal(5, imported.Character.Level);
+    }
+
+    [Fact]
+    public void PerCopyItems_Regressions_RecursiveDisplayName_FloorDrops_CopyItem_AndShopBuybackAndLimits()
+    {
+        // R12249-1: item.display_name referencing item.display_name is rejected at load time (and never recurses).
+        using TempModules badScratch = new();
+        string badDir = WriteModule(
+            badScratch,
+            "bad",
+            """
+            {
+              "format": 1,
+              "id": "bad",
+              "title": "Bad Display Name",
+              "version": "1.0.0",
+              "kind": "ruleset",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """,
+            ("items.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "item", "id": "loop_gem", "name": "Loop Gem", "display_name": "item.display_name", "kind": "treasure", "cost": 10, "currency": "gold", "weight": 1 }
+            ]
+            """));
+        ModuleSet badSet = ModuleLoader.Load(badDir, [badScratch.Root]);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "item.display-name");
+
+        // R12249-2, R12249-3 (shop identify), R12249-4 (sell/buyback/limit/zero-cost), R12249-5 (copy_item).
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WritePerCopyShopAndWorldFixture(scratch);
+        ModuleSet set = LoadCompiled(scratch, campDir, rulesDir);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 1));
+        runner.Begin(Random);
+
+        Character hero = runner.State.Party[0];
+        Pack pack = runner.Packs.PackOf(runner.State, hero);
+
+        // Mint two distinct identified gems (Ruby 800, Agate 25), one unidentified sapphire (Secret Sapphire 800), and one zero-base-cost valuable relic (800).
+        runner.Execute("mint-variants", Random);
+        Assert.Equal(4, pack.Copies.Count());
+
+        // R12249-5: copy_item preserves ALL generated attributes (including custom_name, custom_unknown_name, identified=false, cost, weight, props, spells) with a fresh Identity.
+        List<PlayFact> clonedFacts = runner.Execute("cast 1 clone_item at sapphire", Random);
+        Assert.DoesNotContain(clonedFacts, f => f is RefusedFact);
+        Assert.Equal(5, pack.Copies.Count());
+        ItemCopy origSapphire = pack.Copies.ElementAt(2);
+        ItemCopy clonedSapphire = pack.Copies.ElementAt(4);
+        Assert.Equal("Blue Stone", clonedSapphire.DisplayName);
+        Assert.False(clonedSapphire.Identified);
+        Assert.Equal("Secret Sapphire", clonedSapphire.CustomName);
+        Assert.Equal("Blue Stone", clonedSapphire.CustomUnknownName);
+        Assert.Equal(800m, clonedSapphire.UnitCost);
+        Assert.Equal(0.5m, clonedSapphire.UnitWeight);
+        Assert.Equal(Value.Of(77m), clonedSapphire.Props["seed"]);
+        Assert.Equal(["rules:spark"], clonedSapphire.InscribedSpells);
+        Assert.Equal(origSapphire, clonedSapphire);
+        Assert.False(ReferenceEquals(origSapphire, clonedSapphire));
+
+        // R12249-2: Drop two identified gems of the same item definition with different names/costs/props on the same grid cell -> stay separate & survive pickup!
+        runner.Execute("drop 1 1", Random); // Star Ruby (800)
+        runner.Execute("drop 1 2", Random); // Pale Agate (25)
+        Assert.Equal(2, runner.State.FloorItems.Count);
+        Assert.Equal("Star Ruby", runner.State.FloorItems[0].Copy.DisplayName);
+        Assert.Equal("Pale Agate", runner.State.FloorItems[1].Copy.DisplayName);
+
+        runner.Execute("take", Random);
+        runner.Execute("take", Random);
+        Assert.Empty(runner.State.FloorItems);
+        Assert.Contains(pack.Copies, c => c.DisplayName == "Star Ruby" && c.UnitCost == 800m && c.Props.TryGetValue("word_1", out Value w) && w == Value.Of(14m));
+        Assert.Contains(pack.Copies, c => c.DisplayName == "Pale Agate" && c.UnitCost == 25m && c.Props.TryGetValue("word_1", out Value w) && w == Value.Of(3m));
+
+        // R12249-3 (shop identify): shop identify reveals custom unknown_name -> custom name ("Blue Stone as Secret Sapphire") and charges fraction of copy cost (800 * 0.1 = 80).
+        hero.Balances["gold"] = 1000m;
+        runner.Execute("service broker keeper", Random);
+        int sapphireIdx = pack.Copies.Select((c, i) => (c, i)).First(p => !p.c.Identified).i + 1;
+        List<PlayFact> shopIdFacts = runner.Execute($"identify {sapphireIdx}", Random);
+        string shopIdText = string.Join("\n", shopIdFacts.Select(f => f.Describe()));
+        Assert.Contains("identifies Blue Stone as Secret Sapphire.", shopIdText, StringComparison.Ordinal);
+        Assert.Equal(920m, hero.Balances["gold"]); // 1000 - 80 (10% of 800, not 10% of 10!)
+
+        // R12249-4 (zero-cost base item with copy cost 800 can be sold for 400 and resold back for 800, NOT 0 or 10!).
+        int relicIdx = pack.Copies.Select((c, i) => (c, i)).First(p => p.c.DisplayName == "Found Relic").i + 1;
+        List<PlayFact> soldRelic = runner.Execute($"sell {relicIdx}", Random);
+        Assert.DoesNotContain(soldRelic, f => f is RefusedFact);
+        Assert.Equal(1320m, hero.Balances["gold"]); // 920 + 400 (50% of 800)
+
+        ShopFact keeperSnapshot = Assert.IsType<ShopFact>(runner.Shop.Snapshot());
+        ShopOffer keptRelicOffer = Assert.Single(keeperSnapshot.Stock, o => o.DisplayName == "Found Relic");
+        Assert.Equal(800m, keptRelicOffer.Price);
+
+        // Buy Found Relic back (kept stock row) -> costs 800 gold (not 0 or 10!) and restores copy attributes.
+        List<PlayFact> boughtBack = runner.Execute($"buy {keptRelicOffer.Number}", Random);
+        Assert.DoesNotContain(boughtBack, f => f is RefusedFact);
+        Assert.Equal(520m, hero.Balances["gold"]); // 1320 - 800
+        Assert.Contains(pack.Copies, c => c.DisplayName == "Found Relic" && c.UnitCost == 800m && c.Props.TryGetValue("relic_id", out Value v) && v == Value.Of(9m));
+        runner.Execute("leave", Random);
+
+        // R12249-4 (buying limit between base cost 10 and copy cost 800): capped shop (maximum: 500) refuses Star Ruby (800) and buys Pale Agate (25).
+        runner.Execute("open-capped", Random);
+        int rubySellNum = pack.Copies.Select((c, i) => (c, i)).First(p => p.c.DisplayName == "Star Ruby").i + 1;
+        int agateSellNum = pack.Copies.Select((c, i) => (c, i)).First(p => p.c.DisplayName == "Pale Agate").i + 1;
+        List<PlayFact> refusedRuby = runner.Execute($"sell {rubySellNum}", Random);
+        Assert.Contains(refusedRuby, f => f is RefusedFact r && r.Describe().Contains("at most 500", StringComparison.Ordinal) && r.Describe().Contains("800", StringComparison.Ordinal));
+        List<PlayFact> acceptedAgate = runner.Execute($"sell {agateSellNum}", Random);
+        Assert.DoesNotContain(acceptedAgate, f => f is RefusedFact);
+        runner.Execute("leave", Random);
+    }
+
+    private static string ExtractExampleExpression(string description)
+    {
+        const string marker = "for example \"";
+        int start = description.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"Missing example in: {description}");
+        start += marker.Length;
+        int end = description.IndexOf('"', start);
+        Assert.True(end > start, $"Unterminated example in: {description}");
+        return description[start..end];
+    }
+
+    private static (string CampDir, string RulesDir) WritePerCopyShopAndWorldFixture(TempModules scratch)
+    {
+        WriteArtModule(scratch);
+        string rulesDir = WriteModule(
+            scratch,
+            "rules",
+            """
+            {
+              "format": 1,
+              "id": "rules",
+              "title": "Per Copy Shop Rules",
+              "version": "1.0.0",
+              "kind": "ruleset",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """,
+            ("stats.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "econ", "sell_fraction": 0.5 }
+            ]
+            """),
+            ("rules.json", """
+            [
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" },
+              {
+                "type": "spell", "id": "spark", "name": "Spark", "school": "arcane",
+                "lists": { "vanguard": 1 }, "range": "touch", "duration": "instant", "area": "1 creature", "casting_time": "1 action",
+                "description": "A spark.",
+                "field": { "target": "self", "operations": [{ "op": "heal", "track": "hp", "amount": "1" }] }
+              },
+              {
+                "type": "spell", "id": "clone_item", "name": "Clone Item", "school": "arcane",
+                "lists": { "vanguard": 1 }, "range": "touch", "duration": "instant", "area": "1 item", "casting_time": "1 action",
+                "description": "Copies an item.",
+                "field": { "target": "item", "operations": [{ "op": "copy_item", "count": "1" }] }
+              },
+              {
+                "type": "item", "id": "gem", "name": "Uncut Gem", "kind": "treasure",
+                "cost": 10, "currency": "gold", "weight": 1
+              },
+              {
+                "type": "item", "id": "sapphire", "name": "Plain Sapphire", "kind": "treasure",
+                "cost": 10, "currency": "gold", "weight": 1
+              },
+              {
+                "type": "item", "id": "relic", "name": "Blank Relic", "kind": "treasure",
+                "cost": 0, "currency": "gold", "weight": 1
+              }
+            ]
+            """));
+
+        string campDir = WriteModule(
+            scratch,
+            "camp",
+            """
+            {
+              "format": 1,
+              "id": "camp",
+              "title": "Per Copy Shop Camp",
+              "version": "1.0.0",
+              "kind": "campaign",
+              "requires": [{ "id": "rules", "version": "^1.0.0" }, { "id": "art", "version": "^1.0.0" }],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/shop_loot.ts"] }
+            }
+            """,
+            ("camp.json", """
+            [
+              {
+                "type": "character", "id": "hero", "name": "Hero",
+                "race": "rules:human",
+                "stats": { "might": "14" },
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "rules:vanguard", "gain": 10 }] },
+                "spells": { "known": ["rules:clone_item"] }
+              },
+              {
+                "type": "event", "id": "keeper_shop", "kind": "shop",
+                "text": "I buy and resell fine gems.",
+                "identify_fraction": 0.1,
+                "items": [{ "item": "rules:gem" }]
+              },
+              {
+                "type": "event", "id": "capped_shop", "kind": "shop",
+                "text": "Nothing over 500 gold.",
+                "buying": { "currency": "rules:gold", "max_value": 500 },
+                "items": [{ "item": "rules:gem" }]
+              },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "characters": [
+                  {
+                    "id": "broker", "name": "Broker",
+                    "position": { "at": [0, 0] },
+                    "belongings": { "balances": { "gold": 5000 } },
+                    "services": { "offers": { "trade": { "event": "keeper_shop", "name": "Keeper", "stock": "own", "till": "own" } } }
+                  }
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign", "id": "main", "name": "Shop Camp",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """),
+            ("scripts/shop_loot.ts", """
+            const HERO = "camp.hero";
+
+            command("mint-variants", () => {
+              op({
+                op: "apply",
+                creature: HERO,
+                operations: [
+                  { op: "give_item", item: "rules:gem", name: "Star Ruby", cost: 800, weight: 0.5, props: { word_1: 14 }, silent: true },
+                  { op: "give_item", item: "rules:gem", name: "Pale Agate", cost: 25, weight: 2, props: { word_1: 3 }, silent: true },
+                  { op: "give_item", item: "rules:sapphire", name: "Secret Sapphire", unknown_name: "Blue Stone", identified: false, cost: 800, weight: 0.5, props: { seed: 77 }, spells: ["rules:spark"], silent: true },
+                  { op: "give_item", item: "rules:relic", name: "Found Relic", cost: 800, weight: 1, props: { relic_id: 9 }, silent: true },
+                ],
+              });
+            });
+
+            command("open-keeper", () => { op({ op: "run_event", event: "camp:keeper_shop" }); });
+            command("open-capped", () => { op({ op: "run_event", event: "camp:capped_shop" }); });
+            """));
+        return (campDir, rulesDir);
     }
 
     private static ModuleSet LoadCompiled(TempModules scratch, string entryDir, params string[] extraValidateDirs)

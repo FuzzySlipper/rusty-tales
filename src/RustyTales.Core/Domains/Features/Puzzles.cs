@@ -59,24 +59,6 @@ public sealed class Puzzles(CampaignRunner runner)
         }
     }
 
-    private static bool SameItemState(ItemCopy a, ItemCopy b)
-    {
-        if (a.State.Count != b.State.Count)
-        {
-            return false;
-        }
-
-        foreach ((string k, Value v) in a.State)
-        {
-            if (!b.State.TryGetValue(k, out Value other) || !Equals(v, other))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     internal static void AddFloorItemToState(
         CampaignState state,
         Definition area,
@@ -99,15 +81,9 @@ public sealed class Puzzles(CampaignRunner runner)
                 && s.WorldX is null
                 && s.X == x
                 && s.Y == y
-                && s.Copy.Item == copy.Item
-                && s.Copy.Identified == copy.Identified
-                && s.Copy.Cursed == copy.Cursed
-                && s.Copy.Charges == copy.Charges
-                && string.Equals(s.Copy.Owner, copy.Owner, StringComparison.Ordinal)
-                && (s.Copy.InscribedSpells is null ? copy.InscribedSpells is null : copy.InscribedSpells is not null && s.Copy.InscribedSpells.SequenceEqual(copy.InscribedSpells))
                 && s.Copy.Conditions.Count == 0
                 && s.Copy.Contents.Count == 0
-                && SameItemState(s.Copy, copy))
+                && s.Copy.Equals(copy))
             : null;
         if (existing is not null)
         {

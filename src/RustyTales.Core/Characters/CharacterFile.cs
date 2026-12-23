@@ -1899,8 +1899,9 @@ public static class CharacterFile
                 }
             }
 
-            // Play changes an age after the last term.
-            if (mode == ReadMode.Made && previousAgeAfter is int lastAge && recordedAge is int actualAge && actualAge != lastAge)
+            // Play changes an age after the last term; a ruleset with a creation.finalize hook may also override age at creation.
+            bool hasFinalizeHook = _rules.Domains.HasHookHandlers(Sdk.RpgHooks.CreationFinalize, _rules.Scripts);
+            if (mode == ReadMode.Made && !hasFinalizeHook && previousAgeAfter is int lastAge && recordedAge is int actualAge && actualAge != lastAge)
             {
                 Error("$.age", $"The character age {actualAge} must equal the last career term's age_after {lastAge}.");
             }

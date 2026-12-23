@@ -47,7 +47,7 @@ internal sealed class ShopStockRow
     {
         if (Kept is ItemCopy kept)
         {
-            return kept.WithOwner(defaultOwner ?? kept.Owner);
+            return kept.Duplicate().WithOwner(defaultOwner ?? kept.Owner);
         }
 
         ItemCopy copy = ItemCopy.Default(Item, identified: Identified);
@@ -970,7 +970,7 @@ public sealed partial class Shop
         Character? giver = actingMember
             ?? HolderOf(held) ?? (held.Holder is null ? State.Party.FirstOrDefault() : null);
 
-        decimal basePrice = checked(ItemCost(held.Item) * held.Copy.Count);
+        decimal basePrice = checked(ItemCost(held.Copy) * held.Copy.Count);
         if (!AskTransaction(
             shop, session, "give", giver, giver is not null ? "member" : "party",
             held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,

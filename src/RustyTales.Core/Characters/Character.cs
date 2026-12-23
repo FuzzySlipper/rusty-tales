@@ -467,7 +467,7 @@ public sealed class Character
     /// by character level under an advancement by character, otherwise from
     /// the class's own table (continuing via <c>xp_formula</c> when declared).
     /// </summary>
-    public decimal? NextLevelExperience(RuleSet rules)
+    public decimal? NextLevelExperience(RuleSet rules, Definition? forClass = null)
     {
         if (rules.AdvancementKind != "experience")
         {
@@ -480,15 +480,15 @@ public sealed class Character
         }
 
         // A character without a class doesn't level by experience.
-        if (!rules.ExperienceByCharacter && Class is null)
+        if (!rules.ExperienceByCharacter && (forClass ?? Class) is null)
         {
             return null;
         }
 
         int nextLevel = Level + 1;
         return rules.ExperienceByCharacter
-            ? CharacterRules.CharacterLevelExperience(rules, this, nextLevel)
-            : CharacterRules.ClassLevelExperience(rules, this, LatestClass ?? Class!, nextLevel);
+            ? CharacterRules.CharacterLevelExperience(rules, this, nextLevel, forClass)
+            : CharacterRules.ClassLevelExperience(rules, this, forClass ?? LatestClass ?? Class!, nextLevel);
     }
 
     /// <summary>

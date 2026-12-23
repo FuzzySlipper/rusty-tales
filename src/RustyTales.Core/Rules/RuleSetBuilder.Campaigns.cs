@@ -2653,9 +2653,25 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private static bool ReferencesItemDisplayName(Expr expr) => expr switch
+    {
+        PathExpr path => path.Root == "item" && path.Name == "display_name" && path.Key is null,
+        UnaryExpr unary => ReferencesItemDisplayName(unary.Operand),
+        BinaryExpr binary => ReferencesItemDisplayName(binary.Left) || ReferencesItemDisplayName(binary.Right),
+        ConditionalExpr cond => ReferencesItemDisplayName(cond.Condition) || ReferencesItemDisplayName(cond.Then) || ReferencesItemDisplayName(cond.Else),
+        CallExpr call => call.Arguments.Any(ReferencesItemDisplayName),
+        _ => false,
+    };
+
     private void CheckItem(Definition definition)
     {
         CheckItemStateStart(definition);
+        if (_rules.TryExpression(definition, "$.display_name", out CompiledExpression? displayNameExpr)
+            && ReferencesItemDisplayName(displayNameExpr!.Root))
+        {
+            Error(definition, "item.display-name", "$.display_name", "item.display_name cannot reference item.display_name; read item.name instead.");
+        }
+
         if (definition.Json.TryGetProperty("each_step", out JsonElement eachStep))
         {
             WalkOperations(definition, eachStep, "$.each_step");

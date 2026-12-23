@@ -215,6 +215,26 @@ public sealed record ItemCopy
     public ItemCopy WithConditions(IReadOnlyList<ActiveCondition>? conditions) =>
         new(Item, _state, Contents, Owner, conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
+    /// <summary>Returns a fresh copy with identical state, contents, owner, conditions, inscribed spells, and generated attributes, but a new physical <see cref="Identity"/>.</summary>
+    public ItemCopy Duplicate()
+    {
+        ItemCopy?[]? clonedContents = Contents.Count == 0
+            ? null
+            : Contents.Select(child => child?.Duplicate()).ToArray();
+        return new ItemCopy(
+            Item,
+            _state,
+            clonedContents,
+            Owner,
+            Conditions,
+            InscribedSpells,
+            CustomName,
+            CustomUnknownName,
+            CustomCost,
+            CustomWeight,
+            Props);
+    }
+
     /// <summary>Returns a copy with <see cref="CustomName"/> replaced (null clears the override), preserving identity and all other copy data.</summary>
     public ItemCopy WithName(string? customName) =>
         new(Item, _state, Contents, Owner, Conditions, InscribedSpells, customName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
@@ -947,7 +967,7 @@ public static class ItemProperties
             "id" => Value.Of(copy.Item.Id),
             "name" => Value.Of(copy.EffectiveName),
             "unknown_name" => Value.Of(copy.EffectiveUnknownName ?? ""),
-            "display_name" => Value.Of(copy.DisplayName),
+            "display_name" => Value.Of(copy.EffectiveName),
             "kind" => Value.Of(copy.Item.Json.GetProperty("kind").GetString()!),
             "owner" => Value.Of(copy.Owner ?? "none"),
             "weight" => Value.Of(copy.UnitWeight),

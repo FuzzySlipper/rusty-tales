@@ -1416,14 +1416,15 @@ public static partial class CharacterRules
     }
 
     /// <summary>Cumulative experience required for total character level <paramref name="targetLevel"/> (1-based) under experience "character".</summary>
-    public static decimal? CharacterLevelExperience(RuleSet rules, Character character, int targetLevel)
+    public static decimal? CharacterLevelExperience(RuleSet rules, Character character, int targetLevel, Definition? forClass = null, bool enforceCap = true)
     {
         if (targetLevel < 1 || rules.Advancement is not Definition advancement || !advancement.Json.TryGetProperty("levels", out JsonElement levels))
         {
             return null;
         }
 
-        if (EvaluateMaxLevel(rules, advancement, character, character.LatestClass ?? character.Class, character.Level) is int cap && targetLevel > cap)
+        Definition? activeClass = forClass ?? character.LatestClass ?? character.Class;
+        if (enforceCap && EvaluateMaxLevel(rules, advancement, character, activeClass, character.Level) is int cap && targetLevel > cap)
         {
             return null;
         }
@@ -1441,12 +1442,12 @@ public static partial class CharacterRules
 
         Evaluator evaluator = new(rules, null);
         Creature creature = character.ToCreature();
-        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: character.LatestClass ?? character.Class)).Number;
+        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: activeClass)).Number;
         if (targetLevel > 1)
         {
             decimal prev = targetLevel - 1 <= tableLen
                 ? levels[targetLevel - 2].GetDecimal()
-                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: character.LatestClass ?? character.Class)).Number;
+                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: activeClass)).Number;
             if (threshold <= prev)
             {
                 return null;
@@ -1457,14 +1458,14 @@ public static partial class CharacterRules
     }
 
     /// <summary>Cumulative experience required for class level <paramref name="targetLevel"/> (1-based) in <paramref name="characterClass"/>.</summary>
-    public static decimal? ClassLevelExperience(RuleSet rules, Character character, Definition characterClass, int targetLevel)
+    public static decimal? ClassLevelExperience(RuleSet rules, Character character, Definition characterClass, int targetLevel, bool enforceCap = true)
     {
         if (targetLevel < 1)
         {
             return null;
         }
 
-        if (ClassMaxLevel(rules, characterClass, character) is int cap && targetLevel > cap)
+        if (enforceCap && ClassMaxLevel(rules, characterClass, character) is int cap && targetLevel > cap)
         {
             return null;
         }
@@ -2046,10 +2047,15 @@ public static partial class CharacterRules
                 }
             }
 
-            while ((!oneLevel || gains.Count == 0) && !rules.ExperienceSplit && character.NextLevelExperience(rules) is decimal needed && character.Experience >= needed)
+            while ((!oneLevel || gains.Count == 0) && !rules.ExperienceSplit)
             {
                 // A class with no levels left stops here; the level waits for another class (see LevelWaiting).
                 if ((chosen ?? character.LatestClass) is not Definition characterClass)
+                {
+                    break;
+                }
+
+                if (character.NextLevelExperience(rules, characterClass) is not decimal needed || character.Experience < needed)
                 {
                     break;
                 }
