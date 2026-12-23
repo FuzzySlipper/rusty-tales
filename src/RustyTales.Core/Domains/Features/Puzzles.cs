@@ -570,6 +570,7 @@ public sealed class Puzzles(CampaignRunner runner)
             return;
         }
 
+        runner.ItemMoves.Note(copy, "dropped", actor);
         if (ContinuousAreaConfig.IsContinuous(State.Area) && string.IsNullOrWhiteSpace(directionToken))
         {
             pack.RemoveAt(cellIndex);

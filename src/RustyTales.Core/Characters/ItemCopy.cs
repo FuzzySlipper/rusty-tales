@@ -1122,6 +1122,9 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
     private HashSet<object>? _watched;
     private HashSet<object>? _left;
 
+    /// <summary>Told of a copy that is about to be taken off or changed, and what takes its place, if anything.</summary>
+    internal Action<ItemCopy, ItemCopy?>? Losing { get; set; }
+
     public IReadOnlyList<ItemCopy> Copies => _copies;
 
     public int Count => _copies.Count;
@@ -1134,6 +1137,7 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
         set
         {
             Leaving(_copies[index]);
+            Losing?.Invoke(_copies[index], null);
             _copies[index] = ItemCopy.Default(value);
         }
     }
@@ -1147,6 +1151,7 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
             Leaving(_copies[index]);
         }
 
+        Losing?.Invoke(_copies[index], copy);
         _copies[index] = copy;
     }
 
@@ -1161,6 +1166,14 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
         foreach (ItemCopy copy in _copies.Where(copy => !staying.Contains(copy.Identity)))
         {
             Leaving(copy);
+        }
+
+        if (Losing is not null)
+        {
+            foreach (ItemCopy copy in _copies)
+            {
+                Losing(copy, kept.FirstOrDefault(other => ReferenceEquals(other.Identity, copy.Identity)));
+            }
         }
 
         _copies.Clear();
@@ -1243,6 +1256,7 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
     public void RemoveAt(int index)
     {
         Leaving(_copies[index]);
+        Losing?.Invoke(_copies[index], null);
         _copies.RemoveAt(index);
     }
 

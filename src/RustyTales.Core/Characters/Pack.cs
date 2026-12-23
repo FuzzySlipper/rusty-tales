@@ -14,6 +14,9 @@ public sealed class Pack : IEnumerable<Definition>
 {
     private readonly List<ItemCopy?> _cells = [];
 
+    /// <summary>Told of a copy that is about to be taken out or changed, and what takes its place, if anything.</summary>
+    internal Action<ItemCopy, ItemCopy?>? Losing { get; set; }
+
     /// <summary>Every cell up to the last filled one, as item definitions.</summary>
     public IReadOnlyList<Definition?> Cells => _cells.Select(copy => copy?.Item).ToList();
 
@@ -68,6 +71,11 @@ public sealed class Pack : IEnumerable<Definition>
             _cells.Add(null);
         }
 
+        if (_cells[cell] is ItemCopy before)
+        {
+            Losing?.Invoke(before, copy);
+        }
+
         _cells[cell] = copy;
         while (_cells.Count > 0 && _cells[^1] is null)
         {
@@ -105,12 +113,31 @@ public sealed class Pack : IEnumerable<Definition>
     /// <summary>Empties <paramref name="cell"/>.</summary>
     public void RemoveAt(int cell) => Put(cell, (ItemCopy?)null);
 
-    public void Clear() => _cells.Clear();
+    public void Clear()
+    {
+        if (Losing is not null)
+        {
+            foreach (ItemCopy copy in Copies)
+            {
+                Losing(copy, null);
+            }
+        }
+
+        _cells.Clear();
+    }
 
     /// <summary>Makes the pack hold what <paramref name="other"/> holds, cell for cell.</summary>
     internal void Replace(Pack other)
     {
         List<ItemCopy?> cells = [.. other._cells];
+        if (Losing is not null)
+        {
+            foreach (ItemCopy copy in Copies)
+            {
+                Losing(copy, other.Copies.FirstOrDefault(kept => ReferenceEquals(kept.Identity, copy.Identity)));
+            }
+        }
+
         _cells.Clear();
         _cells.AddRange(cells);
     }

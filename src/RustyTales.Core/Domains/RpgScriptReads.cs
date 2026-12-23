@@ -47,7 +47,7 @@ internal static class RpgScriptReads
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
             new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
-            new("count", ExprType.Number, "Stack count of this copy (1 for non-stackable items)."),
+            new("count", ExprType.Number, "How many it stands for: the size of a stack, or how many equal copies lie together on a floor (place names one of those, so taking it leaves the others); 1 otherwise."),
             new("level", ExprType.Number, "Per-copy numeric level state, or null when not declared.", Nullable: true),
             new("owner", ExprType.Text, "Owner stamp on this copy (for example \"party\", \"character:camp.hall.smith\"), or null.", Nullable: true),
             new("is_container", ExprType.Boolean, "True when this copy is an item container whose nested copies can be queried with items_in(\"inside:\" + place) or items_in(place)."),
@@ -641,7 +641,8 @@ internal static class RpgScriptReads
             resolved.DisplayCell,
             resolved.DisplayMember,
             resolved.DisplaySlot,
-            resolved.DisplaySlotPosition).ToArray());
+            resolved.DisplaySlotPosition,
+            ItemPlaceResolver.LyingAt(campaign.Runner, resolved.Place)).ToArray());
     }
 
     private static ScriptArg QueryItemsIn(CampaignContext campaign, IReadOnlyList<Value> args)
@@ -771,13 +772,13 @@ internal static class RpgScriptReads
             [
                 ("holder", ScriptArg.Of(entry.With.Name)),
                 ("area", ItemMoves.AreaOf(campaign.Runner, entry.With) is string area ? ScriptArg.Of(area) : ScriptArg.Null),
-                .. BuildItemCopyRecord(campaign.Rules, entry.Found.Copy, entry.Found.Place.Key, entry.Found.DisplayCell, entry.Found.DisplayMember, entry.Found.DisplaySlot, entry.Found.DisplaySlotPosition),
+                .. BuildItemCopyRecord(campaign.Rules, entry.Found.Copy, entry.Found.Place.Key, entry.Found.DisplayCell, entry.Found.DisplayMember, entry.Found.DisplaySlot, entry.Found.DisplaySlotPosition, entry.Found.Lying),
             ]));
     }
 
     /// <summary>A list of <see cref="ItemCopyInfo"/>.</summary>
     internal static ScriptArg ItemCopies(CampaignContext campaign, IEnumerable<EnumeratedItemCopy> copies) => ScriptArg.Records(copies
-        .Select(e => BuildItemCopyRecord(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition)));
+        .Select(e => BuildItemCopyRecord(campaign.Rules, e.Copy, e.Place.Key, e.DisplayCell, e.DisplayMember, e.DisplaySlot, e.DisplaySlotPosition, e.Lying)));
 
     private static IReadOnlyList<(string Name, ScriptArg Value)> BuildItemCopyRecord(
         RuleSet rules,
@@ -786,7 +787,8 @@ internal static class RpgScriptReads
         int? displayCell,
         string? displayMember,
         string? displaySlot,
-        int? displaySlotPosition = null)
+        int? displaySlotPosition,
+        int lying)
     {
         IReadOnlyList<string> tags = rules.Tags.TryGetValue(copy.Item, out HashSet<string>? tagSet)
             ? tagSet.Order(StringComparer.Ordinal).ToList()
@@ -817,7 +819,7 @@ internal static class RpgScriptReads
             ("identified", ScriptArg.Of(copy.Identified)),
             ("cursed", ScriptArg.Of(copy.Cursed)),
             ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
-            ("count", ScriptArg.Of(copy.Count)),
+            ("count", ScriptArg.Of(lying * copy.Count)),
             ("level", copy.Level is int lvl ? ScriptArg.Of(lvl) : ScriptArg.Null),
             ("owner", copy.Owner is not null ? ScriptArg.Of(copy.Owner) : ScriptArg.Null),
             ("is_container", ScriptArg.Of(copy.IsContainer)),

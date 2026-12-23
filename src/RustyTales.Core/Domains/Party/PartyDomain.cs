@@ -573,6 +573,7 @@ public sealed class PartyDomain : ITalesDomain
                         return;
                     }
 
+                    campaign.Runner.ItemMoves.Leaving(target);
                     state.Party.Remove(target);
                     Systemic.SystemicDomain.MarkClockIndexDirty(state);
                     Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);

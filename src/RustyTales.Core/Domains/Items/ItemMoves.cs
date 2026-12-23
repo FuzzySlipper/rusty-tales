@@ -52,6 +52,11 @@ internal sealed class ItemMoves(CampaignRunner runner)
     private readonly HashSet<CharacterParty> _knownParties = [];
     private long _knownOf = -1;
     private List<ItemHeld>? _held;
+
+    // The area in which each character and party last let go of what it no longer has, and in which one who has since left
+    // the campaign was.
+    private readonly Dictionary<(object Holder, object Copy), string?> _leftIn = [];
+    private readonly Dictionary<object, string?> _lastIn = new(ReferenceEqualityComparer.Instance);
     private bool _settling;
 
     private CampaignState State => runner.State;
@@ -196,6 +201,46 @@ internal sealed class ItemMoves(CampaignRunner runner)
         }
     }
 
+    /// <summary>
+    /// Told that <paramref name="holder"/>, a character or a party, has <paramref name="after"/> in the place of
+    /// <paramref name="before"/>: what is no longer there it let go of where it is now.
+    /// </summary>
+    private void Lost(object holder, ItemCopy before, ItemCopy? after)
+    {
+        if (_held is null)
+        {
+            return;
+        }
+
+        List<ItemCopy> stays = after is null ? [] : [.. after.AllCopiesRecursive()];
+        List<ItemCopy> gone = [.. before.AllCopiesRecursive().Where(copy => !stays.Any(other => ReferenceEquals(other.Identity, copy.Identity) && other.Count >= copy.Count))];
+        if (gone.Count == 0)
+        {
+            return;
+        }
+
+        string? area = AreaOf(runner, new ItemHeld(holder, before, 1));
+        foreach (ItemCopy copy in gone)
+        {
+            _leftIn[(holder, copy.Identity)] = area;
+        }
+    }
+
+    /// <summary>Told that <paramref name="character"/> is leaving the campaign, while they are still where they were: what they have goes from there.</summary>
+    public void Leaving(Character character)
+    {
+        if (_held is not null && !_lastIn.ContainsKey(character))
+        {
+            _lastIn[character] = AreaOf(runner, new ItemHeld(character, null!, 0));
+        }
+    }
+
+    /// <summary>Where <paramref name="from"/> was with its holder when it left them.</summary>
+    private string? AreaLeft(Some from) =>
+        _leftIn.TryGetValue((from.With.Holder, from.Copy.Identity), out string? area) || _lastIn.TryGetValue(from.With.Holder, out area)
+            ? area
+            : AreaOf(runner, from.With);
+
     /// <summary>Takes note of who has what now, when anything listens to what moves.</summary>
     public void Begin()
     {
@@ -242,6 +287,8 @@ internal sealed class ItemMoves(CampaignRunner runner)
     private void Remember(List<ItemHeld> held)
     {
         _held = held;
+        _leftIn.Clear();
+        _lastIn.Clear();
         _notes.Clear();
         foreach (WorldObjectState state in State.Features.ObjectStates.Values)
         {
@@ -254,6 +301,15 @@ internal sealed class ItemMoves(CampaignRunner runner)
             _knownOf = characters.Arrivals;
             _known.Clear();
             _known.UnionWith(characters.All.Select(character => character.Id));
+            foreach (Character character in characters.All)
+            {
+                character.Pack.Losing = character.Equipment.Losing = (before, after) => Lost(character, before, after);
+            }
+        }
+
+        foreach (CharacterParty party in characters.Parties.Where(party => !_knownParties.Contains(party)))
+        {
+            runner.Parties.StashOf(party.Id)!.Losing = (before, after) => Lost(party, before, after);
         }
 
         _knownParties.Clear();
@@ -318,12 +374,11 @@ internal sealed class ItemMoves(CampaignRunner runner)
         List<(Some? From, Some? To, int Count)> moves = [];
 
         // One physical copy is found again by its identity. Stacks are split and joined, and some work makes copies anew, so
-        // the rest goes by what they are; whatever is still with the same holder hasn't moved.
+        // the rest goes by what they are, their state included; whatever is still with the same holder hasn't moved.
         Match(was, now, some => some.Copy.Identity, ReferenceEqualityComparer.Instance, same: true, moves);
         Match(was, now, some => some.Copy.Identity, ReferenceEqualityComparer.Instance, same: false, moves);
         Match(was, now, some => LikeOf(some.Copy), EqualityComparer<object>.Default, same: true, moves);
         Match(was, now, some => LikeOf(some.Copy), EqualityComparer<object>.Default, same: false, moves);
-        Match(was, now, some => some.Copy.Item, ReferenceEqualityComparer.Instance, same: true, moves);
 
         // What someone new came with was made with them, not given to them.
         moves.AddRange(now.Where(some => some.Left > 0 && IsKnown(some.With.Holder)).Select(some => ((Some?)null, (Some?)some, some.Left)));
@@ -390,7 +445,7 @@ internal sealed class ItemMoves(CampaignRunner runner)
             copy.State,
             copy.Owner,
             from?.With.Name,
-            from is null ? null : AreaOf(runner, from.With),
+            from is null ? null : AreaLeft(from),
             to?.With.Name,
             to is null ? null : AreaOf(runner, to.With),
             to is null ? null : Within(runner, to.With).First(entry => ReferenceEquals(entry.Copy, copy)).Place.Key,

@@ -610,7 +610,9 @@ data and scripts name (`pack`, `character:`, `party:`, `object:`, `floor:`,
 `runner.ItemMoves`) answers `find_items` and raises `item.moved`. It compares
 who has which copy before and after each piece of work (a command, a clock step,
 a scheduled wake, a fight's turn), so a new route that moves an item needs no
-call to it; `Note` only adds who did it and why. It compares nothing while no
+call to it; `Note` only adds who did it and why. A pack and what is worn
+say when something leaves them (`Losing`), so `from_area` is where the holder
+was at that moment, wherever they have gone since. It compares nothing while no
 module listens. An object's first contents go through
 `WorldObjectState.LookInto`, so they don't count as having just appeared.
 `RestDomain` (`Domains/Rest/`) owns the

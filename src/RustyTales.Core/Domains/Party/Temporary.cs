@@ -305,6 +305,7 @@ internal sealed class TemporaryCharacters(CampaignRunner runner)
             return;
         }
 
+        runner.ItemMoves.Leaving(who);
         if (!Of(who)!.ItemsVanish)
         {
             LeaveBelongings(who);
@@ -349,6 +350,8 @@ internal sealed class TemporaryCharacters(CampaignRunner runner)
             return;
         }
 
+        runner.ItemMoves.Leaving(who);
+
         if (who.Party is CharacterParty party)
         {
             runner.Parties.PutOut(party, who, context.FactSink);
@@ -369,6 +372,7 @@ internal sealed class TemporaryCharacters(CampaignRunner runner)
     /// </summary>
     internal (int Behaviors, int Timers) Remove(Character who)
     {
+        runner.ItemMoves.Leaving(who);
         Whereabouts.Set(runner, who, null);
         if (State.Characters.SelectedId == who.Id)
         {

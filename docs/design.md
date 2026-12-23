@@ -1314,8 +1314,8 @@ shop does.
   an `item_state` such as a serial number tells one copy from another. What an
   area's objects hold counts once someone has looked into them. `item.moved` is
   raised once for each copy that has changed hands, after the command, clock
-  step or scheduled work that moved it, with both holders, their areas, who did
-  it where that is known, and a reason. A refused move, one that came back in
+  step or scheduled work that moved it, with both holders, the area it left, the
+  one it is in now, who did it where that is known, and a reason. A refused move, one that came back in
   the same work, and what a new character came with raise nothing; what is in a
   container is told of with it. Of a stack, `count` is how many went. The part
   split off keeps the stack's state; a part that joins another stack becomes

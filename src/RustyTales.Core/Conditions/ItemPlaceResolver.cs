@@ -9,6 +9,8 @@ using RustyTales.Core.Rules;
 namespace RustyTales.Core.Conditions;
 
 /// <summary>One item copy enumerated from a holder with its canonical opaque <see cref="EntityPlace"/> and human display location.</summary>
+/// <summary>One item copy where it is.</summary>
+/// <param name="Lying">How many like it lie there together: a floor keeps equal ones as one entry. 1 anywhere else.</param>
 internal sealed record EnumeratedItemCopy(
     EntityPlace Place,
     ItemCopy Copy,
@@ -16,7 +18,8 @@ internal sealed record EnumeratedItemCopy(
     string? DisplayMember,
     string? DisplaySlot,
     int? EquipmentIndex = null,
-    int? DisplaySlotPosition = null);
+    int? DisplaySlotPosition = null,
+    int Lying = 1);
 
 /// <summary>Live handle to one existing item copy addressed by an <see cref="EntityPlace"/>.</summary>
 internal sealed record ResolvedItemPlace(
@@ -214,11 +217,19 @@ internal static class ItemPlaceResolver
                     stack.Copy,
                     DisplayCell: idx + 1,
                     DisplayMember: null,
-                    DisplaySlot: null);
+                    DisplaySlot: null,
+                    Lying: stack.Count);
                 idx++;
             }
         }
     }
+
+    /// <summary>How many equal copies lie together at <paramref name="place"/>; 1 when that isn't on a floor.</summary>
+    public static int LyingAt(CampaignRunner runner, EntityPlace place) =>
+        place.Kind == EntityPlaceKind.FloorItem && runner.Rules.Find(DefinitionTypes.Area, place.AreaId!, out _) is Definition area
+        && FindFloorRawIndex(runner.State.Features.FloorItems, area, place.X, place.Y, place.Index) is >= 0 and int at
+            ? runner.State.Features.FloorItems[at].Count
+            : 1;
 
     public static ResolvedItemPlace? TryResolve(CampaignRunner runner, string? placeKey)
     {

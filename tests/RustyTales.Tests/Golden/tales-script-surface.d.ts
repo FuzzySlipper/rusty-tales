@@ -786,7 +786,7 @@ interface ItemCopyInfo {
     readonly cursed: boolean;
     /** Remaining charges when the item carries charges, or null. */
     readonly charges: number | null;
-    /** Stack count of this copy (1 for non-stackable items). */
+    /** How many it stands for: the size of a stack, or how many equal copies lie together on a floor (place names one of those, so taking it leaves the others); 1 otherwise. */
     readonly count: number;
     /** Per-copy numeric level state, or null when not declared. */
     readonly level: number | null;
@@ -850,7 +850,7 @@ interface FoundItemInfo {
     readonly cursed: boolean;
     /** Remaining charges when the item carries charges, or null. */
     readonly charges: number | null;
-    /** Stack count of this copy (1 for non-stackable items). */
+    /** How many it stands for: the size of a stack, or how many equal copies lie together on a floor (place names one of those, so taking it leaves the others); 1 otherwise. */
     readonly count: number;
     /** Per-copy numeric level state, or null when not declared. */
     readonly level: number | null;

@@ -280,6 +280,7 @@ internal sealed class Parties(CampaignRunner runner)
             }
         }
 
+        party.Stash.Clear();
         foreach ((string currency, decimal amount) in party.Balances)
         {
             last.Balances[currency] = checked(last.Balances.GetValueOrDefault(currency) + amount);

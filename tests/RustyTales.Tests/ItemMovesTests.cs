@@ -39,6 +39,28 @@ public sealed class ItemMovesTests
             transfer({ op: "transfer_item", from: "character:lost.hero", to: "floor:2,0", item: "lost:gate" });
             transfer({ op: "transfer_item", from: "floor:2,0", to: "pack:1", item: "lost:gate" });
         });
+        const leave = () => transfer({ op: "transfer_item", from: "character:lost.hero", to: "floor:2,0", item: "lost:gate" });
+        command("leave-and-go", () => { leave(); op({ op: "run_event", event: "lost:to_mill" }); });
+        command("go-and-leave", () => { op({ op: "run_event", event: "lost:to_mill" }); leave(); });
+        command("switch-gates", (words) => {
+            transfer({ op: "take_item", place: find_items("lost:gate", "serial", words[1]!)[0]!.place });
+            transfer({ op: "give_item", item: "lost:gate", state: { serial: `"${words[2]!}"` } });
+        });
+        command("hooks", () => { say(find_items("lost:hook").map((copy) => `${copy.count} at ${copy.place}, ${item_at(copy.place)!.count}, ${items_in("floor:0,0")[0]!.count}`).join("; ")); });
+        command("leave-and-travel", () => { leave(); op({ op: "run_event", event: "lost:walk" }); });
+        hook("party.defeat", () => ({ to: "lost:mill/start", pass_ms: 86400000 }));
+        command("unload", () => {
+            transfer({ op: "transfer_item", from: "character:lost.carter", to: "floor:1,0", item: "lost:satchel" });
+            op({ op: "set_variable", variable: "lost:shift", value: 1 });
+        });
+        command("leave-and-fall", () => { leave(); transfer({ op: "kill" }); });
+        command("dissolve", () => { op({ op: "set_temporary", character: "lost.porter.osk", lasts_ms: 0, items: "vanish" }); });
+        command("strike-off", (words) => { op({ op: "manage_roster", action: "delete", member: words[1]! }); });
+        command("send-off", (words) => {
+            if (words[1] !== "laden") transfer({ op: "transfer_item", from: "character:lost.porter.osk", to: "floor:1,0", item: "lost:satchel" });
+            if (words[1] === "away") op({ op: "set_position", character: "lost.porter.osk", position: null });
+            else op({ op: "set_temporary", character: "lost.porter.osk", lasts_ms: 0 });
+        });
         command("porter", () => { op({ op: "create_character", definition: "lost:porter", key: "osk", position: { area: "lost:mill", at: [1, 0] } }); });
         """;
 
@@ -73,8 +95,12 @@ public sealed class ItemMovesTests
               { "type": "recipe", "id": "hook_making", "name": "Hook", "inputs": [{ "item": "nail", "count": 2 }], "outputs": [{ "item": "hook" }] },
               { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10 } } }, "belongings": { "balances": { "gold": 100 } } },
               { "type": "character", "id": "porter", "name": "Porter", "vitals": { "tracks": { "hp": { "current": 6 } } }, "belongings": { "pack": ["satchel"] } },
+              { "type": "character", "id": "carter", "name": "Carter", "vitals": { "tracks": { "hp": { "current": 6 } } }, "belongings": { "pack": ["satchel"] },
+                "position": { "area": "mill", "at": [1, 0] }, "behavior": { "movement": "still", "schedule": [{ "when": "campaign.var.shift == 1", "area": "camp", "at": [1, 0] }] } },
+              { "type": "variable", "id": "shift", "value_type": "number", "initial": "0" },
               { "type": "event", "id": "stall", "kind": "shop", "text": "Gates.", "items": [{ "item": "hook" }] },
               { "type": "event", "id": "to_mill", "kind": "teleport", "area": "mill", "entry": "start" },
+              { "type": "event", "id": "walk", "kind": "travel", "area": "mill", "entry": "start", "days": 1 },
               { "type": "area", "id": "camp", "name": "Camp", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } },
                 "objects": [{ "id": "crate", "name": "Crate", "kind": "chest", "at": [1, 0], "items": ["gate"], "container": { "spaces": 8 } }] },
               { "type": "area", "id": "mill", "name": "Mill", "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
@@ -180,6 +206,100 @@ public sealed class ItemMovesTests
         Assert.Equal("", play.Say("porter"));
         play.Reload();
         Assert.Equal("", play.Say("look"));
+    }
+
+    /// <summary>One copy put in the place of another that looks the same but for its number is one gone and one made.</summary>
+    [Fact]
+    public void A_copy_swapped_for_another_is_told_of()
+    {
+        using Play play = new();
+        play.Say("mint g1");
+        Assert.Equal("1 gate g2: nowhere > hero in camp, made by nobody\n1 gate g1: hero in camp > nowhere, consumed by nobody", play.Say("switch-gates g1 g2"));
+    }
+
+    /// <summary>from_area is where the holder let go of the item, whether they go elsewhere after that or before.</summary>
+    [Fact]
+    public void The_area_an_item_left_is_the_one_it_was_left_in()
+    {
+        using (Play play = new())
+        {
+            play.Say("mint g1");
+            Assert.Equal("1 gate g1: hero in camp > floor:2,0 in camp, dropped by nobody", play.Say("leave-and-go"));
+            Assert.Equal("lost:mill", play.Runner.State.Area.QualifiedId);
+        }
+
+        using (Play play = new())
+        {
+            play.Say("mint g1");
+            Assert.Equal("1 gate g1: hero in mill > floor:2,0 in mill, dropped by nobody", play.Say("go-and-leave"));
+        }
+
+        using (Play play = new())
+        {
+            // On the way the party is on no map.
+            play.Say("mint g1");
+            Assert.Equal("1 gate g1: hero in camp > floor:2,0 in camp, dropped by nobody", play.Say("leave-and-travel"));
+            Assert.Equal("lost:mill", play.Runner.State.Area.QualifiedId);
+        }
+
+        using (Play play = new())
+        {
+            // Brought back a day after they fell, the party is on no map in between, while Carter goes about their day.
+            play.Say("mint g1");
+            Assert.Equal("1 gate g1: hero in camp > floor:2,0 in camp, dropped by nobody", play.Say("leave-and-fall"));
+            Assert.Equal("lost:mill", play.Runner.State.Area.QualifiedId);
+        }
+
+        using (Play play = new())
+        {
+            // Where a schedule has someone follows from what it reads: nothing moves them.
+            Assert.Equal("1 satchel: carter in mill > floor:1,0 in camp, dropped by nobody", play.Say("unload"));
+            Assert.Equal("lost:camp", Whereabouts.Of(new CampaignContext(play.Runner, null, []), play.Runner.State.Characters.AllCharacters.Find("lost.carter")!)!.Value.Area);
+        }
+
+        using (Play play = new())
+        {
+            play.Say("porter");
+            Assert.Equal("1 satchel: osk in mill > floor:1,0 in mill, dropped by nobody", play.Say("send-off laden"));
+        }
+
+        // What someone takes with them out of the campaign goes from where they were.
+        foreach (string how in new[] { "dissolve", "strike-off lost.porter.osk" })
+        {
+            using Play play = new();
+            play.Say("porter");
+            Assert.Equal("1 satchel: osk in mill > nowhere, destroyed by nobody", play.Say(how));
+        }
+
+        foreach (string how in new[] { "away", "for-good" })
+        {
+            using Play play = new();
+            play.Say("porter");
+            Assert.Equal("1 satchel: osk in mill > floor:1,0 in camp, dropped by nobody", play.Say($"send-off {how}"));
+        }
+    }
+
+    [Fact]
+    public void Whoever_throws_an_item_is_named()
+    {
+        using Play play = new();
+        play.Say("mint g1");
+        Assert.Equal("1 gate g1: hero in camp > floor:3,0 in camp, dropped by hero", play.Say("throw gate east"));
+        Assert.Equal("refused", play.Say("throw gate east"));
+    }
+
+    /// <summary>Equal copies on one cell are kept as one entry, whose count says how many there are.</summary>
+    [Fact]
+    public void Copies_lying_together_are_counted()
+    {
+        using Play play = new();
+        play.Say("have hook");
+        play.Say("have hook");
+        play.Say("drop hook");
+        play.Say("drop hook");
+        Assert.Equal("2 at floor:lost:camp@0,0:0, 2, 2", play.Say("hooks"));
+        Assert.Equal("1 hook: floor:0,0 in camp > hero in camp, taken by hero", play.Say("take hook"));
+        Assert.Equal("1 at pack:lost.hero:0, 1, 1; 1 at floor:lost:camp@0,0:0, 1, 1", play.Say("hooks"));
     }
 
     /// <summary>Of a stack, count says how many went; what is left of it stays, and what joins another is part of that.</summary>
