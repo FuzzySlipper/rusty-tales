@@ -128,7 +128,7 @@ public sealed class LocalInferenceSidecarTests
     public async Task SirRouter_EnforcesConfidenceThresholds_AndGracefulOfflineFallback()
     {
         double? nextLogprob = -0.05; // exp(-0.05) ~= 0.951 -> AutoExecute
-        string nextReply = "forward";
+        string nextReply = """{"kind":"command","cmds":["forward"]}""";
         bool failNetwork = false;
 
         using StubHttpHandler handler = new(req =>
@@ -154,10 +154,11 @@ public sealed class LocalInferenceSidecarTests
         Assert.True(health.Healthy);
         Assert.Contains("sir", health.Models);
 
-        // High confidence -> AutoExecute + verify deterministic OpenAI payload flags.
+        // High confidence -> AutoExecute + verify deterministic OpenAI payload flags and trained prompt envelope.
         SirDecision high = await SpecialistRouter.RouteSirAsync(client, role, "walk ahead", ctx);
         Assert.Equal(SirOutcome.AutoExecute, high.Outcome);
         Assert.Equal("forward", high.CanonicalCommand);
+        Assert.Equal(["forward"], high.Commands);
         Assert.True(high.Confidence >= 0.85);
 
         (HttpMethod _, Uri? uri, string? body, string? auth) = handler.Requests.Last();
@@ -169,31 +170,94 @@ public sealed class LocalInferenceSidecarTests
             Assert.True(doc.RootElement.GetProperty("logprobs").GetBoolean());
             Assert.Equal(5, doc.RootElement.GetProperty("top_logprobs").GetInt32());
             Assert.False(doc.RootElement.GetProperty("chat_template_kwargs").GetProperty("enable_thinking").GetBoolean());
+            Assert.False(doc.RootElement.TryGetProperty("stop", out _));
+
+            JsonElement msgs = doc.RootElement.GetProperty("messages");
+            Assert.Equal(SpecialistRouter.SirSystemPrompt, msgs[0].GetProperty("content").GetString());
+            string userMsg = msgs[1].GetProperty("content").GetString()!;
+            Assert.Contains("[ROOM STATE]", userMsg);
+            Assert.Contains("[/ROOM STATE]", userMsg);
+            Assert.Contains("[INPUT]\nwalk ahead\n[/INPUT]", userMsg);
         }
 
+        // Multi-command (1-3 commands) + <think> and markdown fence stripping.
+        nextReply = "<think>step north then grab key</think>\n```json\n{\"kind\":\"command\",\"cmds\":[\"north\",\"take key\"]}\n```";
+        nextLogprob = -0.04;
+        SirDecision multi = await SpecialistRouter.RouteSirAsync(client, role, "grab the key north of me", ctx);
+        Assert.Equal(SirOutcome.AutoExecute, multi.Outcome);
+        Assert.Equal("north", multi.CanonicalCommand);
+        Assert.Equal(["north", "take key"], multi.Commands);
+
         // Medium confidence (~0.70) -> Confirm.
-        nextReply = "search";
+        nextReply = """{"kind":"command","cmds":["search"]}""";
         nextLogprob = -0.35;
         SirDecision med = await SpecialistRouter.RouteSirAsync(client, role, "check the stones", ctx);
         Assert.Equal(SirOutcome.Confirm, med.Outcome);
         Assert.Equal("search", med.CanonicalCommand);
+        Assert.Equal(["search"], med.Commands);
         Assert.InRange(med.Confidence, 0.50, 0.849);
 
+        // Clarify outcome.
+        nextReply = """{"kind":"clarify","msg":"Which stone do you want to search?"}""";
+        nextLogprob = -0.05;
+        SirDecision clarify = await SpecialistRouter.RouteSirAsync(client, role, "touch the stone", ctx);
+        Assert.Equal(SirOutcome.Clarify, clarify.Outcome);
+        Assert.Null(clarify.CanonicalCommand);
+        Assert.Equal("Which stone do you want to search?", clarify.ClarificationMessage);
+
+        // UnmappedIntent outcome.
+        nextReply = """{"kind":"unmapped_intent","verb":"kick","item":null,"target":"iron_door","reason":"no kick verb"}""";
+        nextLogprob = -0.05;
+        SirDecision unmapped = await SpecialistRouter.RouteSirAsync(client, role, "kick the iron door", ctx);
+        Assert.Equal(SirOutcome.UnmappedIntent, unmapped.Outcome);
+        Assert.Null(unmapped.CanonicalCommand);
+        Assert.NotNull(unmapped.UnmappedIntent);
+        Assert.Equal("kick", unmapped.UnmappedIntent!.Verb);
+        Assert.Null(unmapped.UnmappedIntent.Item);
+        Assert.Equal("iron_door", unmapped.UnmappedIntent.Target);
+        Assert.Equal("no kick verb", unmapped.UnmappedIntent.Reason);
+
+        // Safety guards: no-op rewrite, yes/no polarity flip, bare vertical->cardinal guess.
+        nextReply = """{"kind":"command","cmds":["look"]}""";
+        nextLogprob = -0.02;
+        SirDecision noop = await SpecialistRouter.RouteSirAsync(client, role, "look", ctx);
+        Assert.Equal(SirOutcome.None, noop.Outcome);
+        Assert.Equal("noop_rewrite", noop.Error);
+
+        nextReply = """{"kind":"command","cmds":["ask yes"]}""";
+        SirDecision flipNo = await SpecialistRouter.RouteSirAsync(client, role, "choose no", ctx);
+        Assert.Equal(SirOutcome.None, flipNo.Outcome);
+        Assert.Equal("polarity_flip_no_to_yes", flipNo.Error);
+
+        nextReply = """{"kind":"command","cmds":["no"]}""";
+        SirDecision flipYes = await SpecialistRouter.RouteSirAsync(client, role, "yes", ctx);
+        Assert.Equal(SirOutcome.None, flipYes.Outcome);
+        Assert.Equal("polarity_flip_yes_to_no", flipYes.Error);
+
+        nextReply = """{"kind":"command","cmds":["south"]}""";
+        SirDecision vertical = await SpecialistRouter.RouteSirAsync(client, role, "down", ctx);
+        Assert.Equal(SirOutcome.None, vertical.Outcome);
+        Assert.Equal("vertical_cardinal_guess", vertical.Error);
+
         // Low confidence (~0.30) -> None.
-        nextReply = "look";
+        nextReply = """{"kind":"command","cmds":["look"]}""";
         nextLogprob = -1.20;
         SirDecision low = await SpecialistRouter.RouteSirAsync(client, role, "gibberish", ctx);
         Assert.Equal(SirOutcome.None, low.Outcome);
         Assert.Null(low.CanonicalCommand);
 
-        // Explicit NONE reply -> None even at high confidence.
+        // Non-JSON / malformed / unknown kind -> None even at high confidence.
         nextReply = "NONE";
         nextLogprob = -0.01;
         SirDecision noneReply = await SpecialistRouter.RouteSirAsync(client, role, "sing opera", ctx);
         Assert.Equal(SirOutcome.None, noneReply.Outcome);
 
+        nextReply = """{"kind":"teleport","cmds":["north"]}""";
+        SirDecision unknownKind = await SpecialistRouter.RouteSirAsync(client, role, "blink north", ctx);
+        Assert.Equal(SirOutcome.None, unknownKind.Outcome);
+
         // Missing logprobs -> never silently auto-executes.
-        nextReply = "forward";
+        nextReply = """{"kind":"command","cmds":["forward"]}""";
         nextLogprob = null;
         SirDecision noLogprobs = await SpecialistRouter.RouteSirAsync(client, role, "go forward", ctx);
         Assert.Equal(SirOutcome.None, noLogprobs.Outcome);
@@ -296,7 +360,7 @@ public sealed class LocalInferenceSidecarTests
                             "model": "sir",
                             "choices": [{
                                 "index": 0,
-                                "message": {"role": "assistant", "content": "forward"},
+                                "message": {"role": "assistant", "content": "{\"kind\":\"command\",\"cmds\":[\"forward\"]}"},
                                 "finish_reason": "stop",
                                 "logprobs": {"content": [{"token": "forward", "logprob": -0.02}]}
                             }]
@@ -429,7 +493,7 @@ public sealed class LocalInferenceSidecarTests
             .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
             .ToList();
 
-        string nextReply = "forward";
+        string nextReply = """{"kind":"command","cmds":["forward"]}""";
         double nextLogprob = -0.04;
         using StubHttpHandler handler = new(req =>
         {
@@ -488,7 +552,7 @@ public sealed class LocalInferenceSidecarTests
                 Assert.Equal(["forward"], lastRecorded.ScriptLines);
 
                 // Medium confidence -> queues PendingSirSuggestion; "confirm" executes and records canonical "look".
-                nextReply = "look";
+                nextReply = """{"kind":"command","cmds":["look"]}""";
                 nextLogprob = -0.35;
                 using (JsonDocument cmd = JsonDocument.Parse("""{ "action": "play", "command": "peer around room" }"""))
                 {
@@ -507,6 +571,18 @@ public sealed class LocalInferenceSidecarTests
                 Assert.Null(session.PendingSirSuggestion);
                 Assert.Null(session.LastRefusal);
                 Assert.Equal(["look"], session.Recorder.Entries.Last().ScriptLines);
+
+                // Clarify reply -> posts Sir note and does not queue a suggestion or accept the parser miss.
+                nextReply = """{"kind":"clarify","msg":"Which lever do you mean?"}""";
+                nextLogprob = -0.04;
+                using (JsonDocument clarifyCmd = JsonDocument.Parse("""{ "action": "play", "command": "yank the lever" }"""))
+                {
+                    GameCommands.Run(session, engine, clarifyCmd.RootElement, "console");
+                }
+
+                Assert.Null(session.PendingSirSuggestion);
+                Assert.Contains(session.Notes, n => n.Contains("Which lever do you mean?"));
+                Assert.NotNull(session.LastRefusal);
 
                 // In-game console `helpers status` & `helpers disable` parity.
                 Assert.True(ConsoleCommands.TryTranslate(session, "helpers status", out JsonObject? statusPayload, out string? statusNotice));
@@ -575,7 +651,7 @@ public sealed class LocalInferenceSidecarTests
 
                 string body = ctx.Request.Url!.AbsolutePath.EndsWith("/models", StringComparison.Ordinal)
                     ? """{ "data": [ { "id": "sir" } ] }"""
-                    : CompletionJson("forward", -0.03);
+                    : CompletionJson("""{"kind":"command","cmds":["forward"]}""", -0.03);
                 byte[] bytes = Encoding.UTF8.GetBytes(body);
                 ctx.Response.ContentType = "application/json";
                 ctx.Response.ContentLength64 = bytes.Length;
@@ -607,6 +683,7 @@ public sealed class LocalInferenceSidecarTests
                 Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
                 Assert.Equal("autoexecute", doc.RootElement.GetProperty("outcome").GetString());
                 Assert.Equal("forward", doc.RootElement.GetProperty("command").GetString());
+                Assert.Equal("forward", doc.RootElement.GetProperty("commands")[0].GetString());
             }
 
             // `tales play` with --helpers remote routes parser miss "stroll ahead" -> "forward" cleanly.

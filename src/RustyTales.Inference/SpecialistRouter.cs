@@ -1,8 +1,10 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace RustyTales.Inference;
 
-/// <summary>Compact state snapshot sent to Sir so it can map natural language to one canonical command.</summary>
+/// <summary>Compact state snapshot sent to Sir so it can map natural language to canonical command(s).</summary>
 public sealed record SirContext(
     string Mode,
     string? Area,
@@ -14,22 +16,37 @@ public sealed record SirContext(
 
 public enum SirOutcome
 {
-    /// <summary>No safe canonical mapping (disabled, offline, NONE, or below confirm threshold).</summary>
+    /// <summary>No safe canonical mapping (disabled, offline, invalid/unsafe output, or below confirm threshold).</summary>
     None,
 
     /// <summary>Medium confidence (confirm_threshold .. auto_execute_threshold): ask the player to confirm.</summary>
     Confirm,
 
-    /// <summary>High confidence (&gt;= auto_execute_threshold): execute canonical command directly.</summary>
+    /// <summary>High confidence (&gt;= auto_execute_threshold): execute canonical command(s) directly.</summary>
     AutoExecute,
+
+    /// <summary>Sir asked a concise clarifying question or explained why the request cannot be mapped.</summary>
+    Clarify,
+
+    /// <summary>Plausible physical/world interaction with present entities/items, but no matching verb/command exists.</summary>
+    UnmappedIntent,
 }
+
+public sealed record SirUnmappedIntent(
+    string Verb,
+    string? Item,
+    string? Target,
+    string Reason);
 
 public sealed record SirDecision(
     SirOutcome Outcome,
     string? CanonicalCommand,
     double Confidence,
     string? RawOutput = null,
-    string? Error = null);
+    string? Error = null,
+    IReadOnlyList<string>? Commands = null,
+    string? ClarificationMessage = null,
+    SirUnmappedIntent? UnmappedIntent = null);
 
 /// <summary>Closed-vocabulary systemic interaction resolution request for Osiris.</summary>
 public sealed record OsirisRequest(
@@ -63,12 +80,23 @@ public sealed record PorterDecision(
 /// Typed specialist role wrappers over <see cref="LocalInferenceClient"/>:
 /// Sir (semantic input router), Osiris (closed-vocabulary systemic resolver), and Porter (tactical helper).
 /// </summary>
-public static class SpecialistRouter
+public static partial class SpecialistRouter
 {
-    private const string SirSystemPrompt =
-        "You are Sir, a deterministic command router for Rusty Tales. " +
-        "Map the player's freeform text to ONE exact canonical command from the provided context, or output NONE if no valid command matches. " +
-        "Output ONLY the single command line (or NONE). No prose, no quotes, no markdown.";
+    /// <summary>
+    /// Exact system prompt shared with <c>scripts/parser-router-core.ts</c> and the fine-tuned Sir / Tales-Omni models.
+    /// </summary>
+    public const string SirSystemPrompt =
+        "You are the Rusty Tales Semantic Input Router.\n" +
+        "Given [ROOM STATE] and a player's natural-language [INPUT], output ONLY one compact JSON object with no markdown fences and no extra prose.\n" +
+        "\n" +
+        "Allowed output shapes:\n" +
+        "1) {\"kind\":\"command\",\"cmds\":[\"<exact tales command>\", ...]}\n" +
+        "   Use when the player's intent can be executed using exact commands, IDs, slots, topics, menu numbers, or verbs present in [ROOM STATE].\n" +
+        "   Keep cmds minimal (usually 1 command; up to 3 when a single adjacent step + action is unambiguously needed, e.g. moving 1 tile onto a floor item and taking it, or talking to an adjacent NPC and asking a topic).\n" +
+        "2) {\"kind\":\"clarify\",\"msg\":\"<concise 1-sentence reason or question>\"}\n" +
+        "   Use when the request is ambiguous (multiple matching targets), references something not present, lacks a required item/prerequisite shown in [ROOM STATE], or is invalid for the current screen.\n" +
+        "3) {\"kind\":\"unmapped_intent\",\"verb\":\"<lowercase verb>\",\"item\":\"<item_id or null>\",\"target\":\"<entity_id or null>\",\"reason\":\"<short phrase>\"}\n" +
+        "   Use when the player attempts a plausible physical or world interaction with real entities/items present in [ROOM STATE], but no matching verb or command exists in [ROOM STATE].";
 
     private const string OsirisSystemPrompt =
         "You are Osiris, a closed-vocabulary systemic resolver for Rusty Tales. " +
@@ -79,6 +107,11 @@ public static class SpecialistRouter
         "You are Porter, a tactical helper for Rusty Tales. " +
         "Choose ONE exact action from the legal actions list. " +
         "Output ONLY the exact legal action string (or NONE). No prose, no quotes, no markdown.";
+
+    private static readonly HashSet<string> CardinalDirections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "north", "south", "east", "west", "n", "s", "e", "w",
+    };
 
     public static async Task<SirDecision> RouteSirAsync(
         LocalInferenceClient client,
@@ -98,8 +131,8 @@ public static class SpecialistRouter
             model,
             SirSystemPrompt,
             userPrompt,
-            maxTokens: 48,
-            stop: ["\n"],
+            maxTokens: 160,
+            stop: null,
             ct: ct).ConfigureAwait(false);
 
         if (!result.Ok)
@@ -107,23 +140,159 @@ public static class SpecialistRouter
             return new SirDecision(SirOutcome.None, null, 0.0, result.Text, result.Error);
         }
 
-        string cleaned = CleanSingleLine(result.Text);
-        if (string.IsNullOrWhiteSpace(cleaned) || string.Equals(cleaned, "NONE", StringComparison.OrdinalIgnoreCase))
+        return ParseSirDecision(rawInput, result.Text, result.Confidence, role);
+    }
+
+    public static SirDecision ParseSirDecision(
+        string rawInput,
+        string rawOutput,
+        double confidence,
+        HelpersRoleConfig role)
+    {
+        string jsonText = ExtractJsonObject(rawOutput);
+        if (string.IsNullOrWhiteSpace(jsonText))
         {
-            return new SirDecision(SirOutcome.None, null, result.Confidence, result.Text);
+            return new SirDecision(SirOutcome.None, null, confidence, rawOutput, "Sir output did not contain a JSON object.");
         }
 
-        if (result.Confidence >= role.AutoExecuteThreshold)
+        try
         {
-            return new SirDecision(SirOutcome.AutoExecute, cleaned, result.Confidence, result.Text);
+            using JsonDocument doc = JsonDocument.Parse(jsonText);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("kind", out JsonElement kindProp)
+                || kindProp.ValueKind != JsonValueKind.String)
+            {
+                return new SirDecision(SirOutcome.None, null, confidence, rawOutput, "Sir JSON missing string 'kind'.");
+            }
+
+            string kind = kindProp.GetString() ?? "";
+            if (string.Equals(kind, "command", StringComparison.Ordinal))
+            {
+                if (!root.TryGetProperty("cmds", out JsonElement cmdsProp) || cmdsProp.ValueKind != JsonValueKind.Array)
+                {
+                    return new SirDecision(SirOutcome.None, null, confidence, rawOutput, "Sir 'command' JSON missing 'cmds' array.");
+                }
+
+                List<string> cmds = [];
+                foreach (JsonElement item in cmdsProp.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String)
+                    {
+                        string? s = item.GetString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(s))
+                        {
+                            cmds.Add(s);
+                            if (cmds.Count >= 3)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                (bool valid, string? rejectReason) = ValidateSirRewrite(rawInput, cmds);
+                if (!valid)
+                {
+                    return new SirDecision(SirOutcome.None, null, confidence, rawOutput, rejectReason);
+                }
+
+                if (confidence >= role.AutoExecuteThreshold)
+                {
+                    return new SirDecision(SirOutcome.AutoExecute, cmds[0], confidence, rawOutput, Commands: cmds);
+                }
+
+                if (confidence >= role.ConfirmThreshold)
+                {
+                    return new SirDecision(SirOutcome.Confirm, cmds[0], confidence, rawOutput, Commands: cmds);
+                }
+
+                return new SirDecision(SirOutcome.None, null, confidence, rawOutput);
+            }
+
+            if (string.Equals(kind, "clarify", StringComparison.Ordinal))
+            {
+                string msg = root.TryGetProperty("msg", out JsonElement msgProp) && msgProp.ValueKind == JsonValueKind.String
+                    ? (msgProp.GetString() ?? "").Trim()
+                    : "";
+                if (string.IsNullOrWhiteSpace(msg) || confidence < role.ConfirmThreshold)
+                {
+                    return new SirDecision(SirOutcome.None, null, confidence, rawOutput);
+                }
+
+                return new SirDecision(SirOutcome.Clarify, null, confidence, rawOutput, ClarificationMessage: msg);
+            }
+
+            if (string.Equals(kind, "unmapped_intent", StringComparison.Ordinal))
+            {
+                string verb = root.TryGetProperty("verb", out JsonElement verbProp) && verbProp.ValueKind == JsonValueKind.String
+                    ? (verbProp.GetString() ?? "").Trim().ToLowerInvariant()
+                    : "";
+                string? item = root.TryGetProperty("item", out JsonElement itemProp) && itemProp.ValueKind == JsonValueKind.String
+                    ? NullIfBlank(itemProp.GetString())
+                    : null;
+                string? target = root.TryGetProperty("target", out JsonElement targetProp) && targetProp.ValueKind == JsonValueKind.String
+                    ? NullIfBlank(targetProp.GetString())
+                    : null;
+                string reason = root.TryGetProperty("reason", out JsonElement reasonProp) && reasonProp.ValueKind == JsonValueKind.String
+                    ? (reasonProp.GetString() ?? "").Trim()
+                    : "";
+
+                if (string.IsNullOrWhiteSpace(verb) || confidence < role.ConfirmThreshold)
+                {
+                    return new SirDecision(SirOutcome.None, null, confidence, rawOutput);
+                }
+
+                return new SirDecision(
+                    SirOutcome.UnmappedIntent,
+                    null,
+                    confidence,
+                    rawOutput,
+                    UnmappedIntent: new SirUnmappedIntent(verb, item, target, reason));
+            }
+
+            return new SirDecision(SirOutcome.None, null, confidence, rawOutput, $"Unknown Sir JSON kind '{kind}'.");
+        }
+        catch (JsonException ex)
+        {
+            return new SirDecision(SirOutcome.None, null, confidence, rawOutput, $"Invalid Sir JSON: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Safety guard matching <c>validateSirRewrite</c> in <c>scripts/parser-router-core.ts</c>:
+    /// blocks empty/no-op rewrites, yes/no polarity inversions, and bare vertical-to-cardinal guesses.
+    /// </summary>
+    public static (bool Ok, string? Reason) ValidateSirRewrite(string rawInput, IReadOnlyList<string> cmds)
+    {
+        if (cmds.Count == 0)
+        {
+            return (false, "empty_cmds");
         }
 
-        if (result.Confidence >= role.ConfirmThreshold)
+        string raw = (rawInput ?? "").Trim();
+        if (cmds.Count == 1 && string.Equals(cmds[0], raw, StringComparison.OrdinalIgnoreCase))
         {
-            return new SirDecision(SirOutcome.Confirm, cleaned, result.Confidence, result.Text);
+            return (false, "noop_rewrite");
         }
 
-        return new SirDecision(SirOutcome.None, null, result.Confidence, result.Text);
+        string joined = string.Join(" ; ", cmds);
+        if (NoInputRegex().IsMatch(raw) && YesCmdRegex().IsMatch(joined))
+        {
+            return (false, "polarity_flip_no_to_yes");
+        }
+
+        if (YesInputRegex().IsMatch(raw) && NoCmdRegex().IsMatch(joined))
+        {
+            return (false, "polarity_flip_yes_to_no");
+        }
+
+        if (VerticalOnlyRegex().IsMatch(raw) && cmds.All(c => CardinalDirections.Contains(c)))
+        {
+            return (false, "vertical_cardinal_guess");
+        }
+
+        return (true, null);
     }
 
     public static async Task<OsirisDecision> ResolveOsirisAsync(
@@ -228,43 +397,94 @@ public static class SpecialistRouter
             : new PorterDecision(false, null, result.Confidence, result.Text, $"Porter output '{cleaned}' is not a legal action.");
     }
 
-    private static string BuildSirPrompt(string rawInput, SirContext context)
+    /// <summary>
+    /// Formats <see cref="SirContext"/> in the trained <c>[ROOM STATE]...[INPUT]</c> envelope shared with
+    /// <c>scripts/parser-router-core.ts</c>.
+    /// </summary>
+    public static string BuildSirPrompt(string rawInput, SirContext context)
     {
         StringBuilder sb = new();
-        sb.Append("Mode: ").AppendLine(context.Mode);
+        sb.AppendLine("[ROOM STATE]");
+
+        string screen = string.Equals(context.Mode, "combat", StringComparison.OrdinalIgnoreCase) ? "combat" : "play";
+        sb.Append("SCREEN: ").Append(screen);
         if (!string.IsNullOrWhiteSpace(context.Area))
         {
-            sb.Append("Area: ").AppendLine(context.Area);
+            sb.Append(" | AREA: ").Append(context.Area.Trim());
         }
 
         if (!string.IsNullOrWhiteSpace(context.Location))
         {
-            sb.Append("Location: ").AppendLine(context.Location);
+            sb.Append(" | POS: ").Append(context.Location.Trim());
         }
+
+        sb.AppendLine();
 
         if (context.Exits.Count > 0)
         {
-            sb.Append("Exits: ").AppendLine(string.Join(", ", context.Exits));
+            sb.Append("ADJACENT_TILES: ").AppendLine(string.Join(", ", context.Exits.Select(e => $"{e}=open")));
         }
 
         if (context.Targets.Count > 0)
         {
-            sb.Append("Nearby: ").AppendLine(string.Join(", ", context.Targets));
-        }
-
-        if (context.ValidCommands.Count > 0)
-        {
-            sb.Append("Commands: ").AppendLine(string.Join(", ", context.ValidCommands));
+            sb.Append("NEARBY: ").AppendLine(string.Join(" | ", context.Targets));
         }
 
         if (context.RecentText.Count > 0)
         {
-            sb.Append("Recent: ").AppendLine(string.Join(" | ", context.RecentText.TakeLast(4)));
+            sb.Append("RECENT: ").AppendLine(string.Join(" | ", context.RecentText.TakeLast(4)));
         }
 
-        sb.Append("Player input: ").Append(rawInput.Trim());
+        if (context.ValidCommands.Count > 0)
+        {
+            sb.Append("SYNTAX: ").AppendLine(string.Join(", ", context.ValidCommands));
+        }
+
+        sb.AppendLine("[/ROOM STATE]");
+        sb.AppendLine();
+        sb.AppendLine("[INPUT]");
+        sb.AppendLine(rawInput.Trim());
+        sb.Append("[/INPUT]");
         return sb.ToString();
     }
+
+    private static string ExtractJsonObject(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "";
+        }
+
+        string text = ThinkBlockRegex().Replace(raw, "").Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+        {
+            int firstNewline = text.IndexOf('\n');
+            if (firstNewline >= 0)
+            {
+                text = text[(firstNewline + 1)..];
+            }
+
+            int closingFence = text.LastIndexOf("```", StringComparison.Ordinal);
+            if (closingFence >= 0)
+            {
+                text = text[..closingFence];
+            }
+
+            text = text.Trim();
+        }
+
+        int start = text.IndexOf('{');
+        int end = text.LastIndexOf('}');
+        if (start < 0 || end <= start)
+        {
+            return "";
+        }
+
+        return text[start..(end + 1)].Trim();
+    }
+
+    private static string? NullIfBlank(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string CleanSingleLine(string raw)
     {
@@ -300,4 +520,22 @@ public static class SpecialistRouter
 
         return null;
     }
+
+    [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkBlockRegex();
+
+    [GeneratedRegex(@"^(?:choose\s+)?(?:no|nope|nah|decline|refuse|deny)$", RegexOptions.IgnoreCase)]
+    private static partial Regex NoInputRegex();
+
+    [GeneratedRegex(@"^(?:choose\s+)?(?:yes|yep|yeah|accept|agree|confirm)$", RegexOptions.IgnoreCase)]
+    private static partial Regex YesInputRegex();
+
+    [GeneratedRegex(@"\b(?:ask\s+)?yes\b", RegexOptions.IgnoreCase)]
+    private static partial Regex YesCmdRegex();
+
+    [GeneratedRegex(@"\b(?:ask\s+)?no\b", RegexOptions.IgnoreCase)]
+    private static partial Regex NoCmdRegex();
+
+    [GeneratedRegex(@"^(?:go\s+)?(?:up|down|u|d|upstairs|downstairs)$", RegexOptions.IgnoreCase)]
+    private static partial Regex VerticalOnlyRegex();
 }

@@ -641,10 +641,7 @@ internal static class GameCommands
                     session.Begin(engine);
                     break;
                 case "play":
-                {
-                    string? resolved = session.Execute(engine, Text(payload, "command"));
-                    return resolved is not null ? [resolved] : null;
-                }
+                    return session.Execute(engine, Text(payload, "command"));
                 case "pause":
                     if (payload.TryGetProperty("paused", out JsonElement pausedEl) && pausedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     {

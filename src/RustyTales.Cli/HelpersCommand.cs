@@ -317,7 +317,7 @@ internal static class HelpersCommand
                 Mode: "exploration",
                 Area: "Test Room",
                 Location: "(1,1) facing north",
-                ValidCommands: ["north", "east", "south", "west", "look", "search", "status"],
+                ValidCommands: ["north", "east", "south", "west", "forward", "look", "search", "status"],
                 Targets: [],
                 Exits: ["north", "east"],
                 RecentText: []);
@@ -325,6 +325,33 @@ internal static class HelpersCommand
             json["input"] = sampleInput;
             json["outcome"] = decision.Outcome.ToString().ToLowerInvariant();
             json["command"] = decision.CanonicalCommand;
+            if (decision.Commands is { Count: > 0 })
+            {
+                JsonArray cmdsArr = [];
+                foreach (string c in decision.Commands)
+                {
+                    cmdsArr.Add(c);
+                }
+
+                json["commands"] = cmdsArr;
+            }
+
+            if (!string.IsNullOrWhiteSpace(decision.ClarificationMessage))
+            {
+                json["clarify"] = decision.ClarificationMessage;
+            }
+
+            if (decision.UnmappedIntent is { } unmapped)
+            {
+                json["unmapped_intent"] = new JsonObject
+                {
+                    ["verb"] = unmapped.Verb,
+                    ["item"] = unmapped.Item,
+                    ["target"] = unmapped.Target,
+                    ["reason"] = unmapped.Reason,
+                };
+            }
+
             json["confidence"] = decision.Confidence;
             json["raw"] = decision.RawOutput;
             json["error"] = decision.Error;
@@ -336,7 +363,13 @@ internal static class HelpersCommand
             else
             {
                 output.Line($"Endpoint healthy ({health.BaseUrl}, {health.LatencyMs}ms, {health.Models.Count} model(s)).");
-                output.Line($"Sir('{sampleInput}') -> {decision.Outcome} '{decision.CanonicalCommand ?? "NONE"}' (confidence {decision.Confidence:P0})");
+                string detail = decision.Outcome switch
+                {
+                    SirOutcome.Clarify => $"'{decision.ClarificationMessage}'",
+                    SirOutcome.UnmappedIntent => $"verb={decision.UnmappedIntent?.Verb} ({decision.UnmappedIntent?.Reason})",
+                    _ => $"'{(decision.Commands is { Count: > 0 } ? string.Join(" ; ", decision.Commands) : decision.CanonicalCommand ?? "NONE")}'",
+                };
+                output.Line($"Sir('{sampleInput}') -> {decision.Outcome} {detail} (confidence {decision.Confidence:P0})");
             }
 
             return TalesCli.Ok;

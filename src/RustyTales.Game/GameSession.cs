@@ -2327,10 +2327,10 @@ internal sealed class GameSession(ModuleLibrary library)
 
     /// <summary>
     /// Runs one play command, including movement, search, door opening, event choices and status.
-    /// Returns the resolved canonical command when optional Sir routing auto-executed a parser miss
-    /// (or confirmed a pending suggestion) so <see cref="SessionRecorder"/> records the deterministic command.
+    /// Returns the resolved canonical command(s) when optional Sir routing auto-executed a parser miss
+    /// (or confirmed a pending suggestion) so <see cref="SessionRecorder"/> records the deterministic lines.
     /// </summary>
-    public string? Execute(IEngineContext engine, string command)
+    public IReadOnlyList<string>? Execute(IEngineContext engine, string command)
     {
         _passedTime = false;
         Notes.Clear();
@@ -2352,7 +2352,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         string trimmed = command.Trim();
-        string? resolvedCanonical = null;
+        IReadOnlyList<string>? resolvedCanonical = null;
         if (PendingSirSuggestion is string pending
             && (string.Equals(trimmed, "confirm", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(trimmed, "yes", StringComparison.OrdinalIgnoreCase)
@@ -2360,7 +2360,7 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             command = pending;
             trimmed = pending;
-            resolvedCanonical = pending;
+            resolvedCanonical = [pending];
         }
 
         PendingSirSuggestion = null;
@@ -2406,20 +2406,41 @@ internal sealed class GameSession(ModuleLibrary library)
                 SirDecision decision = Helpers.RouteSirSync(trimmed, sirContext);
                 if (decision.Outcome == SirOutcome.AutoExecute && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
                 {
+                    IReadOnlyList<string> cmds = decision.Commands is { Count: > 0 } ? decision.Commands : [decision.CanonicalCommand];
                     runner.State.Commands = commandsBefore;
-                    string canonical = decision.CanonicalCommand;
-                    passesTime = runner.PassesTime(canonical);
+                    passesTime = false;
                     before = runner.Step;
                     beforePresent = runner.State.Clock.PresentMs;
                     beforeJump = runner.State.Clock.JumpMs;
                     answered = runner.InterruptionsAnswered;
-                    List<PlayFact> routedFacts = runner.Execute(canonical, DeterministicRandom.Shared);
-                    if (!runner.LastCommandMissedParser)
+                    List<PlayFact> routedFacts = [];
+                    List<string> executedCmds = [];
+                    bool anyAccepted = false;
+                    foreach (string canonical in cmds)
                     {
-                        command = canonical;
+                        if (runner.PassesTime(canonical))
+                        {
+                            passesTime = true;
+                        }
+
+                        List<PlayFact> stepFacts = runner.Execute(canonical, DeterministicRandom.Shared);
+                        if (runner.LastCommandMissedParser)
+                        {
+                            break;
+                        }
+
+                        anyAccepted = true;
+                        executedCmds.Add(canonical);
+                        routedFacts.AddRange(stepFacts);
+                    }
+
+                    if (anyAccepted)
+                    {
+                        string joined = string.Join(" ; ", executedCmds);
+                        command = joined;
                         facts = routedFacts;
-                        resolvedCanonical = canonical;
-                        Notes.Add($"Sir routed '{trimmed}' → '{canonical}' ({decision.Confidence:P0}).");
+                        resolvedCanonical = executedCmds;
+                        Notes.Add($"Sir routed '{trimmed}' → '{joined}' ({decision.Confidence:P0}).");
                     }
                 }
                 else if (decision.Outcome == SirOutcome.Confirm && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
@@ -2427,6 +2448,15 @@ internal sealed class GameSession(ModuleLibrary library)
                     PendingSirSuggestion = decision.CanonicalCommand;
                     PendingSirConfidence = decision.Confidence;
                     Notes.Add($"Sir suggests '{decision.CanonicalCommand}' ({decision.Confidence:P0}) — type 'confirm' to run it.");
+                }
+                else if (decision.Outcome == SirOutcome.Clarify && !string.IsNullOrWhiteSpace(decision.ClarificationMessage))
+                {
+                    Notes.Add($"Sir: {decision.ClarificationMessage}");
+                }
+                else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
+                {
+                    string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
+                    Notes.Add($"Sir: '{unmapped.Verb}' isn't available here ({reason}).");
                 }
             }
 

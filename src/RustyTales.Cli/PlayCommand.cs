@@ -298,11 +298,25 @@ internal static class PlayCommand
                         SirDecision decision = helpersHost.RouteSirSync(effectiveCommand, sirCtx);
                         if (decision.Outcome == SirOutcome.AutoExecute && !string.IsNullOrWhiteSpace(decision.CanonicalCommand))
                         {
+                            IReadOnlyList<string> cmds = decision.Commands is { Count: > 0 } ? decision.Commands : [decision.CanonicalCommand];
                             state.Commands = commandsBefore;
-                            List<PlayFact> routedFacts = runner.Execute(decision.CanonicalCommand, random);
-                            if (!runner.LastCommandMissedParser)
+                            List<PlayFact> routedFacts = [];
+                            List<string> executedCmds = [];
+                            foreach (string canonical in cmds)
                             {
-                                effectiveCommand = decision.CanonicalCommand;
+                                List<PlayFact> stepFacts = runner.Execute(canonical, random);
+                                if (runner.LastCommandMissedParser)
+                                {
+                                    break;
+                                }
+
+                                executedCmds.Add(canonical);
+                                routedFacts.AddRange(stepFacts);
+                            }
+
+                            if (executedCmds.Count > 0)
+                            {
+                                effectiveCommand = string.Join(" ; ", executedCmds);
                                 facts = routedFacts;
                             }
                         }
@@ -310,6 +324,15 @@ internal static class PlayCommand
                         {
                             pendingSirSuggestion = decision.CanonicalCommand;
                             facts.Add(new TextFact($"Sir suggests '{decision.CanonicalCommand}' ({decision.Confidence:P0}) — type 'confirm' to run it."));
+                        }
+                        else if (decision.Outcome == SirOutcome.Clarify && !string.IsNullOrWhiteSpace(decision.ClarificationMessage))
+                        {
+                            facts.Add(new TextFact($"Sir: {decision.ClarificationMessage}"));
+                        }
+                        else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
+                        {
+                            string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
+                            facts.Add(new TextFact($"Sir: '{unmapped.Verb}' isn't available here ({reason})."));
                         }
                     }
 
