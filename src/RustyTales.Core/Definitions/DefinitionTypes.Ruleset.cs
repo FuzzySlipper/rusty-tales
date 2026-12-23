@@ -564,7 +564,7 @@ public static partial class DefinitionTypes
             new("item_costs", new ListKind(new ObjectKind(
             [
                 new("item", new ReferenceKind("item"), true, "Item consumed from the caster's or party's pack per cast (for example a spell reagent or material component)."),
-                new("count", new IntegerKind(), false, "How many copies to consume per cast; positive whole number (defaults to 1)."),
+                new("count", new IntegerKind(), false, "How many to consume per cast, from a stack or as separate copies; positive whole number (defaults to 1)."),
             ])), false, "Optional per-cast item costs (reagents or material components). Casting in combat or the field refuses when any required item is missing, and consumes the required copies when cast."),
             new("skill", new StatKind(false), false, "Optional skill practiced when this spell is cast (for rulesets with improvement advancement)."),
             new("description", new TextKind(), true, "What the spell does."),

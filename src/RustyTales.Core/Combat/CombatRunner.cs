@@ -2579,9 +2579,16 @@ public sealed partial class CombatRunner
         IReadOnlyDictionary<string, decimal>? committedCosts = null,
         IReadOnlyDictionary<string, decimal>? committedPoolCosts = null)
     {
-        foreach ((Combatant owner, CombatItem item) in RustyTales.Core.Domains.SpellItemCosts.CombatItemsFor(_rules, caster, _sides[caster.Side].Members, spell))
+        foreach ((Combatant owner, CombatItem item, int count) in RustyTales.Core.Domains.SpellItemCosts.CombatItemsFor(_rules, caster, _sides[caster.Side].Members, spell))
         {
-            RemoveItem(owner, item);
+            if (count < item.Copy.Count)
+            {
+                UpdateItem(owner, item, item.Copy.WithCount(item.Copy.Count - count));
+            }
+            else
+            {
+                RemoveItem(owner, item);
+            }
         }
 
         IReadOnlyDictionary<string, decimal> poolCosts = committedPoolCosts

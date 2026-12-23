@@ -119,7 +119,7 @@ public static class SpellItemCosts
         List<string> missing = [];
         foreach ((Definition item, int needed) in required)
         {
-            int have = AvailableCombatItems(caster, sideMembers, item).Count;
+            int have = AvailableCombatItems(caster, sideMembers, item).Sum(held => held.Item.Copy.Count);
             if (have < needed)
             {
                 missing.Add($"{needed}x {item.Name} (has {have})");
@@ -136,26 +136,43 @@ public static class SpellItemCosts
         return true;
     }
 
-    /// <summary>The unequipped items casting <paramref name="spell"/> uses up, each with the fighter who carries it.</summary>
-    public static List<(Combatant Owner, CombatItem Item)> CombatItemsFor(RuleSet rules, Combatant caster, IReadOnlyList<Combatant> sideMembers, Definition spell) =>
-        RequirementsOf(rules, spell)
-            .SelectMany(required => AvailableCombatItems(caster, sideMembers, required.Item).Take(required.Count))
-            .ToList();
+    /// <summary>The unequipped items casting <paramref name="spell"/> uses up, each with the fighter who carries it and how many of a stack go.</summary>
+    public static List<(Combatant Owner, CombatItem Item, int Count)> CombatItemsFor(RuleSet rules, Combatant caster, IReadOnlyList<Combatant> sideMembers, Definition spell)
+    {
+        List<(Combatant Owner, CombatItem Item, int Count)> used = [];
+        foreach ((Definition item, int needed) in RequirementsOf(rules, spell))
+        {
+            int remaining = needed;
+            foreach ((Combatant owner, CombatItem held) in AvailableCombatItems(caster, sideMembers, item))
+            {
+                int count = Math.Min(remaining, held.Copy.Count);
+                if (count > 0)
+                {
+                    used.Add((owner, held, count));
+                    remaining -= count;
+                }
+            }
+        }
+
+        return used;
+    }
 
     private static int CountAvailable(CampaignState state, Character caster, Definition item)
     {
-        int total = state.Inventory.Copies.Count(copy => copy.Item == item);
+        int total = Of(state.Inventory);
         foreach (Character member in state.Party)
         {
-            total += member.Pack.Copies.Count(copy => copy.Item == item);
+            total += Of(member.Pack);
         }
 
         if (!state.Party.Contains(caster))
         {
-            total += caster.Pack.Copies.Count(copy => copy.Item == item);
+            total += Of(caster.Pack);
         }
 
         return total;
+
+        int Of(Pack pack) => pack.Copies.Where(copy => copy.Item == item).Sum(copy => copy.Count);
     }
 
     private static int RemoveFromPack(Pack pack, Definition item, int remaining)
@@ -164,8 +181,16 @@ public static class SpellItemCosts
         {
             if (pack.CopyAt(cell) is ItemCopy copy && copy.Item == item)
             {
-                pack.RemoveAt(cell);
-                remaining--;
+                int used = Math.Min(remaining, copy.Count);
+                remaining -= used;
+                if (used == copy.Count)
+                {
+                    pack.RemoveAt(cell);
+                }
+                else
+                {
+                    pack.Put(cell, copy.WithCount(copy.Count - used));
+                }
             }
         }
 

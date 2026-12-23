@@ -39,7 +39,7 @@ public sealed class SpellItemCostsTests
                 "levels": [ { "xp": 0, "hp": "20" } ]
               },
               { "type": "item", "id": "ginseng", "name": "Ginseng", "kind": "reagent", "weight": 0.1, "cost": 5, "currency": "gold" },
-              { "type": "item", "id": "garlic", "name": "Garlic", "kind": "reagent", "weight": 0.1, "cost": 4, "currency": "gold" },
+              { "type": "item", "id": "garlic", "name": "Garlic", "stackable": true, "kind": "reagent", "weight": 0.1, "cost": 4, "currency": "gold" },
               {
                 "type": "action",
                 "id": "spell_heal",
@@ -230,6 +230,16 @@ public sealed class SpellItemCostsTests
         FieldSpellOffer offer = Assert.Single(runner.Spells.FieldSpellsOf(avatar));
         Assert.False(offer.CanCast);
         Assert.Contains("Garlic", offer.Reason!, StringComparison.Ordinal);
+
+        // A stack counts for as many as are in it, and a cast takes only what it costs.
+        Definition dust = rules.Find(DefinitionTypes.Item, "u6-rules:garlic", out _)!;
+        state.Inventory.Add(ItemCopy.Default(dust).WithCount(3));
+        Assert.True(Assert.Single(runner.Spells.FieldSpellsOf(avatar)).CanCast);
+        runner.Execute("cast 1 in_mani 1", DeterministicRandom.Shared);
+        Assert.Equal(0, CountItem("ginseng"));
+        Assert.Equal(2, Assert.Single(state.Inventory.Copies).Count);
+        state.Inventory.Clear();
+        state.Inventory.Add(ItemCopy.Default(rules.Find(DefinitionTypes.Item, "u6-rules:ginseng", out _)!));
 
         // 4. Save/load round-trip preserves consumed reagent counts.
         string savedJson = SaveFile.ToJson(state, set);
