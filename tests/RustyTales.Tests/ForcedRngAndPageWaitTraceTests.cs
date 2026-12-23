@@ -202,6 +202,77 @@ public sealed class ForcedRngAndPageWaitTraceTests
         Assert.Contains(pagedDoc.Steps[4].Facts, f => f.Kind == "moved");
     }
 
+    [Fact]
+    public void ScriptedEmitTextPageWaits_DeferFollowingEffectsAndStateChangesAcrossContinue_WhileDefaultRunsUnpaused()
+    {
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WriteParityFixture(scratch);
+        ValidateAll(scratch, campDir, rulesDir);
+
+        // 1. With --pause-on-page-wait: finish the opening 2 page waits, then run `two-pages` which emits
+        //    Page A (page_wait: true), sets stage=1, emits Page B (page_wait: true), sets stage=2.
+        string pausedScript = Path.Combine(scratch.Root, "scripted-pages-paused.txt");
+        File.WriteAllText(pausedScript, "continue\ncontinue\ntwo-pages\ncontinue\ncontinue\n");
+        string pausedTracePath = Path.Combine(scratch.Root, "scripted-pages-paused.jsonl");
+        (int pausedCode, string pausedOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--pause-on-page-wait",
+            "--script", pausedScript,
+            "--trace", pausedTracePath);
+        Assert.True(pausedCode == 0, pausedOut);
+
+        TraceDocument pausedDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(pausedTracePath));
+        // Steps: 0=begin(msg1), 1=continue(msg2+msg3), 2=continue(close intro), 3=two-pages(Page A, stage=0), 4=continue(Page B, stage=1), 5=continue(stage=2)
+        Assert.Equal(6, pausedDoc.Steps.Count);
+
+        TraceStepRecord pageAStep = pausedDoc.Steps[3];
+        List<TraceFactRecord> pageATexts = pageAStep.Facts.Where(f => f.Kind == "text").ToList();
+        Assert.Single(pageATexts);
+        Assert.Equal("w7.msg.10", pageATexts[0].MessageId);
+        Assert.Equal("Script page A", pageATexts[0].Text);
+        Assert.Equal(0, StageOf(pageAStep));
+
+        TraceStepRecord pageBStep = pausedDoc.Steps[4];
+        List<TraceFactRecord> pageBTexts = pageBStep.Facts.Where(f => f.Kind == "text").ToList();
+        Assert.Single(pageBTexts);
+        Assert.Equal("w7.msg.11", pageBTexts[0].MessageId);
+        Assert.Equal("Script page B", pageBTexts[0].Text);
+        Assert.Equal(1, StageOf(pageBStep));
+
+        TraceStepRecord finalStep = pausedDoc.Steps[5];
+        Assert.DoesNotContain(finalStep.Facts, f => f.Kind == "text");
+        Assert.Equal(2, StageOf(finalStep));
+
+        // 2. Without --pause-on-page-wait: default unpaused play emits both pages and stage=2 in one step.
+        string normalScript = Path.Combine(scratch.Root, "scripted-pages-normal.txt");
+        File.WriteAllText(normalScript, "two-pages\n");
+        string normalTracePath = Path.Combine(scratch.Root, "scripted-pages-normal.jsonl");
+        (int normalCode, string normalOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--script", normalScript,
+            "--trace", normalTracePath);
+        Assert.True(normalCode == 0, normalOut);
+
+        TraceDocument normalDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(normalTracePath));
+        Assert.Equal(2, normalDoc.Steps.Count);
+        List<TraceFactRecord> combinedTexts = normalDoc.Steps[1].Facts.Where(f => f.Kind == "text").ToList();
+        Assert.Equal(2, combinedTexts.Count);
+        Assert.Equal("w7.msg.10", combinedTexts[0].MessageId);
+        Assert.Equal("w7.msg.11", combinedTexts[1].MessageId);
+        Assert.Equal(2, StageOf(normalDoc.Steps[1]));
+
+        static int StageOf(TraceStepRecord step) =>
+            step.RawState.Entries["scripts"]!["parity-camp"]!["stage"]!.GetValue<int>();
+    }
+
     private static void ValidateAll(TempModules scratch, string campDir, string rulesDir)
     {
         (int rulesCode, string rulesOut) = CampaignTests.Run(scratch, "module", "validate", rulesDir, "--modules", scratch.Root);
@@ -271,7 +342,8 @@ public sealed class ForcedRngAndPageWaitTraceTests
           "requires": [{ "id": "parity-rules", "version": "^0.1.0" }, { "id": "parity-art", "version": "^0.1.0" }],
           "provenance": "Test fixture.",
           "scripts": {
-            "files": ["scripts/parity.ts"]
+            "files": ["scripts/parity.ts"],
+            "state": { "stage": 0 }
           }
         }
         """);
@@ -291,6 +363,12 @@ public sealed class ForcedRngAndPageWaitTraceTests
           const b = roll(20);
           const c = roll(100);
           say(`rolled: ${a}, ${b}, ${c}`);
+        });
+        command("two-pages", () => {
+          op({ op: "emit_text", text: "Script page A", message_id: "w7.msg.10", page_wait: true });
+          set("stage", 1);
+          op({ op: "emit_text", text: "Script page B", message_id: "w7.msg.11", page_wait: true });
+          set("stage", 2);
         });
         """);
         return (campDir, rulesDir);

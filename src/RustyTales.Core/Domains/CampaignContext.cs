@@ -37,6 +37,10 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
             ? new CampaignContext(runner, dice.Keyed(runner.State.Seed, identity), FactList) { TryDeferScriptOperation = TryDeferScriptOperation }
             : this;
 
+    public override bool IsPageWaitPaused => runner.AwaitingPageWait;
+
+    public override void DeferAfterPageWait(Action<DomainContext> continuation) => runner.DeferAfterPageWait(continuation);
+
     public CampaignRunner Runner => runner;
 
     public CampaignState Campaign => runner.State;

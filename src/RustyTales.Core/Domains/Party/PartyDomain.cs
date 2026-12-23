@@ -843,12 +843,24 @@ public sealed class PartyDomain : ITalesDomain
     {
         CampaignState campaign = context.Campaign;
         Func<Conditions.ActiveCondition, bool>? filter = OwnTimers(context);
+        List<Character> expired = [];
         foreach (Character character in campaign.Party.Concat(campaign.Characters.AllCharacters.All.Where(character => !campaign.Party.Contains(character))).ToList())
         {
-            foreach (Definition condition in character.Durable.ExpireAt(nowMs, filter))
+            List<Definition> ended = character.Durable.ExpireAt(nowMs, filter);
+            foreach (Definition condition in ended)
             {
                 Systemic.StimulusEngine.ConditionEnded(context.Runner, character, condition, nowMs, context.FactSink);
             }
+
+            if (ended.Count > 0)
+            {
+                expired.Add(character);
+            }
+        }
+
+        if (expired.Count > 0)
+        {
+            context.Runner.NoteFalls(expired, context.Dice, context.FactSink);
         }
     }
 

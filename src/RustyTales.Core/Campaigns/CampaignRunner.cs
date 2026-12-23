@@ -225,8 +225,23 @@ public sealed partial class CampaignRunner
         }
     }
 
+    /// <summary>Queues deferred script work to resume in order once <c>continue</c> clears the current <c>page_wait</c> pause (#12202).</summary>
+    internal void DeferAfterPageWait(Action<DomainContext> continuation)
+    {
+        if (_resumingPageWaitContinuation)
+        {
+            _pendingPageWaitContinuations.AddFirst(continuation);
+        }
+        else
+        {
+            _pendingPageWaitContinuations.AddLast(continuation);
+        }
+    }
+
     private bool _awaitingPageWait;
+    private bool _resumingPageWaitContinuation;
     private Definition? _pendingPageWaitNext;
+    private readonly LinkedList<Action<DomainContext>> _pendingPageWaitContinuations = [];
 
     /// <summary>Whether empty-space interactive commands emit verbose diagnostic refusals (for CLI/agent playtesters or <c>journal.verbose: true</c>).</summary>
     public bool VerboseFeedback => VerboseFeedbackOverride
@@ -1203,7 +1218,26 @@ public sealed partial class CampaignRunner
                     Chain.Run(resumeNext, dice, facts);
                 }
 
-                Chain.RunQueued(dice, facts);
+                while (!_awaitingPageWait && _pendingPageWaitContinuations.First is LinkedListNode<Action<DomainContext>> nextNode)
+                {
+                    _pendingPageWaitContinuations.RemoveFirst();
+                    bool outerResuming = _resumingPageWaitContinuation;
+                    _resumingPageWaitContinuation = true;
+                    try
+                    {
+                        nextNode.Value(Context(dice, facts));
+                    }
+                    finally
+                    {
+                        _resumingPageWaitContinuation = outerResuming;
+                    }
+                }
+
+                if (!_awaitingPageWait)
+                {
+                    Chain.RunQueued(dice, facts);
+                }
+
                 return facts;
             }
 

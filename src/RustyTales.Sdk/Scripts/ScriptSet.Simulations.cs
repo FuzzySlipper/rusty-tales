@@ -122,7 +122,7 @@ public sealed partial class ScriptSet
     {
         DomainContext context = wake.Context;
         List<PlayFact> readFacts = [];
-        List<Func<bool>> effects = [];
+        List<Func<DomainContext, bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         GroupResult result;
         try
@@ -145,9 +145,9 @@ public sealed partial class ScriptSet
             wake.Then(() => context.Emit(fact));
         }
 
-        foreach (Func<bool> effect in effects)
+        foreach (Func<DomainContext, bool> effect in effects)
         {
-            wake.Then(() => effect());
+            wake.Then(() => effect(context));
         }
 
         foreach ((string eventKey, JsonElement payload) in postCommitEvents)
@@ -181,7 +181,7 @@ public sealed partial class ScriptSet
             : throw new ScriptValueException($"{what} must be a calendar time in milliseconds, 0 or more, but the script gave {value}");
     }
 
-    private JsValue GroupToScript(Engine engine, ModuleScriptsLoaded module, GroupWake wake, List<Func<bool>> effects)
+    private JsValue GroupToScript(Engine engine, ModuleScriptsLoaded module, GroupWake wake, List<Func<DomainContext, bool>> effects)
     {
         JsObject group = new(engine);
         group.Set("id", JsString.Create(wake.Id));
@@ -212,7 +212,7 @@ public sealed partial class ScriptSet
         {
             Func<DomainContext, string?> apply = RequestOf(engine, module, wake, Arg(args, 1));
             Action ask = wake.Asking(Text(args, 0, "request's name"), apply);
-            effects.Add(() =>
+            effects.Add(_ =>
             {
                 ask();
                 return true;
@@ -345,7 +345,7 @@ public sealed partial class ScriptSet
         ScriptSet? owner,
         DomainContext? context,
         ModuleScriptsLoaded? module,
-        List<Func<bool>>? effects,
+        List<Func<DomainContext, bool>>? effects,
         DomainContext? effectContext,
         Action? onExternalRead)
     {
@@ -366,7 +366,7 @@ public sealed partial class ScriptSet
 
             operation.Set("op", JsString.Create("send"));
             (ScriptOperation registered, JsonElement fields) = owner!.Operation(operation);
-            effects!.Add(() => ApplyOperation(effectContext!, module!.Id, registered, fields) is null);
+            effects!.Add(active => ApplyOperation(active, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
         });
         host.Install("group_state", 2, ScriptFuncKind.Read, args =>

@@ -97,6 +97,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
     // Whom the operations running now act on, who may have fallen once they are done.
     private readonly List<Character> _touched = [];
+    private readonly HashSet<Character> _silentTouched = [];
 
     /// <summary>Raises who fell or died, once no operations are running that could still be taken back.</summary>
     private void NoteFalls(DiceRoller dice, List<PlayFact> facts)
@@ -107,8 +108,10 @@ public sealed class SceneOperations(CampaignRunner runner)
         }
 
         List<Character> touched = _touched.Distinct().ToList();
+        HashSet<Character> silentTouched = _silentTouched.Count > 0 ? [.. _silentTouched] : [];
         _touched.Clear();
-        runner.NoteFalls(touched, dice, facts);
+        _silentTouched.Clear();
+        runner.NoteFalls(touched, dice, facts, silentTouched.Count > 0 ? silentTouched : null);
     }
 
     // The characters operations running now act on, each as they were when those began or time last moved.
@@ -516,8 +519,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         amount = CampaignRunner.Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
                     }
 
-                    bool silentDamage = (operation.TryGetProperty("silent", out JsonElement dmgSilentEl) && dmgSilentEl.ValueKind == JsonValueKind.True)
-                        || !runner.IsNoticeable(affectedCharacter);
+                    bool explicitSilentDamage = operation.TryGetProperty("silent", out JsonElement dmgSilentEl) && dmgSilentEl.ValueKind == JsonValueKind.True;
+                    if (explicitSilentDamage && affectedCharacter is not null)
+                    {
+                        _silentTouched.Add(affectedCharacter);
+                    }
+
+                    bool silentDamage = explicitSilentDamage || !runner.IsNoticeable(affectedCharacter);
                     TrackOperations.TrackDamageResult damageResult = CampaignRunner.Located(owner, path, () => TrackOperations.DamageWithAbsorption(Rules, evaluator, affectedCreature, track, amount, damageType));
                     foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
                     {
@@ -626,8 +634,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : DefeatedRule.CombatTrack(Rules);
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
-                    bool silentSetTrack = (operation.TryGetProperty("silent", out JsonElement stSilentEl) && stSilentEl.ValueKind == JsonValueKind.True)
-                        || !runner.IsNoticeable(affectedCharacter);
+                    bool explicitSilentSetTrack = operation.TryGetProperty("silent", out JsonElement stSilentEl) && stSilentEl.ValueKind == JsonValueKind.True;
+                    if (explicitSilentSetTrack && affectedCharacter is not null)
+                    {
+                        _silentTouched.Add(affectedCharacter);
+                    }
+
+                    bool silentSetTrack = explicitSilentSetTrack || !runner.IsNoticeable(affectedCharacter);
                     decimal delta = CampaignRunner.Located(owner, path, () => TrackOperations.Set(evaluator, affectedCreature, track, targetValue));
                     decimal now = affectedCreature.Track(track.Id).Current ?? 0;
                     if (delta > 0 && !quietBasic)
@@ -1931,10 +1944,11 @@ public sealed class SceneOperations(CampaignRunner runner)
                     throw new InvalidOperationException($"Operation \"{op}\" has no effect outside a turn-based fight; loading {owner.QualifiedId} should have refused it at {path}.");
             }
 
-            NoteDeath(selfCharacter, selfMember, self, evaluator, facts);
+            bool opSilent = operation.TryGetProperty("silent", out JsonElement opSilentEl) && opSilentEl.ValueKind == JsonValueKind.True;
+            NoteDeath(selfCharacter, selfMember, self, evaluator, facts, opSilent || (selfCharacter is not null && _silentTouched.Contains(selfCharacter)));
             if (!ReferenceEquals(creature, self))
             {
-                NoteDeath(character, member, creature, evaluator, facts);
+                NoteDeath(character, member, creature, evaluator, facts, opSilent || (character is not null && _silentTouched.Contains(character)));
             }
         }
 
@@ -2008,13 +2022,13 @@ public sealed class SceneOperations(CampaignRunner runner)
     }
 
     /// <summary>After an operation: whether it left someone dead by the ruleset's rule. A fighter's own fight says when it dies.</summary>
-    private void NoteDeath(Character? character, int member, Creature creature, Evaluator evaluator, List<PlayFact> facts)
+    private void NoteDeath(Character? character, int member, Creature creature, Evaluator evaluator, List<PlayFact> facts, bool silent = false)
     {
         if (character is not null
             && runner.Fights.FighterOf(character) is null
             && DefeatedRule.MarkDeath(Rules, creature, DefeatedRule.DefaultCombat(Rules), evaluator))
         {
-            facts.Add(new SceneDeathFact(member, character.Name, Revived: false));
+            facts.Add(new SceneDeathFact(member, character.Name, Revived: false, Silent: silent || !runner.IsNoticeable(character)));
         }
     }
 

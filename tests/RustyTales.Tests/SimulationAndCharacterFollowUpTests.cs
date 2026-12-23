@@ -211,6 +211,68 @@ public sealed class SimulationAndCharacterFollowUpTests
         Assert.Contains(stunned, f => f.Describe().Contains("character.down ar-folk.mira", StringComparison.Ordinal));
         List<PlayFact> unstunned = resumed.Execute("unstun", Random);
         Assert.Single(unstunned, f => f.Describe().Contains("character.recovered ar-folk.mira", StringComparison.Ordinal));
+
+        // 7. Non-systemic duration_ms expiry on a directed character raises character.recovered and group.news "recovered" once (R12222-1).
+        resumed.Execute("direct", Random);
+        resumed.Execute("settle", Random);
+        List<PlayFact> timedStun = resumed.Execute("stun-timed", Random);
+        Assert.Contains(timedStun, f => f.Describe().Contains("character.down ar-folk.mira", StringComparison.Ordinal));
+        List<PlayFact> waited = resumed.Execute("wait 2s", Random);
+        Assert.Single(waited, f => f.Describe().Contains("character.recovered ar-folk.mira", StringComparison.Ordinal));
+        resumed.Execute("settle", Random);
+        List<PlayFact> newsAfterExpiry = resumed.Execute("news", Random);
+        Assert.Contains(newsAfterExpiry, f => f.Describe().Contains("news=down:2,recovered:2", StringComparison.Ordinal));
+
+        // Healing after timed expiry raises nothing more.
+        List<PlayFact> mendAfterExpiry = resumed.Execute("mend", Random);
+        Assert.DoesNotContain(mendAfterExpiry, f => f.Describe().Contains("character.recovered", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RuleTriggeredDeath_StaysQuietForOffMapAndExplicitlySilentWounds_WhileRemainingInTraceAndVerbose()
+    {
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WriteFolkFixture(scratch, deadRule: "self.hp <= 0");
+        LoadCompiled(scratch, campDir, rulesDir);
+
+        string scriptPath = Path.Combine(scratch.Root, "lethal.script");
+        File.WriteAllText(scriptPath, "found\ndirect\nfell\nsilent-lethal-party\n");
+        string tracePath = Path.Combine(scratch.Root, "lethal.trace.jsonl");
+
+        (int normalCode, string normalOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "1",
+            "--script", scriptPath,
+            "--trace-out", tracePath);
+        Assert.Equal(0, normalCode);
+
+        // Ordinary play must NOT announce rule-triggered death for off-map Mira or silently wounded Hero (R12221-1).
+        Assert.DoesNotContain("Mira loses", normalOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Mira dies", normalOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hero loses", normalOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Hero dies", normalOut, StringComparison.Ordinal);
+
+        // Canonical trace MUST preserve both died facts.
+        TraceDocument trace = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(tracePath));
+        List<TraceFactRecord> allFacts = trace.Steps.SelectMany(s => s.Facts).ToList();
+        Assert.Contains(allFacts, f => f.Kind == "died" && f.Text.Contains("Mira dies.", StringComparison.Ordinal));
+        Assert.Contains(allFacts, f => f.Kind == "died" && f.Text.Contains("Hero dies.", StringComparison.Ordinal));
+
+        // Verbose output MUST preserve both died facts too.
+        (int verboseCode, string verboseOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "1",
+            "--script", scriptPath,
+            "--verbose");
+        Assert.Equal(0, verboseCode);
+        Assert.Contains("Mira dies.", verboseOut, StringComparison.Ordinal);
+        Assert.Contains("Hero dies.", verboseOut, StringComparison.Ordinal);
     }
 
     private static ModuleSet LoadCompiled(TempModules scratch, string campDir, string rulesDir)
@@ -224,7 +286,7 @@ public sealed class SimulationAndCharacterFollowUpTests
         return set;
     }
 
-    private static string WriteMinimalRules(TempModules scratch)
+    private static string WriteMinimalRules(TempModules scratch, string deadRule = "never")
     {
         string artDir = Path.Combine(scratch.Root, "ar-art");
         Directory.CreateDirectory(artDir);
@@ -253,7 +315,7 @@ public sealed class SimulationAndCharacterFollowUpTests
           "provenance": "Test fixture."
         }
         """);
-        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), $$"""
         [
           { "type": "track", "id": "hp", "name": "Health", "min": "0", "max": "20" },
           { "type": "condition", "id": "ko", "name": "Knocked Out" },
@@ -264,7 +326,7 @@ public sealed class SimulationAndCharacterFollowUpTests
             "round_seconds": 3,
             "track": "hp",
             "defeated": "self.hp <= 0 or self.condition.ko",
-            "dead": "never",
+            "dead": "{{deadRule}}",
             "initiative": "1d10",
             "initiative_by": "creature",
             "initiative_order": "highest-first",
@@ -380,9 +442,9 @@ public sealed class SimulationAndCharacterFollowUpTests
         return (campDir, rulesDir);
     }
 
-    private static (string CampDir, string RulesDir) WriteFolkFixture(TempModules scratch)
+    private static (string CampDir, string RulesDir) WriteFolkFixture(TempModules scratch, string deadRule = "never")
     {
-        string rulesDir = WriteMinimalRules(scratch);
+        string rulesDir = WriteMinimalRules(scratch, deadRule);
         string campDir = Path.Combine(scratch.Root, "ar-folk");
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "module.json"), """
@@ -410,13 +472,13 @@ public sealed class SimulationAndCharacterFollowUpTests
         """);
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
         [
-          { "type": "campaign", "id": "campaign", "name": "Folk", "start": { "area": "hall", "entry": "door" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] },
+          { "type": "campaign", "id": "campaign", "name": "Folk", "clock": { "mode": "stepped", "step_ms": 500 }, "start": { "area": "hall", "entry": "door" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] },
           { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } } },
           { "type": "character", "id": "mira", "name": "Mira", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } } },
           { "type": "party", "id": "neighbors", "name": "The neighbors", "together": false, "members": [{ "character": "mira" }] },
           { "type": "character", "id": "scout_def", "name": "Scout", "vitals": { "tracks": { "hp": { "current": 15, "max": 15 } } } },
-          { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "door": { "at": [0, 0], "facing": "east" } } },
-          { "type": "area", "id": "vault", "name": "Vault", "map": ["+--+", "|  |", "+--+"], "entries": { "door": { "at": [0, 0], "facing": "east" } } }
+          { "type": "area", "id": "hall", "name": "Hall", "clock": { "mode": "stepped" }, "map": ["+--+", "|  |", "+--+"], "entries": { "door": { "at": [0, 0], "facing": "east" } } },
+          { "type": "area", "id": "vault", "name": "Vault", "clock": { "mode": "stepped" }, "map": ["+--+", "|  |", "+--+"], "entries": { "door": { "at": [0, 0], "facing": "east" } } }
         ]
         """);
         File.WriteAllText(Path.Combine(campDir, "scripts", "folk.ts"), """
@@ -442,10 +504,12 @@ public sealed class SimulationAndCharacterFollowUpTests
         command("slay", () => { op({ op: "apply", creature: MIRA, do: { op: "kill" } }); });
         command("raise-mira", () => { op({ op: "apply", creature: MIRA, do: { op: "revive", track: "ar-rules:hp", amount: "5" } }); });
         command("stun", () => { op({ op: "apply", creature: MIRA, do: { op: "apply_condition", condition: "ar-rules:ko" } }); });
+        command("stun-timed", () => { op({ op: "apply", creature: MIRA, do: { op: "apply_condition", condition: "ar-rules:ko", duration_ms: "1000" } }); });
         command("unstun", () => { op({ op: "apply", creature: MIRA, do: { op: "remove_condition", condition: "ar-rules:ko" } }); });
         command("create-hidden", () => { op({ op: "create_character", definition: "ar-folk:scout_def", key: "s1", position: null }); });
         command("place-hidden", () => { op({ op: "set_position", character: character_id("ar-folk:scout_def", "s1"), position: { area: "ar-folk:vault", at: [0, 0] } }); });
         command("silent-party-wound", () => { op({ op: "apply", creature: "ar-folk.hero", silent: true, do: { op: "damage", amount: "2" } }); });
+        command("silent-lethal-party", () => { op({ op: "apply", creature: "ar-folk.hero", do: { op: "damage", amount: "99", silent: true } }); });
         command("state", () => { say(`down=${character(MIRA).vitals.down}`); });
         command("settle", () => { op({ op: "settle_moment" }); });
         command("news", () => {

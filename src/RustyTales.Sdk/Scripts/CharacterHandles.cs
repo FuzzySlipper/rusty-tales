@@ -23,7 +23,7 @@ internal sealed class CharacterHandles
     private readonly ModuleScriptsLoaded _module;
     private readonly DomainRegistry _registry;
     private readonly ICharacterDirectory _directory;
-    private readonly List<Func<bool>> _effects;
+    private readonly List<Func<DomainContext, bool>> _effects;
     private readonly Action? _onExternalRead;
     private readonly Dictionary<string, JsObject> _handles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsObject> _viewShapes = new(StringComparer.Ordinal);
@@ -36,7 +36,7 @@ internal sealed class CharacterHandles
         ModuleScriptsLoaded module,
         DomainRegistry registry,
         ICharacterDirectory directory,
-        List<Func<bool>> effects,
+        List<Func<DomainContext, bool>> effects,
         Action? onExternalRead)
     {
         _engine = engine;
@@ -59,7 +59,7 @@ internal sealed class CharacterHandles
         DomainContext? effectContext,
         ModuleScriptsLoaded? module,
         DomainRegistry registry,
-        List<Func<bool>>? effects,
+        List<Func<DomainContext, bool>>? effects,
         Action? onExternalRead)
     {
         if (registry.Characters is not ICharacterDirectory directory)
@@ -136,21 +136,21 @@ internal sealed class CharacterHandles
             JsonElement value = given.IsUndefined()
                 ? declared.Default
                 : ScriptSchema.FromScript(given, declared.Type, $"set_character_data(\"{id}\", \"{declared.Name}\") value");
-            self._effects.Add(() => self.SetData(id, declared.Name, value));
+            self._effects.Add(active => self.SetData(active, id, declared.Name, value));
             return JsValue.Undefined;
         });
         host.Install("remove_character_data", 2, ScriptFuncKind.WorldEffect, args =>
         {
             string id = ScriptSet.Text(args, 0, "remove_character_data's character ID");
             ScriptStateField declared = self!.Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
-            self._effects.Add(() =>
+            self._effects.Add(active =>
             {
                 if (!self.ModuleState.RemoveCharacterData(declared.Name, id))
                 {
                     return false;
                 }
 
-                self._effectContext.Emit(new ScriptCharacterDataFact(self._module.Id, id, declared.Name, null));
+                active.Emit(new ScriptCharacterDataFact(self._module.Id, id, declared.Name, null));
                 return true;
             });
             return JsValue.Undefined;
@@ -175,16 +175,16 @@ internal sealed class CharacterHandles
         return result;
     }
 
-    private bool SetData(string id, string name, JsonElement value)
+    private bool SetData(DomainContext active, string id, string name, JsonElement value)
     {
-        if (!_directory.Exists(_effectContext, id))
+        if (!_directory.Exists(active, id))
         {
-            _effectContext.Emit(new ScriptRefusedFact(_module.Id, $"set_character_data {name}", $"no character has the ID '{id}'."));
+            active.Emit(new ScriptRefusedFact(_module.Id, $"set_character_data {name}", $"no character has the ID '{id}'."));
             return false;
         }
 
         ModuleState.SetCharacterData(name, id, value);
-        _effectContext.Emit(new ScriptCharacterDataFact(_module.Id, id, name, value));
+        active.Emit(new ScriptCharacterDataFact(_module.Id, id, name, value));
         return true;
     }
 

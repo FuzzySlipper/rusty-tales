@@ -40,13 +40,14 @@ public sealed partial class CampaignRunner
     /// for, lets a body whose member is no longer down get up, and raises character.down and character.died for each who has just fallen. Someone in a turn-based
     /// fight is left to it (<see cref="CombatRunner"/>), since it goes by its own combat's rules.
     /// </summary>
-    internal void NoteFalls(IEnumerable<Character> characters, DiceRoller dice, List<PlayFact> facts)
+    internal void NoteFalls(IEnumerable<Character> characters, DiceRoller dice, List<PlayFact> facts, IReadOnlySet<Character>? silentCharacters = null)
     {
         foreach (Character character in characters.Where(character => Fights.FighterOf(character) is null).ToList())
         {
             if (DefeatedRule.MarkDeath(_rules, character.ToLiveCreature(character.Name), DefeatedRule.DefaultCombat(_rules), new Evaluator(_rules, null)))
             {
-                facts.Add(new SceneDeathFact(_state.Party.IndexOf(character) + 1, character.Name, Revived: false, Silent: !IsNoticeable(character)));
+                bool silent = (silentCharacters is not null && silentCharacters.Contains(character)) || !IsNoticeable(character);
+                facts.Add(new SceneDeathFact(_state.Party.IndexOf(character) + 1, character.Name, Revived: false, Silent: silent));
             }
 
             bool down = DefeatedRule.Holds(_rules, character);

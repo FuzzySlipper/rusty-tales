@@ -76,6 +76,12 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// </summary>
     public Func<string, string, System.Text.Json.JsonElement, bool>? TryDeferScriptOperation { get; set; }
 
+    /// <summary>Whether the host is currently paused at a test-harness <c>page_wait</c> boundary (#12202).</summary>
+    public virtual bool IsPageWaitPaused => false;
+
+    /// <summary>Defers remaining script effects/events to run in order when <c>continue</c> resumes past a <c>page_wait</c> pause (#12202).</summary>
+    public virtual void DeferAfterPageWait(Action<DomainContext> continuation) => continuation(this);
+
     /// <summary>Executes a previously deferred script operation in its original module scope.</summary>
     public bool RunDeferredScriptOperation(string moduleId, string opName, System.Text.Json.JsonElement fields)
     {

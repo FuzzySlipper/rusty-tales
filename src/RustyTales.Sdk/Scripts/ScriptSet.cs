@@ -275,8 +275,8 @@ public sealed partial class ScriptSet
         Func<TEntry, Engine, JsValue, JsValue[]> decideArgsOf,
         Func<TEntry, Engine, JsValue, JsValue[]> runArgsOf,
         out bool costsTime,
-        Func<TEntry, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>?>? prepareDecide = null,
-        Func<TEntry, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>?>? prepareRun = null,
+        Func<TEntry, Action<Engine, List<Func<DomainContext, bool>>, DomainContext, DomainContext>?>? prepareDecide = null,
+        Func<TEntry, Action<Engine, List<Func<DomainContext, bool>>, DomainContext, DomainContext>?>? prepareRun = null,
         Action<TEntry>? beforeRun = null,
         Action<TEntry>? afterRun = null)
     {
@@ -702,7 +702,7 @@ public sealed partial class ScriptSet
         try
         {
             DomainContext queryContext = context.WithoutDice();
-            List<Func<bool>> noEffects = [];
+            List<Func<DomainContext, bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
@@ -809,7 +809,7 @@ public sealed partial class ScriptSet
         _viewDepth++;
         try
         {
-            List<Func<bool>> noEffects = [];
+            List<Func<DomainContext, bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
@@ -1077,7 +1077,7 @@ public sealed partial class ScriptSet
     }
 
     /// <param name="prepare">For a behavior call, builds its <c>self</c> in the call's engine, given the call's effects, the context it reads and the context its effects report to.</param>
-    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>? prepare = null)
+    private bool Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null, string? zeroCostReason = null, string? noDiceReason = null, Action<Engine, List<Func<DomainContext, bool>>, DomainContext, DomainContext>? prepare = null)
     {
         List<PlayFact> readFacts = [];
         DomainContext readContext = context.DetachedReadOnly(readFacts);
@@ -1085,7 +1085,7 @@ public sealed partial class ScriptSet
             ? readContext
             : (zeroCostReason is not null || noDiceReason is not null ? context.WithoutDice() : context);
         DomainContext commitContext = zeroCostReason is not null ? callContext : context;
-        List<Func<bool>> effects = [];
+        List<Func<DomainContext, bool>> effects = [];
         List<(string EventKey, JsonElement Payload)> postCommitEvents = [];
         bool commit;
         try
@@ -1123,15 +1123,42 @@ public sealed partial class ScriptSet
             }
         }
 
+        return RunEffects(commitContext, module.Id, effects, postCommitEvents);
+    }
+
+    private bool RunEffects(
+        DomainContext commitContext,
+        string moduleId,
+        IReadOnlyList<Func<DomainContext, bool>> effects,
+        IReadOnlyList<(string EventKey, JsonElement Payload)> postCommitEvents)
+    {
         bool mutated = false;
-        foreach (Func<bool> apply in effects)
+        for (int i = 0; i < effects.Count; i++)
         {
-            mutated |= apply();
+            mutated |= effects[i](commitContext);
+            if (commitContext.IsPageWaitPaused)
+            {
+                if (i + 1 < effects.Count || postCommitEvents.Count > 0)
+                {
+                    List<Func<DomainContext, bool>> remainingEffects = effects.Skip(i + 1).ToList();
+                    List<(string EventKey, JsonElement Payload)> remainingEvents = postCommitEvents.ToList();
+                    commitContext.DeferAfterPageWait(next => RunEffects(next, moduleId, remainingEffects, remainingEvents));
+                }
+
+                return mutated;
+            }
         }
 
-        foreach ((string eventKey, JsonElement payload) in postCommitEvents)
+        for (int i = 0; i < postCommitEvents.Count; i++)
         {
-            mutated |= DispatchExportedEvent(context, module.Id, eventKey, payload);
+            (string eventKey, JsonElement payload) = postCommitEvents[i];
+            mutated |= DispatchExportedEvent(commitContext, moduleId, eventKey, payload);
+            if (commitContext.IsPageWaitPaused && i + 1 < postCommitEvents.Count)
+            {
+                List<(string EventKey, JsonElement Payload)> remainingEvents = postCommitEvents.Skip(i + 1).ToList();
+                commitContext.DeferAfterPageWait(next => RunEffects(next, moduleId, [], remainingEvents));
+                return mutated;
+            }
         }
 
         return mutated;
@@ -1142,7 +1169,7 @@ public sealed partial class ScriptSet
         HostInstallPolicy policy,
         DomainContext context,
         ModuleScriptsLoaded module,
-        List<Func<bool>> effects,
+        List<Func<DomainContext, bool>> effects,
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
         Action? onExternalRead = null,
         DomainContext? readContext = null,
@@ -1159,7 +1186,7 @@ public sealed partial class ScriptSet
         ScriptSet? owner,
         DomainContext? context,
         ModuleScriptsLoaded? module,
-        List<Func<bool>>? effects,
+        List<Func<DomainContext, bool>>? effects,
         List<(string EventKey, JsonElement Payload)>? postCommitEvents,
         Action? onExternalRead = null,
         DomainContext? readContext = null,
@@ -1182,10 +1209,10 @@ public sealed partial class ScriptSet
             }
 
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"state field {field}");
-            effects!.Add(() =>
+            effects!.Add(active =>
             {
                 state!.Fields[field] = normalized;
-                effectContext!.Emit(new ScriptStateFact(module.Id, field, normalized));
+                active.Emit(new ScriptStateFact(module.Id, field, normalized));
                 return true;
             });
             return JsValue.Undefined;
@@ -1207,7 +1234,7 @@ public sealed partial class ScriptSet
             (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "after", name);
 
             long at = context!.NowMs + (long)ms;
-            effects!.Add(() =>
+            effects!.Add(active =>
             {
                 if (tag is not null)
                 {
@@ -1215,7 +1242,7 @@ public sealed partial class ScriptSet
                 }
 
                 state!.Timers.Add(new ScriptTimer(at, name, tag, payload));
-                effectContext!.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
+                active.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
                 return true;
             });
             return JsValue.Undefined;
@@ -1228,12 +1255,12 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }
 
-            effects!.Add(() =>
+            effects!.Add(active =>
             {
                 int removed = state!.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 if (removed > 0)
                 {
-                    effectContext!.Emit(new ScriptTimerCancelledFact(module!.Id, tag, removed));
+                    active.Emit(new ScriptTimerCancelledFact(module!.Id, tag, removed));
                     return true;
                 }
 
@@ -1244,9 +1271,9 @@ public sealed partial class ScriptSet
         host.Install("say", 1, ScriptFuncKind.Output, args =>
         {
             string text = Text(args, 0, "say's text");
-            effects!.Add(() =>
+            effects!.Add(active =>
             {
-                effectContext!.Emit(new ScriptSaidFact(module!.Id, text));
+                active.Emit(new ScriptSaidFact(module!.Id, text));
                 return false;
             });
             return JsValue.Undefined;
@@ -1254,8 +1281,8 @@ public sealed partial class ScriptSet
         host.Install("op", 1, ScriptFuncKind.WorldEffect, args =>
         {
             (ScriptOperation registered, JsonElement fields) = owner!.Operation(Arg(args, 0));
-            effects!.Add(() => effectContext!.TryDeferScriptOperation?.Invoke(module!.Id, registered.Shape.Name, fields) == true
-                || ApplyOperation(effectContext!, module!.Id, registered, fields) is null);
+            effects!.Add(active => active.TryDeferScriptOperation?.Invoke(module!.Id, registered.Shape.Name, fields) == true
+                || ApplyOperation(active, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
         }, allowInWake: false);
         host.Install("emitEvent", 1, ScriptFuncKind.WorldEffect, args =>
@@ -1302,7 +1329,7 @@ public sealed partial class ScriptSet
         {
             (ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualified) = owner!.ExportedAction(module!, Arg(args, 0));
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
-            effects!.Add(() => owner.RunExportedAction(effectContext!, module!.Id, targetModule, decl, qualified, normalizedArgs));
+            effects!.Add(active => owner.RunExportedAction(active, module!.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
         }, allowInWake: false);
         InstallGroups(host, owner, context, module, effects, effectContext, onExternalRead);
@@ -1549,7 +1576,7 @@ public sealed partial class ScriptSet
         Engine engine,
         DomainContext context,
         DomainContext effectContext,
-        List<Func<bool>> effects,
+        List<Func<DomainContext, bool>> effects,
         LoadedBehavior behavior,
         string owner,
         BehaviorOwnerView view,
@@ -1591,7 +1618,7 @@ public sealed partial class ScriptSet
             ScriptStateField declared = behavior.Declared.State.FirstOrDefault(entry => entry.Name == field)
                 ?? throw new ScriptValueException($"self.set(\"{field}\", ...) names no state field of behavior {label}; its fields are {Names(behavior.Declared.State.Select(entry => entry.Name))}");
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"{label} state field {field}");
-            effects.Add(() =>
+            effects.Add(active =>
             {
                 if (!all.IsLive(bound!))
                 {
@@ -1599,7 +1626,7 @@ public sealed partial class ScriptSet
                 }
 
                 bound!.Fields[field] = normalized;
-                effectContext.Emit(new BehaviorStateFact(behavior.QualifiedId, bound.Owner, field, normalized));
+                active.Emit(new BehaviorStateFact(behavior.QualifiedId, bound.Owner, field, normalized));
                 return true;
             });
             return JsValue.Undefined;
@@ -1625,7 +1652,7 @@ public sealed partial class ScriptSet
 
             (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "self.after", name);
             long at = context.NowMs + (long)ms;
-            effects.Add(() =>
+            effects.Add(active =>
             {
                 if (!all.IsLive(bound!))
                 {
@@ -1638,7 +1665,7 @@ public sealed partial class ScriptSet
                 }
 
                 bound!.Timers.Add(new ScriptTimer(at, name, tag, payload));
-                effectContext.Emit(new BehaviorTimerFact("set", behavior.QualifiedId, bound.Owner, name, at, tag));
+                active.Emit(new BehaviorTimerFact("set", behavior.QualifiedId, bound.Owner, name, at, tag));
                 return true;
             });
             return JsValue.Undefined;
@@ -1656,7 +1683,7 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException("self.cancel_timer(tag) requires a non-empty string tag");
             }
 
-            effects.Add(() =>
+            effects.Add(active =>
             {
                 if (bound is null || !all.IsLive(bound))
                 {
@@ -1669,7 +1696,7 @@ public sealed partial class ScriptSet
                     return false;
                 }
 
-                effectContext.Emit(new BehaviorTimerFact("cancel", behavior.QualifiedId, bound.Owner, null, context.NowMs, tag, removed));
+                active.Emit(new BehaviorTimerFact("cancel", behavior.QualifiedId, bound.Owner, null, active.NowMs, tag, removed));
                 return true;
             });
             return JsValue.Undefined;
