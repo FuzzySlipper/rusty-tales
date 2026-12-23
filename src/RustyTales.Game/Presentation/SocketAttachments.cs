@@ -176,9 +176,9 @@ public sealed class SocketAttachments : IDisposable
             : null;
         foreach (Mounted m in _mounted)
         {
-            if (m.Playback is SpritePlayback playback)
+            if (m.Playback is SheetPlayback playback)
             {
-                changed |= frames.Advance(playback);
+                changed |= playback.Tick(frames);
             }
 
             if (host is not null && worldHostPlacement is Transform whp && host.Socket(m.Socket) is FigureSocket socket)
@@ -207,12 +207,16 @@ public sealed class SocketAttachments : IDisposable
         _signature = string.Empty;
     }
 
+    /// <summary>Current atlas frame indices of active animated sprite attachments (for verification).</summary>
+    internal IReadOnlyList<int> ActiveSpriteFrames =>
+        _mounted.Select(m => m.Playback?.CurrentFrame).OfType<int>().ToList();
+
     /// <summary>Disposes retired graphics handles in reverse creation order once no published snapshot references them.</summary>
     public void ReleaseRetired()
     {
         for (int index = _retired.Count - 1; index >= 0; index--)
         {
-            if (_retired[index] is SpritePlayback)
+            if (_retired[index] is SpritePlayback or SheetPlayback)
             {
                 _retired[index].Dispose();
             }
@@ -220,7 +224,7 @@ public sealed class SocketAttachments : IDisposable
 
         for (int index = _retired.Count - 1; index >= 0; index--)
         {
-            if (_retired[index] is not SpritePlayback)
+            if (_retired[index] is not (SpritePlayback or SheetPlayback))
             {
                 _retired[index].Dispose();
             }
@@ -276,7 +280,7 @@ public sealed class SocketAttachments : IDisposable
         ulong objectId = _objectIds.Take();
         List<IDisposable> graphicsHandles = [];
         Appearance? visual = null;
-        SpritePlayback? playback = null;
+        SheetPlayback? playback = null;
         bool isSprite = false;
         List<GlbMaterialSlot>? paintable = null;
 
@@ -348,22 +352,9 @@ public sealed class SocketAttachments : IDisposable
                     {
                         JsonElement animEl = enumerator.Current.Value;
                         RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(animEl);
-                        bool loop = clip.Loop;
-                        SpritePlaybackFrame[] played = new SpritePlaybackFrame[clip.Frames.Length];
-                        for (int i = 0; i < clip.Frames.Length; i++)
+                        if (clip.Frames.Length > 0)
                         {
-                            played[i] = new SpritePlaybackFrame((uint)clip.Frames[i], clip.FrameDelaysMs[i] / 1000.0);
-                        }
-                        if (played.Length > 0)
-                        {
-                            playback = _host.Engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
-                                visual,
-                                atlas,
-                                played,
-                                ReadOnlyMemory<SpritePlaybackMarker>.Empty,
-                                loop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot,
-                                1));
-                            _host.Engine.Graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
+                            playback = SheetPlayback.Start(_host.Engine.Graphics, visual, atlas, count, clip);
                             graphicsHandles.Add(playback);
                         }
                     }
@@ -724,7 +715,7 @@ public sealed class SocketAttachments : IDisposable
         string socket,
         ulong objectId,
         Appearance? visual,
-        SpritePlayback? playback,
+        SheetPlayback? playback,
         bool isSprite,
         Vector3 offset,
         Vector3 rotationDeg,
@@ -771,7 +762,7 @@ public sealed class SocketAttachments : IDisposable
 
         public Appearance? Visual { get; } = visual;
 
-        public SpritePlayback? Playback { get; } = playback;
+        public SheetPlayback? Playback { get; } = playback;
 
         public bool IsSprite { get; } = isSprite;
 

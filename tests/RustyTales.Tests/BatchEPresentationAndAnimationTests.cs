@@ -562,6 +562,290 @@ public sealed class BatchEPresentationAndAnimationTests
         });
     }
 
+    [Fact]
+    public void Fx_Preview_And_SocketAttachment_Sheets_Honor_FrameDelaysMs_And_LoopFrom()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("fx-timing-art", "assets");
+        byte[] stripPng = MakeSolidRgbaPng(128, 32);
+        File.WriteAllBytes(Path.Combine(artDir, "strip.png"), stripPng);
+        scratch.Write("fx-timing-art/assets.json", """
+            [
+              {
+                "type": "asset",
+                "id": "spark_sheet",
+                "media": "sheet",
+                "file": "strip.png",
+                "frame_size": [32, 32],
+                "animations": {
+                  "burn": {
+                    "frames": [0, 1, 2, 3],
+                    "frame_delays_ms": [100, 50, 100, 200],
+                    "loop": true,
+                    "loop_from": 1
+                  }
+                }
+              },
+              {
+                "type": "fx",
+                "id": "spark_fx",
+                "name": "Spark FX",
+                "sprites": [
+                  { "asset": "spark_sheet", "animation": "burn" }
+                ]
+              },
+              {
+                "type": "attachment",
+                "id": "spark_wand",
+                "name": "Spark Wand",
+                "socket": "hand_r",
+                "sprite": "spark_sheet"
+              }
+            ]
+            """);
+
+        ModuleSet loaded = ModuleLoader.Load(artDir, [scratch.Root]);
+        Assert.Empty(loaded.Diagnostics);
+        List<string> rpaks = PackModules(scratch.Root, [artDir]);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
+            ModuleSet bundleSet = library.Newest("fx-timing-art", null)!;
+            SceneIds ids = new();
+            using SceneArt art = new(engine, library);
+            using EnvironmentalFx envFx = new(engine, ids);
+
+            Definition fxDef = bundleSet.Rules!.Find(DefinitionTypes.Fx, "fx-timing-art:spark_fx", out _)!;
+            FxRecipe recipe = FxRecipe.Of(bundleSet.Rules, fxDef);
+
+            // 1) Live FX sprite playback: 160 ms -> frame 2, 450 ms -> frame 1 (loop_from: 1, not intro 0).
+            FxIds fxIds = new(ids.Objects.Take, ids.Emitters.Take, ids.Lights.Take, ids.Decals.Take);
+            FxInstance liveFx = envFx.Builder.Build(
+                recipe,
+                bundleSet.Rules,
+                asset => art.TextureFor(bundleSet, asset),
+                fxIds,
+                Vector3.Zero,
+                visible: true,
+                FxBuilder.Centred,
+                spriteOrder: 10);
+            FxSpriteAnimation liveAnim = Assert.Single(liveFx.Sprites).Animation!;
+            Assert.Equal(0, liveAnim.CurrentFrame);
+
+            PlaybackFrames frames = new(engine.Graphics);
+            frames.SetDelta(0.160, 0.160);
+            Assert.True(liveFx.Tick(frames, 0.160));
+            Assert.Equal(2, liveAnim.CurrentFrame);
+
+            frames.SetDelta(0.290, 0.290);
+            Assert.True(liveFx.Tick(frames, 0.450));
+            Assert.Equal(1, liveAnim.CurrentFrame);
+
+            List<IDisposable> retired = [];
+            liveFx.Retire(retired);
+            for (int i = retired.Count - 1; i >= 0; i--)
+            {
+                retired[i].Dispose();
+            }
+
+            // 2) FX preview ShowSpritesAt: omits fps, uses frame_delays_ms + loop_from.
+            FxInstance previewFx = envFx.Builder.Build(
+                recipe,
+                bundleSet.Rules,
+                asset => art.TextureFor(bundleSet, asset),
+                fxIds,
+                Vector3.Zero,
+                visible: true,
+                FxBuilder.Centred,
+                spriteOrder: 10);
+            FxSpriteAnimation previewAnim = Assert.Single(previewFx.Sprites).Animation!;
+            Assert.True(previewFx.ShowSpritesAt(0.0));
+            Assert.Equal(0, previewAnim.Chosen);
+            Assert.True(previewFx.ShowSpritesAt(0.160));
+            Assert.Equal(2, previewAnim.Chosen);
+            Assert.True(previewFx.ShowSpritesAt(0.450));
+            Assert.Equal(1, previewAnim.Chosen);
+            Assert.True(previewFx.ShowSpritesAt(0.500));
+            Assert.Equal(2, previewAnim.Chosen);
+
+            List<IDisposable> previewRetired = [];
+            previewFx.Retire(previewRetired);
+            for (int i = previewRetired.Count - 1; i >= 0; i--)
+            {
+                previewRetired[i].Dispose();
+            }
+
+            // 3) Socket-attached sheet playback: 160 ms -> frame 2, 450 ms -> frame 1 (loop_from: 1).
+            using SocketAttachments held = new(new AttachmentHost(engine, library, envFx, art.TextureFor), ids);
+            Definition wand = bundleSet.Rules.Find(DefinitionTypes.Attachment, "fx-timing-art:spark_wand", out _)!;
+            held.Sync(bundleSet.Rules, bundleSet, [new EquippedAttachment("hand_r", wand, wand)]);
+            Assert.Equal([0], held.ActiveSpriteFrames);
+
+            frames.SetDelta(0.160, 0.160);
+            Assert.True(held.Tick(frames, 0.160));
+            Assert.Equal([2], held.ActiveSpriteFrames);
+
+            frames.SetDelta(0.290, 0.290);
+            Assert.True(held.Tick(frames, 0.290));
+            Assert.Equal([1], held.ActiveSpriteFrames);
+
+            held.Clear();
+            held.ReleaseRetired();
+        });
+    }
+
+    [Fact]
+    public void TimedActionSheets_Honor_FrameDelaysMs_On_Entry_And_Subsequent_Ticks()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("timed-art", "assets");
+        byte[] stripPng = MakeSolidRgbaPng(128, 32);
+        File.WriteAllBytes(Path.Combine(artDir, "strip.png"), stripPng);
+        scratch.Write("timed-art/assets.json", """
+            [
+              {
+                "type": "asset",
+                "id": "unlit_hero",
+                "media": "sheet",
+                "file": "strip.png",
+                "frame_size": [32, 32],
+                "height": 1.0,
+                "faces": "right",
+                "animations": {
+                  "strike": {
+                    "frames": [0, 1, 2, 3],
+                    "frame_delays_ms": [100, 50, 100, 200],
+                    "loop": true,
+                    "loop_from": 1
+                  }
+                }
+              },
+              {
+                "type": "asset",
+                "id": "lit_hero",
+                "media": "sheet",
+                "file": "strip.png",
+                "frame_size": [32, 32],
+                "height": 1.0,
+                "faces": "right",
+                "lit": true,
+                "animations": {
+                  "strike": {
+                    "frames": [0, 1, 2, 3],
+                    "frame_delays_ms": [100, 50, 100, 200],
+                    "loop": true,
+                    "loop_from": 1
+                  }
+                }
+              },
+              {
+                "type": "asset",
+                "id": "dir_hero",
+                "media": "sheet",
+                "file": "strip.png",
+                "frame_size": [32, 32],
+                "height": 1.0,
+                "faces": "right",
+                "figure": { "kind": "directional_stills", "views": 1 },
+                "animations": {
+                  "strike": {
+                    "frames": [0, 1, 2, 3],
+                    "frame_delays_ms": [100, 50, 100, 200],
+                    "loop": true,
+                    "loop_from": 1
+                  }
+                }
+              }
+            ]
+            """);
+
+        ModuleSet loaded = ModuleLoader.Load(artDir, [scratch.Root]);
+        Assert.Empty(loaded.Diagnostics);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            using ContentReference reference = engine.Content.AdmitReference(new ContentAdmissionRequest("strip.png", stripPng, Array.Empty<ContentSourceFile>()));
+            using RenderResource tex = engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
+            SceneEye eye = new() { Position = new Vector3(0, 1, 5) };
+
+            Definition unlitDef = loaded.Rules!.Find(DefinitionTypes.Asset, "timed-art:unlit_hero", out _)!;
+            Definition litDef = loaded.Rules.Find(DefinitionTypes.Asset, "timed-art:lit_hero", out _)!;
+            Definition dirDef = loaded.Rules.Find(DefinitionTypes.Asset, "timed-art:dir_hero", out _)!;
+
+            // 1) Unlit BillboardFigure: join mid-phase at 160 ms of 450 ms -> frame 2, then advance without jumping back.
+            using SpriteArt unlitArt = SpriteArt.Admit(engine.Graphics, tex, unlitDef, loaded.Rules.ImageSizes[unlitDef]);
+            BillboardFigure unlit = new(unlitArt, unlitArt.CreateFigure(), eye, BillboardMode.Cylindrical, 1001);
+            unlit.PlayTimed("strike", durationSeconds: 0.450f, elapsedSeconds: 0.160f);
+            Assert.Equal(2, unlit.CurrentFrame);
+            Assert.False(unlit.Step(0.050)); // 210 ms: still frame 2, does not jump back to 0!
+            Assert.Equal(2, unlit.CurrentFrame);
+            Assert.True(unlit.Step(0.045)); // 255 ms: advances to frame 3!
+            Assert.Equal(3, unlit.CurrentFrame);
+            Assert.False(unlit.Step(0.500)); // 755 ms: one-shot holds final frame 3!
+            Assert.Equal(3, unlit.CurrentFrame);
+            Assert.True(unlit.IsAnimationComplete);
+
+            // Stretched 900 ms phase scales delays proportionally: 320 ms -> frame 2, +190 ms (510 ms) -> frame 3.
+            unlit.PlayTimed("strike", durationSeconds: 0.900f, elapsedSeconds: 0.320f);
+            Assert.Equal(2, unlit.CurrentFrame);
+            Assert.True(unlit.Step(0.190));
+            Assert.Equal(3, unlit.CurrentFrame);
+
+            List<IDisposable> retired = [];
+            unlit.Retire(retired);
+            for (int i = retired.Count - 1; i >= 0; i--)
+            {
+                retired[i].Dispose();
+            }
+
+            // 2) Lit BillboardFigure: same weighted mid-phase join and subsequent ticks.
+            using SpriteArt litArt = SpriteArt.Admit(engine.Graphics, tex, litDef, loaded.Rules.ImageSizes[litDef]);
+            BillboardFigure lit = new(litArt, eye, BillboardMode.Cylindrical, 1002);
+            lit.PlayTimed("strike", durationSeconds: 0.450f, elapsedSeconds: 0.160f);
+            Assert.Equal(2, lit.CurrentFrame);
+            Assert.False(lit.Step(0.050));
+            Assert.Equal(2, lit.CurrentFrame);
+            Assert.True(lit.Step(0.045));
+            Assert.Equal(3, lit.CurrentFrame);
+            Assert.False(lit.Step(0.500));
+            Assert.Equal(3, lit.CurrentFrame);
+            Assert.True(lit.IsAnimationComplete);
+
+            lit.PlayTimed("strike", durationSeconds: 0.900f, elapsedSeconds: 0.320f);
+            Assert.Equal(2, lit.CurrentFrame);
+            Assert.True(lit.Step(0.190));
+            Assert.Equal(3, lit.CurrentFrame);
+
+            // 3) DirectionalStillsFigure: same weighted mid-phase join and subsequent ticks.
+            using SpriteArt dirArt = SpriteArt.Admit(engine.Graphics, tex, dirDef, loaded.Rules.ImageSizes[dirDef]);
+            DirectionalStillsFigure dir = new(engine.Graphics, eye, dirArt, views: 1, objectId: 1003);
+            dir.PlayTimed("strike", durationSeconds: 0.450f, elapsedSeconds: 0.160f);
+            Assert.Equal(2, dir.Pose);
+            Assert.False(dir.Step(0.050));
+            Assert.Equal(2, dir.Pose);
+            Assert.True(dir.Step(0.045));
+            Assert.Equal(3, dir.Pose);
+            Assert.False(dir.Step(0.500));
+            Assert.Equal(3, dir.Pose);
+            Assert.True(dir.IsAnimationComplete);
+
+            dir.PlayTimed("strike", durationSeconds: 0.900f, elapsedSeconds: 0.320f);
+            Assert.Equal(2, dir.Pose);
+            Assert.True(dir.Step(0.190));
+            Assert.Equal(3, dir.Pose);
+
+            List<IDisposable> dirRetired = [];
+            dir.Retire(dirRetired);
+            for (int i = dirRetired.Count - 1; i >= 0; i--)
+            {
+                dirRetired[i].Dispose();
+            }
+        });
+    }
+
     // =========================================================================
     // #12132 — Per-cell/facing 2D picture/sheet view provider (area.view_2d)
     // =========================================================================
@@ -796,6 +1080,153 @@ public sealed class BatchEPresentationAndAnimationTests
             scene.Show(session);
             Assert.False(scene.IsRenderingView2D);
             Assert.Contains(scene.PublishedAppearances, f => f.Layer == RenderLayer.Scene);
+        });
+    }
+
+    [Fact]
+    public void AreaView2D_Suppresses_3D_Formation_Figures_During_Camera_Glide_And_Restores_When_Cleared()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("gb-glide-art", "assets");
+        byte[] png = MakeSolidRgbaPng(64, 64);
+        foreach (string name in new[] { "c0_n", "c0_e", "c0_s", "c0_w", "walls" })
+        {
+            File.WriteAllBytes(Path.Combine(artDir, $"{name}.png"), png);
+        }
+
+        scratch.Write("gb-glide-art/assets.json", """
+            [
+              { "type": "asset", "id": "c0_n", "media": "image", "file": "c0_n.png" },
+              { "type": "asset", "id": "c0_e", "media": "image", "file": "c0_e.png" },
+              { "type": "asset", "id": "c0_s", "media": "image", "file": "c0_s.png" },
+              { "type": "asset", "id": "c0_w", "media": "image", "file": "c0_w.png" },
+              {
+                "type": "asset",
+                "id": "walls",
+                "media": "image",
+                "file": "walls.png",
+                "regions": { "wall": [0, 0, 32, 32], "door": [32, 0, 32, 32] }
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("gb-glide-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("gb-glide-art", "*")}");
+        scratch.Write("gb-glide-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "use_2d", "value_type": "boolean", "initial": "true" },
+              {
+                "type": "formation",
+                "id": "frontline",
+                "name": "Frontline",
+                "positions": [
+                  { "at": [0, 0], "label": "front" },
+                  { "at": [0, 1], "label": "rear" }
+                ],
+                "first_person": { "view_from": [0, 1], "distance": 0.36, "spread": 0.22, "scale": 0.5 }
+              },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Hero",
+                "race": "classic:human",
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } }
+              },
+              {
+                "type": "event",
+                "id": "disable_2d",
+                "kind": "set",
+                "variable": "use_2d",
+                "value": "false"
+              },
+              {
+                "type": "area",
+                "id": "hall_2d",
+                "name": "2D Formation Hall",
+                "wall_set": "gb-glide-art:walls",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "view_2d": {
+                  "when": "campaign.var.use_2d",
+                  "cells": [
+                    {
+                      "at": [0, 0],
+                      "views": {
+                        "north": "gb-glide-art:c0_n",
+                        "east": "gb-glide-art:c0_e",
+                        "south": "gb-glide-art:c0_s",
+                        "west": "gb-glide-art:c0_w"
+                      }
+                    }
+                  ]
+                },
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "gb_glide",
+                "name": "2D Formation Glide Test",
+                "start": { "area": "hall_2d", "entry": "in" },
+                "formation": "frontline",
+                "starting_party": ["hero"],
+                "party": { "min": 1, "max": 2 },
+                "actions": [
+                  { "id": "toggle3d", "label": "Toggle 3D", "event": "disable_2d" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet validated = ModuleLoader.Load(campDir, [scratch.Root, ModulesRoot]);
+        Assert.Empty(validated.Diagnostics);
+
+        List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView scene = new(engine, library);
+
+            CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "gb-glide-camp");
+            RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "3" }));
+            RunUi(session, engine, """{ "action": "begin" }""");
+
+            // Initial Show in 2D mode: UI-only, no formation figure created.
+            string heroId = Assert.Single(session.Runner!.State.Party).Id;
+            scene.Advance(0, 1, 1.0 / 60.0, 1.0 / 60.0);
+            scene.Show(session);
+            Assert.True(scene.IsRenderingView2D);
+            Assert.Null(scene.FormationFigureOf(heroId));
+            Assert.All(scene.PublishedAppearances, f => Assert.Equal(RenderLayer.Ui, f.Layer));
+
+            // Turn right to trigger a first-person camera glide, Show, then advance world time mid-glide and Tick.
+            session.Execute(engine, "right");
+            scene.Advance(1, 1, 1.0 / 60.0, 1.0 / 60.0);
+            scene.Show(session);
+            Assert.True(scene.IsRenderingView2D);
+            Assert.Null(scene.FormationFigureOf(heroId));
+
+            for (ulong step = 2; step <= 8; step++)
+            {
+                scene.Advance(step, 1, 0.03, 0.03);
+                scene.Tick();
+                Assert.True(scene.IsRenderingView2D);
+                Assert.Null(scene.FormationFigureOf(heroId));
+                Assert.All(scene.PublishedAppearances, f => Assert.Equal(RenderLayer.Ui, f.Layer));
+            }
+
+            // Clearing the 2D provider restores 3D scene rendering AND the front-rank formation figure.
+            session.Execute(engine, "act toggle3d");
+            scene.Advance(9, 1, 1.0 / 60.0, 1.0 / 60.0);
+            scene.Show(session);
+            Assert.False(scene.IsRenderingView2D);
+            IFigure restored = Assert.IsAssignableFrom<IFigure>(scene.FormationFigureOf(heroId));
+            Assert.Contains(scene.PublishedAppearances, f => f.Layer == RenderLayer.Scene && restored.Objects.Contains(f.ObjectId));
         });
     }
 

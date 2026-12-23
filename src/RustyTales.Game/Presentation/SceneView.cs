@@ -424,6 +424,8 @@ internal sealed class SceneView : IDisposable
 
     internal bool IsRenderingView2D => _renderingView2D;
 
+    internal IFigure? FormationFigureOf(string characterId) => _formationView.FigureOf(characterId);
+
     internal int? ActivePictureFrame => _picturePlayback?.CurrentFrame ?? _shownPictureFrame;
 
     internal IReadOnlyList<IFigure> PropFigures => _props.Select(p => p.Figure).ToList();
@@ -789,11 +791,14 @@ internal sealed class SceneView : IDisposable
                     RetirePartyLeader();
                     _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
-                    (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                    _formationView.Sync(areaScene, news, layout.EyeHeight, fpEye, fpYaw, Gliding);
+                    if (!useView2D)
+                    {
+                        (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
+                        _formationView.Sync(areaScene, news, layout.EyeHeight, fpEye, fpYaw, Gliding);
+                    }
                 }
 
-                if (isOverhead)
+                if (isOverhead || useView2D)
                 {
                     _formationView.Clear();
                 }
@@ -1128,7 +1133,7 @@ internal sealed class SceneView : IDisposable
                 }
             }
 
-            if (!_showingPaperdoll)
+            if (!_showingPaperdoll && !_renderingView2D)
             {
                 changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical, (float)_presentSeconds);
                 if (_pendingLeaderPhysicsRunner is CampaignRunner pendingLeaderRunner && _partyLeaderPublishedInWorld)
@@ -1179,7 +1184,7 @@ internal sealed class SceneView : IDisposable
                 changed |= actor.Figure.Tick(_frames);
             }
 
-            if (!_showingPaperdoll)
+            if (!_showingPaperdoll && !_renderingView2D)
             {
                 changed |= _fx.Tick(_frames, _admittedSeconds);
                 changed |= _lights.TickSky(_admittedSeconds);
@@ -1201,7 +1206,7 @@ internal sealed class SceneView : IDisposable
             _frames.Published();
             _combat.ReleaseRetired();
         }
-        else if (emitTactical || emitFormation || emitFpsBody)
+        else if (!_renderingView2D && (emitTactical || emitFormation || emitFpsBody))
         {
             // A phase FX ended, front-rank formation figures moved, or the camera-driven FPS rig updated: emit them again over what else shows.
             List<AppearanceFact> facts = [.. _published.AsSpan(0, Math.Min(_tacticalFrom.Appearances, _published.Length))];

@@ -164,7 +164,7 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
             material));
         handles.Add(appearance);
 
-        FxSpriteAnimation? animation = Animation(layer.Animation, picture, appearance, atlas);
+        FxSpriteAnimation? animation = Animation(layer.Animation, picture, appearance, atlas, count);
         if (animation is not null)
         {
             handles.Add(animation.Playback);
@@ -174,7 +174,7 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
     }
 
     /// <summary>Starts the sheet's <paramref name="animation"/>, or its first one; null for a still picture.</summary>
-    private FxSpriteAnimation? Animation(string? animation, Definition picture, Appearance appearance, SpriteAtlas atlas)
+    private FxSpriteAnimation? Animation(string? animation, Definition picture, Appearance appearance, SpriteAtlas atlas, int atlasFrameCount)
     {
         if (!picture.Json.TryGetProperty("animations", out JsonElement animations))
         {
@@ -192,23 +192,8 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
         }
 
         RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(chosen);
-        double fps = clip.EffectiveFps;
-        SpritePlaybackFrame[] played = new SpritePlaybackFrame[clip.Frames.Length];
-        for (int i = 0; i < clip.Frames.Length; i++)
-        {
-            played[i] = new SpritePlaybackFrame((uint)clip.Frames[i], clip.FrameDelaysMs[i] / 1000.0);
-        }
-
-        bool loop = clip.Loop;
-        SpritePlayback playback = engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
-            appearance,
-            atlas,
-            played,
-            ReadOnlyMemory<SpritePlaybackMarker>.Empty,
-            loop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot,
-            1));
-        engine.Graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
-        return new FxSpriteAnimation(engine.Graphics, playback, played.Length, fps, loop);
+        SheetPlayback playback = SheetPlayback.Start(engine.Graphics, appearance, atlas, atlasFrameCount, clip);
+        return new FxSpriteAnimation(playback);
     }
 
     private static byte[] SoftDotPng(int size)

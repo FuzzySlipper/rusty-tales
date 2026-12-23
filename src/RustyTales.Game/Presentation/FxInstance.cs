@@ -59,7 +59,7 @@ internal sealed class FxInstance(Vector3 anchor, bool visible)
         {
             if (frames is not null && sprite.Animation is FxSpriteAnimation animation)
             {
-                changed |= frames.Advance(animation.Playback);
+                changed |= animation.Tick(frames);
             }
         }
 
@@ -200,39 +200,33 @@ internal sealed class FxEmitter : IDisposable
 /// <summary>One sprite layer: its appearance, and its place from the fx's anchor.</summary>
 internal sealed record FxSprite(ulong ObjectId, Appearance Appearance, FxSpriteAnimation? Animation, Vector3 Offset);
 
-/// <summary>A sprite layer's playing sheet animation, and the frame of it a caller that keeps its own clock chose last.</summary>
-internal sealed class FxSpriteAnimation(IGraphicsService graphics, SpritePlayback playback, int frames, double framesPerSecond, bool loop)
+/// <summary>A sprite layer's playing sheet animation, steered by <see cref="SheetPlayback"/> for both live ticks and preview scrubbing.</summary>
+internal sealed class FxSpriteAnimation(SheetPlayback playback)
 {
     private int? _chosen;
 
-    public SpritePlayback Playback => playback;
+    public SheetPlayback Playback => playback;
 
-    /// <summary>The place in the animation <see cref="ShowAt"/> chose last; null while the Engine plays it.</summary>
+    /// <summary>The atlas frame <see cref="ShowAt"/> chose last; null while live <see cref="Tick"/> drives it.</summary>
     public int? Chosen => _chosen;
 
-    /// <summary>The place in the animation shown at <paramref name="seconds"/> after it started.</summary>
-    private int FrameAt(double seconds)
-    {
-        long passed = (long)Math.Floor((seconds * framesPerSecond) + 1e-6);
-        return (int)(loop ? passed % frames : Math.Min(passed, frames - 1));
-    }
+    /// <summary>Current atlas frame displayed by this sprite layer.</summary>
+    public int CurrentFrame => playback.CurrentFrame;
 
-    /// <summary>Stops the Engine's own playing and shows the frame at <paramref name="seconds"/>; true when that is another frame.</summary>
+    /// <summary>Advances live playback via <paramref name="frames"/> using authored per-frame delays and <c>loop_from</c>.</summary>
+    public bool Tick(PlaybackFrames frames) => playback.Tick(frames);
+
+    /// <summary>Positions the animation at <paramref name="seconds"/> after start using authored per-frame delays and <c>loop_from</c>; true when the displayed frame changed.</summary>
     public bool ShowAt(double seconds)
     {
-        int frame = FrameAt(seconds);
-        if (_chosen == frame)
+        bool changed = playback.SeekToSeconds(seconds);
+        int frame = playback.CurrentFrame;
+        if (_chosen == frame && !changed)
         {
             return false;
         }
 
-        if (_chosen is null)
-        {
-            graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Pause));
-        }
-
         _chosen = frame;
-        graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(playback, (uint)frame));
         return true;
     }
 }

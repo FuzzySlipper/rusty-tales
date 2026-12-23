@@ -433,6 +433,47 @@ export function sampleAnimationFrame(animation, elapsedMs) {
   return findInRange(loopFrom, count, loopElapsed);
 }
 
+/**
+ * Samples a one-shot timed phase animation by mapping phase progress
+ * (`elapsedMs / durationMs`) into the clip's weighted total duration
+ * (`frameDelaysMs` or `fps`), holding the final frame once complete.
+ */
+export function sampleTimedAnimationFrame(animation, elapsedMs, durationMs) {
+  const frames = animation?.frames;
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return 0;
+  }
+  if (frames.length === 1) {
+    return frames[0];
+  }
+
+  const dur = Number(durationMs);
+  if (!Number.isFinite(dur) || dur <= 0) {
+    return frames[frames.length - 1];
+  }
+
+  const rawDelays = Array.isArray(animation.frameDelaysMs)
+    ? animation.frameDelaysMs
+    : (Array.isArray(animation.frame_delays_ms) ? animation.frame_delays_ms : null);
+  let totalMs = 0;
+  if (rawDelays && rawDelays.length === frames.length) {
+    for (let i = 0; i < frames.length; i++) {
+      const n = Number(rawDelays[i]);
+      totalMs += Number.isFinite(n) && n > 0 ? n : 100;
+    }
+  } else {
+    const fps = Number(animation.fps) > 0 ? Number(animation.fps) : 1;
+    totalMs = frames.length * (1000 / fps);
+  }
+
+  const frac = Math.min(1, Math.max(0, (Number(elapsedMs) || 0) / dur));
+  if (frac >= 1) {
+    return frames[frames.length - 1];
+  }
+
+  return sampleAnimationFrame({ ...animation, loop: false }, frac * totalMs);
+}
+
 function showFrame(node, frameInfo, frame) {
   const { media, columns, rows, frameWidth, frameHeight, filling, size } = frameInfo;
   const image = node.firstElementChild;

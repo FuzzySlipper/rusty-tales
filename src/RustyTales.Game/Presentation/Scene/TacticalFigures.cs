@@ -1060,7 +1060,7 @@ public sealed class TacticalFigures : IDisposable
         // SpritePlaybacks reference Appearances and must be disposed first regardless of retirement order.
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            if (_retired[i] is SpritePlayback)
+            if (_retired[i] is SpritePlayback or SheetPlayback)
             {
                 _retired[i].Dispose();
             }
@@ -1068,7 +1068,7 @@ public sealed class TacticalFigures : IDisposable
 
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            if (_retired[i] is not SpritePlayback)
+            if (_retired[i] is not (SpritePlayback or SheetPlayback))
             {
                 _retired[i].Dispose();
             }

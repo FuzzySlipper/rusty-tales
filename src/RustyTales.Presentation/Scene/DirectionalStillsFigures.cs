@@ -209,23 +209,22 @@ public sealed class DirectionalStillsFigure : IFigure
             return;
         }
 
+        double total = Math.Max(0.0, durationSeconds);
+        SheetAnimationClip timedClip = total > 0.0
+            ? baseClip.WithLoop(false).ScaledToDuration(total)
+            : baseClip.WithLoop(false);
+
         _animation = animation;
-        _activeClip = null;
-        _poses = baseClip.Frames;
+        _activeClip = timedClip;
+        _poses = timedClip.Frames;
+        _frameSeconds = timedClip.FrameDelaysMs[0] / 1000.0;
         _loop = false;
         _directional = _art.IsDirectional(animation);
         _timed = true;
-        if (durationSeconds <= 0f)
-        {
-            _frameSeconds = 0;
-            _elapsed = 0;
-            Show(_poses[^1], _view);
-            return;
-        }
-
-        _frameSeconds = durationSeconds / (double)_poses.Length;
-        _elapsed = Math.Clamp(elapsedSeconds, 0f, durationSeconds);
-        int pose = PoseAt(_poses, _frameSeconds, loop: false, _elapsed);
+        _elapsed = total > 0.0
+            ? Math.Clamp(elapsedSeconds, 0.0, total)
+            : timedClip.TotalDurationSeconds;
+        int pose = SheetAnimationTiming.SampleFrameAtSeconds(timedClip, _elapsed);
         Show(pose, _view);
     }
 

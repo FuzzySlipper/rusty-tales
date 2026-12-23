@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
-import { picture, sampleAnimationFrame } from '../../src/ui/dom.js';
+import { picture, sampleAnimationFrame, sampleTimedAnimationFrame } from '../../src/ui/dom.js';
+import { createViewmodel } from '../../src/ui/panels/viewmodel.js';
 
 test('sampleAnimationFrame honors per-frame frameDelaysMs and loopFrom (#12131)', () => {
   const anim = {
@@ -127,4 +128,73 @@ test('DOM picture() steps sheet frames with frameDelaysMs and loopFrom (#12131)'
     globalThis.requestAnimationFrame = origRaf;
     globalThis.performance = origPerf;
   }
+});
+
+test('sampleTimedAnimationFrame and viewmodel timed action phases honor frameDelaysMs (#12131)', () => {
+  const weighted = {
+    frames: [0, 1, 2, 3],
+    frameDelaysMs: [100, 50, 100, 200],
+    loop: true,
+    loopFrom: 1,
+  };
+
+  // 450 ms phase: 160 ms must show frame 2 (not equal-division frame 1).
+  assert.equal(sampleTimedAnimationFrame(weighted, 0, 450), 0);
+  assert.equal(sampleTimedAnimationFrame(weighted, 120, 450), 1);
+  assert.equal(sampleTimedAnimationFrame(weighted, 160, 450), 2);
+  assert.equal(sampleTimedAnimationFrame(weighted, 255, 450), 3);
+  assert.equal(sampleTimedAnimationFrame(weighted, 450, 450), 3);
+  assert.equal(sampleTimedAnimationFrame(weighted, 900, 450), 3); // one-shot holds last frame
+
+  // Stretched 900 ms phase scales weights proportionally: 320 ms -> frame 2, 510 ms -> frame 3.
+  assert.equal(sampleTimedAnimationFrame(weighted, 320, 900), 2);
+  assert.equal(sampleTimedAnimationFrame(weighted, 510, 900), 3);
+
+  // Verify live DOM viewmodel panel selects weighted frame 2 at 160/450 ms and frame 3 at 255/450 ms.
+  const { root } = createDomShim();
+  const surface = document.createElement('div');
+  surface.getBoundingClientRect = () => ({ width: 640, height: 360 });
+  root.append(surface);
+  const vmPanel = createViewmodel(surface);
+
+  const makeView = (phaseElapsedMs, phaseDurationMs = 450) => ({
+    screen: 'play',
+    camera: { controls: 'fps', yaw: 0, pitch: 0 },
+    viewmodel: {
+      sheet: {
+        url: '/img/blade.png',
+        width: 256,
+        height: 64,
+        frame: [64, 64],
+        animations: {
+          strike: weighted,
+        },
+      },
+      phase: 'effect',
+      clip: 'strike',
+      phaseElapsedMs,
+      phaseDurationMs,
+      moving: false,
+      holding: false,
+      charge: 0,
+      scale: 1,
+      motionProfile: 'none',
+    },
+  });
+
+  // 4-column strip: frame 0 -> 0%, frame 1 -> 33.333...%, frame 2 -> 66.666...%, frame 3 -> 100%
+  vmPanel.render(makeView(160, 450));
+  const sprite = surface.querySelector('.gb-viewmodel-sprite');
+  assert.equal(sprite.style.backgroundPosition, `${(2 / 3) * 100}% 0%`);
+
+  vmPanel.render(makeView(255, 450));
+  assert.equal(sprite.style.backgroundPosition, '100% 0%');
+
+  vmPanel.render(makeView(600, 450));
+  assert.equal(sprite.style.backgroundPosition, '100% 0%');
+
+  vmPanel.render(makeView(320, 900));
+  assert.equal(sprite.style.backgroundPosition, `${(2 / 3) * 100}% 0%`);
+
+  vmPanel.dispose();
 });

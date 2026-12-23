@@ -196,33 +196,35 @@ public sealed class BillboardFigure : IFigure
             return;
         }
 
+        double total = Math.Max(0.0, durationSeconds);
+        SheetAnimationClip timedClip = total > 0.0
+            ? clip.WithLoop(false).ScaledToDuration(total)
+            : clip.WithLoop(false);
+        double clampedSeconds = total > 0.0
+            ? Math.Clamp(elapsedSeconds, 0.0, total)
+            : timedClip.TotalDurationSeconds;
+
         if (!_art.IsLit)
         {
-            Play(animation, loop: false);
-            if (_playback is not null && durationSeconds > 0f)
+            if (_appearance is not null)
             {
-                double frac = Math.Clamp(elapsedSeconds / (double)durationSeconds, 0.0, 1.0);
-                int step = Math.Clamp((int)Math.Floor(frac * clip.Frames.Length), 0, clip.Frames.Length - 1);
-                _playback.SelectFrame(clip.Frames[step]);
+                SheetPlayback next = _art.PlaySheet(_appearance, timedClip);
+                next.SeekToSeconds(clampedSeconds);
+                _playback?.Dispose();
+                _playback = next;
+                _animation = animation;
             }
 
             return;
         }
 
         _animation = animation;
-        _litClip = clip.WithLoop(false);
-        double total = Math.Max(0, durationSeconds);
-        double clamped = Math.Clamp(elapsedSeconds, 0, total);
-        if (total <= 0)
-        {
-            _litFrameIndex = Math.Clamp(clip.Frames[^1], 0, Math.Max(0, _art.FrameCount - 1));
-            _litElapsedMs = 0;
-            return;
-        }
-
-        int litStep = Math.Clamp((int)Math.Floor((clamped / total) * clip.Frames.Length), 0, clip.Frames.Length - 1);
-        _litFrameIndex = Math.Clamp(clip.Frames[litStep], 0, Math.Max(0, _art.FrameCount - 1));
-        _litElapsedMs = clamped * 1000.0;
+        _litClip = timedClip;
+        _litElapsedMs = clampedSeconds * 1000.0;
+        _litFrameIndex = Math.Clamp(
+            SheetAnimationTiming.SampleFrame(_litClip, _litElapsedMs),
+            0,
+            Math.Max(0, _art.FrameCount - 1));
     }
 
     public Transform Place(FigurePose pose)

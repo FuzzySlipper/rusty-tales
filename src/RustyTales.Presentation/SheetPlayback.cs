@@ -141,6 +141,31 @@ public sealed class SheetPlayback : IDisposable
         return Step(dt);
     }
 
+    /// <summary>Seeks the clip clock to <paramref name="elapsedMs"/> milliseconds and updates the displayed frame; returns true when the frame changed.</summary>
+    public bool SeekToMs(double elapsedMs)
+    {
+        if (_disposed || _clip is null || _clip.Frames.Length == 0)
+        {
+            return false;
+        }
+
+        _elapsedMs = Math.Max(0.0, elapsedMs);
+        int nextStep = SheetAnimationTiming.SampleStepIndex(_clip, _elapsedMs);
+        int nextFrame = Math.Clamp(_clip.Frames[nextStep], 0, _atlasFrameCount - 1);
+        _stepIndex = nextStep;
+        if (nextFrame == _currentFrame)
+        {
+            return false;
+        }
+
+        _currentFrame = nextFrame;
+        _graphics.SelectSpritePlaybackFrame(new SpritePlaybackFrameSelectionRequest(_playback, (uint)nextFrame));
+        return true;
+    }
+
+    /// <summary>Seeks the clip clock to <paramref name="elapsedSeconds"/> seconds and updates the displayed frame; returns true when the frame changed.</summary>
+    public bool SeekToSeconds(double elapsedSeconds) => SeekToMs(elapsedSeconds * 1000.0);
+
     /// <summary>Jumps immediately to a specific atlas <paramref name="frameIndex"/>.</summary>
     public bool SelectFrame(int frameIndex)
     {

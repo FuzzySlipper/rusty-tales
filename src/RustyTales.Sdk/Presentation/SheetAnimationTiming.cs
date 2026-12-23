@@ -31,6 +31,40 @@ public sealed record SheetAnimationClip(
     public SheetAnimationClip WithLoop(bool loop) =>
         loop == Loop ? this : this with { Loop = loop };
 
+    /// <summary>
+    /// Returns a copy of this clip whose per-frame delays are proportionally scaled
+    /// to sum to <paramref name="durationSeconds"/> while preserving relative frame weights.
+    /// </summary>
+    public SheetAnimationClip ScaledToDuration(double durationSeconds)
+    {
+        double targetMs = durationSeconds * 1000.0;
+        if (Frames.Length == 0 || targetMs <= 0.0 || Math.Abs(TotalDurationMs - targetMs) <= 1e-9)
+        {
+            return this;
+        }
+
+        double[] scaled = new double[Frames.Length];
+        if (TotalDurationMs > 0.0)
+        {
+            double factor = targetMs / TotalDurationMs;
+            for (int i = 0; i < Frames.Length; i++)
+            {
+                scaled[i] = FrameDelaysMs[i] * factor;
+            }
+        }
+        else
+        {
+            double each = targetMs / Frames.Length;
+            for (int i = 0; i < Frames.Length; i++)
+            {
+                scaled[i] = each;
+            }
+        }
+
+        double effectiveFps = (Frames.Length * 1000.0) / targetMs;
+        return new SheetAnimationClip(Frames, scaled, Loop, LoopFrom, effectiveFps, HasExplicitDelays);
+    }
+
     private static double Sum(double[] values, int start, int end)
     {
         double total = 0;
