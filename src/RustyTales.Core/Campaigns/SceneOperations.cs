@@ -520,9 +520,16 @@ public sealed class SceneOperations(CampaignRunner runner)
                     }
 
                     bool explicitSilentDamage = operation.TryGetProperty("silent", out JsonElement dmgSilentEl) && dmgSilentEl.ValueKind == JsonValueKind.True;
-                    if (explicitSilentDamage && affectedCharacter is not null)
+                    if (affectedCharacter is not null)
                     {
-                        _silentTouched.Add(affectedCharacter);
+                        if (explicitSilentDamage)
+                        {
+                            _silentTouched.Add(affectedCharacter);
+                        }
+                        else
+                        {
+                            _silentTouched.Remove(affectedCharacter);
+                        }
                     }
 
                     bool silentDamage = explicitSilentDamage || !runner.IsNoticeable(affectedCharacter);
@@ -635,9 +642,16 @@ public sealed class SceneOperations(CampaignRunner runner)
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
                     bool explicitSilentSetTrack = operation.TryGetProperty("silent", out JsonElement stSilentEl) && stSilentEl.ValueKind == JsonValueKind.True;
-                    if (explicitSilentSetTrack && affectedCharacter is not null)
+                    if (affectedCharacter is not null)
                     {
-                        _silentTouched.Add(affectedCharacter);
+                        if (explicitSilentSetTrack)
+                        {
+                            _silentTouched.Add(affectedCharacter);
+                        }
+                        else
+                        {
+                            _silentTouched.Remove(affectedCharacter);
+                        }
                     }
 
                     bool silentSetTrack = explicitSilentSetTrack || !runner.IsNoticeable(affectedCharacter);
@@ -1945,10 +1959,10 @@ public sealed class SceneOperations(CampaignRunner runner)
             }
 
             bool opSilent = operation.TryGetProperty("silent", out JsonElement opSilentEl) && opSilentEl.ValueKind == JsonValueKind.True;
-            NoteDeath(selfCharacter, selfMember, self, evaluator, facts, opSilent || (selfCharacter is not null && _silentTouched.Contains(selfCharacter)));
+            NoteDeath(selfCharacter, selfMember, self, evaluator, facts, opSilent);
             if (!ReferenceEquals(creature, self))
             {
-                NoteDeath(character, member, creature, evaluator, facts, opSilent || (character is not null && _silentTouched.Contains(character)));
+                NoteDeath(character, member, creature, evaluator, facts, opSilent);
             }
         }
 

@@ -228,9 +228,9 @@ public sealed partial class CampaignRunner
     /// <summary>Queues deferred script work to resume in order once <c>continue</c> clears the current <c>page_wait</c> pause (#12202).</summary>
     internal void DeferAfterPageWait(Action<DomainContext> continuation)
     {
-        if (_resumingPageWaitContinuation)
+        if (_resumedPageWaitContinuations is not null)
         {
-            _pendingPageWaitContinuations.AddFirst(continuation);
+            _resumedPageWaitContinuations.Add(continuation);
         }
         else
         {
@@ -239,7 +239,7 @@ public sealed partial class CampaignRunner
     }
 
     private bool _awaitingPageWait;
-    private bool _resumingPageWaitContinuation;
+    private List<Action<DomainContext>>? _resumedPageWaitContinuations;
     private Definition? _pendingPageWaitNext;
     private readonly LinkedList<Action<DomainContext>> _pendingPageWaitContinuations = [];
 
@@ -1221,15 +1221,21 @@ public sealed partial class CampaignRunner
                 while (!_awaitingPageWait && _pendingPageWaitContinuations.First is LinkedListNode<Action<DomainContext>> nextNode)
                 {
                     _pendingPageWaitContinuations.RemoveFirst();
-                    bool outerResuming = _resumingPageWaitContinuation;
-                    _resumingPageWaitContinuation = true;
+                    List<Action<DomainContext>>? outerResumed = _resumedPageWaitContinuations;
+                    List<Action<DomainContext>> staged = [];
+                    _resumedPageWaitContinuations = staged;
                     try
                     {
                         nextNode.Value(Context(dice, facts));
                     }
                     finally
                     {
-                        _resumingPageWaitContinuation = outerResuming;
+                        _resumedPageWaitContinuations = outerResumed;
+                        // Prepend newly-deferred continuations ahead of older pending work while preserving their FIFO order (R12202-3).
+                        for (int i = staged.Count - 1; i >= 0; i--)
+                        {
+                            _pendingPageWaitContinuations.AddFirst(staged[i]);
+                        }
                     }
                 }
 

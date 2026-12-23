@@ -273,6 +273,22 @@ public sealed class SimulationAndCharacterFollowUpTests
         Assert.Equal(0, verboseCode);
         Assert.Contains("Mira dies.", verboseOut, StringComparison.Ordinal);
         Assert.Contains("Hero dies.", verboseOut, StringComparison.Ordinal);
+
+        // A silent nonlethal hit followed by a visible lethal hit in the same apply list must keep the first hit
+        // quiet while printing both the visible lethal hit and "Hero dies." (R12221-2).
+        string mixedScriptPath = Path.Combine(scratch.Root, "mixed-lethal.script");
+        File.WriteAllText(mixedScriptPath, "mixed-silent-then-visible-lethal\n");
+        (int mixedCode, string mixedOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "1",
+            "--script", mixedScriptPath);
+        Assert.Equal(0, mixedCode);
+        Assert.DoesNotContain("Hero loses 2 health", mixedOut, StringComparison.Ordinal);
+        Assert.Contains("Hero loses 18 health (0 left).", mixedOut, StringComparison.Ordinal);
+        Assert.Contains("Hero dies.", mixedOut, StringComparison.Ordinal);
     }
 
     private static ModuleSet LoadCompiled(TempModules scratch, string campDir, string rulesDir)
@@ -510,6 +526,16 @@ public sealed class SimulationAndCharacterFollowUpTests
         command("place-hidden", () => { op({ op: "set_position", character: character_id("ar-folk:scout_def", "s1"), position: { area: "ar-folk:vault", at: [0, 0] } }); });
         command("silent-party-wound", () => { op({ op: "apply", creature: "ar-folk.hero", silent: true, do: { op: "damage", amount: "2" } }); });
         command("silent-lethal-party", () => { op({ op: "apply", creature: "ar-folk.hero", do: { op: "damage", amount: "99", silent: true } }); });
+        command("mixed-silent-then-visible-lethal", () => {
+          op({
+            op: "apply",
+            creature: "ar-folk.hero",
+            operations: [
+              { op: "damage", amount: "2", silent: true },
+              { op: "damage", amount: "99" },
+            ],
+          });
+        });
         command("state", () => { say(`down=${character(MIRA).vitals.down}`); });
         command("settle", () => { op({ op: "settle_moment" }); });
         command("news", () => {

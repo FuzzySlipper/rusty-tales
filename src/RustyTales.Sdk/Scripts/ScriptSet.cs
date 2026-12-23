@@ -551,15 +551,52 @@ public sealed partial class ScriptSet
     /// <summary>Runs every module's script handler of <paramref name="point"/>, in load order.</summary>
     internal void Raise(DomainContext context, EventPoint point, IReadOnlyList<(string Name, ScriptArg Value)> fields)
     {
-        foreach (ModuleScriptsLoaded module in _modules.Where(candidate => candidate.Events.Contains(point.Name)))
+        List<ModuleScriptsLoaded> targets = _modules.Where(candidate => candidate.Events.Contains(point.Name)).ToList();
+        RaiseTargets(context, point, fields, targets, 0);
+    }
+
+    private void RaiseTargets(
+        DomainContext context,
+        EventPoint point,
+        IReadOnlyList<(string Name, ScriptArg Value)> fields,
+        IReadOnlyList<ModuleScriptsLoaded> targets,
+        int startIndex)
+    {
+        for (int i = startIndex; i < targets.Count; i++)
         {
+            if (context.IsPageWaitPaused)
+            {
+                int deferredIndex = i;
+                context.DeferAfterPageWait(next => RaiseTargets(next, point, fields, targets, deferredIndex));
+                return;
+            }
+
+            ModuleScriptsLoaded module = targets[i];
             Call(context, module, $"on {point.Name}", handlers => handlers.Events[point.Name], (engine, handler, state) =>
                 engine.Call(handler, JsValue.Undefined, [Fields(engine, fields), state]));
+            if (context.IsPageWaitPaused && i + 1 < targets.Count)
+            {
+                int nextIndex = i + 1;
+                context.DeferAfterPageWait(next => RaiseTargets(next, point, fields, targets, nextIndex));
+                return;
+            }
         }
     }
 
     /// <summary>Dispatches a declared typed exported event (<c>emitEvent(name, payload)</c>) after the emitting handler commits.</summary>
     private bool DispatchExportedEvent(DomainContext context, string senderModule, string eventKey, JsonElement payload)
+    {
+        List<ModuleScriptsLoaded> targets = _modules.Where(candidate => candidate.ExportedEvents.Contains(eventKey)).ToList();
+        return DispatchExportedEventTargets(context, senderModule, eventKey, payload, targets, 0);
+    }
+
+    private bool DispatchExportedEventTargets(
+        DomainContext context,
+        string senderModule,
+        string eventKey,
+        JsonElement payload,
+        IReadOnlyList<ModuleScriptsLoaded> targets,
+        int startIndex)
     {
         if (_eventDepth >= MaxEventDepth)
         {
@@ -571,13 +608,27 @@ public sealed partial class ScriptSet
         _eventDepth++;
         try
         {
-            foreach (ModuleScriptsLoaded target in _modules.Where(candidate => candidate.ExportedEvents.Contains(eventKey)))
+            for (int i = startIndex; i < targets.Count; i++)
             {
+                if (context.IsPageWaitPaused)
+                {
+                    int deferredIndex = i;
+                    context.DeferAfterPageWait(next => DispatchExportedEventTargets(next, senderModule, eventKey, payload, targets, deferredIndex));
+                    break;
+                }
+
+                ModuleScriptsLoaded target = targets[i];
                 mutated |= Call(context, target, $"on {eventKey}", handlers => handlers.Events[eventKey], (engine, handler, state) =>
                 {
                     engine.Call(handler, JsValue.Undefined, [ScriptSchema.ToScript(engine, payload), state]);
                     return true;
                 });
+                if (context.IsPageWaitPaused && i + 1 < targets.Count)
+                {
+                    int nextIndex = i + 1;
+                    context.DeferAfterPageWait(next => DispatchExportedEventTargets(next, senderModule, eventKey, payload, targets, nextIndex));
+                    break;
+                }
             }
         }
         finally
@@ -1132,6 +1183,18 @@ public sealed partial class ScriptSet
         IReadOnlyList<Func<DomainContext, bool>> effects,
         IReadOnlyList<(string EventKey, JsonElement Payload)> postCommitEvents)
     {
+        if (commitContext.IsPageWaitPaused)
+        {
+            if (effects.Count > 0 || postCommitEvents.Count > 0)
+            {
+                List<Func<DomainContext, bool>> deferredEffects = effects.ToList();
+                List<(string EventKey, JsonElement Payload)> deferredEvents = postCommitEvents.ToList();
+                commitContext.DeferAfterPageWait(next => RunEffects(next, moduleId, deferredEffects, deferredEvents));
+            }
+
+            return false;
+        }
+
         bool mutated = false;
         for (int i = 0; i < effects.Count; i++)
         {

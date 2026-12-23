@@ -273,6 +273,61 @@ public sealed class ForcedRngAndPageWaitTraceTests
             step.RawState.Entries["scripts"]!["parity-camp"]!["stage"]!.GetValue<int>();
     }
 
+    [Fact]
+    public void ScriptedPageWaits_PreserveOrderAcrossExportedAction_AndMultipleEventSubscribers()
+    {
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WriteParityFixture(scratch);
+        ValidateAll(scratch, campDir, rulesDir);
+
+        // 1. Exported action inside a paused script (R12202-3):
+        //    Command emits A, calls parity-rules:bc (emits B then C), then emits D.
+        //    Continues must produce exact unpaused execution order: A, B, C, D.
+        string actionScript = Path.Combine(scratch.Root, "action-order.txt");
+        File.WriteAllText(actionScript, "continue\ncontinue\naction-pages\ncontinue\ncontinue\ncontinue\ncontinue\n");
+        string actionTracePath = Path.Combine(scratch.Root, "action-order.jsonl");
+        (int actionCode, string actionOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--pause-on-page-wait",
+            "--script", actionScript,
+            "--trace", actionTracePath);
+        Assert.True(actionCode == 0, actionOut);
+
+        TraceDocument actionDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(actionTracePath));
+        // Steps 3..6 are A, B, C, D; step 7 closes the final page wait.
+        Assert.Equal("Page A", Assert.Single(actionDoc.Steps[3].Facts, f => f.Kind == "text").Text);
+        Assert.Equal("Page B", Assert.Single(actionDoc.Steps[4].Facts, f => f.Kind == "text").Text);
+        Assert.Equal("Page C", Assert.Single(actionDoc.Steps[5].Facts, f => f.Kind == "text").Text);
+        Assert.Equal("Page D", Assert.Single(actionDoc.Steps[6].Facts, f => f.Kind == "text").Text);
+        Assert.DoesNotContain(actionDoc.Steps[7].Facts, f => f.Kind == "text");
+
+        // 2. Multiple subscribers to one exported event (R12202-2):
+        //    Both parity-rules and parity-camp subscribe to parity-rules:multi with a page_wait emit_text.
+        //    First subscriber emits Sub 1 on the command step; second subscriber emits Sub 2 only on continue.
+        string subScript = Path.Combine(scratch.Root, "multi-sub.txt");
+        File.WriteAllText(subScript, "continue\ncontinue\nmulti-sub\ncontinue\ncontinue\n");
+        string subTracePath = Path.Combine(scratch.Root, "multi-sub.jsonl");
+        (int subCode, string subOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--pause-on-page-wait",
+            "--script", subScript,
+            "--trace", subTracePath);
+        Assert.True(subCode == 0, subOut);
+
+        TraceDocument subDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(subTracePath));
+        Assert.Equal("Sub 1", Assert.Single(subDoc.Steps[3].Facts, f => f.Kind == "text").Text);
+        Assert.Equal("Sub 2", Assert.Single(subDoc.Steps[4].Facts, f => f.Kind == "text").Text);
+        Assert.DoesNotContain(subDoc.Steps[5].Facts, f => f.Kind == "text");
+    }
+
     private static void ValidateAll(TempModules scratch, string campDir, string rulesDir)
     {
         (int rulesCode, string rulesOut) = CampaignTests.Run(scratch, "module", "validate", rulesDir, "--modules", scratch.Root);
@@ -298,7 +353,7 @@ public sealed class ForcedRngAndPageWaitTraceTests
         """);
 
         string rulesDir = Path.Combine(scratch.Root, "parity-rules");
-        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
         File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
         {
           "format": 1,
@@ -307,8 +362,34 @@ public sealed class ForcedRngAndPageWaitTraceTests
           "version": "0.1.0",
           "title": "Parity Rules",
           "requires": [],
-          "provenance": "Test fixture."
+          "provenance": "Test fixture.",
+          "scripts": {
+            "files": ["scripts/rules.ts"],
+            "exports": {
+              "actions": {
+                "bc": { "description": "Emits page B then page C.", "params": {} },
+                "broadcast": { "description": "Emits parity-rules:multi.", "params": {} }
+              },
+              "events": {
+                "multi": { "description": "Broadcast event for multi-subscriber page wait test.", "payload": { "record": {} } }
+              }
+            }
+          }
         }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "rules.ts"), """
+        exportAction("bc", () => {
+          op({ op: "emit_text", text: "Page B", page_wait: true });
+          op({ op: "emit_text", text: "Page C", page_wait: true });
+          return undefined;
+        });
+        exportAction("broadcast", () => {
+          emitEvent("multi", {});
+          return undefined;
+        });
+        on("parity-rules:multi", () => {
+          op({ op: "emit_text", text: "Sub 1", page_wait: true });
+        });
         """);
         File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
         [
@@ -369,6 +450,17 @@ public sealed class ForcedRngAndPageWaitTraceTests
           set("stage", 1);
           op({ op: "emit_text", text: "Script page B", message_id: "w7.msg.11", page_wait: true });
           set("stage", 2);
+        });
+        command("action-pages", () => {
+          op({ op: "emit_text", text: "Page A", page_wait: true });
+          action("parity-rules:bc", {});
+          op({ op: "emit_text", text: "Page D", page_wait: true });
+        });
+        command("multi-sub", () => {
+          action("parity-rules:broadcast", {});
+        });
+        on("parity-rules:multi", () => {
+          op({ op: "emit_text", text: "Sub 2", page_wait: true });
         });
         """);
         return (campDir, rulesDir);
