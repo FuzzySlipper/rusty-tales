@@ -261,7 +261,10 @@ internal sealed class SceneView : IDisposable
     private double _lastFpsCameraPitch;
     private bool _hasLastFpsCamera;
     private Definition? _shownPicture;
-    private SpritePlayback? _picturePlayback;
+    private int? _shownPictureFrame;
+    private SheetPlayback? _picturePlayback;
+    private ResolvedView2D? _activeView2D;
+    private bool _renderingView2D;
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
     private readonly FxPreviewStage _fxPreview;
@@ -334,6 +337,13 @@ internal sealed class SceneView : IDisposable
         _fx = new EnvironmentalFx(engine, _ids);
         _fxPreview = new FxPreviewStage(engine, _ids, _fx);
         _vignette = new VignettePlayer(engine, _ids, _fx);
+        _vignette.OnBeatAudio = (set, sound, _) =>
+        {
+            if (sound is not null)
+            {
+                _activeSession?.EnqueueSfx(set, sound);
+            }
+        };
         _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor);
         _attachmentHost = new AttachmentHost(engine, library, _fx, _art.TextureFor);
         _combatChoreography = new CombatChoreography(
@@ -400,6 +410,16 @@ internal sealed class SceneView : IDisposable
 
     internal VignettePlayer Vignette => _vignette;
 
+    internal CombatScene Combat => _combat;
+
+    internal ResolvedView2D? ActiveView2D => _activeView2D;
+
+    internal bool IsRenderingView2D => _renderingView2D;
+
+    internal int? ActivePictureFrame => _picturePlayback?.CurrentFrame ?? _shownPictureFrame;
+
+    internal IReadOnlyList<IFigure> PropFigures => _props.Select(p => p.Figure).ToList();
+
     internal FxPreviewStage FxPreview => _fxPreview;
 
     /// <summary>The decal images currently placed in the view (rusty-engine #11971).</summary>
@@ -429,7 +449,7 @@ internal sealed class SceneView : IDisposable
 
         // Host time when the update has it; an inspection or held-time manual step has none, and moves by its steps.
         _presentSeconds = hostSeconds > 0 ? hostSeconds : _admittedSeconds;
-        _frames.SetDelta(_admittedSeconds);
+        _frames.SetDelta(_admittedSeconds, _presentSeconds);
     }
 
     /// <summary>Whether the viewport cover is currently held while the Engine prepares shaders and deferred resources for a newly entered area or fight.</summary>
@@ -517,6 +537,8 @@ internal sealed class SceneView : IDisposable
         _isClassicOverhead = false;
         _overheadLayout = null;
         _worldCameraSpec = null;
+        _activeView2D = null;
+        _renderingView2D = false;
         CombatLightingState? combatLighting = null;
         if (!_fxPreview.IsActive && session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
@@ -613,19 +635,45 @@ internal sealed class SceneView : IDisposable
                 }
 
                 SceneFacts scene = new(facts, jointAttachments);
+                ResolvedView2D? view2d = !isOverhead ? AreaView2D.ResolveForParty(runner) : null;
+                _activeView2D = view2d;
+                bool useView2D = view2d is not null && !paperdoll;
+                _renderingView2D = useView2D;
+
                 AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, areaViewMode, dark, lighting);
-                AreaLayout layout = ShowArea(areaScene, scene);
-                _overheadLayout = isOverhead ? layout : null;
-                ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
-                ShowAttachedBoardIndicators(runner, state.Area, facts, dark, isOverhead, lighting);
-                (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
-                    ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
-                    : (state.X + 0.5f, state.Y + 0.5f);
-                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY));
-                ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
-                ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
-                ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
-                ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
+                AreaLayout layout;
+                if (useView2D)
+                {
+                    // Suppress 3D area mesh and world props while the 2D view provider supplies the main view;
+                    // leaving the renderer ensures exiting the area or clearing view_2d restores 3D cleanly.
+                    _areaRenderer?.Leave();
+                    _areaRenderer = null;
+                    _areaKey = null;
+                    RetireAreaFigures();
+                    _prefabs.Clear();
+                    _fx.Clear();
+                    _tactical.Clear();
+                    _formationView.Clear();
+                    _groundArea = (runner, state.Area);
+                    AreaMap view2dMap = runner.Grid.PlayerMap(state.Area);
+                    layout = AreaLayout.Grid(view2dMap.Width, view2dMap.Height);
+                    _layout = layout;
+                }
+                else
+                {
+                    layout = ShowArea(areaScene, scene);
+                    _overheadLayout = isOverhead ? layout : null;
+                    ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
+                    ShowAttachedBoardIndicators(runner, state.Area, facts, dark, isOverhead, lighting);
+                    (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
+                        ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
+                        : (state.X + 0.5f, state.Y + 0.5f);
+                    _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY));
+                    ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
+                    ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
+                    ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
+                    ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
+                }
 
                 WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
                 _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
@@ -756,7 +804,7 @@ internal sealed class SceneView : IDisposable
                     }
                 }
 
-                if (!paperdoll)
+                if (!paperdoll && !useView2D)
                 {
                     _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
                 }
@@ -765,8 +813,11 @@ internal sealed class SceneView : IDisposable
                     _fx.Clear();
                 }
 
-                // An event's picture covers the view until the party moves; otherwise the cell's backdrop shows.
-                Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state);
+                // An event's picture covers the view until the party moves; otherwise the cell's backdrop or area view_2d shows.
+                Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state) ?? view2d?.Asset;
+                int? shownFrame = paperdoll || state.Picture is not null || Backdrop(rules, state) is not null
+                    ? null
+                    : view2d?.FrameIndex;
                 if (shown is not null && shown.Type == DefinitionTypes.Vignette)
                 {
                     StopPicture();
@@ -777,11 +828,14 @@ internal sealed class SceneView : IDisposable
                     _vignette.Stop();
                     if (shown is not null && _art.PictureOf(rules, session.Set, shown) is PictureArt picture)
                     {
-                        if (shown != _shownPicture)
+                        if (shown != _shownPicture || shownFrame != _shownPictureFrame)
                         {
                             StopPicture();
                             _shownPicture = shown;
-                            _picturePlayback = picture.Play();
+                            _shownPictureFrame = shownFrame;
+                            _picturePlayback = shownFrame is int explicitFrame
+                                ? picture.ShowFrame(explicitFrame)
+                                : picture.PlaySheet();
                         }
 
                         facts.Add(new AppearanceFact(_backdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
@@ -794,7 +848,7 @@ internal sealed class SceneView : IDisposable
 
                 // Last, so an FX ending, first-person formation glide, or camera-driven FPS rig update between publishes can emit them again alone.
                 _tacticalFrom = (facts.Count, jointAttachments.Count);
-                if (!paperdoll)
+                if (!paperdoll && !useView2D)
                 {
                     _tactical.Emit(scene);
                     _formationView.Emit(scene);
@@ -1068,9 +1122,9 @@ internal sealed class SceneView : IDisposable
                 }
             }
 
-            if (_picturePlayback is SpritePlayback picture)
+            if (_picturePlayback is SheetPlayback picture)
             {
-                changed |= _frames.Advance(picture);
+                changed |= picture.Tick(_frames, usePresentClock: true);
             }
 
             if (_vignette.IsActive)
@@ -2341,11 +2395,12 @@ internal sealed class SceneView : IDisposable
                     continue;
                 }
 
+                JsonElement propEl = cell.GetProperty("prop");
                 JsonElement at = cell.GetProperty("at");
                 int cellX = at[0].GetInt32();
                 int cellY = at[1].GetInt32();
-                figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, Floor(cellX, cellY) + (overhead ? 0.04f : 0f), cellY + 0.5f), PropYaw(cell.GetProperty("prop")), figure.FacesRight));
+                StartPropAnimation(figure, propEl);
+                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, Floor(cellX, cellY) + (overhead ? 0.04f : 0f), cellY + 0.5f), PropYaw(propEl), figure.FacesRight));
                 _props.Add(new Prop(figure, cellIndex, cellX, cellY));
             }
         }
@@ -2368,7 +2423,7 @@ internal sealed class SceneView : IDisposable
                 int objY = at[1].GetInt32();
                 (int objW, int objH) = BoardObjects.ReadFootprint(obj);
                 string objId = obj.GetProperty("id").GetString()!;
-                figure.Play("idle");
+                StartPropAnimation(figure, obj);
                 Vector3 initialPos = ContinuousAreaConfig.IsContinuous(area)
                     && obj.TryGetProperty("pos", out JsonElement objPosEl)
                     && objPosEl.ValueKind == JsonValueKind.Array
@@ -2378,6 +2433,23 @@ internal sealed class SceneView : IDisposable
                 figure.Place(new FigurePose(initialPos, 0f, figure.FacesRight));
                 _props.Add(new Prop(figure, objectIndex, objX, objY, IsAreaObject: true, ObjectId: objId, Width: objW, Height: objH));
             }
+        }
+    }
+
+    private static void StartPropAnimation(IFigure figure, JsonElement placement)
+    {
+        string? requested = placement.TryGetProperty("animation", out JsonElement animEl) && animEl.ValueKind == JsonValueKind.String
+            ? animEl.GetString()
+            : null;
+        bool? loopOverride = placement.TryGetProperty("loop", out JsonElement loopEl) && (loopEl.ValueKind == JsonValueKind.True || loopEl.ValueKind == JsonValueKind.False)
+            ? loopEl.GetBoolean()
+            : null;
+        string? clip = !string.IsNullOrEmpty(requested) && figure.HasAnimation(requested)
+            ? requested
+            : figure.DefaultAnimation;
+        if (clip is not null)
+        {
+            figure.Play(clip, loopOverride);
         }
     }
 
@@ -2459,7 +2531,17 @@ internal sealed class SceneView : IDisposable
                     continue;
                 }
 
-                figure.Play("idle");
+                string? dynAnim = dyn.State.TryGetValue("animation", out string? stateAnim) && figure.HasAnimation(stateAnim)
+                    ? stateAnim
+                    : figure.DefaultAnimation;
+                if (dynAnim is not null)
+                {
+                    bool? dynLoop = dyn.State.TryGetValue("loop", out string? loopText) && bool.TryParse(loopText, out bool parsedLoop)
+                        ? parsedLoop
+                        : null;
+                    figure.Play(dynAnim, dynLoop);
+                }
+
                 visual = new DynamicPropVisual(dyn.Sprite, figure);
                 _dynamicProps[key] = visual;
             }
@@ -3066,7 +3148,7 @@ internal sealed class SceneView : IDisposable
 
         foreach (IDisposable retired in _retired)
         {
-            if (retired is SpritePlayback)
+            if (retired is SpritePlayback or SheetPlayback)
             {
                 retired.Dispose();
             }
@@ -3074,7 +3156,7 @@ internal sealed class SceneView : IDisposable
 
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            if (_retired[i] is not SpritePlayback)
+            if (_retired[i] is not (SpritePlayback or SheetPlayback))
             {
                 _retired[i].Dispose();
             }
@@ -3111,6 +3193,7 @@ internal sealed class SceneView : IDisposable
         _picturePlayback?.Dispose();
         _picturePlayback = null;
         _shownPicture = null;
+        _shownPictureFrame = null;
     }
 
     /// <summary>A camera drawing into the view panel; its vertical field of view holds, so a wider panel sees more to the sides.</summary>
@@ -3139,7 +3222,13 @@ internal sealed class SceneView : IDisposable
     /// <summary>What a character or class is drawn with, from the set's figures.</summary>
     private static CombatLook? FigureFor(RuleSet rules, ModuleSet set, Definition kind)
     {
-        return rules.Figures.TryGetValue(kind, out Definition? sprite) ? new CombatLook(rules, set, sprite, NoWardrobe) : null;
+        if (!rules.Figures.TryGetValue(kind, out Definition? sprite))
+        {
+            return null;
+        }
+
+        rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? anims);
+        return new CombatLook(rules, set, sprite, NoWardrobe, AnimationOverrides: anims);
     }
 
     /// <summary>
@@ -3159,9 +3248,25 @@ internal sealed class SceneView : IDisposable
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
         if (source?.Id is string characterId && state.Characters.AllCharacters.Find(characterId) is Character character)
         {
-            return CharacterFigure.Dress(rules, character) is FigureDress dress
-                ? new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)
-                : null;
+            if (CharacterFigure.Dress(rules, character) is FigureDress dress)
+            {
+                IReadOnlyDictionary<string, SheetAnimationClip>? anims = null;
+                if (character.Class is Definition cls && rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
+                {
+                    anims = clsAnims;
+                }
+
+                if (observed?.DefinitionId is string defId
+                    && rules.Find(DefinitionTypes.Character, defId, out _) is Definition charDef
+                    && rules.FigureAnimations.TryGetValue(charDef, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
+                {
+                    anims = charAnims;
+                }
+
+                return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims);
+            }
+
+            return null;
         }
 
         Definition? kind = observed?.DefinitionId is string definitionId
@@ -3215,7 +3320,7 @@ internal sealed class SceneView : IDisposable
 
         Definition wallSet = rules.Reference(area, "$.wall_set");
         Dictionary<string, UvRect> frames = SceneArt.Regions(wallSet, rules.ImageSizes[wallSet]);
-        return frames.TryGetValue("floor", out UvRect floor) && _art.ArtFor(set, wallSet) is SceneArt.Art art ? (art.Material, floor) : null;
+        return frames.TryGetValue("floor", out UvRect floor) && _art.ArtFor(set, wallSet) is SceneArt.Art art ? (art.GetOpaqueMaterial(_engine.Graphics), floor) : null;
     }
 
     /// <summary>The area's wall and cap frames for perimeter walls around an orthographic tactical arena.</summary>

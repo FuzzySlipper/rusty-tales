@@ -10,6 +10,8 @@ public static partial class DefinitionTypes
 
     public static IReadOnlyList<string> VignetteFits { get; } = ["cover", "contain", "stretch"];
 
+    public static IReadOnlyList<string> VignetteTransitions { get; } = ["fade", "cut"];
+
     private static readonly ObjectKind VignetteLayerKind = new(
     [
         new("asset", new ReferenceKind("asset", "picture"), true, "Layer visual asset (image or sheet PNG; must not be a video or nested vignette)."),
@@ -26,20 +28,39 @@ public static partial class DefinitionTypes
         new("fit", new EnumKind(VignetteFits), false, "Viewport fitting: \"cover\" (default), \"contain\", or \"stretch\"."),
     ]);
 
+    private static readonly ObjectKind VignetteBeatKind = new(
+    [
+        new("picture", new ReferenceKind("asset", "picture"), false, "Optional single background image or sheet PNG for this beat (shorthand for a single static layer when \"layers\" is omitted)."),
+        new("layers", new ListKind(VignetteLayerKind), false, "Optional ordered back-to-front list of 1–8 PNG image or sheet layers for this beat. Provide either \"layers\" or \"picture\"."),
+        new("duration", new NumberKind(), false, "Duration in seconds (> 0; defaults to the vignette's duration) before advancing to the next beat."),
+        new("fade_in", new NumberKind(), false, "Optional beat fade-in seconds (>= 0; defaults to the vignette's fade_in)."),
+        new("fade_out", new NumberKind(), false, "Optional beat fade-out seconds (>= 0; defaults to the vignette's fade_out)."),
+        new("transition", new EnumKind(VignetteTransitions), false, "Transition entering this beat: \"fade\" (default) or \"cut\"."),
+        new("text", new TextKind(), false, "Optional caption or narration line displayed during this beat."),
+        new("speaker", new TextKind(), false, "Optional speaker label for this beat's caption."),
+        new("sound", new ReferenceKind("asset", "sound"), false, "Optional one-shot sound effect played when this beat begins."),
+        new("voice", new ReferenceKind("asset", "sound"), false, "Optional voice-over audio cue played when this beat begins."),
+        new("music", new ReferenceKind("asset", "music"), false, "Optional music track started when this beat begins."),
+        new("fx", new ListKind(new ReferenceKind("fx")), false, "Optional ambient FX definitions overlaid during this beat."),
+        new("skippable", new BooleanKind(), false, "Whether this beat may be skipped (defaults to the vignette's skippable)."),
+    ]);
+
     public static DefinitionType Vignette { get; } = new(
         "vignette",
-        "A layered narrative motion plate: 1–8 (typically 2–5) PNG layers ordered back-to-front with smooth parallax pan, zoom, and opacity keyframes, optional ambient FX overlay (embers, snow, mist), and synchronized sound/music. Accepted anywhere a picture slot is used (event picture, cell backdrop, intro, boss reveal, ending); static contexts and headless play resolve its fallback still cleanly.",
+        "A layered narrative motion plate or multi-beat cutscene sequence: either 1–8 (typically 2–5) PNG/sheet layers ordered back-to-front with smooth parallax pan, zoom, and opacity keyframes, or ordered \"beats\" with per-beat layers/pictures, captions, voice/sound/music cues, transitions, and skippable stepping. Accepted anywhere a picture slot is used (event picture, cell backdrop, intro, boss reveal, ending); static contexts and headless play resolve its fallback still cleanly.",
         [
             new("name", new TextKind(), false, "Optional display name for Workbench and inspection."),
-            new("duration", new NumberKind(), false, "Duration in seconds (> 0; default 6.0) of the primary camera pan/zoom sweep."),
-            new("loop", new BooleanKind(), false, "If true (default), smoothly cycles/ping-pongs motion after the sweep; if false, holds at the final pose."),
+            new("duration", new NumberKind(), false, "Duration in seconds (> 0; default 6.0) of the primary camera pan/zoom sweep (or default beat duration when \"beats\" is used)."),
+            new("loop", new BooleanKind(), false, "If true (default for single-plate vignettes; false by default for multi-beat vignettes), smoothly cycles after the sweep/sequence; if false, holds at the final pose."),
             new("fade_in", new NumberKind(), false, "Global fade-in seconds (>= 0; default 0.45)."),
             new("fade_out", new NumberKind(), false, "Optional fade-out seconds (>= 0; default 0.0) when loop is false."),
-            new("fallback", new ReferenceKind("asset", "picture"), false, "Optional still image or sheet used in static contexts (thumbnails, combat backdrops); defaults to layers[0].asset."),
+            new("skippable", new BooleanKind(), false, "Whether the player may advance/skip this cutscene sequence (default true)."),
+            new("fallback", new ReferenceKind("asset", "picture"), false, "Optional still image or sheet used in static contexts (thumbnails, combat backdrops); defaults to layers[0].asset or beats[0]'s first visual."),
             new("fx", new ListKind(new ReferenceKind("fx")), false, "Optional ambient FX definitions overlaid in front of the vignette (such as rising embers, falling snow, or floating dust)."),
             new("sound", new ReferenceKind("asset", "sound"), false, "Optional audio asset or sound_bank played when the vignette begins."),
             new("music", new ReferenceKind("asset", "music"), false, "Optional music track started when the vignette plays."),
-            new("layers", new ListKind(VignetteLayerKind), true, "Ordered back-to-front list of 1–8 PNG image or sheet layers."),
+            new("layers", new ListKind(VignetteLayerKind), false, "Ordered back-to-front list of 1–8 PNG image or sheet layers. Give either \"layers\" or \"beats\"."),
+            new("beats", new ListKind(VignetteBeatKind), false, "Optional ordered multi-beat cutscene sequence (each beat carries its own picture/layers, duration, transition, caption/speaker, sound/voice/music, and fx). Give either \"layers\" or \"beats\"."),
         ],
         """
         {

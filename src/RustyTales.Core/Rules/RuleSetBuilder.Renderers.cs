@@ -181,7 +181,11 @@ public sealed partial class RuleSetBuilder
     /// <summary>A static mesh asset is a binary glTF 2.0 (.glb) prop or item mesh with no sheet/figure fields.</summary>
     private void CheckStaticMesh(Definition asset, ModuleSource source, string file)
     {
-        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Append("figure").Where(field => asset.Json.TryGetProperty(field, out _)))
+        foreach (string field in Media.SheetFields
+            .Concat(Media.VisualMaterialFields)
+            .Concat(Media.ImageOnlyFields)
+            .Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Append("figure")
+            .Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.mesh", $"$.{field}", $"\"{field}\" is not valid on a static mesh asset (media: \"mesh\").");
         }
@@ -220,7 +224,9 @@ public sealed partial class RuleSetBuilder
 
         foreach (string field in Media.SheetFields
             .Where(f => !(isParahuman && f == "wardrobe"))
-            .Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits")
+            .Concat(Media.VisualMaterialFields)
+            .Concat(Media.ImageOnlyFields)
+            .Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits")
             .Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.model", $"$.{field}", $"\"{field}\" is for images or sheets; this asset is a model. A model's figure settings go in \"figure\".");

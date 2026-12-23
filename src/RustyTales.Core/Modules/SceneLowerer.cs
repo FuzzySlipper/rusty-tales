@@ -17,7 +17,7 @@ internal static class SceneLowerer
 {
     private static readonly string[] TerminalFields = ["choices", "ask", "answer", "check", "combat", "teleport", "goto", "event", "end"];
     private static readonly string[] EffectFields = ["set", "give", "take", "open", "xp", "treasure"];
-    private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "answer", "check", "combat", "teleport", "goto", "event", "end"];
+    private static readonly string[] ActionFields = ["branch", "beats", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "answer", "check", "combat", "teleport", "goto", "event", "end"];
 
     public static List<Definition> Lower(Definition scene, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
@@ -162,6 +162,35 @@ internal static class SceneLowerer
         }
 
         bool hasBranch = node.TryGetProperty("branch", out JsonElement branch);
+        if (node.TryGetProperty("beats", out JsonElement beats))
+        {
+            if (beats.GetArrayLength() == 0)
+            {
+                Error(scene, diagnostics, "scene.beats", $"{nodePath}.beats", "A beats list needs at least one cutscene beat.");
+            }
+            else
+            {
+                for (int bi = 0; bi < beats.GetArrayLength(); bi++)
+                {
+                    JsonElement beat = beats[bi];
+                    string beatPath = $"{nodePath}.beats[{bi}]";
+                    if (beat.TryGetProperty("duration", out JsonElement bDur) && bDur.GetDouble() <= 0)
+                    {
+                        Error(scene, diagnostics, "scene.beats", $"{beatPath}.duration", "Beat duration must be > 0 seconds.");
+                    }
+
+                    bool hasContent = beat.TryGetProperty("say", out _)
+                        || beat.TryGetProperty("picture", out _)
+                        || beat.TryGetProperty("sound", out _)
+                        || beat.TryGetProperty("voice", out _)
+                        || beat.TryGetProperty("music", out _);
+                    if (!hasContent)
+                    {
+                        Error(scene, diagnostics, "scene.beats", beatPath, "Each cutscene beat needs at least one of \"say\", \"picture\", \"sound\", \"voice\", or \"music\".");
+                    }
+                }
+            }
+        }
         if (hasBranch)
         {
             if (branch.GetArrayLength() == 0)
@@ -334,7 +363,8 @@ internal static class SceneLowerer
             CheckLocalTarget(scene, target, $"{nodePath}.goto", nodes, outEdges, diagnostics);
             bool hasTakeRefusal = node.TryGetProperty("take", out JsonElement takeEl)
                 && (takeEl.TryGetProperty("on_refused", out _) || takeEl.TryGetProperty("on_refused_event", out _));
-            if (!hasBranch && !hasTakeRefusal)
+            bool hasPausingBeats = node.TryGetProperty("beats", out JsonElement beatsForLoop) && beatsForLoop.GetArrayLength() > 0;
+            if (!hasBranch && !hasTakeRefusal && !hasPausingBeats)
             {
                 directGoto[nodeId] = target;
             }
@@ -446,6 +476,92 @@ internal static class SceneLowerer
 
             obj["branches"] = branchesArray;
             steps.Add(new StepBuilder(obj, origins, IsBranch: true));
+        }
+
+        int beatsStartIndex = -1;
+        int beatsEndIndex = -1;
+        if (node.TryGetProperty("beats", out JsonElement beatsEl) && beatsEl.GetArrayLength() > 0)
+        {
+            bool skippable = !node.TryGetProperty("skippable", out JsonElement skipEl) || skipEl.GetBoolean();
+            bool hasFollowingContent = hasSay || hasEffects || hasChoices || hasAsk || hasAnswer
+                || node.TryGetProperty("check", out _)
+                || node.TryGetProperty("combat", out _)
+                || node.TryGetProperty("teleport", out _)
+                || node.TryGetProperty("end", out _)
+                || node.TryGetProperty("goto", out _)
+                || node.TryGetProperty("event", out _);
+            beatsStartIndex = steps.Count;
+            int beatCount = beatsEl.GetArrayLength();
+            for (int bi = 0; bi < beatCount; bi++)
+            {
+                JsonElement beat = beatsEl[bi];
+                string beatPath = $"{nodePath}.beats[{bi}]";
+                bool isLastBeat = bi == beatCount - 1;
+                string? bSpeaker = beat.TryGetProperty("speaker", out JsonElement bsEl) ? bsEl.GetString() : nodeSpeaker;
+                string? bSay = beat.TryGetProperty("say", out JsonElement bSayEl) ? bSayEl.GetString() : null;
+                string beatText = bSay is not null ? FormatLine(bSpeaker, bSay) : "...";
+                string? bPic = beat.TryGetProperty("picture", out JsonElement bPicEl) ? bPicEl.GetString() : (bi == 0 ? picture : null);
+                string bPicPath = beat.TryGetProperty("picture", out _) ? $"{beatPath}.picture" : picturePath;
+                string? bSound = beat.TryGetProperty("sound", out JsonElement bSndEl) ? bSndEl.GetString()
+                    : (beat.TryGetProperty("voice", out JsonElement bVoiceEl) ? bVoiceEl.GetString() : (bi == 0 ? sound : null));
+                string bSoundPath = beat.TryGetProperty("sound", out _) ? $"{beatPath}.sound"
+                    : (beat.TryGetProperty("voice", out _) ? $"{beatPath}.voice" : $"{nodePath}.sound");
+                string? bMusic = beat.TryGetProperty("music", out JsonElement bMusEl) ? bMusEl.GetString() : (bi == 0 ? music : null);
+                string bMusicPath = beat.TryGetProperty("music", out _) ? $"{beatPath}.music" : $"{nodePath}.music";
+                if (bi == 0)
+                {
+                    mediaAttached = true;
+                }
+
+                bool pauseThisBeat = !isLastBeat || hasFollowingContent;
+                if (pauseThisBeat)
+                {
+                    string continueLabel = beat.TryGetProperty("continue_label", out JsonElement clEl) && !string.IsNullOrWhiteSpace(clEl.GetString())
+                        ? clEl.GetString()!
+                        : "Continue";
+                    JsonArray beatOptions = new()
+                    {
+                        new JsonObject { ["label"] = continueLabel },
+                    };
+                    if (skippable && !isLastBeat)
+                    {
+                        beatOptions.Add((JsonNode?)new JsonObject { ["label"] = "Skip" });
+                    }
+
+                    JsonObject beatMenu = new()
+                    {
+                        ["type"] = "event",
+                        ["kind"] = "menu",
+                        ["text"] = beatText,
+                        ["options"] = beatOptions,
+                    };
+                    Dictionary<string, FieldOrigin> beatOrigins = new()
+                    {
+                        ["$"] = Origin(scene, beatPath),
+                        ["text"] = Origin(scene, bSay is not null ? $"{beatPath}.say" : beatPath),
+                    };
+                    AttachMedia(scene, beatMenu, beatOrigins, bPic, bPicPath, bSound, bSoundPath, bMusic, bMusicPath);
+                    steps.Add(new StepBuilder(beatMenu, beatOrigins, IsBeatMenu: true));
+                }
+                else
+                {
+                    JsonObject beatTextEvt = new()
+                    {
+                        ["type"] = "event",
+                        ["kind"] = "text",
+                        ["text"] = beatText,
+                    };
+                    Dictionary<string, FieldOrigin> beatOrigins = new()
+                    {
+                        ["$"] = Origin(scene, beatPath),
+                        ["text"] = Origin(scene, bSay is not null ? $"{beatPath}.say" : beatPath),
+                    };
+                    AttachMedia(scene, beatTextEvt, beatOrigins, bPic, bPicPath, bSound, bSoundPath, bMusic, bMusicPath);
+                    steps.Add(new StepBuilder(beatTextEvt, beatOrigins));
+                }
+            }
+
+            beatsEndIndex = steps.Count;
         }
 
         if (hasSay && !foldSayIntoMenu && !foldSayIntoAsk && !foldSayIntoAnswer)
@@ -1178,7 +1294,7 @@ internal static class SceneLowerer
             tailNext = null;
         }
 
-        AssignIdsAndChain(scene, steps, entryId, nodeBase, tailNext, tailNextPath);
+        AssignIdsAndChain(scene, steps, entryId, nodeBase, tailNext, tailNextPath, beatsStartIndex, beatsEndIndex);
 
         foreach (StepBuilder step in steps.Concat(extraSteps))
         {
@@ -1204,16 +1320,46 @@ internal static class SceneLowerer
         string firstId,
         string prefix,
         string? tailNext,
-        string? tailNextPath)
+        string? tailNextPath,
+        int beatsStartIndex = -1,
+        int beatsEndIndex = -1)
     {
         for (int i = 0; i < steps.Count; i++)
         {
             steps[i].Json["id"] = i == 0 ? firstId : $"{prefix}__{i}";
         }
 
+        string? afterBeatsId = beatsEndIndex >= 0
+            ? (beatsEndIndex < steps.Count ? steps[beatsEndIndex].Json["id"]!.GetValue<string>() : tailNext)
+            : null;
+
         for (int i = 0; i < steps.Count; i++)
         {
             string? nextId = i + 1 < steps.Count ? steps[i + 1].Json["id"]!.GetValue<string>() : tailNext;
+            if (steps[i].IsBeatMenu)
+            {
+                JsonArray options = steps[i].Json["options"]!.AsArray();
+                if (nextId is not null && options.Count > 0 && options[0] is JsonObject contOpt)
+                {
+                    contOpt["next"] = nextId;
+                    if (i + 1 >= steps.Count && tailNextPath is not null)
+                    {
+                        steps[i].Origins["$.options[0].next"] = Origin(scene, tailNextPath);
+                    }
+                }
+
+                if (options.Count > 1 && options[1] is JsonObject skipOpt && afterBeatsId is not null)
+                {
+                    skipOpt["next"] = afterBeatsId;
+                    if (beatsEndIndex >= steps.Count && tailNextPath is not null)
+                    {
+                        steps[i].Origins["$.options[1].next"] = Origin(scene, tailNextPath);
+                    }
+                }
+
+                continue;
+            }
+
             if (nextId is null)
             {
                 continue;
@@ -1462,5 +1608,5 @@ internal static class SceneLowerer
         diagnostics.Add(new ModuleDiagnostic(rule, message, module, file, jsonPath));
     }
 
-    private sealed record StepBuilder(JsonObject Json, Dictionary<string, FieldOrigin> Origins, bool IsBranch = false);
+    private sealed record StepBuilder(JsonObject Json, Dictionary<string, FieldOrigin> Origins, bool IsBranch = false, bool IsBeatMenu = false);
 }

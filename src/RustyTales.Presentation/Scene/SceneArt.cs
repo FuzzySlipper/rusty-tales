@@ -56,10 +56,49 @@ public sealed class SceneArt : IDisposable
             return null;
         }
 
-        Material material = _engine.Graphics.CreateMaterial(new MaterialRequest(new Color(1, 1, 1, 1), texture, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
-        Art art = new(texture, material);
+        (MaterialAlphaMode alphaMode, float alphaCutoff) = ReadImageAlpha(asset);
+        Material material = _engine.Graphics.CreateMaterial(new MaterialRequest(
+            new Color(1, 1, 1, 1),
+            texture,
+            0.95f,
+            new Color(1, 1, 1, 1),
+            Vector3.Zero,
+            0,
+            false,
+            alphaMode,
+            alphaCutoff));
+        Art art = new(texture, material, alphaMode, alphaCutoff);
         _art[key] = art;
         return art;
+    }
+
+    /// <summary>
+    /// Reads the authored <c>alpha_mode</c> and <c>alpha_cutoff</c> on an image asset
+    /// (such as a <c>wall_set</c>); defaults to <see cref="MaterialAlphaMode.Opaque"/>
+    /// and cutoff <c>0.5</c> so existing opaque wall sets render unchanged.
+    /// </summary>
+    public static (MaterialAlphaMode Mode, float Cutoff) ReadImageAlpha(IDefinition asset)
+    {
+        if (AssetMedia.MediaOf(asset) != "image")
+        {
+            return (MaterialAlphaMode.Opaque, 0.5f);
+        }
+
+        MaterialAlphaMode mode = MaterialAlphaMode.Opaque;
+        if (asset.Json.TryGetProperty("alpha_mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
+        {
+            mode = modeEl.GetString() switch
+            {
+                "mask" => MaterialAlphaMode.Mask,
+                "blend" => MaterialAlphaMode.Blend,
+                _ => MaterialAlphaMode.Opaque,
+            };
+        }
+
+        float cutoff = asset.Json.TryGetProperty("alpha_cutoff", out JsonElement cutoffEl) && cutoffEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp((float)cutoffEl.GetDouble(), 0f, 1f)
+            : 0.5f;
+        return (mode, cutoff);
     }
 
     /// <summary>The image asset's texture opened to repeat across a surface (a voxel face or mesh kit), or null when its module is no longer there.</summary>
@@ -206,6 +245,8 @@ public sealed class SceneArt : IDisposable
             art.NormalTexture?.Dispose();
             art.Picture?.Dispose();
             art.AlphaMaskMaterial?.Dispose();
+            art.OpaqueMaterial?.Dispose();
+            art.DoubleSidedMaterial?.Dispose();
             art.Material.Dispose();
             art.Texture.Dispose();
         }
@@ -216,7 +257,11 @@ public sealed class SceneArt : IDisposable
     }
 
     /// <summary>An opened image asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>
-    public sealed class Art(RenderResource texture, Material material)
+    public sealed class Art(
+        RenderResource texture,
+        Material material,
+        MaterialAlphaMode alphaMode = MaterialAlphaMode.Opaque,
+        float alphaCutoff = 0.5f)
     {
         public RenderResource Texture { get; } = texture;
 
@@ -224,11 +269,61 @@ public sealed class SceneArt : IDisposable
 
         public Material Material { get; } = material;
 
+        public MaterialAlphaMode AlphaMode { get; } = alphaMode;
+
+        public float AlphaCutoff { get; } = alphaCutoff;
+
         public Material? AlphaMaskMaterial { get; private set; }
+
+        public Material? OpaqueMaterial { get; private set; }
+
+        public Material? DoubleSidedMaterial { get; private set; }
 
         public PictureArt? Picture { get; set; }
 
         public SpriteArt? Figures { get; set; }
+
+        /// <summary>Returns an opaque material for this texture (reusing <see cref="Material"/> when already opaque), used for opaque floor/ceiling regions of alpha-masked wall sets.</summary>
+        public Material GetOpaqueMaterial(IGraphicsService graphics)
+        {
+            if (AlphaMode == MaterialAlphaMode.Opaque)
+            {
+                return Material;
+            }
+
+            OpaqueMaterial ??= graphics.CreateMaterial(new MaterialRequest(
+                new Color(1, 1, 1, 1),
+                Texture,
+                0.95f,
+                new Color(1, 1, 1, 1),
+                Vector3.Zero,
+                0,
+                false,
+                MaterialAlphaMode.Opaque,
+                0.5f));
+            return OpaqueMaterial;
+        }
+
+        /// <summary>Returns a wall material honoring this asset's <see cref="AlphaMode"/> and <see cref="AlphaCutoff"/>, optionally double-sided for thin <c>sprite_quads</c> walls.</summary>
+        public Material GetWallMaterial(IGraphicsService graphics, bool doubleSided)
+        {
+            if (!doubleSided)
+            {
+                return Material;
+            }
+
+            DoubleSidedMaterial ??= graphics.CreateMaterial(new MaterialRequest(
+                new Color(1, 1, 1, 1),
+                Texture,
+                0.95f,
+                new Color(1, 1, 1, 1),
+                Vector3.Zero,
+                0,
+                true,
+                AlphaMode,
+                AlphaCutoff));
+            return DoubleSidedMaterial;
+        }
 
         public Material GetAlphaMaskMaterial(IGraphicsService graphics)
         {
@@ -241,7 +336,7 @@ public sealed class SceneArt : IDisposable
                 0,
                 false,
                 MaterialAlphaMode.Mask,
-                0.5f));
+                AlphaCutoff));
             return AlphaMaskMaterial;
         }
     }

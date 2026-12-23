@@ -18,8 +18,8 @@ public sealed class BillboardFigureRenderer(SceneServices services) : IFigureRen
 
         BillboardMode mode = request.Billboard == FigureBillboard.Facing ? BillboardMode.Spherical : BillboardMode.Cylindrical;
         return art.IsLit
-            ? new BillboardFigure(art, services.Eye, mode, services.Ids.Objects.Take())
-            : new BillboardFigure(art, art.CreateFigure(mode), services.Eye, mode, services.Ids.Objects.Take());
+            ? new BillboardFigure(art, services.Eye, mode, services.Ids.Objects.Take(), request.AnimationOverrides)
+            : new BillboardFigure(art, art.CreateFigure(mode), services.Eye, mode, services.Ids.Objects.Take(), request.AnimationOverrides);
     }
 }
 
@@ -35,7 +35,8 @@ public sealed class BillboardFigure : IFigure
     private readonly SceneEye? _eye;
     private readonly BillboardMode _billboardMode;
     private readonly ulong _objectId;
-    private SpritePlayback? _playback;
+    private readonly IReadOnlyDictionary<string, SheetAnimationClip>? _animationOverrides;
+    private SheetPlayback? _playback;
     private string? _animation;
     private bool _faceRight = true;
     private float _height;
@@ -43,29 +44,41 @@ public sealed class BillboardFigure : IFigure
     private bool _hitFlash;
 
     // Lit-quad animation state (used only when _art.IsLit is true).
-    private SpritePlaybackFrame[]? _litFrames;
-    private bool _litLoop = true;
-    private double _litElapsed;
+    private SheetAnimationClip? _litClip;
+    private double _litElapsedMs;
     private int _litFrameIndex;
 
-    internal BillboardFigure(SpriteArt art, Appearance appearance, SceneEye eye, BillboardMode mode, ulong objectId)
+    internal BillboardFigure(
+        SpriteArt art,
+        Appearance appearance,
+        SceneEye eye,
+        BillboardMode mode,
+        ulong objectId,
+        IReadOnlyDictionary<string, SheetAnimationClip>? animationOverrides = null)
     {
         _art = art;
         _appearance = appearance;
         _eye = eye;
         _billboardMode = mode;
         _objectId = objectId;
+        _animationOverrides = animationOverrides;
         _faceRight = art.FacesRight;
         _height = art.Height;
         Placement = new Transform(Vector3.Zero, Quaternion.Identity, art.Scale(art.FacesRight));
     }
 
-    internal BillboardFigure(SpriteArt art, SceneEye eye, BillboardMode mode, ulong objectId)
+    internal BillboardFigure(
+        SpriteArt art,
+        SceneEye eye,
+        BillboardMode mode,
+        ulong objectId,
+        IReadOnlyDictionary<string, SheetAnimationClip>? animationOverrides = null)
     {
         _art = art;
         _eye = eye;
         _billboardMode = mode;
         _objectId = objectId;
+        _animationOverrides = animationOverrides;
         _faceRight = art.FacesRight;
         _height = art.Height;
         Placement = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
@@ -83,63 +96,91 @@ public sealed class BillboardFigure : IFigure
 
     public SpriteArt Art => _art;
 
-    /// <summary>The currently active animation name, or null when none has been started.</summary>
+    /// <summary>The currently active animation name, or null when none has been started (static frame 0).</summary>
     public string? ActiveAnimation => _animation;
 
-    public bool HasAnimation(string animation) => _art.Animations.Contains(animation);
+    /// <summary>Default animation name (<c>"idle"</c> if declared, else the first declared animation, else null).</summary>
+    public string? DefaultAnimation
+    {
+        get
+        {
+            if (HasAnimation("idle"))
+            {
+                return "idle";
+            }
+
+            if (_animationOverrides is { Count: > 0 })
+            {
+                return _animationOverrides.Keys.First();
+            }
+
+            return _art.DefaultAnimation;
+        }
+    }
+
+    /// <summary>Currently displayed atlas frame index (0 when static fallback).</summary>
+    public int CurrentFrame => _art.IsLit ? _litFrameIndex : (_playback?.CurrentFrame ?? 0);
+
+    /// <summary>Whether the currently playing non-looping animation has reached its final frame.</summary>
+    public bool IsAnimationComplete => _art.IsLit
+        ? (_litClip is not null && SheetAnimationTiming.IsComplete(_litClip, _litElapsedMs))
+        : (_playback?.IsComplete ?? false);
+
+    public bool HasAnimation(string animation) =>
+        (_animationOverrides is not null && _animationOverrides.ContainsKey(animation))
+        || _art.Animations.Contains(animation);
+
+    private bool TryResolveClip(string animation, out SheetAnimationClip clip)
+    {
+        if (_animationOverrides is not null && _animationOverrides.TryGetValue(animation, out SheetAnimationClip? overridden))
+        {
+            clip = overridden;
+            return true;
+        }
+
+        return _art.TryGetClip(animation, out clip);
+    }
 
     public float? AnimationDuration(string animation)
     {
-        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        if (!TryResolveClip(animation, out SheetAnimationClip clip) || clip.Frames.Length == 0)
         {
             return null;
         }
 
-        double total = 0;
-        for (int i = 0; i < frames.Length; i++)
-        {
-            total += Math.Max(1e-4, frames[i].DurationSeconds);
-        }
-
-        return (float)total;
+        return (float)Math.Max(1e-4, clip.TotalDurationSeconds);
     }
 
     public void Play(string animation, bool? loop = null)
     {
-        if (!HasAnimation(animation))
+        if (!TryResolveClip(animation, out SheetAnimationClip baseClip) || baseClip.Frames.Length == 0)
         {
             return;
         }
 
+        SheetAnimationClip effective = loop is bool ov ? baseClip.WithLoop(ov) : baseClip;
         if (_art.IsLit)
         {
-            if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out bool defaultLoop) || frames.Length == 0)
-            {
-                return;
-            }
-
-            bool shouldLoop = loop ?? defaultLoop;
-            if (_litFrames is not null && _animation == animation && _litLoop && shouldLoop)
+            if (_litClip is not null && _animation == animation && _litClip.Loop && effective.Loop)
             {
                 return;
             }
 
             _animation = animation;
-            _litFrames = frames;
-            _litLoop = shouldLoop;
-            _litElapsed = 0;
-            _litFrameIndex = (int)frames[0].FrameId;
+            _litClip = effective;
+            _litElapsedMs = 0;
+            _litFrameIndex = Math.Clamp(effective.Frames[0], 0, Math.Max(0, _art.FrameCount - 1));
             return;
         }
 
-        if (_playback is not null && _animation == animation && _art.Loops(animation))
+        if (_playback is not null && _animation == animation && _playback.Clip is { Loop: true } && effective.Loop)
         {
             return;
         }
 
-        // A sheet's animation says whether it loops; the frames are its own.
-        if (_appearance is not null && _art.Play(_appearance, animation) is SpritePlayback next)
+        if (_appearance is not null)
         {
+            SheetPlayback next = _art.PlaySheet(_appearance, effective);
             _playback?.Dispose();
             _playback = next;
             _animation = animation;
@@ -150,32 +191,38 @@ public sealed class BillboardFigure : IFigure
 
     public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
     {
-        if (!_art.IsLit)
+        if (!TryResolveClip(animation, out SheetAnimationClip clip) || clip.Frames.Length == 0)
         {
-            Play(animation, loop: false);
             return;
         }
 
-        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        if (!_art.IsLit)
         {
+            Play(animation, loop: false);
+            if (_playback is not null && durationSeconds > 0f)
+            {
+                double frac = Math.Clamp(elapsedSeconds / (double)durationSeconds, 0.0, 1.0);
+                int step = Math.Clamp((int)Math.Floor(frac * clip.Frames.Length), 0, clip.Frames.Length - 1);
+                _playback.SelectFrame(clip.Frames[step]);
+            }
+
             return;
         }
 
         _animation = animation;
-        _litFrames = frames;
-        _litLoop = false;
+        _litClip = clip.WithLoop(false);
         double total = Math.Max(0, durationSeconds);
         double clamped = Math.Clamp(elapsedSeconds, 0, total);
         if (total <= 0)
         {
-            _litFrameIndex = (int)frames[^1].FrameId;
-            _litElapsed = 0;
+            _litFrameIndex = Math.Clamp(clip.Frames[^1], 0, Math.Max(0, _art.FrameCount - 1));
+            _litElapsedMs = 0;
             return;
         }
 
-        int step = Math.Clamp((int)Math.Floor((clamped / total) * frames.Length), 0, frames.Length - 1);
-        _litFrameIndex = (int)frames[step].FrameId;
-        _litElapsed = clamped;
+        int litStep = Math.Clamp((int)Math.Floor((clamped / total) * clip.Frames.Length), 0, clip.Frames.Length - 1);
+        _litFrameIndex = Math.Clamp(clip.Frames[litStep], 0, Math.Max(0, _art.FrameCount - 1));
+        _litElapsedMs = clamped * 1000.0;
     }
 
     public Transform Place(FigurePose pose)
@@ -204,7 +251,7 @@ public sealed class BillboardFigure : IFigure
             Quaternion rot = SpriteArt.BillboardRotation(Placement.Translation, _height, _eye!.Position, _billboardMode);
             Transform world = new(Placement.Translation, rot, new Vector3(_poseScale));
             bool mirrored = _faceRight != _art.FacesRight;
-            Appearance flashAppearance = _art.HitFlashAppearance(_litFrameIndex, mirrored);
+            Appearance flashAppearance = _art.HitFlashAppearance(CurrentFrame, mirrored);
             facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, world, flashAppearance, visible, RenderLayer.Scene));
             return;
         }
@@ -226,39 +273,33 @@ public sealed class BillboardFigure : IFigure
     {
         if (_art.IsLit)
         {
-            return AdvanceLitFrame(frames.DeltaSeconds);
+            double dt = frames.DeltaSeconds > 0 ? frames.DeltaSeconds : frames.PresentDeltaSeconds;
+            return AdvanceLitFrame(dt);
         }
 
-        return _playback is SpritePlayback playback && frames.Advance(playback);
+        return _playback is SheetPlayback playback && playback.Tick(frames);
+    }
+
+    /// <summary>Deterministically advances the billboard animation by <paramref name="deltaSeconds"/>; returns true when the displayed frame changed.</summary>
+    public bool Step(double deltaSeconds)
+    {
+        if (_art.IsLit)
+        {
+            return AdvanceLitFrame(deltaSeconds);
+        }
+
+        return _playback is SheetPlayback playback && playback.Step(deltaSeconds);
     }
 
     private bool AdvanceLitFrame(double deltaSeconds)
     {
-        if (_litFrames is null || _litFrames.Length <= 1 || deltaSeconds <= 0)
+        if (_litClip is null || _litClip.Frames.Length <= 1 || deltaSeconds <= 0)
         {
             return false;
         }
 
-        _litElapsed += deltaSeconds;
-        double total = 0;
-        for (int i = 0; i < _litFrames.Length; i++)
-        {
-            total += Math.Max(1e-4, _litFrames[i].DurationSeconds);
-        }
-
-        double t = _litLoop ? (_litElapsed % total) : Math.Min(_litElapsed, total);
-        double accum = 0;
-        int nextFrame = (int)_litFrames[^1].FrameId;
-        for (int i = 0; i < _litFrames.Length; i++)
-        {
-            accum += Math.Max(1e-4, _litFrames[i].DurationSeconds);
-            if (t < accum)
-            {
-                nextFrame = (int)_litFrames[i].FrameId;
-                break;
-            }
-        }
-
+        _litElapsedMs += deltaSeconds * 1000.0;
+        int nextFrame = Math.Clamp(SheetAnimationTiming.SampleFrame(_litClip, _litElapsedMs), 0, Math.Max(0, _art.FrameCount - 1));
         if (nextFrame == _litFrameIndex)
         {
             return false;

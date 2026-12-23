@@ -60,9 +60,10 @@ public static class GameAreaScene
         Definition asset,
         IReadOnlyDictionary<string, int> wardrobe,
         FigureBillboard billboard,
-        IReadOnlyDictionary<string, string>? palette = null)
+        IReadOnlyDictionary<string, string>? palette = null,
+        IReadOnlyDictionary<string, SheetAnimationClip>? animationOverrides = null)
     {
-        return new FigureRequest(SceneResources.Of(rules, set), asset, wardrobe, billboard, palette);
+        return new FigureRequest(SceneResources.Of(rules, set), asset, wardrobe, billboard, palette, animationOverrides);
     }
 }
 

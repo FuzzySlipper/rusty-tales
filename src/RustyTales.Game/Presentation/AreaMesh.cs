@@ -8,14 +8,27 @@ namespace RustyTales.Presentation;
 /// <summary>Generated geometry for one area: one mesh group per material slot.</summary>
 public sealed record AreaGeometry(Vector3[] Positions, Vector3[] Normals, Vector2[] Uvs, uint[] Indices, IReadOnlyList<(uint Slot, uint Start, uint Count)> Groups);
 
+/// <summary>Edge-wall geometry style for first-person map areas.</summary>
+public enum AreaWallStyle
+{
+    /// <summary>Default thickened walls with inset slab sides and protruding corner posts.</summary>
+    Slab,
+
+    /// <summary>Thin zero-thickness cell-edge quads without slab sides or corner posts (ideal for alpha-clipped foliage/forest walls).</summary>
+    SpriteQuads,
+}
+
 /// <summary>
 /// Turns an area's edge-wall map into first-person geometry. Cell (x, y) is
 /// the unit square from (x, 0, y) to (x + 1, 1, y + 1): X runs east, Z south
-/// and Y up, so north is -Z as the Engine camera's zero yaw. Every wall, door
-/// or secret door on a cell edge is extruded to thickness <c>2 * WallHalfThickness</c>
-/// (inset <see cref="WallHalfThickness"/> into each adjacent cell), and grid
-/// vertices touching any edge get matching square corner posts so outer corners,
+/// and Y up, so north is -Z as the Engine camera's zero yaw. By default
+/// (<see cref="AreaWallStyle.Slab"/>), every wall, door or secret door on a
+/// cell edge is extruded to thickness <c>2 * WallHalfThickness</c> (inset
+/// <see cref="WallHalfThickness"/> into each adjacent cell), and grid vertices
+/// touching any edge get matching square corner posts so outer corners,
 /// doorway jambs and standalone edges form watertight solids from every angle.
+/// With <see cref="AreaWallStyle.SpriteQuads"/>, edges emit single thin quads
+/// directly on cell boundaries without slab sides or corner posts.
 /// Each cell has a floor and a ceiling.
 /// </summary>
 public static class AreaMesh
@@ -23,7 +36,7 @@ public static class AreaMesh
     /// <summary>Half the thickness of a wall slab, in cells (full thickness is 1/8 of a cell).</summary>
     public const float WallHalfThickness = 0.0625f;
 
-    /// <summary>Faces drawn with the wall set's texture.</summary>
+    /// <summary>Faces drawn with the wall set's wall/door material (and floors/ceilings unless <c>separateOpaqueFlats</c> is set).</summary>
     public const uint TexturedSlot = 0;
 
     /// <summary>Floors and ceilings a wall set has no frame for.</summary>
@@ -32,20 +45,27 @@ public static class AreaMesh
     /// <summary>Dark recessed shaft walls and bottom of active vertical pits.</summary>
     public const uint PitSlot = 2;
 
+    /// <summary>Textured floor and ceiling faces separated onto an opaque material when walls use alpha-masking or double-sided sprite quads.</summary>
+    public const uint FloorCeilingSlot = 3;
+
     /// <param name="frames">The wall set's frames by name; wall and door are always there.</param>
     public static AreaGeometry Build(
         AreaMap map,
         IReadOnlyDictionary<string, UvRect> frames,
         bool includeFloor = true,
         bool includeCeiling = true,
-        IReadOnlySet<(int X, int Y)>? pitCells = null)
+        IReadOnlySet<(int X, int Y)>? pitCells = null,
+        AreaWallStyle wallStyle = AreaWallStyle.Slab,
+        bool separateOpaqueFlats = false)
     {
         Builder textured = new();
         Builder plain = new();
         Builder pit = new();
+        Builder? flats = separateOpaqueFlats ? new Builder() : null;
         UvRect wallFrame = frames["wall"];
         UvRect doorFrame = frames["door"];
         float h = WallHalfThickness;
+        bool spriteQuads = wallStyle == AreaWallStyle.SpriteQuads;
 
         for (int y = 0; y < map.Height; y++)
         {
@@ -62,55 +82,113 @@ public static class AreaMesh
                 bool s = south != Edge.Open;
                 bool w = west != Edge.Open;
 
-                if (n)
+                if (spriteQuads)
                 {
-                    textured.Wall(x, y, Facing.North, w ? h : 0, e ? 1 - h : 1, h, north == Edge.Door ? doorFrame : wallFrame);
-                }
+                    // Emit zero-thickness quads right on cell boundaries with no slab sides or corner posts.
+                    // Deduplicate symmetric shared interior edges (South/East own the shared boundary; North/West
+                    // emit on outer borders or when the neighbour's opposite side differs, e.g. one-way edges).
+                    if (n)
+                    {
+                        if (y == 0)
+                        {
+                            textured.Wall(x, y, Facing.North, 0, 1, 0, north == Edge.Door ? doorFrame : wallFrame);
+                        }
+                        else
+                        {
+                            Edge neighbourSouth = AreaMap.EffectiveEdge(map.EdgeOf(x, y - 1, Facing.South), Facing.South);
+                            if (neighbourSouth == Edge.Open)
+                            {
+                                textured.Wall(x, y, Facing.North, 0, 1, 0, north == Edge.Door ? doorFrame : wallFrame);
+                            }
+                            else if ((neighbourSouth == Edge.Door) != (north == Edge.Door))
+                            {
+                                textured.Wall(x, y, Facing.North, 0, 1, 1e-4f, north == Edge.Door ? doorFrame : wallFrame);
+                            }
+                        }
+                    }
 
-                if (e)
-                {
-                    textured.Wall(x, y, Facing.East, n ? h : 0, s ? 1 - h : 1, h, east == Edge.Door ? doorFrame : wallFrame);
-                }
+                    if (e)
+                    {
+                        textured.Wall(x, y, Facing.East, 0, 1, 0, east == Edge.Door ? doorFrame : wallFrame);
+                    }
 
-                if (s)
-                {
-                    textured.Wall(x, y, Facing.South, e ? h : 0, w ? 1 - h : 1, h, south == Edge.Door ? doorFrame : wallFrame);
-                }
+                    if (s)
+                    {
+                        textured.Wall(x, y, Facing.South, 0, 1, 0, south == Edge.Door ? doorFrame : wallFrame);
+                    }
 
-                if (w)
-                {
-                    textured.Wall(x, y, Facing.West, s ? h : 0, n ? 1 - h : 1, h, west == Edge.Door ? doorFrame : wallFrame);
+                    if (w)
+                    {
+                        if (x == 0)
+                        {
+                            textured.Wall(x, y, Facing.West, 0, 1, 0, west == Edge.Door ? doorFrame : wallFrame);
+                        }
+                        else
+                        {
+                            Edge neighbourEast = AreaMap.EffectiveEdge(map.EdgeOf(x - 1, y, Facing.East), Facing.East);
+                            if (neighbourEast == Edge.Open)
+                            {
+                                textured.Wall(x, y, Facing.West, 0, 1, 0, west == Edge.Door ? doorFrame : wallFrame);
+                            }
+                            else if ((neighbourEast == Edge.Door) != (west == Edge.Door))
+                            {
+                                textured.Wall(x, y, Facing.West, 0, 1, 1e-4f, west == Edge.Door ? doorFrame : wallFrame);
+                            }
+                        }
+                    }
                 }
-
-                // Protruding quarter-posts at open cell corners whose grid vertex touches a wall or door in a neighbour.
-                if (!n && !w && HasEdgeAtCorner(map, x, y))
+                else
                 {
-                    textured.Wall(x, y, Facing.North, 0, h, h, wallFrame);
-                    textured.Wall(x, y, Facing.West, 1 - h, 1, h, wallFrame);
-                }
+                    if (n)
+                    {
+                        textured.Wall(x, y, Facing.North, w ? h : 0, e ? 1 - h : 1, h, north == Edge.Door ? doorFrame : wallFrame);
+                    }
 
-                if (!n && !e && HasEdgeAtCorner(map, x + 1, y))
-                {
-                    textured.Wall(x, y, Facing.North, 1 - h, 1, h, wallFrame);
-                    textured.Wall(x, y, Facing.East, 0, h, h, wallFrame);
-                }
+                    if (e)
+                    {
+                        textured.Wall(x, y, Facing.East, n ? h : 0, s ? 1 - h : 1, h, east == Edge.Door ? doorFrame : wallFrame);
+                    }
 
-                if (!s && !e && HasEdgeAtCorner(map, x + 1, y + 1))
-                {
-                    textured.Wall(x, y, Facing.South, 0, h, h, wallFrame);
-                    textured.Wall(x, y, Facing.East, 1 - h, 1, h, wallFrame);
-                }
+                    if (s)
+                    {
+                        textured.Wall(x, y, Facing.South, e ? h : 0, w ? 1 - h : 1, h, south == Edge.Door ? doorFrame : wallFrame);
+                    }
 
-                if (!s && !w && HasEdgeAtCorner(map, x, y + 1))
-                {
-                    textured.Wall(x, y, Facing.South, 1 - h, 1, h, wallFrame);
-                    textured.Wall(x, y, Facing.West, 0, h, h, wallFrame);
+                    if (w)
+                    {
+                        textured.Wall(x, y, Facing.West, s ? h : 0, n ? 1 - h : 1, h, west == Edge.Door ? doorFrame : wallFrame);
+                    }
+
+                    // Protruding quarter-posts at open cell corners whose grid vertex touches a wall or door in a neighbour.
+                    if (!n && !w && HasEdgeAtCorner(map, x, y))
+                    {
+                        textured.Wall(x, y, Facing.North, 0, h, h, wallFrame);
+                        textured.Wall(x, y, Facing.West, 1 - h, 1, h, wallFrame);
+                    }
+
+                    if (!n && !e && HasEdgeAtCorner(map, x + 1, y))
+                    {
+                        textured.Wall(x, y, Facing.North, 1 - h, 1, h, wallFrame);
+                        textured.Wall(x, y, Facing.East, 0, h, h, wallFrame);
+                    }
+
+                    if (!s && !e && HasEdgeAtCorner(map, x + 1, y + 1))
+                    {
+                        textured.Wall(x, y, Facing.South, 0, h, h, wallFrame);
+                        textured.Wall(x, y, Facing.East, 1 - h, 1, h, wallFrame);
+                    }
+
+                    if (!s && !w && HasEdgeAtCorner(map, x, y + 1))
+                    {
+                        textured.Wall(x, y, Facing.South, 1 - h, 1, h, wallFrame);
+                        textured.Wall(x, y, Facing.West, 0, h, h, wallFrame);
+                    }
                 }
 
                 if (includeFloor)
                 {
                     bool hasFloorFrame = frames.TryGetValue("floor", out UvRect floor);
-                    Builder floorBuilder = hasFloorFrame ? textured : plain;
+                    Builder floorBuilder = hasFloorFrame ? (flats ?? textured) : plain;
                     if (pitCells is not null && pitCells.Contains((x, y)))
                     {
                         AddPitCell(floorBuilder, pit, x, y, 0f, floor);
@@ -123,12 +201,12 @@ public static class AreaMesh
 
                 if (includeCeiling)
                 {
-                    (frames.TryGetValue("ceiling", out UvRect ceiling) ? textured : plain).Flat(x, y, 1, -Vector3.UnitY, ceiling);
+                    (frames.TryGetValue("ceiling", out UvRect ceiling) ? (flats ?? textured) : plain).Flat(x, y, 1, -Vector3.UnitY, ceiling);
                 }
             }
         }
 
-        return Builder.Join(textured, plain, pit);
+        return Builder.Join(textured, plain, pit, flats);
     }
 
     /// <summary>Whether any edge meeting grid vertex (<paramref name="vx"/>, <paramref name="vy"/>) is not open.</summary>
@@ -796,7 +874,7 @@ public static class AreaMesh
                 : [start, start + 2, start + 1, start, start + 3, start + 2]);
         }
 
-        public static AreaGeometry Join(Builder textured, Builder plain, Builder? pit = null)
+        public static AreaGeometry Join(Builder textured, Builder plain, Builder? pit = null, Builder? flats = null)
         {
             List<(uint, uint, uint)> groups = [];
             List<Vector3> positions = [.. textured.Positions];
@@ -829,6 +907,17 @@ public static class AreaMesh
                 uvs.AddRange(pit.Uvs);
                 indices.AddRange(pit.Indices.Select(index => index + offset));
                 groups.Add((PitSlot, start, (uint)pit.Indices.Count));
+            }
+
+            if (flats is not null && flats.Indices.Count > 0)
+            {
+                uint offset = (uint)positions.Count;
+                uint start = (uint)indices.Count;
+                positions.AddRange(flats.Positions);
+                normals.AddRange(flats.Normals);
+                uvs.AddRange(flats.Uvs);
+                indices.AddRange(flats.Indices.Select(index => index + offset));
+                groups.Add((FloorCeilingSlot, start, (uint)flats.Indices.Count));
             }
 
             return new AreaGeometry(

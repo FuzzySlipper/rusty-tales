@@ -6,6 +6,17 @@ namespace RustyTales.Core.Definitions;
 
 public static partial class DefinitionTypes
 {
+    internal static readonly ObjectKind SheetAnimationEntryKind = new(
+    [
+        new("frames", new ListKind(new IntegerKind()), true, "Frame numbers in play order, counting from 0."),
+        new("fps", new NumberKind(), false, "Uniform frames per second (> 0). Required when \"frame_delays_ms\" is omitted; when both are present, \"frame_delays_ms\" takes precedence."),
+        new("frame_delays_ms", new ListKind(new NumberKind()), false, "Optional per-frame display durations in milliseconds (each > 0), matched 1:1 with \"frames\". Takes precedence over \"fps\"."),
+        new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last frame."),
+        new("loop_from", new IntegerKind(), false, "Optional 0-based index into \"frames\" where repeating resumes after the first pass when \"loop\" is true (0 <= loop_from < frames.length; defaults to 0). Ignored when \"loop\" is false."),
+        new("directional", new BooleanKind(), false, "directional_stills only: whether frame numbers are pose indices expanded across all views (true, the default) or raw atlas frame indices shown identically from every angle (false, ideal for death/explosion clips)."),
+        new("clip", new TextKind(), false, "With a \"puppet\" or \"vdtm\": the clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
+    ]);
+
     public static DefinitionType Figure { get; } = new(
         "figure",
         "How a character, class, tactics body, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
@@ -50,6 +61,8 @@ public static partial class DefinitionTypes
                 "With class or character: optional state/condition portrait overrides (for example { \"hurt\": \"art:knight_hurt\", \"critical\": \"art:knight_crit\", \"dead\": \"art:knight_dead\", \"guarding\": \"art:knight_guard\" })."),
             new("wardrobe_portraits", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
                 "With class: optional wardrobe-synced portrait overrides keyed by \"param=choice\" (for example { \"outfit=plate\": \"art:knight_plate_portrait\" })."),
+            new("animations", new MapKind(new TextKind(), SheetAnimationEntryKind), false,
+                "With character, class, or body (when sprite is a sheet): optional named combat/world sprite animation sequences (such as idle, attack, cast, hurt, death) overriding or extending the sprite sheet's animations."),
         ],
         """
         { "type": "figure", "id": "skeleton", "character": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }
@@ -223,14 +236,7 @@ public static partial class DefinitionTypes
             new("frame_size", new ListKind(new IntegerKind(), 2), false,
                 "sheet only (required): [width, height] of one frame in pixels. Frames are read left to right, then top to bottom, and the image must be a whole number of frames across and down."),
             new("frame_count", new IntegerKind(), false, "sheet only: how many frames the sheet holds, when the last row isn't full. Defaults to every cell."),
-            new("animations", new MapKind(new TextKind(), new ObjectKind(
-            [
-                new("frames", new ListKind(new IntegerKind()), true, "Frame numbers in play order, counting from 0."),
-                new("fps", new NumberKind(), true, "Frames per second."),
-                new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last frame."),
-                new("directional", new BooleanKind(), false, "directional_stills only: whether frame numbers are pose indices expanded across all views (true, the default) or raw atlas frame indices shown identically from every angle (false, ideal for death/explosion clips)."),
-                new("clip", new TextKind(), false, "With a \"puppet\" or \"vdtm\": the clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
-            ])), false, "sheet only: named animations such as idle, walk, attack, hit or die. A picture plays the first; a figure picks by name. Without any, it shows frame 0."),
+            new("animations", new MapKind(new TextKind(), SheetAnimationEntryKind), false, "sheet only: named animations such as idle, walk, attack, cast, hurt, hit, death or die (supporting uniform \"fps\", per-frame \"frame_delays_ms\", \"loop\", and \"loop_from\"). A picture plays the first; a figure picks by name. Without any, it shows frame 0."),
             new("faces", new EnumKind(["left", "right"]), false, "sheet only: which way the art faces; the renderer flips it to face the other way. A figure needs it."),
             new("anchor", new ListKind(new IntegerKind(), 2), false, "sheet only: the pixel [x, y] in a frame that stands on the floor. Defaults to the bottom centre."),
             new("height", new NumberKind(), false, "sheet only: how tall a frame stands, in cells (a cell is 1 x 1 x 1); the width follows the frame's shape. A figure needs it."),
@@ -238,8 +244,9 @@ public static partial class DefinitionTypes
             new("lit", new BooleanKind(), false, "sheet only: whether billboard, directional_stills, or VDTM figures drawn from this sheet use 3D PBR scene lighting (ambient, carried light, area point lights, and dynamic FX lights; VDTM uses vdtm_lit.wgsl). Defaults to false (unlit); automatically true when \"normal\" is provided."),
             new("roughness", new NumberKind(), false, "sheet only: PBR surface roughness in [0, 1] used when lit or normal-mapped (default 0.85)."),
             new("normal_scale", new NumberKind(), false, "sheet only: nonnegative normal-map intensity multiplier used when \"normal\" is provided (default 1.0)."),
-            new("alpha_mode", new EnumKind(["mask", "blend"]), false, "sheet only: unlit figure alpha handling — \"mask\" (default, writes depth so distance fog matches sprite depth) or \"blend\" (semi-transparent)."),
-            new("alpha_cutoff", new NumberKind(), false, "sheet only: alpha-test threshold in [0, 1] for \"mask\" mode (default 0.5)."),
+            new("alpha_mode", new EnumKind(["opaque", "mask", "blend"]), false, "image or sheet: material alpha handling — for images (such as wall_set): \"opaque\" (default), \"mask\" (alpha-clipped cutout with depth writes so distant geometry/sky shows through transparent silhouettes while floor/ceiling remain opaque), or \"blend\" (semi-transparent); for unlit sheets: \"mask\" (default, writes depth) or \"blend\"."),
+            new("alpha_cutoff", new NumberKind(), false, "image or sheet: alpha-test threshold in [0, 1] for \"mask\" mode (default 0.5)."),
+            new("wall_style", new EnumKind(["slab", "sprite_quads"]), false, "image (wall_set) only: default edge-wall geometry style for areas using this wall set — \"slab\" (default thickened walls with corner posts) or \"sprite_quads\" (thin zero-thickness double-sided cell-edge quads omitting slab sides and corner posts, ideal for alpha-clipped forest/foliage walls). Overridden by area.wall_style."),
             new("puppet", new TextKind(), false,
                 "sheet only: optional path of a puppet-studio Catchlight .clm artifact inside this module (validated at load; live GPU-animated 3D figures use \"vdtm\" or a model asset with \"figure\": { \"kind\": \"rigged_glb\" }). "
                 + "The sheet's frames stay the picture, the icon, and the billboard/fallback figure. Bake the sheet from the rig with `tales puppet export-sheet`."),
@@ -385,6 +392,8 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this object is visible and interactable only while true."),
         new("description", new TextKind(), false, "Default narration for `look at <object>` / `examine <object>` when no explicit `look` verb rule overrides it."),
         new("sprite", new ReferenceKind("asset", "figure"), false, "Optional visual figure or image sprite rendered on this cell."),
+        new("animation", new TextKind(), false, "Optional named sheet animation clip to play on this object's billboard sprite (defaults to \"idle\", else the sheet's first animation, else static frame 0)."),
+        new("loop", new BooleanKind(), false, "Optional loop override for this object's billboard sprite animation (true to loop, false for one-shot; defaults to the clip's own \"loop\")."),
         new("surface_y", new NumberKind(), false, "Optional tabletop or counter surface height in metres above cell ground (for example 0.78 for a counter or 0.85 for an anvil); floor items placed on this cell rest on top of it."),
         new("surface_slots", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional list of [dx, dz] cell-centre offsets (in cells) where tabletop items are arranged on this surface."),
         new("locked", new BooleanKind(), false, "Optional initial lock state for chests, cabinets, or sealed objects."),
@@ -967,6 +976,33 @@ public static partial class DefinitionTypes
             ])), false, "Optional wall-inclusive room rectangles used by camera.follow: \"room\" to snap fixed overhead framing per room across doorways (emitted automatically by the room_grid generator step)."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
+            new("wall_style", new EnumKind(["slab", "sprite_quads"]), false, "Optional edge-wall geometry style for first-person map areas: \"slab\" (default thickened walls with corner posts) or \"sprite_quads\" (thin zero-thickness double-sided cell-edge quads omitting slab sides and corner posts, ideal for alpha-clipped forest/tree walls). Overrides wall_set.wall_style."),
+            new("view_2d", new ObjectKind(
+            [
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; when false, disables the 2D view provider and restores normal 3D area rendering."),
+                new("sheet", new ReferenceKind("asset", "picture"), false, "Optional shared sprite sheet asset (media: \"sheet\" with frame_size) indexed by per-cell \"frames\" or \"fallback_frame\"."),
+                new("fallback", new ReferenceKind("asset", "picture"), false, "Optional fallback 2D picture/sheet/vignette shown for any (cell, facing) without an explicit entry; omit to fall back to normal 3D rendering."),
+                new("fallback_frame", new IntegerKind(), false, "Optional 0-based frame index into \"sheet\" used when a (cell, facing) has no explicit entry."),
+                new("cells", new ListKind(new ObjectKind(
+                [
+                    new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] cell coordinates."),
+                    new("sheet", new ReferenceKind("asset", "picture"), false, "Optional cell-specific sheet asset overriding view_2d.sheet for this cell's \"frames\"."),
+                    new("views", new ObjectKind(
+                    [
+                        new("north", new ReferenceKind("asset", "picture"), false, "2D picture, animated sheet, or vignette shown when facing north."),
+                        new("east", new ReferenceKind("asset", "picture"), false, "2D picture, animated sheet, or vignette shown when facing east."),
+                        new("south", new ReferenceKind("asset", "picture"), false, "2D picture, animated sheet, or vignette shown when facing south."),
+                        new("west", new ReferenceKind("asset", "picture"), false, "2D picture, animated sheet, or vignette shown when facing west."),
+                    ]), false, "Per-facing 2D picture/sheet assets for this cell (north, east, south, west)."),
+                    new("frames", new ObjectKind(
+                    [
+                        new("north", new IntegerKind(), false, "0-based frame index in \"sheet\" when facing north."),
+                        new("east", new IntegerKind(), false, "0-based frame index in \"sheet\" when facing east."),
+                        new("south", new IntegerKind(), false, "0-based frame index in \"sheet\" when facing south."),
+                        new("west", new IntegerKind(), false, "0-based frame index in \"sheet\" when facing west."),
+                    ]), false, "Per-facing 0-based frame indices into \"sheet\" for this cell (north, east, south, west)."),
+                ])), false, "Per-cell, per-facing 2D view entries."),
+            ]), false, "Optional first-person 2D view provider: renders a 2D picture, animated sheet, or sheet frame selected by party (x, y, facing) in the main view while the edge-wall map continues driving movement, collision, exits, events, automap, LOS, combat, and saves. Event pictures override it; exiting the area or clearing/disabling \"when\" restores normal 3D rendering."),
             new("wandering", new ObjectKind(
             [
                 .. WanderingPolicyFields,
@@ -989,6 +1025,8 @@ public static partial class DefinitionTypes
                 new("prop", new ObjectKind(
                 [
                     new("sprite", new ReferenceKind("asset", "figure"), true, "The sheet standing in the cell (a figure slot): a chest, a pillar, bones, a guard."),
+                    new("animation", new TextKind(), false, "Optional named sheet animation clip to play on this prop (defaults to \"idle\", else the sheet's first animation, else static frame 0)."),
+                    new("loop", new BooleanKind(), false, "Optional loop override for this prop's animation (true to loop, false for one-shot; defaults to the clip's own \"loop\")."),
                     new("facing", new EnumKind(Campaigns.Facings.Names), false, "The side a figure that turns (a model, a directional_stills sheet) faces. Defaults to south."),
                     new("hidden", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false,
                         "While this is true the prop isn't there, for example \"campaign.var.chest_opened\" or \"area.var.chest_opened\"; it may read campaign.var, area.var, campaign.steps or campaign.days."),
@@ -1364,9 +1402,24 @@ public static partial class DefinitionTypes
         new("cancel_text", new TextKind(), false, "Optional narration emitted when cancelled."),
     ]);
 
+    private static readonly ObjectKind SceneBeat = new(
+    [
+        new("say", new TextKind(), false, "Narration or spoken line shown for this cutscene beat."),
+        new("speaker", new TextKind(), false, "Optional speaker override for this beat (\"\" for narration)."),
+        new("picture", new ReferenceKind("asset", "picture"), false, "Optional picture, animated sheet, video, or vignette shown for this beat."),
+        new("sound", new ReferenceKind("asset", "sound"), false, "Optional one-shot sound played as this beat begins."),
+        new("voice", new ReferenceKind("asset", "sound"), false, "Optional voice-over audio cue played as this beat begins (uses the sound slot when \"sound\" is omitted)."),
+        new("music", new ReferenceKind("asset", "music"), false, "Optional music track started as this beat begins."),
+        new("duration", new NumberKind(), false, "Optional suggested display duration in seconds (> 0) for timed cutscene stepping."),
+        new("transition", new EnumKind(["fade", "cut"]), false, "Optional beat transition style: \"fade\" (default) or \"cut\"."),
+        new("continue_label", new TextKind(), false, "Optional label for the advance choice (default \"Continue\")."),
+    ]);
+
     private static readonly ObjectKind SceneNode = new(
     [
         new("branch", new ListKind(SceneBranch), false, "Conditional redirects checked first, in order; if none match, the rest of the node runs."),
+        new("beats", new ListKind(SceneBeat), false, "Optional ordered multi-beat cutscene sequence (each beat shows its picture/sheet/vignette, text, speaker, sound/voice, and music and pauses to advance or skip before continuing to the rest of the node)."),
+        new("skippable", new BooleanKind(), false, "With \"beats\": whether a \"Skip\" option is offered to jump past remaining beats (default true)."),
         new("say", new TextKind(), false, "Text shown to the party; prefixed with speaker when one is set."),
         new("speaker", new TextKind(), false, "Overrides the scene's default speaker for this node (use \"\" for narration)."),
         new("picture", new ReferenceKind("asset", "picture"), false, "Picture shown when this node runs."),

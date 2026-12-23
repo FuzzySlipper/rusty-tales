@@ -1774,7 +1774,7 @@ internal static class SchemaCommand
 
     private const string VideoExample = """{ "type": "asset", "id": "intro_cutscene", "media": "video", "file": "videos/intro.webm", "fallback": "tavern" }""";
 
-    private const string SheetExample = """{ "type": "asset", "id": "fire", "media": "sheet", "file": "pictures/fire.png", "frame_size": [64, 64], "animations": { "burn": { "frames": [0, 1, 2, 3], "fps": 8 } } }""";
+    private const string SheetExample = """{ "type": "asset", "id": "fire", "media": "sheet", "file": "pictures/fire.png", "frame_size": [64, 64], "animations": { "burn": { "frames": [0, 1, 2, 3], "frame_delays_ms": [100, 50, 100, 200], "loop": true, "loop_from": 1 } } }""";
 
     private const string ModelFigureExample = """{ "type": "asset", "id": "clockwork_sentinel", "media": "model", "file": "models/clockwork_sentinel.glb", "figure": { "kind": "rigged_glb", "height": 1.0, "clips": { "idle": { "clip": "idle" }, "attack": { "clip": "attack", "loop": false } }, "sockets": { "hand_r": { "joint": "hand_r", "offset": [0, -0.03, 0] } }, "palette": { "brass": "#b8863a", "core": "#73ebff" } } }""";
 
@@ -1934,6 +1934,19 @@ internal static class SchemaCommand
             {
                 media = Media.Types,
                 sampling = new { modes = Media.SamplingModes, defaultMode = Media.SamplingModes[0] },
+                sheetTiming = new
+                {
+                    fields = new[] { "frames", "fps", "frame_delays_ms", "loop", "loop_from" },
+                    precedence = "frame_delays_ms (per-frame ms > 0, matched 1:1 with frames) takes precedence over fps when present; fps (> 0) provides uniform timing when frame_delays_ms is omitted; loop_from (0-based index into frames, default 0) sets where repeating resumes after the first pass when loop is true (ignored when loop is false).",
+                },
+                wallSetMaterials = new
+                {
+                    alphaModes = new[] { "opaque", "mask", "blend" },
+                    defaultAlphaMode = "opaque",
+                    defaultAlphaCutoff = 0.5,
+                    wallStyles = new[] { "slab", "sprite_quads" },
+                    defaultWallStyle = "slab",
+                },
                 audioFormats = Media.AudioFormats,
                 videoFormats = Media.VideoFormats,
                 slots = Media.Slots.Select(slot => new { name = slot.Name, description = slot.Description, accepts = slot.Accepts }),
@@ -1947,7 +1960,9 @@ internal static class SchemaCommand
         output.Line();
         output.Line("Media:");
         output.Line("  image  one picture; optional named \"regions\" (pixel rectangles) for uses that need them.");
+        output.Line("         wall_set images may set \"alpha_mode\" (\"opaque\" default, \"mask\" cutout with depth writes, or \"blend\"), \"alpha_cutoff\" (0..1, default 0.5), and \"wall_style\" (\"slab\" default or \"sprite_quads\").");
         output.Line("  sheet  equal frames (\"frame_size\"), optionally animated; \"faces\", \"anchor\" and \"height\" let it stand in the world.");
+        output.Line("         animations accept \"frames\", uniform \"fps\" (> 0) and/or per-frame \"frame_delays_ms\" (ms > 0 matched to frames, taking precedence over fps), \"loop\" (default true), and \"loop_from\" (0-based restart frame index after first pass).");
         output.Line("         A figure sheet may name a Catchlight \"puppet\" (.clm) that animates it in combat; its frames stay the picture and fallback.");
         output.Line($"  video  a cutscene video: {string.Join(", ", Media.VideoFormats)}. Plays through Engine video on events; optional \"fallback\" image/sheet shows where video can't play and once playback ends.");
         output.Line("  visual sampling  omit \"sampling\" or use \"nearest\" for pixel art; use \"linear\" for smoothly scaled illustrations.");

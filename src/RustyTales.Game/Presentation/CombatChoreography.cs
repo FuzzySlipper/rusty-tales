@@ -397,7 +397,8 @@ public sealed class CombatChoreography : IDisposable
                     origin,
                     targetPoints,
                     cue,
-                    hitsCamera));
+                    hitsCamera,
+                    IsCast: action.SpellDefinition is not null));
 
                 i = j;
                 continue;
@@ -442,7 +443,7 @@ public sealed class CombatChoreography : IDisposable
             _phaseDuration = MathF.Max(0.06f, cast.Duration);
             if (beat.CasterId is string cid)
             {
-                playAnimation?.Invoke(cid, "attack");
+                playAnimation?.Invoke(cid, beat.IsCast ? "cast" : "attack");
             }
 
             if (cast.Sound is Definition sfx)
@@ -525,7 +526,7 @@ public sealed class CombatChoreography : IDisposable
         _phaseElapsed = 0f;
         if (beat.CasterId is string cid)
         {
-            playAnimation?.Invoke(cid, "attack");
+            playAnimation?.Invoke(cid, beat.IsCast ? "cast" : "attack");
         }
 
         if (travel.Sound is Definition sfx)
@@ -560,9 +561,14 @@ public sealed class CombatChoreography : IDisposable
         float hitStop = impact?.HitStop ?? 0.05f;
         _phaseDuration = MathF.Max(0.10f, duration + hitStop);
 
+        if (beat.CasterId is string cid && beat.Cue.Cast is null && beat.Cue.Travel is null)
+        {
+            playAnimation?.Invoke(cid, beat.IsCast ? "cast" : "attack");
+        }
+
         foreach (string tid in beat.DamagedTargetIds)
         {
-            playAnimation?.Invoke(tid, "hit");
+            playAnimation?.Invoke(tid, "hurt");
         }
 
         if (impact?.Sound is Definition sfx)
@@ -977,7 +983,8 @@ public sealed class CombatChoreography : IDisposable
         Vector3 Origin,
         List<Vector3> Targets,
         ResolvedCombatFxCue Cue,
-        bool HitsCamera)
+        bool HitsCamera,
+        bool IsCast = false)
     {
         public float HitStop => Cue.Impact?.HitStop ?? 0.05f;
     }

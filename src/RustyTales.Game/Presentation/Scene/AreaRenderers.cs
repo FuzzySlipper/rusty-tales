@@ -95,11 +95,23 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
         bool includeCeiling = !hasSky && scene.View == AreaViewMode.FirstPerson;
-        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: includeCeiling, pitCells: AreaMaterials.PitCells(ctx.Runner, area));
-        Material textured = art?.Material ?? _plain;
+        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
+        bool spriteQuads = wallStyle == AreaWallStyle.SpriteQuads;
+        bool separateFlats = art is not null && (art.AlphaMode != MaterialAlphaMode.Opaque || spriteQuads);
+        AreaGeometry geometry = AreaMesh.Build(
+            map,
+            frames,
+            includeFloor: true,
+            includeCeiling: includeCeiling,
+            pitCells: AreaMaterials.PitCells(ctx.Runner, area),
+            wallStyle: wallStyle,
+            separateOpaqueFlats: separateFlats);
+        Material wallMat = art is not null ? art.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : _plain;
+        Material flatMat = art is not null ? art.GetOpaqueMaterial(_engine.Graphics) : _plain;
         _mesh = AreaMaterials.Mesh(_engine.Graphics, geometry, slot => slot switch
         {
-            AreaMesh.TexturedSlot => textured,
+            AreaMesh.TexturedSlot => wallMat,
+            AreaMesh.FloorCeilingSlot => flatMat,
             AreaMesh.PitSlot => _pit,
             _ => _plain,
         });
@@ -583,13 +595,22 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
         bool hasMap = area.Json.TryGetProperty("map", out _);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
+        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
+        bool spriteQuads = hasMap && wallStyle == AreaWallStyle.SpriteQuads;
+        bool separateFlats = hasMap && wallArt is not null && (wallArt.AlphaMode != MaterialAlphaMode.Opaque || spriteQuads);
         AreaGeometry wallGeo = hasMap
-            ? AreaMesh.Build(runner.Grid.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
+            ? AreaMesh.Build(runner.Grid.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky, wallStyle: wallStyle, separateOpaqueFlats: separateFlats)
             : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, opened, closed, frameOverrides, passabilityOverrides);
         if (wallGeo.Indices.Length > 0)
         {
-            Material wallMat = wallArt?.Material ?? (hasMap ? _plain : tileMat);
-            _wallsMesh = AreaMaterials.Mesh(_engine.Graphics, wallGeo, slot => slot == AreaMesh.TexturedSlot ? wallMat : _plain);
+            Material wallMat = wallArt is not null ? wallArt.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : (hasMap ? _plain : tileMat);
+            Material flatMat = wallArt is not null ? wallArt.GetOpaqueMaterial(_engine.Graphics) : _plain;
+            _wallsMesh = AreaMaterials.Mesh(_engine.Graphics, wallGeo, slot => slot switch
+            {
+                AreaMesh.TexturedSlot => wallMat,
+                AreaMesh.FloorCeilingSlot => flatMat,
+                _ => _plain,
+            });
             _walls = _engine.Graphics.CreateMeshAppearance(_wallsMesh);
         }
     }
@@ -694,6 +715,24 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 /// <summary>What the built-in area renderers share: their plain materials, build keys and mesh creation.</summary>
 internal static class AreaMaterials
 {
+    /// <summary>Resolves the effective edge-wall style (<c>area.wall_style</c>, else <c>wall_set.wall_style</c>, else <see cref="AreaWallStyle.Slab"/>).</summary>
+    public static AreaWallStyle ResolveWallStyle(Definition area, Definition? wallSet)
+    {
+        string? raw = null;
+        if (area.Json.TryGetProperty("wall_style", out JsonElement areaStyle) && areaStyle.ValueKind == JsonValueKind.String)
+        {
+            raw = areaStyle.GetString();
+        }
+        else if (wallSet is not null && wallSet.Json.TryGetProperty("wall_style", out JsonElement wsStyle) && wsStyle.ValueKind == JsonValueKind.String)
+        {
+            raw = wsStyle.GetString();
+        }
+
+        return string.Equals(raw, "sprite_quads", StringComparison.Ordinal)
+            ? AreaWallStyle.SpriteQuads
+            : AreaWallStyle.Slab;
+    }
+
     public static Material Plain(IGraphicsService graphics) =>
         graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
 

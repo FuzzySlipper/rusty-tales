@@ -39,15 +39,89 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        if (!vignette.Json.TryGetProperty("layers", out JsonElement layers) || layers.ValueKind != JsonValueKind.Array)
+        bool hasLayers = vignette.Json.TryGetProperty("layers", out JsonElement layers) && layers.ValueKind == JsonValueKind.Array;
+        bool hasBeats = vignette.Json.TryGetProperty("beats", out JsonElement beats) && beats.ValueKind == JsonValueKind.Array;
+
+        if (!hasLayers && !hasBeats)
         {
+            Error(vignette, "vignette.layers", "$",
+                $"Vignette '{vignette.QualifiedId}' must declare either \"layers\" (1–8 layers) or \"beats\" (ordered cutscene beats).");
             return;
         }
 
+        if (hasLayers && hasBeats)
+        {
+            Error(vignette, "vignette.beats", "$.beats",
+                $"Vignette '{vignette.QualifiedId}' cannot declare both top-level \"layers\" and \"beats\"; put layers inside each beat.");
+        }
+
+        if (hasLayers)
+        {
+            CheckVignetteLayers(vignette, layers, "$.layers");
+        }
+
+        if (hasBeats)
+        {
+            int beatCount = beats.GetArrayLength();
+            if (beatCount < 1)
+            {
+                Error(vignette, "vignette.beats", "$.beats",
+                    $"Vignette '{vignette.QualifiedId}' must declare at least 1 beat in \"beats\".");
+                return;
+            }
+
+            int beatIdx = 0;
+            foreach (JsonElement beat in beats.EnumerateArray())
+            {
+                string bPath = $"$.beats[{beatIdx}]";
+                if (beat.TryGetProperty("duration", out JsonElement bDur) && bDur.GetDouble() <= 0)
+                {
+                    Error(vignette, "vignette.duration", $"{bPath}.duration", "Beat duration must be > 0 seconds.");
+                }
+
+                if (beat.TryGetProperty("fade_in", out JsonElement bFi) && bFi.GetDouble() < 0)
+                {
+                    Error(vignette, "vignette.fade", $"{bPath}.fade_in", "Beat fade_in must be >= 0 seconds.");
+                }
+
+                if (beat.TryGetProperty("fade_out", out JsonElement bFo) && bFo.GetDouble() < 0)
+                {
+                    Error(vignette, "vignette.fade", $"{bPath}.fade_out", "Beat fade_out must be >= 0 seconds.");
+                }
+
+                bool beatHasLayers = beat.TryGetProperty("layers", out JsonElement bLayers) && bLayers.ValueKind == JsonValueKind.Array;
+                bool beatHasPicture = beat.TryGetProperty("picture", out _);
+                if (!beatHasLayers && !beatHasPicture)
+                {
+                    Error(vignette, "vignette.beat-visual", bPath,
+                        $"Vignette beat {beatIdx} must declare either \"layers\" or \"picture\".");
+                }
+
+                if (beatHasPicture && _rules.References.TryGetValue((vignette, $"{bPath}.picture"), out Definition? beatPic))
+                {
+                    if (beatPic.Type != DefinitionTypes.Asset || Media.MediaOf(beatPic) is not ("image" or "sheet"))
+                    {
+                        Error(vignette, "vignette.layer-asset", $"{bPath}.picture",
+                            $"Vignette beat picture '{beatPic.QualifiedId}' must be an image or sheet asset (videos and nested vignettes cannot be used as beat visuals).");
+                    }
+                }
+
+                if (beatHasLayers)
+                {
+                    CheckVignetteLayers(vignette, bLayers, $"{bPath}.layers");
+                }
+
+                beatIdx++;
+            }
+        }
+    }
+
+    private void CheckVignetteLayers(Definition vignette, JsonElement layers, string layersPath)
+    {
         int count = layers.GetArrayLength();
         if (count < 1 || count > 8)
         {
-            Error(vignette, "vignette.layers", "$.layers",
+            Error(vignette, "vignette.layers", layersPath,
                 $"Vignette '{vignette.QualifiedId}' must declare between 1 and 8 layers (got {count}).");
             return;
         }
@@ -55,7 +129,7 @@ public sealed partial class RuleSetBuilder
         int index = 0;
         foreach (JsonElement layer in layers.EnumerateArray())
         {
-            string lPath = $"$.layers[{index}]";
+            string lPath = $"{layersPath}[{index}]";
             if (_rules.References.TryGetValue((vignette, $"{lPath}.asset"), out Definition? layerAsset))
             {
                 if (layerAsset.Type != DefinitionTypes.Asset || Media.MediaOf(layerAsset) is not ("image" or "sheet"))

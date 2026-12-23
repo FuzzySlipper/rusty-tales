@@ -283,6 +283,8 @@ public sealed partial class RuleSetBuilder
             CheckAreaAtmosphere(area);
             CheckAreaAudio(area);
             CheckAreaExits(area);
+            CheckAreaView2D(area);
+            CheckAreaPropAnimations(area);
         }
 
         foreach (Definition evt in _rules.OfType(DefinitionTypes.Event))
@@ -1208,7 +1210,7 @@ public sealed partial class RuleSetBuilder
             Error(asset, "asset.audio", "$.file", $"'{file}' is not audio the Engine decodes; use {string.Join(", ", Media.AudioFormats)}.");
         }
 
-        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Where(field => asset.Json.TryGetProperty(field, out _)))
+        foreach (string field in Media.SheetFields.Concat(Media.VisualMaterialFields).Concat(Media.ImageOnlyFields).Append("sampling").Append("fallback").Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.audio", $"$.{field}", $"\"{field}\" is for visual assets; this asset is audio.");
         }
@@ -1240,7 +1242,7 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Where(field => asset.Json.TryGetProperty(field, out _)))
+        foreach (string field in Media.SheetFields.Concat(Media.VisualMaterialFields).Concat(Media.ImageOnlyFields).Append("sampling").Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.video", $"$.{field}", $"\"{field}\" is for images or sheets; this asset is a video.");
         }
@@ -1276,7 +1278,7 @@ public sealed partial class RuleSetBuilder
             Error(asset, "asset.font", "$.file", $"'{file}' is not a valid font file; expected {string.Join(", ", Media.FontFormats)}.");
         }
 
-        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Where(field => asset.Json.TryGetProperty(field, out _)))
+        foreach (string field in Media.SheetFields.Concat(Media.VisualMaterialFields).Concat(Media.ImageOnlyFields).Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Where(field => asset.Json.TryGetProperty(field, out _)))
         {
             Error(asset, "asset.font", $"$.{field}", $"\"{field}\" is not valid on a font asset.");
         }
@@ -1332,9 +1334,9 @@ public sealed partial class RuleSetBuilder
             {
                 Error(asset, "asset.regions", "$.regions", "SVG UI images can't define pixel \"regions\"; use an 8-bit RGBA PNG for regional images or wall sets.");
             }
-            foreach (string field in Media.SheetFields.Where(field => asset.Json.TryGetProperty(field, out _)))
+            foreach (string field in Media.SheetFields.Concat(Media.VisualMaterialFields).Append("wall_style").Where(field => asset.Json.TryGetProperty(field, out _)))
             {
-                Error(asset, "asset.sheet", $"$.{field}", $"\"{field}\" is a sheet field; this asset is an SVG UI image.");
+                Error(asset, "asset.sheet", $"$.{field}", $"\"{field}\" is not valid on an SVG UI image.");
             }
 
             return;
@@ -1361,6 +1363,20 @@ public sealed partial class RuleSetBuilder
         if (asset.Json.TryGetProperty("fallback", out _))
         {
             Error(asset, "asset.video", "$.fallback", "\"fallback\" is only for video assets.");
+        }
+
+        if (asset.Json.TryGetProperty("alpha_cutoff", out JsonElement alphaCutoffEl))
+        {
+            double cutoff = alphaCutoffEl.GetDouble();
+            if (cutoff < 0 || cutoff > 1)
+            {
+                Error(asset, "asset.alpha", "$.alpha_cutoff", "alpha_cutoff must be between 0 and 1.");
+            }
+        }
+
+        if (sheet && asset.Json.TryGetProperty("wall_style", out _))
+        {
+            Error(asset, "asset.wall-style", "$.wall_style", "\"wall_style\" applies only to wall_set image assets, not sprite sheets.");
         }
 
         if (asset.Json.TryGetProperty("regions", out JsonElement regions))
@@ -1521,6 +1537,7 @@ public sealed partial class RuleSetBuilder
         }
 
         CheckFigurePortraits(figure, subject);
+        CheckFigureAnimations(figure, subject, sprite);
 
         if (!template && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
         {
@@ -1543,7 +1560,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
     private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
     {
-        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
+        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "animations", "combat" })
         {
             if (figure.Json.TryGetProperty(forbidden, out _))
             {
@@ -1591,6 +1608,11 @@ public sealed partial class RuleSetBuilder
         if (figure.Json.TryGetProperty("sprite", out _))
         {
             Error(figure, "figure.item", "$.sprite", "An item figure dresses its wearer or gives the item an icon; it draws no sprite itself. Remove \"sprite\".");
+        }
+
+        if (figure.Json.TryGetProperty("animations", out _))
+        {
+            Error(figure, "figure.animations", "$.animations", "Only a character, class, or body figure with a sprite sheet may declare \"animations\".");
         }
 
         if (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _))
@@ -2098,13 +2120,25 @@ public sealed partial class RuleSetBuilder
         }
 
         bool directionalStills = RendererKinds.FigureKindOf(asset) == RendererKinds.DirectionalStills;
+        CheckSheetAnimationMap(asset, animations, "$.animations", "asset.sheet", count, directionalStills);
+    }
+
+    private void CheckSheetAnimationMap(
+        Definition owner,
+        JsonElement animations,
+        string rootPath,
+        string rule,
+        int frameCount,
+        bool directionalStills)
+    {
         foreach (JsonProperty animation in animations.EnumerateObject())
         {
-            string at = $"$.animations.{animation.Name}";
+            string at = $"{rootPath}.{animation.Name}";
             JsonElement played = animation.Value.GetProperty("frames");
-            if (played.GetArrayLength() == 0)
+            int framesLen = played.GetArrayLength();
+            if (framesLen == 0)
             {
-                Error(asset, "asset.sheet", $"{at}.frames", "An animation plays at least one frame.");
+                Error(owner, rule, $"{at}.frames", "An animation plays at least one frame.");
             }
 
             if (!directionalStills)
@@ -2112,19 +2146,264 @@ public sealed partial class RuleSetBuilder
                 int index = 0;
                 foreach (JsonElement frame in played.EnumerateArray())
                 {
-                    if (frame.GetInt32() < 0 || frame.GetInt32() >= count)
+                    int f = frame.GetInt32();
+                    if (f < 0 || f >= frameCount)
                     {
-                        Error(asset, "asset.sheet", $"{at}.frames[{index}]", $"Frame {frame.GetInt32()} isn't in the sheet; frames are 0 to {count - 1}.");
+                        Error(owner, rule, $"{at}.frames[{index}]", $"Frame {f} isn't in the sheet; frames are 0 to {frameCount - 1}.");
                     }
 
                     index++;
                 }
             }
 
-            if (animation.Value.GetProperty("fps").GetDouble() <= 0)
+            bool hasFps = animation.Value.TryGetProperty("fps", out JsonElement fpsEl);
+            bool hasDelays = animation.Value.TryGetProperty("frame_delays_ms", out JsonElement delaysEl);
+            if (!hasFps && !hasDelays)
             {
-                Error(asset, "asset.sheet", $"{at}.fps", "fps must be more than 0.");
+                Error(owner, rule, at, "An animation needs either \"fps\" or \"frame_delays_ms\".");
             }
+
+            if (hasFps && fpsEl.GetDouble() <= 0)
+            {
+                Error(owner, rule, $"{at}.fps", "fps must be more than 0.");
+            }
+
+            if (hasDelays)
+            {
+                int delaysLen = delaysEl.GetArrayLength();
+                if (delaysLen != framesLen)
+                {
+                    Error(owner, rule, $"{at}.frame_delays_ms", $"frame_delays_ms length ({delaysLen}) must match frames length ({framesLen}).");
+                }
+
+                int di = 0;
+                foreach (JsonElement delay in delaysEl.EnumerateArray())
+                {
+                    double ms = delay.GetDouble();
+                    if (ms <= 0 || !double.IsFinite(ms))
+                    {
+                        Error(owner, rule, $"{at}.frame_delays_ms[{di}]", "Each delay in frame_delays_ms must be more than 0 ms.");
+                    }
+
+                    di++;
+                }
+            }
+
+            if (animation.Value.TryGetProperty("loop_from", out JsonElement loopFromEl))
+            {
+                int loopFrom = loopFromEl.GetInt32();
+                if (framesLen > 0 && (loopFrom < 0 || loopFrom >= framesLen))
+                {
+                    Error(owner, rule, $"{at}.loop_from", $"loop_from ({loopFrom}) must be a 0-based index within frames (0 to {framesLen - 1}).");
+                }
+            }
+        }
+    }
+
+    private void CheckFigureAnimations(Definition figure, Definition subject, Definition sprite)
+    {
+        if (!figure.Json.TryGetProperty("animations", out JsonElement animations) || animations.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (Media.MediaOf(sprite) != "sheet" || !TryGetSheetFrameCount(sprite, out int frameCount))
+        {
+            Error(figure, "figure.animations", "$.animations", $"figure.animations requires a sprite sheet asset with frame_size; '{sprite.QualifiedId}' is not a sprite sheet.");
+            return;
+        }
+
+        int errorsBefore = _diagnostics.Count;
+        bool directionalStills = RendererKinds.FigureKindOf(sprite) == RendererKinds.DirectionalStills;
+        CheckSheetAnimationMap(figure, animations, "$.animations", "figure.animations", frameCount, directionalStills);
+        if (_diagnostics.Count == errorsBefore)
+        {
+            Dictionary<string, RustyTales.Sdk.Presentation.SheetAnimationClip> parsed = RustyTales.Sdk.Presentation.SheetAnimationTiming.ReadAll(animations);
+            if (parsed.Count > 0)
+            {
+                _rules.FigureAnimations[subject] = parsed;
+            }
+        }
+    }
+
+    private bool TryGetSheetFrameCount(Definition sheet, out int count)
+    {
+        count = 0;
+        if (Media.MediaOf(sheet) != "sheet"
+            || !_rules.ImageSizes.TryGetValue(sheet, out (int Width, int Height) size)
+            || !sheet.Json.TryGetProperty("frame_size", out JsonElement fs)
+            || fs.ValueKind != JsonValueKind.Array
+            || fs.GetArrayLength() != 2)
+        {
+            return false;
+        }
+
+        int fw = fs[0].GetInt32();
+        int fh = fs[1].GetInt32();
+        if (fw < 1 || fh < 1 || size.Width % fw != 0 || size.Height % fh != 0)
+        {
+            return false;
+        }
+
+        int cells = (size.Width / fw) * (size.Height / fh);
+        count = sheet.Json.TryGetProperty("frame_count", out JsonElement declared) ? declared.GetInt32() : cells;
+        return count >= 1;
+    }
+
+    private void CheckAreaView2D(Definition area)
+    {
+        if (!area.Json.TryGetProperty("view_2d", out JsonElement view2d) || view2d.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        int? mapW = null;
+        int? mapH = null;
+        if (area.Json.TryGetProperty("map", out JsonElement mapEl))
+        {
+            AreaMap? parsed = AreaMap.Parse(mapEl.EnumerateArray().Select(r => r.GetString()!).ToList(), []);
+            if (parsed is not null)
+            {
+                mapW = parsed.Width;
+                mapH = parsed.Height;
+            }
+        }
+        else if (_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tm))
+        {
+            mapW = tm.Width;
+            mapH = tm.Height;
+        }
+
+        Definition? areaSheet = _rules.TryReference(area, "$.view_2d.sheet");
+        int areaSheetFrames = 0;
+        if (areaSheet is not null)
+        {
+            if (!TryGetSheetFrameCount(areaSheet, out areaSheetFrames))
+            {
+                Error(area, "area.view-2d", "$.view_2d.sheet", $"view_2d.sheet '{areaSheet.QualifiedId}' must be a sheet asset with frame_size.");
+            }
+        }
+
+        if (view2d.TryGetProperty("fallback_frame", out JsonElement fbFrameEl))
+        {
+            int fb = fbFrameEl.GetInt32();
+            if (areaSheet is null)
+            {
+                Error(area, "area.view-2d", "$.view_2d.fallback_frame", "fallback_frame requires view_2d.sheet to be declared.");
+            }
+            else if (areaSheetFrames > 0 && (fb < 0 || fb >= areaSheetFrames))
+            {
+                Error(area, "area.view-2d", "$.view_2d.fallback_frame", $"Frame {fb} is outside sheet '{areaSheet.QualifiedId}' (0..{areaSheetFrames - 1}).");
+            }
+        }
+
+        if (!view2d.TryGetProperty("cells", out JsonElement cellsEl) || cellsEl.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        HashSet<(int X, int Y)> seen = [];
+        int index = 0;
+        foreach (JsonElement cell in cellsEl.EnumerateArray())
+        {
+            string cellPath = $"$.view_2d.cells[{index}]";
+            JsonElement at = cell.GetProperty("at");
+            int cx = at[0].GetInt32();
+            int cy = at[1].GetInt32();
+            if (!seen.Add((cx, cy)))
+            {
+                Error(area, "area.view-2d", $"{cellPath}.at", $"Duplicate view_2d entry for cell [{cx}, {cy}].");
+            }
+
+            if (mapW is int w && mapH is int h && (cx < 0 || cy < 0 || cx >= w || cy >= h))
+            {
+                Error(area, "area.view-2d", $"{cellPath}.at", $"Cell [{cx}, {cy}] is outside area '{area.QualifiedId}' ({w} x {h}).");
+            }
+
+            Definition? cellSheet = _rules.TryReference(area, $"{cellPath}.sheet");
+            int sheetFrames = areaSheetFrames;
+            Definition? effectiveSheet = areaSheet;
+            if (cellSheet is not null)
+            {
+                effectiveSheet = cellSheet;
+                if (!TryGetSheetFrameCount(cellSheet, out sheetFrames))
+                {
+                    Error(area, "area.view-2d", $"{cellPath}.sheet", $"Cell sheet '{cellSheet.QualifiedId}' must be a sheet asset with frame_size.");
+                    sheetFrames = 0;
+                }
+            }
+
+            if (cell.TryGetProperty("frames", out JsonElement framesEl) && framesEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in framesEl.EnumerateObject())
+                {
+                    int frame = entry.Value.GetInt32();
+                    if (effectiveSheet is null)
+                    {
+                        Error(area, "area.view-2d", $"{cellPath}.frames.{entry.Name}", "Per-facing \"frames\" requires view_2d.sheet or cell.sheet.");
+                    }
+                    else if (sheetFrames > 0 && (frame < 0 || frame >= sheetFrames))
+                    {
+                        Error(area, "area.view-2d", $"{cellPath}.frames.{entry.Name}", $"Frame {frame} is outside sheet '{effectiveSheet.QualifiedId}' (0..{sheetFrames - 1}).");
+                    }
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckAreaPropAnimations(Definition area)
+    {
+        if (area.Json.TryGetProperty("cells", out JsonElement cellsEl) && cellsEl.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement cell in cellsEl.EnumerateArray())
+            {
+                if (cell.TryGetProperty("prop", out JsonElement propEl)
+                    && propEl.TryGetProperty("animation", out JsonElement animEl)
+                    && animEl.GetString() is string animName
+                    && _rules.TryReference(area, $"$.cells[{index}].prop.sprite") is Definition sprite)
+                {
+                    CheckPropAnimationExists(area, sprite, animName, $"$.cells[{index}].prop.animation");
+                }
+
+                index++;
+            }
+        }
+
+        if (area.Json.TryGetProperty("objects", out JsonElement objectsEl) && objectsEl.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement objEl in objectsEl.EnumerateArray())
+            {
+                if (objEl.TryGetProperty("animation", out JsonElement animEl)
+                    && animEl.GetString() is string animName
+                    && _rules.TryReference(area, $"$.objects[{index}].sprite") is Definition sprite)
+                {
+                    CheckPropAnimationExists(area, sprite, animName, $"$.objects[{index}].animation");
+                }
+
+                index++;
+            }
+        }
+    }
+
+    private void CheckPropAnimationExists(Definition area, Definition sprite, string animName, string path)
+    {
+        if (Media.MediaOf(sprite) != "sheet")
+        {
+            return;
+        }
+
+        if (!sprite.Json.TryGetProperty("animations", out JsonElement anims)
+            || anims.ValueKind != JsonValueKind.Object
+            || !anims.TryGetProperty(animName, out _))
+        {
+            string known = sprite.Json.TryGetProperty("animations", out JsonElement knownEl) && knownEl.ValueKind == JsonValueKind.Object
+                ? $"Declared animations on '{sprite.QualifiedId}': {string.Join(", ", knownEl.EnumerateObject().Select(p => $"'{p.Name}'"))}"
+                : $"'{sprite.QualifiedId}' declares no animations (it displays static frame 0).";
+            Error(area, "area.prop-animation", path, $"Animation '{animName}' is not declared on sheet '{sprite.QualifiedId}'. {known}");
         }
     }
 

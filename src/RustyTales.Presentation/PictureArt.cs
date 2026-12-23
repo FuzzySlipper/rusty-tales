@@ -17,14 +17,18 @@ public sealed class PictureArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
     private readonly SpritePlaybackFrame[]? _animation;
+    private readonly SheetAnimationClip? _clip;
+    private readonly int _frameCount;
     private readonly bool _loop;
 
-    private PictureArt(IGraphicsService graphics, SpriteAtlas atlas, Appearance sprite, SpritePlaybackFrame[]? animation, bool loop)
+    private PictureArt(IGraphicsService graphics, SpriteAtlas atlas, Appearance sprite, int frameCount, SpritePlaybackFrame[]? animation, SheetAnimationClip? clip, bool loop)
     {
         _graphics = graphics;
         Atlas = atlas;
         Sprite = sprite;
+        _frameCount = frameCount;
         _animation = animation;
+        _clip = clip;
         _loop = loop;
     }
 
@@ -32,6 +36,12 @@ public sealed class PictureArt : IDisposable
 
     /// <summary>The sprite filling the view window, showing the first frame until played.</summary>
     public Appearance Sprite { get; }
+
+    /// <summary>Total frames admitted in the picture atlas (1 for still images, frame_count for sheets).</summary>
+    public int FrameCount => _frameCount;
+
+    /// <summary>The parsed first animation clip (supporting <c>frame_delays_ms</c> and <c>loop_from</c>), or null for still images.</summary>
+    public SheetAnimationClip? AnimationClip => _clip;
 
     public bool Animated => _animation is not null;
 
@@ -75,15 +85,20 @@ public sealed class PictureArt : IDisposable
             sprite, true, Vector2.Zero, Vector2.One, new Vector2(0.5f, 0.5f), SpriteViewportFit.Contain));
 
         SpritePlaybackFrame[]? animation = null;
+        SheetAnimationClip? clip = null;
         bool loop = true;
-        if (json.TryGetProperty("animations", out JsonElement animations) && animations.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
+        if (SheetAnimationTiming.TryReadFirst(asset, out _, out SheetAnimationClip parsed))
         {
-            double seconds = 1 / first.Value.GetProperty("fps").GetDouble();
-            animation = first.Value.GetProperty("frames").EnumerateArray().Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), seconds)).ToArray();
-            loop = !first.Value.TryGetProperty("loop", out JsonElement repeat) || repeat.GetBoolean();
+            clip = parsed;
+            loop = parsed.Loop;
+            animation = new SpritePlaybackFrame[parsed.Frames.Length];
+            for (int i = 0; i < parsed.Frames.Length; i++)
+            {
+                animation[i] = new SpritePlaybackFrame((uint)parsed.Frames[i], parsed.FrameDelaysMs[i] / 1000.0);
+            }
         }
 
-        return new PictureArt(graphics, atlas, sprite, animation, loop);
+        return new PictureArt(graphics, atlas, sprite, count, animation, clip, loop);
     }
 
     /// <summary>
@@ -103,6 +118,17 @@ public sealed class PictureArt : IDisposable
         _graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
         return playback;
     }
+
+    /// <summary>
+    /// Starts a steered <see cref="SheetPlayback"/> honoring per-frame <c>frame_delays_ms</c>
+    /// and <c>loop_from</c>, or returns null for a still picture.
+    /// </summary>
+    public SheetPlayback? PlaySheet() =>
+        _clip is null ? null : SheetPlayback.Start(_graphics, Sprite, Atlas, _frameCount, _clip);
+
+    /// <summary>Locks the picture sprite to a specific 0-based atlas <paramref name="frameIndex"/> (for <c>view_2d</c> sheet frames).</summary>
+    public SheetPlayback ShowFrame(int frameIndex) =>
+        SheetPlayback.StaticFrame(_graphics, Sprite, Atlas, _frameCount, frameIndex);
 
     /// <summary>Releases the sprite and atlas; it must no longer be published.</summary>
     public void Dispose()

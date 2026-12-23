@@ -191,11 +191,15 @@ internal sealed class FxBuilder(IEngineContext engine, DecalImage decals) : IDis
             return null;
         }
 
-        double fps = chosen.GetProperty("fps").GetDouble();
-        SpritePlaybackFrame[] played = chosen.GetProperty("frames").EnumerateArray()
-            .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), 1.0 / fps))
-            .ToArray();
-        bool loop = !chosen.TryGetProperty("loop", out JsonElement repeats) || repeats.GetBoolean();
+        RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(chosen);
+        double fps = clip.EffectiveFps;
+        SpritePlaybackFrame[] played = new SpritePlaybackFrame[clip.Frames.Length];
+        for (int i = 0; i < clip.Frames.Length; i++)
+        {
+            played[i] = new SpritePlaybackFrame((uint)clip.Frames[i], clip.FrameDelaysMs[i] / 1000.0);
+        }
+
+        bool loop = clip.Loop;
         SpritePlayback playback = engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
             appearance,
             atlas,

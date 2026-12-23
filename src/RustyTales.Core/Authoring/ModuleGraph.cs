@@ -1683,6 +1683,27 @@ public static partial class ModuleGraphBuilder
                 }
             }
         }
+        else if (j.TryGetProperty("beats", out JsonElement beatsEl) && beatsEl.ValueKind == JsonValueKind.Array)
+        {
+            for (int bi = 0; bi < beatsEl.GetArrayLength(); bi++)
+            {
+                JsonElement beat = beatsEl[bi];
+                if (beat.TryGetProperty("layers", out JsonElement bLayers) && bLayers.ValueKind == JsonValueKind.Array)
+                {
+                    for (int li = 0; li < bLayers.GetArrayLength(); li++)
+                    {
+                        if (TryRef(rules, v, $"$.beats[{bi}].layers[{li}].asset") is Definition bla)
+                        {
+                            layers.Add(bla.QualifiedId);
+                        }
+                    }
+                }
+                else if (TryRef(rules, v, $"$.beats[{bi}].picture") is Definition bPic)
+                {
+                    layers.Add(bPic.QualifiedId);
+                }
+            }
+        }
 
         List<string> fxList = [];
         if (j.TryGetProperty("fx", out JsonElement fxEl) && fxEl.ValueKind == JsonValueKind.Array)
@@ -1919,10 +1940,8 @@ public static partial class ModuleGraphBuilder
             animations = new Dictionary<string, GraphAssetAnimation>(StringComparer.Ordinal);
             foreach (JsonProperty prop in animsEl.EnumerateObject())
             {
-                int[] frames = prop.Value.GetProperty("frames").EnumerateArray().Select(v => v.GetInt32()).ToArray();
-                double fps = prop.Value.GetProperty("fps").GetDouble();
-                bool loop = !prop.Value.TryGetProperty("loop", out JsonElement loopEl) || loopEl.GetBoolean();
-                animations[prop.Name] = new GraphAssetAnimation(frames, fps, loop);
+                RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(prop.Value);
+                animations[prop.Name] = new GraphAssetAnimation(clip.Frames, clip.EffectiveFps, clip.Loop);
             }
         }
 

@@ -1,4 +1,4 @@
-import { element } from '../dom.js';
+import { element, sampleAnimationFrame } from '../dom.js';
 import { vitalTrack } from './members.js';
 
 function clamp(v, lo, hi) {
@@ -272,12 +272,8 @@ export function createViewmodel(viewSurface) {
       return frames[Math.floor(frac * frames.length)];
     }
 
-    const fps = Number(clip.fps) > 0 ? Number(clip.fps) : 6;
-    const elapsedSec = Math.max(0, (now - clipStartedAt) / 1000);
-    const step = Math.floor(elapsedSec * fps);
-    return clip.loop !== false
-      ? frames[step % frames.length]
-      : frames[Math.min(step, frames.length - 1)];
+    const elapsedMs = Math.max(0, now - clipStartedAt);
+    return sampleAnimationFrame(clip, elapsedMs);
   };
 
   const paintCurrent = (vm, now) => {

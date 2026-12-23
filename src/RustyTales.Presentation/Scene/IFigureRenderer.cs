@@ -42,7 +42,8 @@ public sealed record FigureRequest(
     IDefinition Asset,
     IReadOnlyDictionary<string, int> Wardrobe,
     FigureBillboard Billboard,
-    IReadOnlyDictionary<string, string>? Palette = null);
+    IReadOnlyDictionary<string, string>? Palette = null,
+    IReadOnlyDictionary<string, SheetAnimationClip>? AnimationOverrides = null);
 
 /// <summary>
 /// Where a figure stands: its <paramref name="Ground"/> point, which way it
@@ -117,8 +118,20 @@ public interface IFigure
     /// <summary>The transform it was last placed at (its root, standing on the ground point).</summary>
     Transform Placement { get; }
 
-    /// <summary>Whether it has the named animation (<c>idle</c>, <c>walk</c>, <c>attack</c>, <c>hit</c>, <c>die</c>, or any the asset names).</summary>
+    /// <summary>Whether it has the named animation (<c>idle</c>, <c>walk</c>, <c>attack</c>, <c>cast</c>, <c>hurt</c>, <c>hit</c>, <c>death</c>, <c>die</c>, or any the asset names).</summary>
     bool HasAnimation(string animation);
+
+    /// <summary>The default animation name for this figure (<c>"idle"</c> if present, else the first declared animation, else null).</summary>
+    string? DefaultAnimation => HasAnimation("idle") ? "idle" : null;
+
+    /// <summary>Currently active animation name, or <see langword="null"/> when showing static frame 0.</summary>
+    string? ActiveAnimation => null;
+
+    /// <summary>Currently displayed atlas frame index for sheet-backed figures (0 for static fallback or 3D models).</summary>
+    int CurrentFrame => 0;
+
+    /// <summary>Whether the currently playing non-looping animation has reached its final frame.</summary>
+    bool IsAnimationComplete => false;
 
     /// <summary>Total playback duration in seconds of <paramref name="animation"/> when known (for example sprite sheet clips), else <see langword="null"/>.</summary>
     float? AnimationDuration(string animation) => null;

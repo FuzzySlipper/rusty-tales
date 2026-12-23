@@ -32,7 +32,13 @@ public static class Media
     public static IReadOnlyList<string> FontFormats { get; } = ["TrueType (.ttf)", "OpenType (.otf)", "WOFF (.woff)", "WOFF2 (.woff2)"];
 
     /// <summary>The fields only a sheet has.</summary>
-    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe", "normal", "lit", "roughness", "normal_scale", "alpha_mode", "alpha_cutoff"];
+    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe", "normal", "lit", "roughness", "normal_scale"];
+
+    /// <summary>Alpha material fields valid on visual image and sheet assets (for example alpha-clipped wall sets and unlit sprite sheets).</summary>
+    public static IReadOnlyList<string> VisualMaterialFields { get; } = ["alpha_mode", "alpha_cutoff"];
+
+    /// <summary>Fields valid only on image assets (such as wall sets).</summary>
+    public static IReadOnlyList<string> ImageOnlyFields { get; } = ["regions", "wall_style"];
 
     /// <summary>The regions a wall set draws an area with; the first two are required.</summary>
     public static IReadOnlyList<string> WallRegions { get; } = ["wall", "door", "floor", "ceiling"];

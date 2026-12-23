@@ -38,7 +38,7 @@ public sealed class DirectionalStillsFigureRenderer(SceneServices services) : IF
         }
 
         BillboardMode billboardMode = request.Billboard == FigureBillboard.Facing ? BillboardMode.Spherical : BillboardMode.Cylindrical;
-        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take(), storedViews, mirror, billboardMode);
+        return new DirectionalStillsFigure(services.Engine.Graphics, services.Eye, art, views, services.Ids.Objects.Take(), storedViews, mirror, billboardMode, request.AnimationOverrides);
     }
 }
 
@@ -70,7 +70,9 @@ public sealed class DirectionalStillsFigure : IFigure
     private bool _mirrored;
     private bool _directional = true;
 
+    private readonly IReadOnlyDictionary<string, SheetAnimationClip>? _animationOverrides;
     private string? _animation;
+    private SheetAnimationClip? _activeClip;
     private int[]? _poses;
     private double _frameSeconds;
     private bool _loop;
@@ -85,7 +87,8 @@ public sealed class DirectionalStillsFigure : IFigure
         ulong objectId,
         int? storedViews = null,
         IReadOnlyDictionary<int, int>? mirror = null,
-        BillboardMode billboardMode = Rusty.Engine.BillboardMode.Cylindrical)
+        BillboardMode billboardMode = Rusty.Engine.BillboardMode.Cylindrical,
+        IReadOnlyDictionary<string, SheetAnimationClip>? animationOverrides = null)
     {
         _graphics = graphics;
         _eye = eye;
@@ -93,6 +96,7 @@ public sealed class DirectionalStillsFigure : IFigure
         _views = views;
         _storedViews = Math.Clamp(storedViews ?? views, 1, views);
         _mirror = mirror;
+        _animationOverrides = animationOverrides;
         _frameCount = Math.Max(_storedViews, art.FrameCount);
         _billboardMode = billboardMode;
         _objectId = objectId;
@@ -132,6 +136,12 @@ public sealed class DirectionalStillsFigure : IFigure
     /// <summary>The atlas frame index showing now (<c>Pose * storedViews + sourceView</c>, or raw <c>Pose</c> for non-directional clips).</summary>
     public int Frame => _frame;
 
+    public int CurrentFrame => _frame;
+
+    public bool IsAnimationComplete => _activeClip is not null && SheetAnimationTiming.IsComplete(_activeClip, _elapsed * 1000.0);
+
+    public string? DefaultAnimation => HasAnimation("idle") ? "idle" : _art.DefaultAnimation;
+
     /// <summary>Whether the currently displayed view is horizontally mirrored.</summary>
     public bool Mirrored => _mirrored;
 
@@ -141,40 +151,48 @@ public sealed class DirectionalStillsFigure : IFigure
     /// <summary>The currently active animation name, or null when static on pose 0.</summary>
     public string? ActiveAnimation => _animation;
 
-    public bool HasAnimation(string animation) => _art.Animations.Contains(animation);
+    public bool HasAnimation(string animation) =>
+        (_animationOverrides is not null && _animationOverrides.ContainsKey(animation))
+        || _art.Animations.Contains(animation);
+
+    private bool TryResolveClip(string animation, out SheetAnimationClip clip)
+    {
+        if (_animationOverrides is not null && _animationOverrides.TryGetValue(animation, out SheetAnimationClip? overridden))
+        {
+            clip = overridden;
+            return true;
+        }
+
+        return _art.TryGetClip(animation, out clip);
+    }
 
     public float? AnimationDuration(string animation)
     {
-        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        if (!TryResolveClip(animation, out SheetAnimationClip clip) || clip.Frames.Length == 0)
         {
             return null;
         }
 
-        double total = 0;
-        for (int i = 0; i < frames.Length; i++)
-        {
-            total += Math.Max(1e-4, frames[i].DurationSeconds);
-        }
-
-        return (float)total;
+        return (float)Math.Max(1e-4, clip.TotalDurationSeconds);
     }
 
     public void Play(string animation, bool? loop = null)
     {
-        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out bool defaultLoop) || frames.Length == 0)
+        if (!TryResolveClip(animation, out SheetAnimationClip baseClip) || baseClip.Frames.Length == 0)
         {
             return;
         }
 
-        bool shouldLoop = loop ?? defaultLoop;
+        bool shouldLoop = loop ?? baseClip.Loop;
         if (_animation == animation && _loop && shouldLoop && !_timed)
         {
             return;
         }
 
         _animation = animation;
-        _poses = frames.Select(frame => (int)frame.FrameId).ToArray();
-        _frameSeconds = frames[0].DurationSeconds > 0 ? frames[0].DurationSeconds : 1.0 / 6.0;
+        _activeClip = baseClip.WithLoop(shouldLoop);
+        _poses = _activeClip.Frames;
+        _frameSeconds = _activeClip.FrameDelaysMs[0] / 1000.0;
         _loop = shouldLoop;
         _directional = _art.IsDirectional(animation);
         _timed = false;
@@ -186,13 +204,14 @@ public sealed class DirectionalStillsFigure : IFigure
 
     public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
     {
-        if (!_art.TryGetAnimation(animation, out SpritePlaybackFrame[] frames, out _) || frames.Length == 0)
+        if (!TryResolveClip(animation, out SheetAnimationClip baseClip) || baseClip.Frames.Length == 0)
         {
             return;
         }
 
         _animation = animation;
-        _poses = frames.Select(frame => (int)frame.FrameId).ToArray();
+        _activeClip = null;
+        _poses = baseClip.Frames;
         _loop = false;
         _directional = _art.IsDirectional(animation);
         _timed = true;
@@ -336,6 +355,16 @@ public sealed class DirectionalStillsFigure : IFigure
 
     private int AdvancePose(double deltaSeconds)
     {
+        if (_activeClip is not null)
+        {
+            if (deltaSeconds > 0)
+            {
+                _elapsed += deltaSeconds;
+            }
+
+            return SheetAnimationTiming.SampleFrameAtSeconds(_activeClip, _elapsed);
+        }
+
         if (_poses is null || _poses.Length == 0)
         {
             return 0;

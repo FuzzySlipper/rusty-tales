@@ -46,6 +46,7 @@ public sealed class CombatScene : IDisposable
     private readonly Dictionary<string, Figure> _figures = [];
     private readonly Dictionary<string, Vector3> _stageSpots = [];
     private readonly Dictionary<string, (int Side, bool Alive, Cell? Position)> _lastCombatantState = [];
+    private readonly HashSet<string> _defeatedPlayed = new(StringComparer.Ordinal);
     private readonly List<IFigure> _terrain = [];
     private readonly HashSet<ulong> _terrainObjects = [];
     private string? _fightKey;
@@ -88,6 +89,18 @@ public sealed class CombatScene : IDisposable
 
     /// <summary>Whether <paramref name="objectId"/> is one of the field's terrain pieces.</summary>
     internal bool IsTerrainObject(ulong objectId) => _terrainObjects.Contains(objectId);
+
+    /// <summary>The currently active animation name for <paramref name="combatantId"/>, or null when static or absent.</summary>
+    public string? ActiveAnimationOf(string combatantId) =>
+        _figures.TryGetValue(combatantId, out Figure? figure) ? figure.Drawn.ActiveAnimation : null;
+
+    /// <summary>The currently displayed atlas frame index for <paramref name="combatantId"/>, or -1 when absent.</summary>
+    public int ActiveFrameOf(string combatantId) =>
+        _figures.TryGetValue(combatantId, out Figure? figure) ? figure.Drawn.CurrentFrame : -1;
+
+    /// <summary>Whether <paramref name="combatantId"/> is currently emitted as visible in the combat scene.</summary>
+    public bool IsCombatantVisible(string combatantId) =>
+        _figures.TryGetValue(combatantId, out Figure? figure) && figure.LastVisible;
 
     /// <summary>Current subtle combat impact camera shake offset (zero when idle).</summary>
     public Vector3 CameraShakeOffset => _choreography?.CameraShakeOffset ?? Vector3.Zero;
@@ -390,6 +403,7 @@ public sealed class CombatScene : IDisposable
         }
 
         HashSet<string> actingSubjects = [];
+        HashSet<string> castingSubjects = [];
         HashSet<string> hitSubjects = [];
         int latestActionIndex = -1;
         for (int idx = observation.Facts.Count - 1; idx >= 0; idx--)
@@ -398,6 +412,11 @@ public sealed class CombatScene : IDisposable
             {
                 latestActionIndex = idx;
                 actingSubjects = observation.Facts[idx].SubjectIds.ToHashSet(StringComparer.Ordinal);
+                if (observation.Facts[idx] is ActionFact { SpellDefinition: not null })
+                {
+                    castingSubjects = actingSubjects;
+                }
+
                 break;
             }
         }
@@ -424,6 +443,18 @@ public sealed class CombatScene : IDisposable
             {
                 bool alive = !member.Defeated && !member.Escaped;
                 _lastCombatantState[key] = (member.Side, alive, member.Position);
+                if (!alive && member.Defeated)
+                {
+                    if (_defeatedPlayed.Add(key))
+                    {
+                        PlayResolvedAnimation(figure, "death", loop: false);
+                    }
+                }
+                else
+                {
+                    _defeatedPlayed.Remove(key);
+                }
+
                 if (_presentation == "tactical" && member.Position is Cell cell)
                 {
                     figure.StandOn(new Vector3(cell.X + 0.5f, 0, cell.Y + 0.5f));
@@ -460,13 +491,29 @@ public sealed class CombatScene : IDisposable
             _acted = observation.Facts.Count;
             foreach ((string key, Figure figure) in _figures)
             {
-                if (hitSubjects.Contains(key) && figure.HasAnimation("hit"))
+                if (_defeatedPlayed.Contains(key))
                 {
-                    figure.Play("hit");
+                    continue;
+                }
+
+                if (hitSubjects.Contains(key))
+                {
+                    if (!PlayResolvedAnimation(figure, "hurt"))
+                    {
+                        PlayResolvedAnimation(figure, "idle");
+                    }
+                }
+                else if (castingSubjects.Contains(key))
+                {
+                    PlayResolvedAnimation(figure, "cast");
+                }
+                else if (actingSubjects.Contains(key))
+                {
+                    PlayResolvedAnimation(figure, "attack");
                 }
                 else
                 {
-                    figure.Play(actingSubjects.Contains(key) ? "attack" : "idle");
+                    PlayResolvedAnimation(figure, "idle");
                 }
             }
         }
@@ -518,9 +565,21 @@ public sealed class CombatScene : IDisposable
 
         _choreography?.ReleaseRetired();
 
+        // Dispose sprite playbacks before the appearances they bind to.
         foreach (IDisposable retired in _retired)
         {
-            retired.Dispose();
+            if (retired is SpritePlayback or SheetPlayback)
+            {
+                retired.Dispose();
+            }
+        }
+
+        foreach (IDisposable retired in _retired)
+        {
+            if (retired is not (SpritePlayback or SheetPlayback))
+            {
+                retired.Dispose();
+            }
         }
 
         _retired.Clear();
@@ -593,10 +652,33 @@ public sealed class CombatScene : IDisposable
                 figure.StandOn(spot + lunge);
             }
 
-            figure.EmitFacts(state.Alive, scene);
+            bool visible = state.Alive || (_defeatedPlayed.Contains(key) && HasDeathAnimation(figure));
+            figure.EmitFacts(visible, scene);
         }
 
         _choreography?.EmitFacts(facts);
+    }
+
+    private static bool HasDeathAnimation(Figure figure) =>
+        figure.HasAnimation("death") || figure.HasAnimation("die");
+
+    private static bool PlayResolvedAnimation(Figure figure, string animation, bool? loop = null)
+    {
+        string? resolved = animation switch
+        {
+            "hurt" or "hit" => figure.HasAnimation("hurt") ? "hurt" : (figure.HasAnimation("hit") ? "hit" : null),
+            "death" or "die" => figure.HasAnimation("death") ? "death" : (figure.HasAnimation("die") ? "die" : null),
+            "cast" => figure.HasAnimation("cast") ? "cast" : (figure.HasAnimation("attack") ? "attack" : null),
+            "idle" => figure.HasAnimation("idle") ? "idle" : figure.Drawn.DefaultAnimation,
+            _ => figure.HasAnimation(animation) ? animation : null,
+        };
+        if (resolved is null)
+        {
+            return false;
+        }
+
+        figure.Play(resolved, loop);
+        return true;
     }
 
     private void PlayFigureAnimation(string combatantId, string animation)
@@ -606,12 +688,12 @@ public sealed class CombatScene : IDisposable
             return;
         }
 
-        if (animation == "hit" && !figure.HasAnimation("hit"))
+        if (_defeatedPlayed.Contains(combatantId) && animation is not ("death" or "die"))
         {
             return;
         }
 
-        figure.Play(animation);
+        PlayResolvedAnimation(figure, animation);
     }
 
     private Vector3? ResolveFigureAnchor(string combatantId, string? socket)
@@ -737,7 +819,7 @@ public sealed class CombatScene : IDisposable
 
         foreach (Figure figure in _figures.Values)
         {
-            figure.Play("idle");
+            PlayResolvedAnimation(figure, "idle");
         }
     }
 
@@ -879,7 +961,7 @@ public sealed class CombatScene : IDisposable
             return null;
         }
 
-        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing, look.Palette));
+        return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing, look.Palette, look.AnimationOverrides));
     }
 
     private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width)
@@ -905,6 +987,7 @@ public sealed class CombatScene : IDisposable
 
         _figures.Clear();
         _stageSpots.Clear();
+        _defeatedPlayed.Clear();
         foreach (IFigure piece in _terrain)
         {
             piece.Retire(_retired);
@@ -938,6 +1021,8 @@ public sealed class CombatScene : IDisposable
         private bool _lastVisible = true;
 
         public IFigure Drawn => drawn;
+
+        public bool LastVisible => _lastVisible;
 
         /// <summary>Moves the figure to stand at <paramref name="ground"/>, keeping how it faces.</summary>
         public void StandOn(Vector3 ground)
@@ -975,7 +1060,7 @@ public sealed class CombatScene : IDisposable
         public bool HasAnimation(string animation) => drawn.HasAnimation(animation);
 
         /// <summary>Switches to <paramref name="animation"/> when the figure has it.</summary>
-        public void Play(string animation) => drawn.Play(animation);
+        public void Play(string animation, bool? loop = null) => drawn.Play(animation, loop);
 
         /// <summary>What the figure owns: Engine animation instances end at once; appearances and playbacks are released after publish.</summary>
         public IEnumerable<IDisposable> Owned()
@@ -1000,4 +1085,5 @@ public sealed record CombatLook(
     Definition Asset,
     IReadOnlyDictionary<string, int> Params,
     IReadOnlyList<EquippedAttachment>? Attachments = null,
-    IReadOnlyDictionary<string, string>? Palette = null);
+    IReadOnlyDictionary<string, string>? Palette = null,
+    IReadOnlyDictionary<string, SheetAnimationClip>? AnimationOverrides = null);

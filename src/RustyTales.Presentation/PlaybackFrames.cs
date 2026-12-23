@@ -12,11 +12,18 @@ public sealed class PlaybackFrames(IGraphicsService graphics)
 {
     private readonly Dictionary<SpritePlayback, uint> _shown = [];
 
-    /// <summary>Elapsed seconds for the current update step, used by frame-steered figures such as animated <c>directional_stills</c>.</summary>
+    /// <summary>Elapsed world seconds for the current update step, used by frame-steered figures such as animated <c>directional_stills</c> and sheet playbacks.</summary>
     public double DeltaSeconds { get; private set; }
 
+    /// <summary>Elapsed presentation (host) seconds for the current update step, used by UI pictures and vignettes that animate while world time holds.</summary>
+    public double PresentDeltaSeconds { get; private set; }
+
     /// <summary>Sets the elapsed time for the current update step.</summary>
-    public void SetDelta(double seconds) => DeltaSeconds = Math.Max(0, seconds);
+    public void SetDelta(double seconds, double presentSeconds = -1)
+    {
+        DeltaSeconds = Math.Max(0, seconds);
+        PresentDeltaSeconds = presentSeconds >= 0 ? presentSeconds : DeltaSeconds;
+    }
 
     /// <summary>Advances <paramref name="playback"/>; true when its frame differs from the one last published.</summary>
     public bool Advance(SpritePlayback playback)

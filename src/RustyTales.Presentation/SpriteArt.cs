@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -20,6 +21,8 @@ public sealed class SpriteArt : IDisposable
     private readonly RenderResource _texture;
     private readonly float _alphaCutoff;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
+    private readonly Dictionary<string, SheetAnimationClip> _animationClips = [];
+    private string? _firstAnimation;
     private readonly Dictionary<string, string> _clips = [];
     private readonly Dictionary<string, bool> _directional = [];
     private readonly UvRect[] _frameRects;
@@ -97,6 +100,12 @@ public sealed class SpriteArt : IDisposable
     public VdtmArt? Vdtm { get; set; }
 
     public IReadOnlyCollection<string> Animations => _animations.Keys;
+
+    /// <summary>The default animation for this sheet: <c>"idle"</c> when declared, else the first declared animation, else null.</summary>
+    public string? DefaultAnimation => _animations.ContainsKey("idle") ? "idle" : _firstAnimation;
+
+    /// <summary>Looks up the parsed <see cref="SheetAnimationClip"/> (with <c>frame_delays_ms</c> and <c>loop_from</c>) for <paramref name="animation"/>.</summary>
+    public bool TryGetClip(string animation, out SheetAnimationClip clip) => _animationClips.TryGetValue(animation, out clip!);
 
     /// <summary>UV rectangle of <paramref name="frameIndex"/> in the sheet atlas.</summary>
     public UvRect FrameUvRect(int frameIndex) => _frameRects[Math.Clamp(frameIndex, 0, Math.Max(0, _frameRects.Length - 1))];
@@ -209,13 +218,17 @@ public sealed class SpriteArt : IDisposable
         {
             foreach (JsonProperty animation in animations.EnumerateObject())
             {
-                double seconds = 1 / animation.Value.GetProperty("fps").GetDouble();
-                SpritePlaybackFrame[] played = animation.Value.GetProperty("frames").EnumerateArray()
-                    .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), seconds))
-                    .ToArray();
-                bool loop = !animation.Value.TryGetProperty("loop", out JsonElement repeat) || repeat.GetBoolean();
+                SheetAnimationClip parsed = SheetAnimationTiming.Parse(animation.Value);
+                SpritePlaybackFrame[] played = new SpritePlaybackFrame[parsed.Frames.Length];
+                for (int i = 0; i < parsed.Frames.Length; i++)
+                {
+                    played[i] = new SpritePlaybackFrame((uint)parsed.Frames[i], parsed.FrameDelaysMs[i] / 1000.0);
+                }
+
                 bool directional = !animation.Value.TryGetProperty("directional", out JsonElement dirEl) || dirEl.GetBoolean();
-                art._animations[animation.Name] = (played, loop);
+                art._firstAnimation ??= animation.Name;
+                art._animations[animation.Name] = (played, parsed.Loop);
+                art._animationClips[animation.Name] = parsed;
                 art._clips[animation.Name] = animation.Value.TryGetProperty("clip", out JsonElement clip) ? clip.GetString()! : animation.Name;
                 art._directional[animation.Name] = directional;
             }
@@ -408,6 +421,25 @@ public sealed class SpriteArt : IDisposable
         _graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
         return playback;
     }
+
+    /// <summary>
+    /// Starts a steered <see cref="SheetPlayback"/> honoring <c>frame_delays_ms</c>,
+    /// <c>loop_from</c>, and an optional <paramref name="loop"/> override, or returns null
+    /// when the sheet does not declare <paramref name="animation"/>.
+    /// </summary>
+    public SheetPlayback? PlaySheet(Appearance figure, string animation, bool? loop = null)
+    {
+        if (!_animationClips.TryGetValue(animation, out SheetAnimationClip? clip))
+        {
+            return null;
+        }
+
+        return PlaySheet(figure, loop is bool ov ? clip.WithLoop(ov) : clip);
+    }
+
+    /// <summary>Starts a steered <see cref="SheetPlayback"/> for an explicit <see cref="SheetAnimationClip"/>.</summary>
+    public SheetPlayback PlaySheet(Appearance figure, SheetAnimationClip clip) =>
+        SheetPlayback.Start(_graphics, figure, Atlas, FrameCount, clip);
 
     /// <summary>Looks up a declared animation's frame sequence and loop flag.</summary>
     public bool TryGetAnimation(string animation, out SpritePlaybackFrame[] frames, out bool loop)

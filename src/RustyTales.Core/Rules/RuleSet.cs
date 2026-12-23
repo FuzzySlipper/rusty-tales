@@ -143,6 +143,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>The sprite asset each character or class is drawn with, from figure definitions.</summary>
     public Dictionary<Definition, Definition> Figures { get; } = [];
 
+    /// <summary>Optional per-character/class/body combat or world sprite animation sequence overrides declared on <c>figure.animations</c>.</summary>
+    public Dictionary<Definition, IReadOnlyDictionary<string, RustyTales.Sdk.Presentation.SheetAnimationClip>> FigureAnimations { get; } = [];
+
     /// <summary>Optional unidentified sprite asset for characters before their group is identified.</summary>
     public Dictionary<Definition, Definition> UnknownFigures { get; } = [];
 
@@ -302,6 +305,16 @@ public sealed class RuleSet : IDefinitionLookup
             if (References.TryGetValue((asset, "$.layers[0].asset"), out Definition? firstLayer))
             {
                 return PictureStill(firstLayer);
+            }
+
+            if (References.TryGetValue((asset, "$.beats[0].layers[0].asset"), out Definition? firstBeatLayer))
+            {
+                return PictureStill(firstBeatLayer);
+            }
+
+            if (References.TryGetValue((asset, "$.beats[0].picture"), out Definition? firstBeatPicture))
+            {
+                return PictureStill(firstBeatPicture);
             }
 
             return null;

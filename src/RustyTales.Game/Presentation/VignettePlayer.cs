@@ -2,11 +2,13 @@ using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation;
 
@@ -30,6 +32,10 @@ public sealed class VignettePlayer : IDisposable
     private readonly List<IDisposable> _owned = [];
     private readonly List<IDisposable> _retired = [];
     private Definition? _activeVignette;
+    private RuleSet? _activeRules;
+    private ModuleSet? _activeSet;
+    private Func<ModuleSet, Definition, RenderResource?>? _activeTextureFor;
+    private VignetteSequence? _sequence;
     private double _elapsed;
     private double _duration = 6.0;
     private bool _loop = true;
@@ -50,6 +56,27 @@ public sealed class VignettePlayer : IDisposable
     public bool IsActive => _activeVignette is not null && _layers.Count > 0;
 
     public Definition? ActiveVignette => _activeVignette;
+
+    /// <summary>Active deterministic sequence model (single-plate or multi-beat), or null when stopped.</summary>
+    public VignetteSequence? Sequence => _sequence;
+
+    /// <summary>Current 0-based beat index (0 for single-plate vignettes).</summary>
+    public int BeatIndex => _sequence?.BeatIndex ?? 0;
+
+    /// <summary>Total number of beats in the active vignette (0 when stopped).</summary>
+    public int BeatCount => _sequence?.BeatCount ?? 0;
+
+    /// <summary>Caption text of the active beat, if any.</summary>
+    public string? CurrentBeatText => _sequence?.CurrentBeat.Text;
+
+    /// <summary>Speaker label of the active beat, if any.</summary>
+    public string? CurrentBeatSpeaker => _sequence?.CurrentBeat.Speaker;
+
+    /// <summary>Whether the active vignette sequence has finished playing (or was skipped).</summary>
+    public bool IsFinished => _sequence?.IsFinished ?? false;
+
+    /// <summary>Optional callback fired when a multi-beat vignette enters a beat with audio cues (sound/voice, music).</summary>
+    public Action<ModuleSet, Definition?, Definition?>? OnBeatAudio { get; set; }
 
     /// <summary>
     /// Ensures <paramref name="vignette"/> is loaded and emits all active layer and
@@ -89,7 +116,7 @@ public sealed class VignettePlayer : IDisposable
         }
     }
 
-    /// <summary>Advances vignette camera motion, fades, sheet layers, and foreground FX particles.</summary>
+    /// <summary>Advances vignette camera motion, beats, fades, sheet layers, and foreground FX particles.</summary>
     public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         if (!IsActive)
@@ -97,14 +124,21 @@ public sealed class VignettePlayer : IDisposable
             return false;
         }
 
-        _elapsed += deltaSeconds;
+        bool beatChanged = _sequence is not null && _sequence.Step(deltaSeconds);
+        if (beatChanged && _activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+        {
+            LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+            return true;
+        }
+
+        _elapsed = _sequence is not null ? _sequence.BeatElapsed : (_elapsed + deltaSeconds);
         bool changed = false;
 
         foreach (LayerState layer in _layers)
         {
-            if (layer.Playback is SpritePlayback pb)
+            if (layer.Playback is SheetPlayback pb)
             {
-                changed |= frames.Advance(pb);
+                changed |= pb.Step(deltaSeconds) || frames.Advance(pb.Handle);
             }
 
             changed |= ApplyLayerTransform(layer);
@@ -117,6 +151,38 @@ public sealed class VignettePlayer : IDisposable
         }
 
         return changed;
+    }
+
+    /// <summary>Advances immediately to the next beat in a multi-beat vignette (returns true when state changed).</summary>
+    public bool NextBeat()
+    {
+        if (_sequence is null || !_sequence.NextBeat())
+        {
+            return false;
+        }
+
+        if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+        {
+            LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+        }
+
+        return true;
+    }
+
+    /// <summary>Skips to the end of a skippable vignette sequence (returns true when state changed).</summary>
+    public bool Skip()
+    {
+        if (_sequence is null || !_sequence.Skip())
+        {
+            return false;
+        }
+
+        if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+        {
+            LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+        }
+
+        return true;
     }
 
     /// <summary>Stops the active vignette and queues its GPU handles for post-publish disposal.</summary>
@@ -132,6 +198,10 @@ public sealed class VignettePlayer : IDisposable
         _layers.Clear();
         _particles.Clear();
         _activeVignette = null;
+        _activeRules = null;
+        _activeSet = null;
+        _activeTextureFor = null;
+        _sequence = null;
         _elapsed = 0;
     }
 
@@ -140,7 +210,18 @@ public sealed class VignettePlayer : IDisposable
     {
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            _retired[i].Dispose();
+            if (_retired[i] is SpritePlayback or SheetPlayback)
+            {
+                _retired[i].Dispose();
+            }
+        }
+
+        for (int i = _retired.Count - 1; i >= 0; i--)
+        {
+            if (_retired[i] is not (SpritePlayback or SheetPlayback))
+            {
+                _retired[i].Dispose();
+            }
         }
 
         _retired.Clear();
@@ -155,14 +236,72 @@ public sealed class VignettePlayer : IDisposable
     private void Start(RuleSet rules, ModuleSet set, Definition vignette, Func<ModuleSet, Definition, RenderResource?> textureFor)
     {
         _activeVignette = vignette;
-        _elapsed = 0;
-        JsonElement json = vignette.Json;
-        _duration = json.TryGetProperty("duration", out JsonElement durEl) ? Math.Max(0.1, durEl.GetDouble()) : 6.0;
-        _loop = !json.TryGetProperty("loop", out JsonElement loopEl) || loopEl.GetBoolean();
-        _fadeIn = json.TryGetProperty("fade_in", out JsonElement fiEl) ? Math.Max(0.0, fiEl.GetDouble()) : 0.45;
-        _fadeOut = json.TryGetProperty("fade_out", out JsonElement foEl) ? Math.Max(0.0, foEl.GetDouble()) : 0.0;
+        _activeRules = rules;
+        _activeSet = set;
+        _activeTextureFor = textureFor;
+        _sequence = VignetteSequence.Create(rules, vignette);
+        LoadCurrentBeat(rules, set, textureFor);
+    }
 
-        if (json.TryGetProperty("layers", out JsonElement layersEl) && layersEl.ValueKind == JsonValueKind.Array)
+    private void LoadCurrentBeat(RuleSet rules, ModuleSet set, Func<ModuleSet, Definition, RenderResource?> textureFor)
+    {
+        if (_activeVignette is null || _sequence is null || _sequence.BeatCount == 0)
+        {
+            return;
+        }
+
+        _retired.AddRange(_owned);
+        _owned.Clear();
+        _layers.Clear();
+        _particles.Clear();
+
+        Definition vignette = _activeVignette;
+        VignetteBeatSpec beat = _sequence.CurrentBeat;
+        _elapsed = _sequence.BeatElapsed;
+        _duration = beat.Duration;
+        _loop = _sequence.BeatCount == 1 && _sequence.Loop;
+        _fadeIn = beat.Transition == "cut" ? 0.0 : beat.FadeIn;
+        _fadeOut = beat.FadeOut;
+
+        JsonElement json = vignette.Json;
+        if (json.TryGetProperty("beats", out JsonElement beatsEl)
+            && beatsEl.ValueKind == JsonValueKind.Array
+            && beat.Index < beatsEl.GetArrayLength())
+        {
+            JsonElement beatJson = beatsEl[beat.Index];
+            if (beatJson.TryGetProperty("layers", out JsonElement beatLayers) && beatLayers.ValueKind == JsonValueKind.Array)
+            {
+                int index = 0;
+                foreach (JsonElement layerJson in beatLayers.EnumerateArray())
+                {
+                    Definition? asset = rules.TryReference(vignette, $"{beat.LayersJsonPath}[{index}].asset");
+                    if (asset is not null && textureFor(set, asset) is RenderResource texture && rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) imageSize))
+                    {
+                        LayerState? built = BuildLayer(asset, texture, imageSize, layerJson, index);
+                        if (built is not null)
+                        {
+                            _layers.Add(built);
+                            ApplyLayerTransform(built);
+                        }
+                    }
+
+                    index++;
+                }
+            }
+            else if (beat.Picture is Definition beatPic
+                && textureFor(set, beatPic) is RenderResource picTex
+                && rules.ImageSizes.TryGetValue(beatPic, out (int Width, int Height) picSize))
+            {
+                using JsonDocument emptyLayer = JsonDocument.Parse("{}");
+                LayerState? built = BuildLayer(beatPic, picTex, picSize, emptyLayer.RootElement, 0);
+                if (built is not null)
+                {
+                    _layers.Add(built);
+                    ApplyLayerTransform(built);
+                }
+            }
+        }
+        else if (json.TryGetProperty("layers", out JsonElement layersEl) && layersEl.ValueKind == JsonValueKind.Array)
         {
             int index = 0;
             foreach (JsonElement layerJson in layersEl.EnumerateArray())
@@ -182,18 +321,15 @@ public sealed class VignettePlayer : IDisposable
             }
         }
 
-        if (json.TryGetProperty("fx", out JsonElement fxList) && fxList.ValueKind == JsonValueKind.Array)
+        for (int fxIdx = 0; fxIdx < beat.Fx.Count; fxIdx++)
         {
-            int fxIdx = 0;
-            foreach (JsonElement _ in fxList.EnumerateArray())
-            {
-                if (rules.TryReference(vignette, $"$.fx[{fxIdx}]") is Definition fxDef)
-                {
-                    BuildFxOverlay(rules, set, fxDef, textureFor, fxIdx);
-                }
+            BuildFxOverlay(rules, set, beat.Fx[fxIdx], textureFor, fxIdx);
+        }
 
-                fxIdx++;
-            }
+        Definition? cueSound = beat.Sound ?? beat.Voice;
+        if (cueSound is not null || beat.Music is not null)
+        {
+            OnBeatAudio?.Invoke(set, cueSound, beat.Music);
         }
     }
 
@@ -259,23 +395,10 @@ public sealed class VignettePlayer : IDisposable
             mat));
         _owned.Add(sprite);
 
-        SpritePlayback? playback = null;
-        if (assetJson.TryGetProperty("animations", out JsonElement animations)
-            && animations.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
+        SheetPlayback? playback = null;
+        if (SheetAnimationTiming.TryReadFirst(asset, out _, out SheetAnimationClip clip))
         {
-            double seconds = 1.0 / first.Value.GetProperty("fps").GetDouble();
-            SpritePlaybackFrame[] animFrames = first.Value.GetProperty("frames").EnumerateArray()
-                .Select(frame => new SpritePlaybackFrame((uint)frame.GetInt32(), seconds))
-                .ToArray();
-            bool animLoop = !first.Value.TryGetProperty("loop", out JsonElement rep) || rep.GetBoolean();
-            playback = _engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
-                sprite,
-                atlas,
-                animFrames,
-                ReadOnlyMemory<SpritePlaybackMarker>.Empty,
-                animLoop ? SpritePlaybackLoopMode.Loop : SpritePlaybackLoopMode.OneShot,
-                1));
-            _engine.Graphics.ControlSpritePlayback(new SpritePlaybackControlRequest(playback, SpritePlaybackControl.Start));
+            playback = SheetPlayback.Start(_engine.Graphics, sprite, atlas, count, clip);
             _owned.Add(playback);
         }
 
@@ -579,7 +702,7 @@ public sealed class VignettePlayer : IDisposable
     private sealed class LayerState(
         SpriteAtlas atlas,
         Appearance appearance,
-        SpritePlayback? playback,
+        SheetPlayback? playback,
         SpriteMaterialDescriptor material,
         int sortOrder,
         float depth,
@@ -596,7 +719,7 @@ public sealed class VignettePlayer : IDisposable
     {
         public SpriteAtlas Atlas { get; } = atlas;
         public Appearance Appearance { get; } = appearance;
-        public SpritePlayback? Playback { get; } = playback;
+        public SheetPlayback? Playback { get; } = playback;
         public SpriteMaterialDescriptor Material { get; } = material;
         public int SortOrder { get; } = sortOrder;
         public float Depth { get; } = depth;

@@ -791,12 +791,18 @@ internal static partial class SessionProjection
 
             projection["log"] = Strings(session.Log);
             projection["picture"] = state.Picture is Definition shown ? Picture(session.Rules!, shown, imageUrl) : null;
-            projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
+            ResolvedView2D? activeView2D = AreaView2D.ResolveForParty(runner);
+            projection["view2d"] = activeView2D is not null
                 ? new JsonObject
                 {
-                    ["id"] = activeVignette.QualifiedId,
-                    ["name"] = activeVignette.Json.TryGetProperty("name", out JsonElement vn) ? vn.GetString() : activeVignette.Id,
+                    ["asset"] = activeView2D.Asset.QualifiedId,
+                    ["frameIndex"] = activeView2D.FrameIndex,
+                    ["overridden"] = state.Picture is not null,
+                    ["picture"] = Picture(session.Rules!, activeView2D.Asset, imageUrl),
                 }
+                : null;
+            projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
+                ? VignetteMetadata(session.Rules!, activeVignette)
                 : null;
             projection["music"] = state.Music?.QualifiedId;
             projection["viewEvent"] = state.ViewEvent?.QualifiedId;
@@ -2173,12 +2179,7 @@ internal static partial class SessionProjection
         {
             foreach (JsonProperty anim in animationsEl.EnumerateObject())
             {
-                allAnims[anim.Name] = new JsonObject
-                {
-                    ["frames"] = new JsonArray(anim.Value.GetProperty("frames").EnumerateArray().Select(f => (JsonNode)f.GetInt32()).ToArray()),
-                    ["fps"] = anim.Value.GetProperty("fps").GetDouble(),
-                    ["loop"] = !anim.Value.TryGetProperty("loop", out JsonElement rep) || rep.GetBoolean(),
-                };
+                allAnims[anim.Name] = AnimationObject(anim.Value);
             }
         }
 
@@ -2571,12 +2572,7 @@ internal static partial class SessionProjection
         JsonObject? animation = null;
         if (frame is not null && still.Json.TryGetProperty("animations", out JsonElement animations) && animations.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
         {
-            animation = new JsonObject
-            {
-                ["frames"] = new JsonArray(first.Value.GetProperty("frames").EnumerateArray().Select(played => (JsonNode)played.GetInt32()).ToArray()),
-                ["fps"] = first.Value.GetProperty("fps").GetDouble(),
-                ["loop"] = !first.Value.TryGetProperty("loop", out JsonElement repeat) || repeat.GetBoolean(),
-            };
+            animation = AnimationObject(first.Value);
         }
 
         return new JsonObject
@@ -2588,6 +2584,55 @@ internal static partial class SessionProjection
             ["animation"] = animation,
             ["sampling"] = Media.SamplingOf(still),
         };
+    }
+
+    private static JsonObject AnimationObject(JsonElement animEl)
+    {
+        RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(animEl);
+        JsonObject obj = new()
+        {
+            ["frames"] = new JsonArray(clip.Frames.Select(f => (JsonNode)f).ToArray()),
+            ["fps"] = clip.EffectiveFps,
+            ["loop"] = clip.Loop,
+        };
+        if (clip.HasExplicitDelays)
+        {
+            obj["frameDelaysMs"] = new JsonArray(clip.FrameDelaysMs.Select(ms => (JsonNode)ms).ToArray());
+        }
+
+        if (clip.LoopFrom > 0)
+        {
+            obj["loopFrom"] = clip.LoopFrom;
+        }
+
+        return obj;
+    }
+
+    private static JsonObject VignetteMetadata(RuleSet rules, Definition vignette)
+    {
+        VignetteSequence seq = VignetteSequence.Create(rules, vignette);
+        JsonObject obj = new()
+        {
+            ["id"] = vignette.QualifiedId,
+            ["name"] = vignette.Json.TryGetProperty("name", out JsonElement vn) ? vn.GetString() : vignette.Id,
+            ["beatCount"] = seq.BeatCount,
+            ["skippable"] = seq.Skippable,
+        };
+        if (seq.BeatCount > 0)
+        {
+            VignetteBeatSpec first = seq.Beats[0];
+            if (!string.IsNullOrEmpty(first.Text))
+            {
+                obj["text"] = first.Text;
+            }
+
+            if (!string.IsNullOrEmpty(first.Speaker))
+            {
+                obj["speaker"] = first.Speaker;
+            }
+        }
+
+        return obj;
     }
 
     /// <summary>

@@ -380,7 +380,7 @@ public sealed class PrefabRenderer : IDisposable
     {
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            if (_retired[i] is SpritePlayback)
+            if (_retired[i] is SpritePlayback or SheetPlayback)
             {
                 _retired[i].Dispose();
             }
@@ -388,7 +388,7 @@ public sealed class PrefabRenderer : IDisposable
 
         for (int i = _retired.Count - 1; i >= 0; i--)
         {
-            if (_retired[i] is not SpritePlayback)
+            if (_retired[i] is not (SpritePlayback or SheetPlayback))
             {
                 _retired[i].Dispose();
             }
@@ -429,7 +429,7 @@ public sealed class PrefabRenderer : IDisposable
 
         ulong visualObjId = 0;
         Appearance? visual = null;
-        SpritePlayback? visualPlayback = null;
+        SheetPlayback? visualPlayback = null;
         Transform visualTransform = new(worldPos, rot, new Vector3(resolved.Scale, resolved.Scale, resolved.Scale));
 
         if (resolved.Sprite is Definition spriteDef && _spriteArtFor(rules, set, spriteDef) is SpriteArt art)
@@ -437,7 +437,10 @@ public sealed class PrefabRenderer : IDisposable
             visualObjId = AllocObjectId();
             visual = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
             handles.Add(visual);
-            visualPlayback = art.Play(visual, resolved.Animation);
+            string? animName = !string.IsNullOrEmpty(resolved.Animation) && art.Animations.Contains(resolved.Animation)
+                ? resolved.Animation
+                : art.DefaultAnimation;
+            visualPlayback = animName is not null ? art.PlaySheet(visual, animName) : null;
             if (visualPlayback is not null)
             {
                 handles.Add(visualPlayback);
@@ -643,7 +646,7 @@ public sealed class PrefabRenderer : IDisposable
         Vector3 worldPos,
         ulong visualObjectId,
         Appearance? visual,
-        SpritePlayback? visualPlayback,
+        SheetPlayback? visualPlayback,
         Transform visualTransform,
         List<FxInstance> fx,
         List<IDisposable> handles)
@@ -701,7 +704,7 @@ public sealed class PrefabRenderer : IDisposable
             bool changed = false;
             if (visualPlayback is not null)
             {
-                changed |= frames.Advance(visualPlayback);
+                changed |= visualPlayback.Tick(frames);
             }
 
             foreach (FxInstance part in Fx)

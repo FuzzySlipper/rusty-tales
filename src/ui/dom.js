@@ -336,7 +336,8 @@ export function picture(media, label, size) {
   }
 
   const frameInfo = { media, columns, rows, frameWidth, frameHeight, filling, size };
-  showFrame(node, frameInfo, 0);
+  const initialFrame = media.animation?.frames?.length ? media.animation.frames[0] : 0;
+  showFrame(node, frameInfo, initialFrame);
   if (media.animation?.frames?.length) {
     // Re-renders keep a picture's clock, so the animation runs on instead of restarting.
     const key = `${media.url}|${label}`;
@@ -349,6 +350,87 @@ export function picture(media, label, size) {
   }
 
   return [node];
+}
+
+/**
+ * Samples the active atlas frame ID of a sheet animation at `elapsedMs`,
+ * honoring per-frame `frameDelaysMs` (taking precedence over uniform `fps`),
+ * `loop` (default true), and `loopFrom` (0-based index into `frames` where
+ * repeating resumes after the first pass).
+ */
+export function sampleAnimationFrame(animation, elapsedMs) {
+  const frames = animation?.frames;
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return 0;
+  }
+  if (frames.length === 1) {
+    return frames[0];
+  }
+
+  const count = frames.length;
+  const loop = animation.loop !== false;
+  const rawLoopFrom = Number.isInteger(animation.loopFrom)
+    ? animation.loopFrom
+    : (Number.isInteger(animation.loop_from) ? animation.loop_from : 0);
+  const loopFrom = Math.max(0, Math.min(count - 1, rawLoopFrom));
+
+  const rawDelays = Array.isArray(animation.frameDelaysMs)
+    ? animation.frameDelaysMs
+    : (Array.isArray(animation.frame_delays_ms) ? animation.frame_delays_ms : null);
+
+  let delays;
+  if (rawDelays && rawDelays.length === count) {
+    delays = rawDelays.map((d) => {
+      const n = Number(d);
+      return Number.isFinite(n) && n > 0 ? n : 100;
+    });
+  } else {
+    const fps = Number(animation.fps) > 0 ? Number(animation.fps) : 1;
+    const ms = 1000 / fps;
+    delays = new Array(count).fill(ms);
+  }
+
+  const t = Math.max(0, Number(elapsedMs) || 0);
+  const findInRange = (start, end, offset) => {
+    let accum = 0;
+    for (let i = start; i < end; i++) {
+      accum += delays[i];
+      if (offset < accum) {
+        return frames[i];
+      }
+    }
+    return frames[Math.max(start, end - 1)];
+  };
+
+  let totalMs = 0;
+  for (let i = 0; i < count; i++) {
+    totalMs += delays[i];
+  }
+
+  if (!loop) {
+    if (t >= totalMs) {
+      return frames[count - 1];
+    }
+    return findInRange(0, count, t);
+  }
+
+  let introMs = 0;
+  for (let i = 0; i < loopFrom; i++) {
+    introMs += delays[i];
+  }
+  if (loopFrom > 0 && t < introMs) {
+    return findInRange(0, loopFrom, t);
+  }
+
+  const loopMs = totalMs - introMs;
+  if (loopMs <= 0) {
+    return frames[loopFrom];
+  }
+  let loopElapsed = (t - introMs) % loopMs;
+  if (loopElapsed < 0) {
+    loopElapsed += loopMs;
+  }
+  return findInRange(loopFrom, count, loopElapsed);
 }
 
 function showFrame(node, frameInfo, frame) {
@@ -405,9 +487,7 @@ function startAnimating() {
       }
 
       const { media } = frameInfo;
-      const { frames, fps, loop } = media.animation;
-      const played = Math.floor(((now - start) / 1000) * fps);
-      showFrame(node, frameInfo, frames[loop ? played % frames.length : Math.min(played, frames.length - 1)]);
+      showFrame(node, frameInfo, sampleAnimationFrame(media.animation, now - start));
     }
 
     if (animated.size > 0) {

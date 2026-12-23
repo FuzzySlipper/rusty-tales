@@ -347,11 +347,13 @@ public sealed class SocketAttachments : IDisposable
                     if (enumerator.MoveNext())
                     {
                         JsonElement animEl = enumerator.Current.Value;
-                        double seconds = 1.0 / Math.Max(0.1, animEl.GetProperty("fps").GetDouble());
-                        bool loop = !animEl.TryGetProperty("loop", out JsonElement lEl) || lEl.GetBoolean();
-                        SpritePlaybackFrame[] played = animEl.GetProperty("frames").EnumerateArray()
-                            .Select(idx => new SpritePlaybackFrame((uint)idx.GetInt32(), seconds))
-                            .ToArray();
+                        RustyTales.Sdk.Presentation.SheetAnimationClip clip = RustyTales.Sdk.Presentation.SheetAnimationTiming.Parse(animEl);
+                        bool loop = clip.Loop;
+                        SpritePlaybackFrame[] played = new SpritePlaybackFrame[clip.Frames.Length];
+                        for (int i = 0; i < clip.Frames.Length; i++)
+                        {
+                            played[i] = new SpritePlaybackFrame((uint)clip.Frames[i], clip.FrameDelaysMs[i] / 1000.0);
+                        }
                         if (played.Length > 0)
                         {
                             playback = _host.Engine.Graphics.CreateSpritePlayback(new SpritePlaybackCreateRequest(
