@@ -3373,7 +3373,7 @@ internal sealed class SceneView : IDisposable
         _retired.Clear();
     }
 
-    private static Definition? Backdrop(RuleSet rules, CampaignState state)
+    internal static Definition? Backdrop(RuleSet rules, CampaignState state)
     {
         if (!state.Area.Json.TryGetProperty("cells", out JsonElement cells))
         {

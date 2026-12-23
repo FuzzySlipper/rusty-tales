@@ -180,14 +180,32 @@ public sealed class VignettePlayer : IDisposable
     /// <summary>Advances immediately to the next beat in a multi-beat vignette (returns true when state changed).</summary>
     public bool NextBeat()
     {
-        if (_sequence is null || !_sequence.NextBeat())
+        if (_sequence is null)
         {
             return false;
         }
 
-        if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+        int previousBeat = _sequence.BeatIndex;
+        if (!_sequence.NextBeat())
         {
-            LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+            return false;
+        }
+
+        if (_sequence.BeatIndex != previousBeat)
+        {
+            if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+            {
+                LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+            }
+        }
+        else
+        {
+            // Finished the active beat manually without changing beats: apply final pose without re-firing entry cues.
+            _elapsed = _sequence.BeatElapsed;
+            foreach (LayerState layer in _layers)
+            {
+                ApplyLayerTransform(layer);
+            }
         }
 
         return true;
@@ -196,14 +214,32 @@ public sealed class VignettePlayer : IDisposable
     /// <summary>Skips to the end of a skippable vignette sequence (returns true when state changed).</summary>
     public bool Skip()
     {
-        if (_sequence is null || !_sequence.Skip())
+        if (_sequence is null)
         {
             return false;
         }
 
-        if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+        int previousBeat = _sequence.BeatIndex;
+        if (!_sequence.Skip())
         {
-            LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+            return false;
+        }
+
+        if (_sequence.BeatIndex != previousBeat)
+        {
+            if (_activeRules is not null && _activeSet is not null && _activeTextureFor is not null)
+            {
+                LoadCurrentBeat(_activeRules, _activeSet, _activeTextureFor);
+            }
+        }
+        else
+        {
+            // Skipped while already on the final beat: apply final pose without re-firing entry cues.
+            _elapsed = _sequence.BeatElapsed;
+            foreach (LayerState layer in _layers)
+            {
+                ApplyLayerTransform(layer);
+            }
         }
 
         return true;

@@ -2143,6 +2143,156 @@ public sealed class BatchEPresentationAndAnimationTests
         });
     }
 
+    [Fact]
+    public void CellBackdropVignette_ProjectsLiveCaptionsWithoutEventPicture_AndManualFinalBeatCompletionDoesNotReplayAudio()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Module("vig-bd-art", "assets");
+        byte[] png1 = MakeSolidRgbaPng(64, 64, 150, 90, 40);
+        byte[] png2 = MakeSolidRgbaPng(64, 64, 40, 120, 160);
+        byte[] wav = MinimalWav();
+        File.WriteAllBytes(Path.Combine(artDir, "b1.png"), png1);
+        File.WriteAllBytes(Path.Combine(artDir, "b2.png"), png2);
+        File.WriteAllBytes(Path.Combine(artDir, "last_sfx.wav"), wav);
+        File.WriteAllBytes(Path.Combine(artDir, "last_voice.wav"), wav);
+
+        scratch.Write("vig-bd-art/assets.json", """
+            [
+              { "type": "asset", "id": "b1", "media": "image", "file": "b1.png" },
+              { "type": "asset", "id": "b2", "media": "image", "file": "b2.png" },
+              { "type": "asset", "id": "last_sfx", "media": "audio", "file": "last_sfx.wav" },
+              { "type": "asset", "id": "last_voice", "media": "audio", "file": "last_voice.wav" },
+              {
+                "type": "vignette",
+                "id": "shrine_story",
+                "name": "Shrine Story",
+                "skippable": true,
+                "beats": [
+                  {
+                    "picture": "b1",
+                    "duration": 2.0,
+                    "speaker": "Keeper",
+                    "text": "Backdrop beat one.",
+                    "skippable": false
+                  },
+                  {
+                    "picture": "b2",
+                    "duration": 3.0,
+                    "speaker": "Keeper",
+                    "text": "Backdrop beat two final.",
+                    "sound": "last_sfx",
+                    "voice": "last_voice",
+                    "skippable": true
+                  }
+                ]
+              }
+            ]
+            """);
+
+        string campDir = scratch.Module("vig-bd-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("vig-bd-art", "*")}");
+        scratch.Write("vig-bd-camp/campaign.json", """
+            [
+              {
+                "type": "area",
+                "id": "shrine",
+                "name": "Shrine",
+                "map": [ "+--+", "|  |", "+--+" ],
+                "cells": [
+                  { "at": [0, 0], "backdrop": "vig-bd-art:shrine_story" }
+                ],
+                "entries": { "in": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "vig_bd",
+                "name": "Backdrop Vignette Test",
+                "start": { "area": "shrine", "entry": "in" },
+                "party": { "min": 0, "max": 0 }
+              }
+            ]
+            """);
+
+        ModuleSet validated = ModuleLoader.Load(campDir, [scratch.Root, ModulesRoot]);
+        Assert.Empty(validated.Diagnostics);
+        List<string> rpaks = PackModules(scratch.Root, [Path.Combine(ModulesRoot, "classic"), artDir, campDir]);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => rpaks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using UiImages uiImages = new(engine, library);
+
+            // Part A: Cell backdrop with NO state.Picture projects live Beat 0 -> Beat 1 captions & skip policy (R12159-7),
+            // and manual Continue on final beat does NOT replay last_sfx / last_voice (R12159-8).
+            CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "vig-bd-camp");
+            using (SceneView scene = new(engine, library))
+            {
+                RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "1" }));
+                RunUi(session, engine, """{ "action": "begin" }""");
+                Assert.Null(session.Runner!.State.Picture);
+                scene.Show(session);
+
+                JsonObject p0 = SessionProjection.Build(session, uiImages.Url);
+                Assert.NotNull(p0["vignette"]);
+                Assert.Equal(0, p0["vignette"]!["beatIndex"]!.GetValue<int>());
+                Assert.Equal("Keeper", p0["vignette"]!["speaker"]!.GetValue<string>());
+                Assert.Equal("Backdrop beat one.", p0["vignette"]!["text"]!.GetValue<string>());
+                Assert.False(p0["vignette"]!["skippable"]!.GetValue<bool>());
+
+                // Advance to final Beat 1 -> fires last_sfx and last_voice ONCE.
+                RunUi(session, engine, """{ "action": "vignette-next" }""");
+                scene.Advance(1, 1, 0.016, 0.016);
+                scene.Tick();
+
+                JsonObject p1 = SessionProjection.Build(session, uiImages.Url);
+                Assert.NotNull(p1["vignette"]);
+                Assert.Equal(1, p1["vignette"]!["beatIndex"]!.GetValue<int>());
+                Assert.Equal("Backdrop beat two final.", p1["vignette"]!["text"]!.GetValue<string>());
+                Assert.True(p1["vignette"]!["skippable"]!.GetValue<bool>());
+                Assert.False(p1["vignette"]!["finished"]!.GetValue<bool>());
+
+                List<string> entrySounds = session.TakeSounds().Select(s => s.Sound.QualifiedId).ToList();
+                Assert.Equal(1, entrySounds.Count(id => id == "vig-bd-art:last_sfx"));
+                Assert.Equal(1, entrySounds.Count(id => id == "vig-bd-art:last_voice"));
+
+                // Manual Continue on final beat finishes without replaying last_sfx or last_voice!
+                RunUi(session, engine, """{ "action": "vignette-next" }""");
+                scene.Advance(2, 1, 0.016, 0.016);
+                scene.Tick();
+                Assert.True(scene.Vignette.IsFinished);
+                Assert.Empty(session.TakeSounds());
+
+                JsonObject pDone = SessionProjection.Build(session, uiImages.Url);
+                Assert.True(pDone["vignette"]!["finished"]!.GetValue<bool>());
+            }
+
+            // Part B: Manual Skip while already on the final beat also finishes without replaying audio (R12159-8).
+            GameSession session2 = new(library);
+            session2.Refresh();
+            using (SceneView scene2 = new(engine, library))
+            {
+                RunUi(session2, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "2" }));
+                RunUi(session2, engine, """{ "action": "begin" }""");
+                scene2.Show(session2);
+
+                RunUi(session2, engine, """{ "action": "vignette-next" }""");
+                scene2.Advance(1, 1, 0.016, 0.016);
+                scene2.Tick();
+                List<string> entrySounds = session2.TakeSounds().Select(s => s.Sound.QualifiedId).ToList();
+                Assert.Equal(1, entrySounds.Count(id => id == "vig-bd-art:last_sfx"));
+                Assert.Equal(1, entrySounds.Count(id => id == "vig-bd-art:last_voice"));
+
+                RunUi(session2, engine, """{ "action": "vignette-skip" }""");
+                scene2.Advance(2, 1, 0.016, 0.016);
+                scene2.Tick();
+                Assert.True(scene2.Vignette.IsFinished);
+                Assert.Empty(session2.TakeSounds());
+            }
+        });
+    }
+
     private static List<string> PackModules(string tempRoot, IReadOnlyList<string> dirs)
     {
         List<string> rpaks = [];

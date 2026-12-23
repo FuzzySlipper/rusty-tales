@@ -1000,7 +1000,12 @@ internal static partial class SessionProjection
             projection["log"] = Strings(session.Log);
             projection["picture"] = worldUi.Picture;
             projection["view2d"] = worldUi.View2d;
-            projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
+            Definition? shownVisual = state.Picture
+                ?? RustyTales.Game.Presentation.SceneView.Backdrop(playRules, state)
+                ?? (!WorldCameraDomain.ResolveFor(runner).IsOrthographic
+                    ? AreaView2D.ResolveForParty(runner)?.Asset
+                    : null);
+            projection["vignette"] = shownVisual is Definition { Type.Name: "vignette" } activeVignette
                 ? VignetteMetadata(session, playRules, activeVignette)
                 : null;
             projection["music"] = state.Music?.QualifiedId;
