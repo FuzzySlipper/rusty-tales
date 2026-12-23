@@ -213,6 +213,22 @@ public static class Groups
     private static bool Arrives(SimulationsState all, GroupMail mail) =>
         mail.AtMs < all.MomentMs || (mail.AtMs == all.MomentMs && mail.Pass <= all.Pass);
 
+    /// <summary>
+    /// Starts a fresh external settle budget at the current moment when no pass is open and time has not stopped (#12212).
+    /// Repeated <c>settle_moment</c> calls from outside a moment count passes from zero again, while groups that keep
+    /// answering each other within one <c>settle_moment</c> still stop at <see cref="PassLimit"/>.
+    /// </summary>
+    public static void BeginExternalSettle(DomainContext context)
+    {
+        SimulationsState all = StateOf(context);
+        long now = context.CalendarMs;
+        if (all.MomentMs == now && !all.PassOpen && all.Failure is null && all.PassesForgiven != all.Pass)
+        {
+            all.PassesForgiven = all.Pass;
+            all.Changed();
+        }
+    }
+
     /// <summary>Wakes the next group due now. A wake that fails is recorded, and nothing it did is kept.</summary>
     public static void WakeNext(DomainContext context)
     {

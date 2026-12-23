@@ -55,7 +55,10 @@ public sealed class Upkeep(CampaignRunner runner)
                 }
             }
 
-            ExpireCharacterStepConditions(character, member, facts);
+            if (ExpireCharacterStepConditions(character, member, facts))
+            {
+                runner.NoteFalls([character], dice, facts);
+            }
         }
 
         ExpireFeatureTimers(facts);
@@ -183,19 +186,24 @@ public sealed class Upkeep(CampaignRunner runner)
         return earliest is long due ? new ClockDeadline(ClockTimeBasis.Simulation, due) : null;
     }
 
-    private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
+    private bool ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
     {
+        bool any = false;
         foreach (Definition condition in character.ActiveConditions.ExpireAtSteps(State.ElapsedSteps))
         {
+            any = true;
             if (member is int activeMember)
             {
                 facts.Add(new SceneConditionFact(activeMember, character.Name, condition.Name, false));
             }
         }
+
+        return any;
     }
 
-    internal void DispelAntiMagicConditions(List<PlayFact> facts)
+    internal void DispelAntiMagicConditions(DiceRoller dice, List<PlayFact> facts)
     {
+        List<Character> touched = [];
         for (int index = 0; index < State.Party.Count; index++)
         {
             Character character = State.Party[index];
@@ -211,39 +219,58 @@ public sealed class Upkeep(CampaignRunner runner)
 
                 if (character.ActiveConditions.Remove(condition))
                 {
+                    touched.Add(character);
                     facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false));
                 }
             }
         }
+
+        if (touched.Count > 0)
+        {
+            runner.NoteFalls(touched.Distinct(), dice, facts);
+        }
     }
 
-    internal void ExpireConditions(List<PlayFact> facts)
+    internal void ExpireConditions(DiceRoller dice, List<PlayFact> facts)
     {
+        List<Character> touched = [];
         for (int index = 0; index < State.Party.Count; index++)
         {
-            ExpireCharacterConditions(State.Party[index], index + 1, facts);
+            if (ExpireCharacterConditions(State.Party[index], index + 1, facts))
+            {
+                touched.Add(State.Party[index]);
+            }
         }
 
-        foreach (Character character in State.Characters.AllCharacters.All)
+        foreach (Character character in State.Characters.AllCharacters.All.ToList())
         {
-            if (!State.Party.Contains(character))
+            if (!State.Party.Contains(character) && ExpireCharacterConditions(character, null, facts))
             {
-                ExpireCharacterConditions(character, null, facts);
+                touched.Add(character);
             }
+        }
+
+        if (touched.Count > 0)
+        {
+            runner.NoteFalls(touched, dice, facts);
         }
     }
 
     internal ClockDeadline? NextDayDeadline() =>
         PartyDomain.NextTimers(new CampaignContext(runner, null, [])).CalendarMs is long due ? new ClockDeadline(ClockTimeBasis.Calendar, due) : null;
 
-    private void ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
+    private bool ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
     {
+        bool any = false;
         foreach (Definition condition in character.ActiveConditions.ExpireAtDays(State.ElapsedDays, runner.Calendar))
         {
+            any = true;
             if (member is int activeMember)
             {
                 facts.Add(new SceneConditionFact(activeMember, character.Name, condition.Name, false));
             }
         }
+
+        return any;
     }
 }

@@ -1398,6 +1398,8 @@ interface Events {
     "character.down": { readonly character: string; readonly definition: Ids["character"]; readonly in_party: boolean; readonly now_ms: number; };
     /** A character has died (the combat's dead rule held for it, or a kill operation ran): it stays down until a revive operation. Raised after character.down when it went down and died at once, and in a turn-based fight at the end of the turn it died in. */
     "character.died": { readonly character: string; readonly definition: Ids["character"]; readonly in_party: boolean; readonly now_ms: number; };
+    /** A character who was down (or dead) is standing again, after healing, a revive operation, or a defeating condition ending: anyone, in a fight or outside one, once per recovery. Not raised when healing someone who was never down. */
+    "character.recovered": { readonly character: string; readonly definition: Ids["character"]; readonly in_party: boolean; readonly now_ms: number; };
     /** Someone attacked this character, or an ally near it, on the map, and it is now hostile to them. It has an attitude of its own, "character:<by>", which goes when it gives up the chase and is home again; set_attitude changes it at once. Not raised for one who was hostile already or has an attitude of its own to the attacker. */
     "character.provoked": { readonly character: string; readonly by: string | null; readonly by_body: string; readonly area: string; readonly now_ms: number; };
     /** An item copy is with someone or something else than before: a character, what a party carries in common, an object, a place on the ground, or the vault. It is raised once for each copy after the command, clock step or scheduled work that moved it, whatever moved it; one that was moved twice in that time went from the first holder to the last, and a refused move raises nothing. What is inside a container moves with it and is told of too. Putting something on, or into a bag its holder carries, is no move while members have packs of their own. Of a stack, count is how many moved: a stack that is split leaves the rest where it was, and one that joins another takes on that one's place and state. What a new character or party came with, or an object held before anyone looked into it, isn't told of. */
@@ -1468,12 +1470,12 @@ interface ExportedEvents {
  * are evaluated by the Tales expression parser. Pass literal text single-quoted inside the JS string (e.g. "'Fine'")
  * or wrap dynamic strings with expr_text(s).
  */
-type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: never; to?: "target" | "self"; }
-    | { op: "heal"; amount: string; track?: never; to?: "target" | "self"; }
-    | { op: "kill"; to?: "target" | "self"; }
-    | { op: "revive"; amount?: string; track?: never; to?: "target" | "self"; }
+type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: never; to?: "target" | "self"; silent?: boolean; }
+    | { op: "heal"; amount: string; track?: never; to?: "target" | "self"; silent?: boolean; }
+    | { op: "kill"; to?: "target" | "self"; silent?: boolean; }
+    | { op: "revive"; amount?: string; track?: never; to?: "target" | "self"; silent?: boolean; }
     | { op: "set_attitude"; toward: string; attitude: "hostile" | "neutral" | "friendly" | "none"; reason?: string; to?: "target" | "self"; }
-    | { op: "set_track"; value: string; track?: never; to?: "target" | "self"; }
+    | { op: "set_track"; value: string; track?: never; to?: "target" | "self"; silent?: boolean; }
     | { op: "apply_condition"; condition: Ids["condition"]; values?: Record<string, string>; rounds?: string; duration_ms?: string; to?: "target" | "self"; }
     | { op: "remove_condition"; condition: Ids["condition"]; to?: "target" | "self"; }
     | { op: "clear_conditions"; keep_tags?: Array<string>; only_tags?: Array<string>; to?: "target" | "self"; }
@@ -1569,7 +1571,7 @@ type InlineEvent = { kind: "text"; text: string; message_id?: string; page_wait?
     | { kind: "tavern"; text: string; currency?: Ids["currency"]; next?: Ids["event"]; picture?: never; sound?: never; music?: never; }
     | { kind: "travel_service"; text: string; routes: Array<{ id: string; label: string; area: Ids["area"]; entry: string; cost: number; currency: Ids["currency"]; days: number; days_of_week?: Array<string>; when?: string; text?: string; interrupted_at?: { area: Ids["area"]; entry: string; }; arrive_when?: string; closed_event?: Ids["event"]; }>; next?: Ids["event"]; picture?: never; sound?: never; music?: never; }
     | { kind: "rest"; text: string; tracks: Array<never>; resting?: never; periods?: number; check_every?: number; advance_roaming?: boolean; wandering?: { when: string; event: Ids["event"]; }; ambush?: { chance: number; encounter: Ids["encounter"]; combat?: never; text?: string; on_win?: Ids["event"]; on_lose?: Ids["event"]; on_flee?: Ids["event"]; }; prepare?: boolean; require_safe?: boolean; safe_radius?: number; unsafe_text?: string; next?: Ids["event"]; }
-    | { kind: "set_position"; character?: string; party?: string; position: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; next?: Ids["event"]; }
+    | { kind: "set_position"; character?: string; party?: string; position: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; silent?: boolean; next?: Ids["event"]; }
     | { kind: "join"; character: Ids["character"]; party?: string; next?: Ids["event"]; on_refused?: Ids["event"]; }
     | { kind: "dismiss"; character: Ids["character"]; party?: string; next?: Ids["event"]; on_refused?: Ids["event"]; }
     | { kind: "experience"; amount: string; each?: boolean; to?: Array<string>; text?: string; next?: Ids["event"]; }
@@ -1627,13 +1629,13 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "roster_swap"; member: string; roster: string; }
     | { op: "recover_stranded"; index?: number; }
     | { op: "craft"; character: string; recipe: never; from?: Array<string>; to?: string; }
-    | { op: "create_character"; definition: Ids["character"]; key: string; position?: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; data?: Partial<CharacterData>; behaviors?: Array<{ id: string; config?: unknown; }>; }
+    | { op: "create_character"; definition: Ids["character"]; key: string; position?: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; data?: Partial<CharacterData>; behaviors?: Array<{ id: string; config?: unknown; }>; silent?: boolean; }
     | { op: "create_party"; key: string; definition?: never; members?: Array<string>; position?: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; name?: string; leader?: string; together?: boolean; fallen?: "carried" | "left"; formation?: never | null; location?: string | null; target_location?: string | null; on_route?: boolean; }
     | { op: "set_party"; party: string; order?: Array<string>; name?: string; leader?: string; together?: boolean; fallen?: "carried" | "left"; formation?: never | null; location?: string | null; target_location?: string | null; on_route?: boolean; }
     | { op: "join_party"; party: string; character: string; at?: number; }
     | { op: "leave_party"; character: string; }
     | { op: "set_temporary"; character: string; lasts_ms?: number | null; bound_to?: string | null; items?: "drop" | "vanish"; }
-    | { op: "set_position"; character?: string; party?: string; position: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; }
+    | { op: "set_position"; character?: string; party?: string; position: { area?: Ids["area"]; at?: Array<number>; entry?: string; pos?: Array<number>; facing?: "north" | "east" | "south" | "west"; } | null; silent?: boolean; }
     | { op: "set_character_trait"; member: string; trait: string; value?: string | null; }
     | { op: "manage_roster"; action: "create" | "delete" | "rename" | "activate" | "deactivate" | "import_legacy"; member?: string; name?: string; active?: boolean; max_slots?: number; max_active?: number; request_json?: string; format?: string; data_base64?: string; source?: string; seed?: string; }
     | { op: "raise_skill"; member: string; skill: string; ranks?: number; }
@@ -1683,7 +1685,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "start_action"; actor: string; action: Ids["timed_action"]; at?: string; }
     | { op: "defeat_party"; reason?: string; }
     | { op: "command"; line: string; }
-    | { op: "apply"; creature?: string; do?: InlineOp; operations?: Array<InlineOp>; }
+    | { op: "apply"; creature?: string; do?: InlineOp; operations?: Array<InlineOp>; silent?: boolean; }
     | { op: "event"; event: InlineEvent; }
     | { op: "play_sound"; sound: string; bus?: "sfx" | "ui" | "ambient"; volume?: number; pitch?: number; pos?: { x: number; y: number; z?: number; }; at?: Array<number>; range?: number; }
     | { op: "spawn_fx"; fx: Ids["fx"]; pos?: { x: number; y: number; z?: number; }; at?: Array<number>; duration?: number; decal_duration?: number; }
@@ -2034,7 +2036,7 @@ interface GroupReply { readonly request: string; readonly ok: boolean; readonly 
  * - died, down, removed: someone it directs died, is down, or is gone from the game. A death or removal has ended the claim, on a party once nobody in it lives; then it names the party too.
  * - given, taken: it directs them now, or no longer, though it didn't ask.
  */
-interface GroupNews { readonly kind: "player_arrived" | "player_left" | "died" | "down" | "removed" | "given" | "taken"; readonly at: number; readonly area: string | null; readonly characters: readonly string[]; readonly parties: readonly string[]; }
+interface GroupNews { readonly kind: "player_arrived" | "player_left" | "died" | "down" | "recovered" | "removed" | "given" | "taken"; readonly at: number; readonly area: string | null; readonly characters: readonly string[]; readonly parties: readonly string[]; }
 /** What a request asks for: an operation, or an exported action of a visible module. */
 type GroupRequest = Operation | { readonly action: string; readonly args?: ScriptJsonValue };
 /** A group being woken. Times are calendar milliseconds, as read("campaign.game_ms") gives. */

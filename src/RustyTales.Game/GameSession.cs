@@ -3395,16 +3395,11 @@ internal sealed class GameSession(ModuleLibrary library)
             // diagnostics, bare periodic calendar ticks, and internal variable-change lines.
             if (fact is MediaFact or ScriptSoundCueFact or ScriptFxCueFact or ScriptCameraCueFact
                 || (quiet && fact is MovedFact or TurnedFact)
-                || (!VerboseJournal && fact is ContinuousMovedFact
+                || (!VerboseJournal && (fact.TraceOnly
+                    || fact is ContinuousMovedFact
                     or BehaviorStateFact
                     or ClockPeriodicFact
-                    or VariableFact
-                    or RustyTales.Sdk.Scripts.ScriptStateFact
-                    or RustyTales.Sdk.Scripts.ScriptOperationFact
-                    or RustyTales.Sdk.Scripts.ScriptActionFact
-                    or RustyTales.Sdk.Scripts.ScriptTimerSetFact
-                    or RustyTales.Sdk.Scripts.ScriptTimerFact
-                    or RustyTales.Sdk.Scripts.ScriptTimerCancelledFact))
+                    or VariableFact)))
             {
                 continue;
             }

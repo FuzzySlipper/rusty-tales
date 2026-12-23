@@ -206,6 +206,28 @@ public sealed partial class CampaignRunner
     /// <summary>Optional runtime override for verbose interaction/journal refusal diagnostics (null uses <c>campaign.journal.verbose</c>, default false).</summary>
     public bool? VerboseFeedbackOverride { get; set; }
 
+    /// <summary>
+    /// Test-harness / scripted-play mode: when true, text events with <c>page_wait: true</c> pause the event chain
+    /// until a <c>continue</c> command resumes it so each page emits its own step/checkpoint (#12202).
+    /// False in normal production play.
+    /// </summary>
+    public bool PauseOnPageWait { get; set; }
+
+    /// <summary>Whether the runner is currently paused at a <c>page_wait</c> boundary waiting for <c>continue</c>.</summary>
+    public bool AwaitingPageWait => _awaitingPageWait;
+
+    /// <summary>Marks a <c>page_wait</c> pause when <see cref="PauseOnPageWait"/> is enabled (for <c>emit_text</c> script ops).</summary>
+    internal void MarkPageWait()
+    {
+        if (PauseOnPageWait)
+        {
+            _awaitingPageWait = true;
+        }
+    }
+
+    private bool _awaitingPageWait;
+    private Definition? _pendingPageWaitNext;
+
     /// <summary>Whether empty-space interactive commands emit verbose diagnostic refusals (for CLI/agent playtesters or <c>journal.verbose: true</c>).</summary>
     public bool VerboseFeedback => VerboseFeedbackOverride
         ?? (_state.Campaign.Json.TryGetProperty("journal", out JsonElement journalEl)
@@ -1155,7 +1177,7 @@ public sealed partial class CampaignRunner
                 // persists it back into PendingCombat.Continuation (R12003-16).
                 if (_state.PendingCombat.Continuation.RandomScope is not null)
                 {
-                    Fights.ObserveCombat(DeterministicRandom.Shared);
+                    Fights.ObserveCombat(dice.Random);
                 }
 
                 if (combatScripts.TryRunCommand(words, Context(dice, facts), out _))
@@ -1167,6 +1189,29 @@ public sealed partial class CampaignRunner
 
             facts.Add(new RefusedFact("combat is waiting for a combat command; inspect the live combat and submit its typed action first."));
             return facts;
+        }
+
+        if (_awaitingPageWait)
+        {
+            if (verb == "continue" && words.Length == 1)
+            {
+                _awaitingPageWait = false;
+                Definition? resumeNext = _pendingPageWaitNext;
+                _pendingPageWaitNext = null;
+                if (resumeNext is not null)
+                {
+                    Chain.Run(resumeNext, dice, facts);
+                }
+
+                Chain.RunQueued(dice, facts);
+                return facts;
+            }
+
+            if (!plainLook && verb is not ("view" or "status" or "journal" or "codex" or "inspect" or "help"))
+            {
+                facts.Add(new RefusedFact("press continue to advance past the current page."));
+                return facts;
+            }
         }
 
         bool awaitingChoice = _state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null || Advancement.Pending is not null;
@@ -2351,7 +2396,8 @@ public sealed partial class CampaignRunner
 
     private bool IsAsking()
     {
-        return _state.PendingMenu is not null
+        return _awaitingPageWait
+            || _state.PendingMenu is not null
             || _state.PendingAsk is not null
             || _state.PendingCheck is not null
             || _state.PendingPay is not null

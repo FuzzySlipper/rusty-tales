@@ -653,6 +653,13 @@ public static class RpgHooks
         FellFields,
         Fell);
 
+    /// <summary>Raised when a character who was down stands again.</summary>
+    public static EventPoint<CharacterFellRaised> CharacterRecovered { get; } = new(
+        "character.recovered",
+        "A character who was down (or dead) is standing again, after healing, a revive operation, or a defeating condition ending: anyone, in a fight or outside one, once per recovery. Not raised when healing someone who was never down.",
+        FellFields,
+        Fell);
+
     private static ScriptRecord CraftAmount { get; } = new(
         "CraftAmount",
         "An amount of an item or a track.",

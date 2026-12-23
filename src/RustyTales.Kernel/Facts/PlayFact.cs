@@ -13,6 +13,13 @@ public abstract record PlayFact
     public abstract string Describe();
 
     /// <summary>
+    /// Whether this fact is internal bookkeeping (script state, character data, claims,
+    /// or silent/out-of-sight character changes) that belongs in traces and verbose output
+    /// rather than ordinary player-facing text (#12221).
+    /// </summary>
+    public virtual bool TraceOnly => false;
+
+    /// <summary>
     /// The fact's own fields for JSON output (<c>tales play --json</c>, live
     /// debug), under <c>Key</c>; null for a fact with nothing beyond its text.
     /// </summary>

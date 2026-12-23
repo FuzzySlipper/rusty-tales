@@ -62,6 +62,9 @@ public sealed record GroupNews(string Kind, long AtMs, string? Area, IReadOnlyLi
     /// <summary>Someone the group directs is down.</summary>
     public const string Down = "down";
 
+    /// <summary>Someone the group directs was down and is standing again.</summary>
+    public const string Recovered = "recovered";
+
     /// <summary>Someone the group directed is no longer in the game.</summary>
     public const string Removed = "removed";
 
@@ -71,7 +74,7 @@ public sealed record GroupNews(string Kind, long AtMs, string? Area, IReadOnlyLi
     /// <summary>The group directs someone no more, without having asked.</summary>
     public const string Taken = "taken";
 
-    public static IReadOnlyList<string> Kinds { get; } = [PlayerArrived, PlayerLeft, Died, Down, Removed, Given, Taken];
+    public static IReadOnlyList<string> Kinds { get; } = [PlayerArrived, PlayerLeft, Died, Down, Recovered, Removed, Given, Taken];
 }
 
 /// <summary>One wake of one group: what it knows, and what it asks for.</summary>

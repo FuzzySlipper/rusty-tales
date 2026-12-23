@@ -21,6 +21,12 @@ public static class OperationTypes
 
     private static readonly Field ResourceTrack = new("track", new ReferenceKind("track"), true, "The resource track to spend or alter.");
 
+    private static readonly Field SilentOp = new(
+        "silent",
+        new BooleanKind(),
+        false,
+        "When true, keeps the resulting fact out of ordinary player text (it stays in traces and verbose output).");
+
     public static DefinitionType Damage { get; } = new(
         "damage",
         "Lowers a track (hit points unless it names another), never below the track's minimum.",
@@ -29,6 +35,7 @@ public static class OperationTypes
             new("damage_type", new TextKind(), false, $"Optional damage type tag ({DefinitionIds.FormatDescription}, other than \"all\"), such as \"fire\", \"cold\", \"physical\" or \"poison\". When set, the target's matching damage_type modifiers (and \"all\" modifiers) adjust the damage before it lowers the track."),
             OnTrack,
             To,
+            SilentOp,
         ],
         """{ "op": "damage", "amount": "use.damage + self.str_damage", "damage_type": "physical" }""");
 
@@ -39,6 +46,7 @@ public static class OperationTypes
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "How much it goes up; below 0 counts as 0."),
             OnTrack,
             To,
+            SilentOp,
         ],
         """{ "op": "heal", "amount": "1d8" }""");
 
@@ -47,6 +55,7 @@ public static class OperationTypes
         "Kills a creature outright, whatever its tracks say: it is down and past healing until a revive operation. Raises character.died with its ID.",
         [
             To,
+            SilentOp,
         ],
         """{ "op": "kill" }""");
 
@@ -57,6 +66,7 @@ public static class OperationTypes
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), false, "What the track is raised to when it is lower, up to its cap; without it, 1."),
             OnTrack,
             To,
+            SilentOp,
         ],
         """{ "op": "revive", "amount": "self.level" }""");
 
@@ -78,6 +88,7 @@ public static class OperationTypes
             new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
             OnTrack,
             To,
+            SilentOp,
         ],
         """{ "op": "set_track", "track": "hp", "value": "10" }""");
 

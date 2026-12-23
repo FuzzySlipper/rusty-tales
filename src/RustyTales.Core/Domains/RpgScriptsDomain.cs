@@ -99,6 +99,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("creature", new TextKind(), false, "Optional character ID (defaults to the first party member)."),
             new("do", new TypeNameKind("InlineOp", "one inline campaign-safe operation"), false, "A single inline operation object."),
             new("operations", new ListKind(new TypeNameKind("InlineOp", "inline campaign-safe operation")), false, "An array of inline operation objects run in order."),
+            new("silent", new BooleanKind(), false, "When true, keeps damage, heal, and death facts from these operations out of ordinary player text (they stay in traces and verbose output)."),
         ],
         """{ "op": "apply", "do": { "op": "give_currency", "currency": "rules:gold", "amount": "250" } }""");
 
@@ -402,6 +403,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.PartyDefeated);
         domain.EventPoint(RpgHooks.CharacterDown);
         domain.EventPoint(RpgHooks.CharacterDied);
+        domain.EventPoint(RpgHooks.CharacterRecovered);
         domain.EventPoint(RpgHooks.CharacterProvoked);
         domain.EventPoint(RpgHooks.ItemMoved);
         domain.HookPoint(RpgHooks.CombatGuard);
@@ -590,6 +592,28 @@ public sealed class RpgScriptsDomain : ITalesDomain
             throw new ScriptValueException(error);
         }
 
+        bool silentApply = json.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
+        int factsBefore = campaign.FactSink.Count;
+
+        void SilenceNewFacts()
+        {
+            if (!silentApply)
+            {
+                return;
+            }
+
+            for (int i = factsBefore; i < campaign.FactSink.Count; i++)
+            {
+                campaign.FactSink[i] = campaign.FactSink[i] switch
+                {
+                    SceneDamageFact dmg => dmg with { Silent = true },
+                    SceneHealFact heal => heal with { Silent = true },
+                    SceneDeathFact death => death with { Silent = true },
+                    _ => campaign.FactSink[i],
+                };
+            }
+        }
+
         string? creature = json.TryGetProperty("creature", out JsonElement cEl) && !string.IsNullOrWhiteSpace(cEl.GetString())
             ? cEl.GetString()
             : campaign.Campaign.Party.FirstOrDefault()?.Id;
@@ -601,6 +625,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
                 synthetic.Json.GetProperty("operations"),
                 campaign.Dice,
                 campaign.FactSink);
+            SilenceNewFacts();
             return;
         }
 
@@ -612,6 +637,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
                 synthetic,
                 "$.operations",
                 synthetic.Json.GetProperty("operations"));
+            SilenceNewFacts();
             return;
         }
 
@@ -620,10 +646,13 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             int memberNum = campaign.Campaign.Party.IndexOf(member) + 1;
             campaign.Runner.Operations.Apply(synthetic, "$.operations", synthetic.Json.GetProperty("operations"), member, memberNum, campaign.Dice, campaign.FactSink, durationDays: null);
+            SilenceNewFacts();
             return;
         }
 
-        Refused(campaign.RunOperations(synthetic, creature));
+        string? refused = campaign.RunOperations(synthetic, creature);
+        SilenceNewFacts();
+        Refused(refused);
     }
 
     private static void ApplyInlineEvent(DomainContext context, JsonElement json)
@@ -735,6 +764,10 @@ public sealed class RpgScriptsDomain : ITalesDomain
         string? messageId = json.OptionalText("message_id");
         bool pageWait = json.TryGetProperty("page_wait", out JsonElement pwEl) && pwEl.ValueKind == JsonValueKind.True;
         campaign.Emit(new TextFact(text, messageId, pageWait));
+        if (pageWait)
+        {
+            campaign.Runner.MarkPageWait();
+        }
     }
 
     private static (double? X, double? Y, double? Z) ReadOptionalPosition(JsonElement json)

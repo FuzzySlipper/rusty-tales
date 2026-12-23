@@ -136,9 +136,11 @@ public sealed record SceneCheckFact(int Member, string Who, string Check, CheckR
 }
 
 /// <summary>Damage applied by an authored noncombat effect.</summary>
-public sealed record SceneDamageFact(int Member, string Who, Definition Track, decimal Amount, decimal Left, string? DamageType = null) : PlayFact
+public sealed record SceneDamageFact(int Member, string Who, Definition Track, decimal Amount, decimal Left, string? DamageType = null, bool Silent = false) : PlayFact
 {
     public override string Kind => "damage";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => DamageType is null
         ? $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left)."
@@ -146,9 +148,11 @@ public sealed record SceneDamageFact(int Member, string Who, Definition Track, d
 }
 
 /// <summary>Healing applied by an authored noncombat effect.</summary>
-public sealed record SceneHealFact(int Member, string Who, Definition Track, decimal Amount, decimal Now) : PlayFact
+public sealed record SceneHealFact(int Member, string Who, Definition Track, decimal Amount, decimal Now, bool Silent = false) : PlayFact
 {
     public override string Kind => "heal";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() =>
         $"{Who} regains {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Now)}).";
@@ -193,9 +197,11 @@ public sealed record SkillImprovedFact(int Member, string Who, string Skill, dec
 }
 
 /// <summary>Someone died outside a turn-based fight, or was brought back.</summary>
-public sealed record SceneDeathFact(int Member, string Who, bool Revived) : PlayFact
+public sealed record SceneDeathFact(int Member, string Who, bool Revived, bool Silent = false) : PlayFact
 {
     public override string Kind => Revived ? "revived" : "died";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Revived ? $"{Who} is alive again." : $"{Who} dies.";
 }

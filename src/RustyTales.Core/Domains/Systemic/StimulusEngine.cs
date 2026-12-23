@@ -408,7 +408,8 @@ public static class StimulusEngine
         Definition condition,
         ConditionClockIndex index,
         List<PlayFact> facts,
-        string reason = "removed")
+        string reason = "removed",
+        DiceRoller? dice = null)
     {
         ResolvedEntity? holder = Resolve(runner, place);
         if (holder is null || !holder.CanStoreConditions || !holder.Conditions.Remove(condition))
@@ -419,6 +420,11 @@ public static class StimulusEngine
         holder.CommitConditions?.Invoke(holder.Conditions);
         Reindex(runner, index, holder);
         facts.Add(new ConditionTransitionFact(place.Key, holder.Name, condition.QualifiedId, null, null, reason));
+        if (holder.Character is Character character)
+        {
+            runner.NoteFalls([character], dice ?? new DiceRoller(DeterministicRandom.Shared, runner.State.Seed, "tales.systemic.remove"), facts);
+        }
+
         return true;
     }
 
@@ -975,6 +981,10 @@ public static class StimulusEngine
             {
                 holder.CommitConditions?.Invoke(holder.Conditions);
                 Reindex(runner, index, holder);
+                if (holder.Character is Character heldAfterExpire)
+                {
+                    runner.NoteFalls([heldAfterExpire], dice, facts);
+                }
             }
 
             // Deliver due emissions to resolved scopes (self-excluded & deduplicated; guard scoped to emitter's area, #12014).

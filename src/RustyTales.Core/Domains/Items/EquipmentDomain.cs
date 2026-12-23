@@ -146,7 +146,7 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Fact("discarded", "An item taken out of the game to free its space.");
         domain.ClockWork(new ClockWork("party.days", ClockPhase.Effects,
             context => CampaignContext.Of(context).Runner.Upkeep.NextDayDeadline(),
-            context => CampaignContext.Of(context).Runner.Upkeep.ExpireConditions(CampaignContext.Of(context).FactSink)));
+            context => CampaignContext.Of(context).Runner.Upkeep.ExpireConditions(CampaignContext.Of(context).Dice, CampaignContext.Of(context).FactSink)));
         domain.ClockWork(new ClockWork("party.features", ClockPhase.Effects,
             context => CampaignContext.Of(context).Runner.Upkeep.NextFeatureDeadline(),
             context => CampaignContext.Of(context).Runner.Upkeep.ExpireFeatureTimers(CampaignContext.Of(context).FactSink)));
@@ -161,7 +161,7 @@ public sealed class EquipmentDomain : ITalesDomain
             CampaignState state = campaign.Campaign;
             if (campaign.Runner.Grid.CellFlag(state.Area, state.X, state.Y, "antimagic"))
             {
-                campaign.Runner.Upkeep.DispelAntiMagicConditions(campaign.FactSink);
+                campaign.Runner.Upkeep.DispelAntiMagicConditions(campaign.Dice, campaign.FactSink);
             }
 
             return MovementOutcome.Continue;

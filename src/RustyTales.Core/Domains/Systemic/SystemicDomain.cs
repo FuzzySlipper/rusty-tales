@@ -255,7 +255,7 @@ public sealed class SystemicDomain : ITalesDomain
             ?? throw new ScriptRefusedException($"remove_systemic_condition could not resolve target '{targetToken}'");
 
         SystemicRuntimeState runtime = StateOf(campaign.Runner.State.Domains);
-        StimulusEngine.RemoveCondition(campaign.Runner, target.Place, cond, runtime.ClockIndex, campaign.FactSink);
+        StimulusEngine.RemoveCondition(campaign.Runner, target.Place, cond, runtime.ClockIndex, campaign.FactSink, dice: campaign.Dice);
     }
 
     private static ScriptArg QuerySystemicConditions(CampaignContext campaign, IReadOnlyList<Value> args)

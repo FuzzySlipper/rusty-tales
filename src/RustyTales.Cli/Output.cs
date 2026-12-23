@@ -1757,13 +1757,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         }
     }
 
-    private static bool IsInternalScriptTrace(PlayFact fact) =>
-        fact is RustyTales.Sdk.Scripts.ScriptStateFact
-            or RustyTales.Sdk.Scripts.ScriptOperationFact
-            or RustyTales.Sdk.Scripts.ScriptActionFact
-            or RustyTales.Sdk.Scripts.ScriptTimerSetFact
-            or RustyTales.Sdk.Scripts.ScriptTimerFact
-            or RustyTales.Sdk.Scripts.ScriptTimerCancelledFact;
+    private static bool IsInternalScriptTrace(PlayFact fact) => fact.TraceOnly;
 
     public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript, bool includeScriptTraces = false)
     {

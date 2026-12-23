@@ -66,7 +66,8 @@ public sealed record TraceDocument(
     int Format,
     ulong Seed,
     string Campaign,
-    IReadOnlyList<TraceStepRecord> Steps)
+    IReadOnlyList<TraceStepRecord> Steps,
+    JsonNode? Rng = null)
 {
     public const int CurrentFormat = 1;
 }
@@ -112,13 +113,17 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
 
     private ulong _seed;
     private string _campaign = "";
+    private JsonNode? _rng;
     private readonly List<TraceStepRecord> _steps = [];
     private RawStateSnapshot? _previousState;
 
-    public void BeginRun(ulong seed, string campaignId)
+    public void BeginRun(ulong seed, string campaignId) => BeginRun(seed, campaignId, null);
+
+    public void BeginRun(ulong seed, string campaignId, JsonNode? rng)
     {
         _seed = seed;
         _campaign = campaignId;
+        _rng = rng?.DeepClone();
         _steps.Clear();
         _previousState = null;
     }
@@ -138,7 +143,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
         _previousState = rawState;
     }
 
-    public TraceDocument Complete() => new(TraceDocument.CurrentFormat, _seed, _campaign, _steps.ToList());
+    public TraceDocument Complete() => new(TraceDocument.CurrentFormat, _seed, _campaign, _steps.ToList(), _rng?.DeepClone());
 
     public static TraceFactRecord ToFactRecord(PlayFact fact)
     {
@@ -174,8 +179,13 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
             ["format"] = document.Format,
             ["seed"] = document.Seed.ToString(CultureInfo.InvariantCulture),
             ["campaign"] = document.Campaign,
-            ["steps"] = new JsonArray(document.Steps.Select(StepToJson).ToArray()),
         };
+        if (document.Rng is not null)
+        {
+            root["rng"] = document.Rng.DeepClone();
+        }
+
+        root["steps"] = new JsonArray(document.Steps.Select(StepToJson).ToArray());
         return root.ToJsonString(indented ? IndentedOptions : CompactOptions);
     }
 
@@ -189,6 +199,11 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
             ["seed"] = document.Seed.ToString(CultureInfo.InvariantCulture),
             ["campaign"] = document.Campaign,
         };
+        if (document.Rng is not null)
+        {
+            header["rng"] = document.Rng.DeepClone();
+        }
+
         lines.Add(header.ToJsonString(CompactOptions));
         foreach (TraceStepRecord step in document.Steps)
         {
@@ -207,6 +222,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
         int format = root["format"]?.GetValue<int>() ?? TraceDocument.CurrentFormat;
         ulong seed = ParseSeed(root["seed"]);
         string campaign = root["campaign"]?.GetValue<string>() ?? "";
+        JsonNode? rng = root["rng"]?.DeepClone();
         List<TraceStepRecord> steps = [];
         if (root["steps"] is JsonArray arr)
         {
@@ -219,7 +235,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
             }
         }
 
-        return new TraceDocument(format, seed, campaign, steps);
+        return new TraceDocument(format, seed, campaign, steps, rng);
     }
 
     public static TraceDocument ReadJsonLines(string jsonl)
@@ -227,6 +243,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
         int format = TraceDocument.CurrentFormat;
         ulong seed = 0;
         string campaign = "";
+        JsonNode? rng = null;
         List<TraceStepRecord> steps = [];
         foreach (string rawLine in jsonl.Split('\n'))
         {
@@ -244,6 +261,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
                 format = obj["format"]?.GetValue<int>() ?? TraceDocument.CurrentFormat;
                 seed = ParseSeed(obj["seed"]);
                 campaign = obj["campaign"]?.GetValue<string>() ?? "";
+                rng = obj["rng"]?.DeepClone();
             }
             else
             {
@@ -251,7 +269,7 @@ public sealed class CanonicalTraceEmitter : ITraceEmitter
             }
         }
 
-        return new TraceDocument(format, seed, campaign, steps);
+        return new TraceDocument(format, seed, campaign, steps, rng);
     }
 
     private static ulong ParseSeed(JsonNode? node)
@@ -427,6 +445,11 @@ public static class TraceComparer
         if (!string.Equals(expected.Campaign, actual.Campaign, StringComparison.Ordinal))
         {
             headerDiffs.Add($"campaign: expected '{expected.Campaign}', actual '{actual.Campaign}'");
+        }
+
+        if (!JsonNode.DeepEquals(expected.Rng, actual.Rng))
+        {
+            headerDiffs.Add($"rng: expected {expected.Rng?.ToJsonString() ?? "null"}, actual {actual.Rng?.ToJsonString() ?? "null"}");
         }
 
         if (expected.Steps.Count != actual.Steps.Count)

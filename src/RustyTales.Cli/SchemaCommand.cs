@@ -1111,7 +1111,7 @@ internal static class SchemaCommand
             "                  (start_group's areas) or with people there wakes with player_arrived in group.news, before anything there is seen or",
             "                  runs. Whom it hands over there is there; whom it still directs is taken off the map. player_left names those left behind.",
             "                  A group set aside can't answer: its people stay away, and the game says why (people_absent).",
-            "  News:           group.news also tells a group at that moment when someone it directs died or is down or removed, or was given to it or taken",
+            "  News:           group.news also tells a group at that moment when someone it directs died, is down, recovered, or was removed, or was given to it or taken",
             "                  by someone else. A group still to wake at that moment hears it in that wake.",
             "                  A wake that asks for hand_over, or passes someone on with transfer_claim, is put off until the others due then have woken, and",
             "                  run again with the same dice and their news. So a loss is heard before a delivery is settled, whatever the IDs. Two",

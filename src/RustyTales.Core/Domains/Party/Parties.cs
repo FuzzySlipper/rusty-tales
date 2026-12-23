@@ -359,9 +359,11 @@ internal sealed class Parties(CampaignRunner runner)
 }
 
 /// <summary>A party was placed somewhere, or taken off the map (no area).</summary>
-public sealed record PartyPlacedFact(string Party, string Name, string? Area, int? X, int? Y) : PlayFact
+public sealed record PartyPlacedFact(string Party, string Name, string? Area, int? X, int? Y, bool Silent = false) : PlayFact
 {
     public override string Kind => "party_placed";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Area is null ? $"{Name} is on no map now." : $"{Name} is at ({X},{Y}) in {Area} now.";
 

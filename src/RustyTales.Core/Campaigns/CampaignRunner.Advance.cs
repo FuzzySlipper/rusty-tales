@@ -572,6 +572,10 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        // Each external settle_moment gets a fresh pass budget for this moment; an infinite loop
+        // inside a single settle_moment still stops at Groups.PassLimit (#12212).
+        Groups.BeginExternalSettle(probe);
+
         DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
         WithinAnAdvance(() => RunDueClockWork(new CampaignContext(this, dice, facts)));
         if (_pausedForWork)

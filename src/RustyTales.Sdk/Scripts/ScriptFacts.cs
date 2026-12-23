@@ -30,6 +30,8 @@ public sealed record ScriptStateFact(string Module, string Field, JsonElement Va
 {
     public override string Kind => "script_state";
 
+    public override bool TraceOnly => true;
+
     public override string Describe() => $"{Module}: {Field} is now {ScriptSchema.FormatValue(Value)}.";
 
     public override (string Key, object Value)? Details => ("script_state", new { module = Module, field = Field, value = ScriptSchema.FormatValue(Value) });
@@ -39,6 +41,8 @@ public sealed record ScriptStateFact(string Module, string Field, JsonElement Va
 public sealed record ScriptCharacterDataFact(string Module, string Character, string Name, JsonElement? Value) : PlayFact
 {
     public override string Kind => "script_character_data";
+
+    public override bool TraceOnly => true;
 
     public override string Describe() => Value is JsonElement value
         ? $"{Module}: {Name} of {Character} is now {ScriptSchema.FormatValue(value)}."
@@ -52,6 +56,8 @@ public sealed record ScriptTimerSetFact(string Module, string Timer, long AtMs, 
 {
     public override string Kind => "script_timer_set";
 
+    public override bool TraceOnly => true;
+
     public override string Describe() => Tag is null
         ? $"{Module}: timer {Timer} is due at {AtMs} ms."
         : $"{Module}: timer {Timer} (tag {Tag}) is due at {AtMs} ms.";
@@ -63,6 +69,8 @@ public sealed record ScriptTimerSetFact(string Module, string Timer, long AtMs, 
 public sealed record ScriptTimerFact(string Module, string Timer, long AtMs, string? Tag = null) : PlayFact
 {
     public override string Kind => "script_timer";
+
+    public override bool TraceOnly => true;
 
     public override string Describe() => Tag is null
         ? $"{Module}: timer {Timer} runs."
@@ -76,6 +84,8 @@ public sealed record ScriptTimerCancelledFact(string Module, string Tag, int Cou
 {
     public override string Kind => "script_timer_cancelled";
 
+    public override bool TraceOnly => true;
+
     public override string Describe() => $"{Module}: cancelled {Count} timer(s) tagged {Tag}.";
 
     public override (string Key, object Value)? Details => ("script_timer_cancelled", new { module = Module, tag = Tag, count = Count });
@@ -86,6 +96,8 @@ public sealed record ScriptOperationFact(string Module, string Operation, string
 {
     public override string Kind => "script_operation";
 
+    public override bool TraceOnly => true;
+
     public override string Describe() => $"{Module}: {Json}.";
 
     public override (string Key, object Value)? Details => ("script_operation", new { module = Module, operation = Operation, json = Json });
@@ -95,6 +107,8 @@ public sealed record ScriptOperationFact(string Module, string Operation, string
 public sealed record ScriptActionFact(string Module, string Target, string Json) : PlayFact
 {
     public override string Kind => "script_action";
+
+    public override bool TraceOnly => true;
 
     public override string Describe() => $"{Module}: action {Target}({Json}).";
 

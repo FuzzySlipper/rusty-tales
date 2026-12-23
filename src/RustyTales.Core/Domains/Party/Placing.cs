@@ -16,9 +16,11 @@ using RustyTales.Sdk.Scripts;
 namespace RustyTales.Core.Domains;
 
 /// <summary>A character was placed somewhere, or taken off the map (no area).</summary>
-public sealed record CharacterPlacedFact(string Character, string Name, string? Area, int? X, int? Y) : PlayFact
+public sealed record CharacterPlacedFact(string Character, string Name, string? Area, int? X, int? Y, bool Silent = false) : PlayFact
 {
     public override string Kind => "character_placed";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Area is null ? $"{Name} is on no map now." : $"{Name} is at ({X},{Y}) in {Area} now.";
 
@@ -51,18 +53,20 @@ internal static class Placing
 
     private static readonly Field PartyField = new("party", new TextKind(), false, "The ID of a party, to place all of it: as one when it travels together, else each member.");
 
+    private static readonly Field SilentField = new("silent", new BooleanKind(), false, "When true, keeps the placement fact out of ordinary player text (it stays in traces and verbose output).");
+
     private const string About = "Places a character or a party, moves it to another area or takes it off the map; nothing else about it changes. Whoever is placed leaves the tactics body they were in. Someone in a party that travels together goes where it goes, so placing them alone is refused; so is placing the player's party, which teleport_party moves.";
 
     private static readonly DefinitionType Op = new(
         "set_position",
         About,
-        [CharacterField, PartyField, PositionField],
+        [CharacterField, PartyField, PositionField, SilentField],
         """{ "op": "set_position", "character": "tale.porter", "position": { "area": "tale:sluice", "at": [4, 2] } }""");
 
     private static readonly DefinitionType EventKind = new(
         "set_position",
         About,
-        [CharacterField, PartyField, PositionField, EventTypes.Next],
+        [CharacterField, PartyField, PositionField, SilentField, EventTypes.Next],
         """{ "type": "event", "id": "porter_leaves", "kind": "set_position", "character": "tale.porter", "position": null }""");
 
     public static void Register(DomainRegistration domain)
@@ -157,15 +161,17 @@ internal static class Placing
         }
 
         Whereabouts? from = At();
+        bool silent = (json.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True)
+            || !campaign.Runner.IsNoticeableArea(from?.Area, to?.Area.QualifiedId);
         if (party is not null)
         {
             campaign.Runner.Parties.Place(party, to);
-            campaign.Emit(new PartyPlacedFact(party.Id, party.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+            campaign.Emit(new PartyPlacedFact(party.Id, party.Name, to?.Area.QualifiedId, to?.X, to?.Y, Silent: silent));
         }
         else
         {
             Whereabouts.Set(campaign.Runner, character!, to);
-            campaign.Emit(new CharacterPlacedFact(character!.Id, character.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+            campaign.Emit(new CharacterPlacedFact(character!.Id, character.Name, to?.Area.QualifiedId, to?.X, to?.Y, Silent: silent));
         }
 
         if (to is not null && from is Whereabouts left && At() is Whereabouts now

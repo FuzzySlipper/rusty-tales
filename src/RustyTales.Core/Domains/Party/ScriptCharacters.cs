@@ -18,9 +18,11 @@ using RustyTales.Sdk.Simulations;
 namespace RustyTales.Core.Domains;
 
 /// <summary>A script created a character with <c>create_character</c>.</summary>
-public sealed record CharacterCreatedFact(string Character, string Name, string Definition) : PlayFact
+public sealed record CharacterCreatedFact(string Character, string Name, string Definition, bool Silent = false) : PlayFact
 {
     public override string Kind => "character_created";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => $"{Name} ({Character}) now exists.";
 
@@ -103,6 +105,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             new("position", new OrNullKind(Placing.Kind), false, "Where it starts, as set_position takes it, instead of where its definition says."),
             new("data", new CharacterDataKind(), false, "This module's data to attach, by name, as set_character_data takes it. Every value is checked before anyone is created."),
             new("behaviors", BehaviorAttachmentKinds.List, false, "Module behaviors attached to it, whose owners include \"character\": [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]. Their start handlers run at once."),
+            new("silent", new BooleanKind(), false, "When true, keeps the creation fact out of ordinary player text (it stays in traces and verbose output)."),
         ],
         """{ "op": "create_character", "definition": "rules:porter", "key": "reed_house", "data": { "person": { "household": "reed" } } }""");
 
@@ -390,7 +393,9 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             state.Of(module).SetCharacterData(name, character.Id, value);
         }
 
-        context.Emit(new CharacterCreatedFact(character.Id, character.Name, definition.QualifiedId));
+        bool silent = (json.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True)
+            || !campaign.Runner.IsNoticeable(character);
+        context.Emit(new CharacterCreatedFact(character.Id, character.Name, definition.QualifiedId, Silent: silent));
         if (behaviors.Count > 0)
         {
             string key = BehaviorOwner.KeyOf(ScriptBehavior.CharacterOwner, character.Id);

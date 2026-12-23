@@ -352,15 +352,18 @@ internal sealed class Claims(CampaignRunner runner)
 
     private void Place(Directed who, CharacterPosition? to, List<PlayFact> facts)
     {
+        string? fromArea = AreaOf(who);
+        string? toArea = to?.Area.QualifiedId;
+        bool silent = !runner.IsNoticeableArea(fromArea, toArea);
         if (who.Party is CharacterParty party)
         {
             runner.Parties.Place(party, to);
-            facts.Add(new PartyPlacedFact(party.Id, party.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+            facts.Add(new PartyPlacedFact(party.Id, party.Name, toArea, to?.X, to?.Y, Silent: silent));
         }
         else
         {
             Whereabouts.Set(runner, who.Character!, to);
-            facts.Add(new CharacterPlacedFact(who.Id, who.Name, to?.Area.QualifiedId, to?.X, to?.Y));
+            facts.Add(new CharacterPlacedFact(who.Id, who.Name, toArea, to?.X, to?.Y, Silent: silent));
         }
     }
 
@@ -564,6 +567,18 @@ internal sealed class Claims(CampaignRunner runner)
         }
     }
 
+    /// <summary>Tells the group that directs <paramref name="character"/> that they are standing again (#12222).</summary>
+    public void Recovered(Character character, List<PlayFact> facts)
+    {
+        string unit = UnitOf(character);
+        if (Groups(State)?.DirectorOf(unit) is not GroupState group)
+        {
+            return;
+        }
+
+        Tell(GroupNews.Recovered, group, null, [new Directed(character, null)], facts);
+    }
+
     /// <summary>Tells the group that directs <paramref name="character"/> that they are about to be gone from the game.</summary>
     private void Removed(Character character)
     {
@@ -707,6 +722,8 @@ internal sealed class Claims(CampaignRunner runner)
 public sealed record ClaimFact(string What, string Id, string Name, string Simulation, string Group) : PlayFact
 {
     public override string Kind => "claim";
+
+    public override bool TraceOnly => true;
 
     public override string Describe() => What switch
     {

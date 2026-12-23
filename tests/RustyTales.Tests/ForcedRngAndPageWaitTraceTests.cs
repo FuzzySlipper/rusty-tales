@@ -1,0 +1,298 @@
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Modules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Trace;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Focused tests for #12202: forced RNG sequence / Wichmann-Hill injection (<c>--rng-sequence</c>)
+/// and scripted <c>page_wait</c> checkpoints (<c>--pause-on-page-wait</c> + <c>continue</c>),
+/// keeping normal production play unchanged.
+/// </summary>
+public sealed class ForcedRngAndPageWaitTraceTests
+{
+    [Fact]
+    public void ForcedSequenceRandom_ConsumesOneBasedZeroBasedSidesAndFallback()
+    {
+        ForcedSequenceRandom seq = ForcedSequenceRandom.ParseJson("""
+        {
+          "mode": "sequence",
+          "indexing": "one_based",
+          "exhausted": "fallback",
+          "rolls": [
+            6,
+            { "value": 1, "sides": 20 },
+            { "raw": 0, "sides": 100 }
+          ]
+        }
+        """);
+
+        DiceRoller dice = new(seq, 42, "test.forced");
+        Assert.Equal(6, dice.Roll(1, 6));
+        Assert.Equal(1, dice.Roll(1, 20));
+        Assert.Equal(1, dice.Roll(1, 100));
+        Assert.Equal(3, seq.ConsumedCount);
+        Assert.Equal(0, seq.RemainingCount);
+
+        // Exhausted in fallback mode delegates to DeterministicRandom without failing.
+        long fallbackRoll = dice.Roll(1, 6);
+        Assert.InRange(fallbackRoll, 1, 6);
+
+        // Sides mismatch fails fast.
+        ForcedSequenceRandom strictSides = ForcedSequenceRandom.ParseJson("""[{ "value": 3, "sides": 6 }]""");
+        DiceRoller strictDice = new(strictSides, 1, "test.strict");
+        Assert.Throws<ForcedRandomException>(() => strictDice.Roll(1, 20));
+
+        // Exhausted in error mode fails fast.
+        ForcedSequenceRandom strictExhaust = ForcedSequenceRandom.ParseJson("""{ "exhausted": "error", "rolls": [2] }""");
+        DiceRoller exhaustDice = new(strictExhaust, 1, "test.exhaust");
+        Assert.Equal(2, exhaustDice.Roll(1, 6));
+        Assert.Throws<ForcedRandomException>(() => exhaustDice.Roll(1, 6));
+    }
+
+    [Fact]
+    public void WichmannHillRandom_ProducesTextbookAS183Draws_AndParsesConfigShape()
+    {
+        WichmannHillRandom wh = new(1234, 5678, 9101);
+        // First step: s1=(171*1234)%30269=29400, s2=(172*5678)%30307=6792, s3=(170*9101)%30323=697
+        // u = (29400/30269 + 6792/30307 + 697/30323) % 1.0 ≈ 0.21837... -> floor(u * 100) = 21.
+        uint first = wh.NextBounded(100);
+        Assert.Equal((29400, 6792, 697), wh.CurrentSeeds);
+        Assert.Equal(21u, first);
+
+        // Parsing `{ "config": ... }` / `{ "rng": { "mode": "forced", "seeds": [...] } }` matches identically.
+        ForcedSequenceRandom parsed = ForcedSequenceRandom.ParseJson("""{ "rng": { "mode": "forced", "seeds": [1234, 5678, 9101] } }""");
+        DiceRoller roller = new(parsed, 1, "test.wh");
+        Assert.Equal(22, roller.Roll(1, 100)); // 0-based 21 -> 1-based face 22
+        Assert.Equal("forced", parsed.Metadata.Mode);
+        Assert.Equal([1234, 5678, 9101], parsed.Metadata.Seeds);
+    }
+
+    [Fact]
+    public void CliPlay_RngSequenceDrivesScriptRolls_RecordsTraceRngMetadata_AndLeavesNormalPlayUnchanged()
+    {
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WriteParityFixture(scratch);
+        ValidateAll(scratch, campDir, rulesDir);
+
+        string scriptPath = Path.Combine(scratch.Root, "rolls.txt");
+        File.WriteAllText(scriptPath, "roll-three\n");
+
+        string rngPath = Path.Combine(scratch.Root, "forced-rng.json");
+        File.WriteAllText(rngPath, """
+        {
+          "mode": "forced",
+          "indexing": "one_based",
+          "exhausted": "error",
+          "rolls": [
+            { "value": 6, "sides": 6 },
+            { "value": 19, "sides": 20 },
+            { "value": 42, "sides": 100 }
+          ]
+        }
+        """);
+
+        string tracePath = Path.Combine(scratch.Root, "forced.trace.jsonl");
+        (int code, string output) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--rng-sequence", rngPath,
+            "--script", scriptPath,
+            "--trace", tracePath);
+        Assert.True(code == 0, output);
+        Assert.Contains("rolled: 6, 19, 42", output, StringComparison.Ordinal);
+
+        TraceDocument doc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(tracePath));
+        Assert.NotNull(doc.Rng);
+        Assert.Equal("forced", doc.Rng!["mode"]?.GetValue<string>());
+        Assert.Equal(3, doc.Rng["sequence_length"]?.GetValue<int>());
+
+        // Production default (no --rng-sequence) uses normal deterministic seeded RNG and omits forced rng header.
+        string normalTracePath = Path.Combine(scratch.Root, "normal.trace.jsonl");
+        (int normalCode, string normalOutput) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--script", scriptPath,
+            "--trace", normalTracePath);
+        Assert.True(normalCode == 0, normalOutput);
+        Assert.DoesNotContain("rolled: 6, 19, 42", normalOutput, StringComparison.Ordinal);
+
+        TraceDocument normalDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(normalTracePath));
+        Assert.Null(normalDoc.Rng);
+    }
+
+    [Fact]
+    public void PageWaitCheckpoints_EmitOneStepPerPage_WhileProductionDefaultEmitsFullChain()
+    {
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WriteParityFixture(scratch);
+        ValidateAll(scratch, campDir, rulesDir);
+
+        // 1. Default play (no --pause-on-page-wait): all three opening messages emit in step 0, and forward moves immediately.
+        string normalScript = Path.Combine(scratch.Root, "normal.txt");
+        File.WriteAllText(normalScript, "forward\n");
+        string normalTracePath = Path.Combine(scratch.Root, "normal-pages.jsonl");
+        (int normalCode, string normalOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--script", normalScript,
+            "--trace", normalTracePath);
+        Assert.True(normalCode == 0, normalOut);
+
+        TraceDocument normalDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(normalTracePath));
+        Assert.Equal(2, normalDoc.Steps.Count); // step 0 (begin with all 3 messages), step 1 (forward)
+        Assert.Equal(3, normalDoc.Steps[0].Facts.Count(f => f.Kind == "text"));
+
+        // 2. With --pause-on-page-wait:
+        //    - step 0 emits only msg.1 (page_wait: true) and pauses;
+        //    - forward while paused is refused;
+        //    - continue #1 emits msg.2 (page_wait: false) + msg.3 (page_wait: true) and pauses;
+        //    - continue #2 closes the final page_wait;
+        //    - forward now moves cleanly.
+        string pagedScript = Path.Combine(scratch.Root, "paged.txt");
+        File.WriteAllText(pagedScript, "forward\ncontinue\ncontinue\nforward\n");
+        string pagedTracePath = Path.Combine(scratch.Root, "paged.jsonl");
+        (int pagedCode, string pagedOut) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", campDir,
+            "--modules", scratch.Root,
+            "--seed", "7",
+            "--pause-on-page-wait",
+            "--script", pagedScript,
+            "--trace", pagedTracePath);
+        Assert.True(pagedCode == 0, pagedOut);
+
+        TraceDocument pagedDoc = CanonicalTraceEmitter.ReadJsonLines(File.ReadAllText(pagedTracePath));
+        Assert.Equal(5, pagedDoc.Steps.Count);
+
+        // Step 0 (Begin): only page 1 (msg.1)
+        List<TraceFactRecord> step0Texts = pagedDoc.Steps[0].Facts.Where(f => f.Kind == "text").ToList();
+        Assert.Single(step0Texts);
+        Assert.Equal("w7.msg.1", step0Texts[0].MessageId);
+        Assert.True(step0Texts[0].PageWait);
+
+        // Step 1 ("forward" while paused): refused
+        Assert.Contains(pagedDoc.Steps[1].Facts, f => f.Kind == "refused" && f.Text.Contains("continue", StringComparison.Ordinal));
+
+        // Step 2 ("continue"): msg.2 (page_wait: false) followed by msg.3 (page_wait: true)
+        List<TraceFactRecord> step2Texts = pagedDoc.Steps[2].Facts.Where(f => f.Kind == "text").ToList();
+        Assert.Equal(2, step2Texts.Count);
+        Assert.Equal("w7.msg.2", step2Texts[0].MessageId);
+        Assert.False(step2Texts[0].PageWait);
+        Assert.Equal("w7.msg.3", step2Texts[1].MessageId);
+        Assert.True(step2Texts[1].PageWait);
+
+        // Step 3 ("continue"): closes final page wait cleanly without refusal
+        Assert.DoesNotContain(pagedDoc.Steps[3].Facts, f => f.Kind == "refused");
+
+        // Step 4 ("forward"): party moves from [0,0] to [1,0]
+        Assert.Contains(pagedDoc.Steps[4].Facts, f => f.Kind == "moved");
+    }
+
+    private static void ValidateAll(TempModules scratch, string campDir, string rulesDir)
+    {
+        (int rulesCode, string rulesOut) = CampaignTests.Run(scratch, "module", "validate", rulesDir, "--modules", scratch.Root);
+        Assert.True(rulesCode == 0, rulesOut);
+        (int campCode, string campOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", scratch.Root);
+        Assert.True(campCode == 0, campOut);
+    }
+
+    private static (string CampDir, string RulesDir) WriteParityFixture(TempModules scratch)
+    {
+        string artDir = Path.Combine(scratch.Root, "parity-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "parity-art",
+          "kind": "assets",
+          "version": "0.1.0",
+          "title": "Parity Art",
+          "requires": [],
+          "provenance": "Test fixture."
+        }
+        """);
+
+        string rulesDir = Path.Combine(scratch.Root, "parity-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "parity-rules",
+          "kind": "ruleset",
+          "version": "0.1.0",
+          "title": "Parity Rules",
+          "requires": [],
+          "provenance": "Test fixture."
+        }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        [
+          { "type": "track", "id": "hp", "name": "Health", "min": "0", "max": "20" },
+          {
+            "type": "combat",
+            "id": "fight",
+            "name": "Fight",
+            "round_seconds": 3,
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "dead": "never",
+            "initiative": "1d10",
+            "initiative_by": "creature",
+            "initiative_order": "highest-first",
+            "initiative_each": "combat",
+            "budget": [{ "id": "action", "per_turn": 1 }]
+          }
+        ]
+        """);
+
+        string campDir = Path.Combine(scratch.Root, "parity-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "parity-camp",
+          "kind": "campaign",
+          "version": "0.1.0",
+          "title": "Parity Camp",
+          "requires": [{ "id": "parity-rules", "version": "^0.1.0" }, { "id": "parity-art", "version": "^0.1.0" }],
+          "provenance": "Test fixture.",
+          "scripts": {
+            "files": ["scripts/parity.ts"]
+          }
+        }
+        """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+        [
+          { "type": "campaign", "id": "campaign", "name": "Parity", "start": { "area": "road", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "intro": "intro_1" },
+          { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } } },
+          { "type": "area", "id": "road", "name": "Forest Road", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
+          { "type": "event", "id": "intro_1", "kind": "text", "message_id": "w7.msg.1", "page_wait": true, "text": "Page one.", "next": "intro_2" },
+          { "type": "event", "id": "intro_2", "kind": "text", "message_id": "w7.msg.2", "page_wait": false, "text": "Page two part A.", "next": "intro_3" },
+          { "type": "event", "id": "intro_3", "kind": "text", "message_id": "w7.msg.3", "page_wait": true, "text": "Page two part B." }
+        ]
+        """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "parity.ts"), """
+        command("roll-three", () => {
+          const a = roll(6);
+          const b = roll(20);
+          const c = roll(100);
+          say(`rolled: ${a}, ${b}, ${c}`);
+        });
+        """);
+        return (campDir, rulesDir);
+    }
+}

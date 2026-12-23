@@ -516,13 +516,15 @@ public sealed class SceneOperations(CampaignRunner runner)
                         amount = CampaignRunner.Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
                     }
 
+                    bool silentDamage = (operation.TryGetProperty("silent", out JsonElement dmgSilentEl) && dmgSilentEl.ValueKind == JsonValueKind.True)
+                        || !runner.IsNoticeable(affectedCharacter);
                     TrackOperations.TrackDamageResult damageResult = CampaignRunner.Located(owner, path, () => TrackOperations.DamageWithAbsorption(Rules, evaluator, affectedCreature, track, amount, damageType));
                     foreach ((Definition shieldTrack, decimal absorbedAmount, decimal shieldRemaining) in damageResult.Absorbed)
                     {
-                        facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, shieldTrack, absorbedAmount, shieldRemaining, damageType));
+                        facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, shieldTrack, absorbedAmount, shieldRemaining, damageType, Silent: silentDamage));
                     }
 
-                    facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType)
+                    facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, damageResult.PrimaryApplied, damageResult.PrimaryRemaining, damageType, Silent: silentDamage)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
                     });
@@ -557,10 +559,12 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : DefeatedRule.CombatTrack(Rules);
                     decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    bool silentHeal = (operation.TryGetProperty("silent", out JsonElement healSilentEl) && healSilentEl.ValueKind == JsonValueKind.True)
+                        || !runner.IsNoticeable(affectedCharacter);
                     decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Heal(evaluator, affectedCreature, track, amount));
                     if (!quietBasic)
                     {
-                        facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0)
+                        facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0, Silent: silentHeal)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -571,10 +575,12 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "kill":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    bool silentKill = (operation.TryGetProperty("silent", out JsonElement killSilentEl) && killSilentEl.ValueKind == JsonValueKind.True)
+                        || !runner.IsNoticeable(affectedCharacter);
                     if (!affectedCreature.Durable.Dead)
                     {
                         affectedCreature.Durable.Dead = true;
-                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: false));
+                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: false, Silent: silentKill));
                         damagedNonCombat |= HurtsOutsideFight(affectedCharacter);
                     }
 
@@ -583,6 +589,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "revive":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    bool silentRevive = (operation.TryGetProperty("silent", out JsonElement reviveSilentEl) && reviveSilentEl.ValueKind == JsonValueKind.True)
+                        || !runner.IsNoticeable(affectedCharacter);
                     Definition track = operation.TryGetProperty("track", out _)
                         ? Rules.Reference(owner, $"{path}.track")
                         : DefeatedRule.CombatTrack(Rules);
@@ -591,7 +599,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : 1;
                     if (CampaignRunner.Located(owner, path, () => TrackOperations.Revive(evaluator, affectedCreature, track, amount)))
                     {
-                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: true)
+                        facts.Add(new SceneDeathFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, Revived: true, Silent: silentRevive)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -618,11 +626,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                         : DefeatedRule.CombatTrack(Rules);
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);
+                    bool silentSetTrack = (operation.TryGetProperty("silent", out JsonElement stSilentEl) && stSilentEl.ValueKind == JsonValueKind.True)
+                        || !runner.IsNoticeable(affectedCharacter);
                     decimal delta = CampaignRunner.Located(owner, path, () => TrackOperations.Set(evaluator, affectedCreature, track, targetValue));
                     decimal now = affectedCreature.Track(track.Id).Current ?? 0;
                     if (delta > 0 && !quietBasic)
                     {
-                        facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, delta, now)
+                        facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, delta, now, Silent: silentSetTrack)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -631,7 +641,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     {
                         if (!quietBasic)
                         {
-                            facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, -delta, now, null)
+                            facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, -delta, now, null, Silent: silentSetTrack)
                             {
                                 Rolls = dice.Rolls.Skip(before).ToList(),
                             });

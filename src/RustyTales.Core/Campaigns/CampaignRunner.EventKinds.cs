@@ -31,7 +31,15 @@ public sealed partial class CampaignRunner
                     : null;
                 bool pageWait = json.TryGetProperty("page_wait", out JsonElement pageWaitEl) && pageWaitEl.ValueKind == JsonValueKind.True;
                 facts.Add(new TextFact(json.GetProperty("text").GetString()!, messageId, pageWait));
-                return Chain.Next(evt, "$.next");
+                Definition? nextText = Chain.Next(evt, "$.next");
+                if (PauseOnPageWait && pageWait)
+                {
+                    _awaitingPageWait = true;
+                    _pendingPageWaitNext = nextText;
+                    return null;
+                }
+
+                return nextText;
             case "perception":
                 ResolvePerception(evt, dice, facts);
                 return Chain.Next(evt, "$.next");
@@ -121,7 +129,7 @@ public sealed partial class CampaignRunner
         Lighting.RecordExploredCells();
         if (Grid.CellFlag(area, _state.X, _state.Y, "antimagic"))
         {
-            Upkeep.DispelAntiMagicConditions(facts);
+            Upkeep.DispelAntiMagicConditions(dice, facts);
         }
 
         Puzzles.SyncWeightedTriggers(previousArea, dice, facts);

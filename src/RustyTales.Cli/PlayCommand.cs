@@ -29,8 +29,8 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     public const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--rng-sequence <file>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "       tales play --campaign <path> --load <save> [--rng-sequence <file>] [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party/--roster only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
@@ -56,7 +56,7 @@ internal static class PlayCommand
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(NormalizeTraceArgs(args), ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config", "--trace-out"], ["--trace", "--verbose", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(NormalizeTraceArgs(args), ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--rng-sequence", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config", "--trace-out"], ["--trace", "--pause-on-page-wait", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && (parsed.Single("--party") is not null || parsed.Single("--roster") is not null))))
         {
@@ -117,6 +117,21 @@ internal static class PlayCommand
         if (parsed.Single("--combat-control") is string controlText && !TryControl(controlText, out control))
         {
             return output.UsageError($"--combat-control must be auto or manual, but was '{controlText}'.");
+        }
+
+        ForcedSequenceRandom? forcedRandom = null;
+        if (parsed.Single("--rng-sequence") is string rngSequenceArg)
+        {
+            string rngSequencePath = Path.GetFullPath(rngSequenceArg, workingDirectory);
+            try
+            {
+                string rngJson = File.ReadAllText(rngSequencePath);
+                forcedRandom = ForcedSequenceRandom.ParseJson(rngJson, DeterministicRandom.Shared);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or System.Text.Json.JsonException)
+            {
+                return output.UsageError($"--rng-sequence: {exception.Message}");
+            }
         }
 
         // Helpers stay strictly disabled in headless `tales play` unless opted in via --helpers or --helpers-config.
@@ -217,11 +232,12 @@ internal static class PlayCommand
             ? Path.GetFullPath(traceOutRaw, workingDirectory)
             : null;
         CanonicalTraceEmitter? traceEmitter = traceOutPath is not null ? new CanonicalTraceEmitter() : null;
-        traceEmitter?.BeginRun(state.Seed, state.Campaign.QualifiedId);
+        traceEmitter?.BeginRun(state.Seed, state.Campaign.QualifiedId, forcedRandom?.Metadata.ToJsonObject());
         int traceStepIndex = 0;
         CampaignRunner runner = new(rules, state);
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
+        runner.PauseOnPageWait = parsed.Has("--pause-on-page-wait");
         bool includeScriptTraces = parsed.Has("--trace") || parsed.Has("--verbose");
         if (parsed.Has("--verbose"))
         {
@@ -241,7 +257,7 @@ internal static class PlayCommand
 
         void ExecuteScript()
         {
-            ITalesRandom random = DeterministicRandom.Shared;
+            ITalesRandom random = (ITalesRandom?)forcedRandom ?? DeterministicRandom.Shared;
             if (!loading)
             {
                 CampaignTitleScreen.ApplyNewGameState(runner, newGameOverrides);
@@ -381,6 +397,18 @@ internal static class PlayCommand
         try
         {
             Headless(rules, runner, ExecuteScript);
+        }
+        catch (ForcedRandomException rngError)
+        {
+            ModuleDiagnostic diag = new("rng.sequence", rngError.Message, set.Root!.Id, parsed.Single("--rng-sequence") ?? "--rng-sequence");
+            if (parsed.Has("--fail-on-refusal") && refusals.Count > 0)
+            {
+                refusals.Add(diag);
+                return output.PlayFailure(state, transcript, refusals, includeScriptTraces);
+            }
+
+            output.PlayTranscript(state, transcript, includeScriptTraces);
+            return output.Problems([diag]);
         }
         catch (RuleFailure failure)
         {
