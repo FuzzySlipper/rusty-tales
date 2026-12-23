@@ -399,6 +399,99 @@ public sealed class SceneOperations(CampaignRunner runner)
                 : (character, member, creature);
         }
 
+        (Character? TargetedCharacter, int TargetedMember) ResolveExplicitMember(JsonElement operation, Func<Character, bool>? eligible = null)
+        {
+            if (!operation.TryGetProperty("member", out JsonElement memberEl) || memberEl.ValueKind == JsonValueKind.Null)
+            {
+                return (null, 0);
+            }
+
+            if (memberEl.ValueKind == JsonValueKind.Number && memberEl.TryGetInt32(out int slotNumber))
+            {
+                return slotNumber >= 1 && slotNumber <= State.Party.Count
+                    ? (State.Party[slotNumber - 1], slotNumber)
+                    : (null, 0);
+            }
+
+            if (memberEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(memberEl.GetString()))
+            {
+                return (null, 0);
+            }
+
+            string token = memberEl.GetString()!.Trim();
+            if (string.Equals(token, "selected", StringComparison.OrdinalIgnoreCase))
+            {
+                if (State.Party.Count == 0)
+                {
+                    return (null, 0);
+                }
+
+                int selected = Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count);
+                return (State.Party[selected - 1], selected);
+            }
+
+            if (string.Equals(token, "random", StringComparison.OrdinalIgnoreCase))
+            {
+                if (State.Party.Count == 0)
+                {
+                    return (null, 0);
+                }
+
+                List<int> pool = [];
+                for (int i = 0; i < State.Party.Count; i++)
+                {
+                    if (eligible is null || eligible(State.Party[i]))
+                    {
+                        pool.Add(i);
+                    }
+                }
+
+                if (pool.Count == 0)
+                {
+                    pool.AddRange(Enumerable.Range(0, State.Party.Count));
+                }
+
+                int pickedIndex = pool[(int)dice.Roll(1, pool.Count) - 1];
+                return (State.Party[pickedIndex], pickedIndex + 1);
+            }
+
+            if (string.Equals(token, "first_eligible", StringComparison.OrdinalIgnoreCase))
+            {
+                if (State.Party.Count == 0)
+                {
+                    return (null, 0);
+                }
+
+                for (int i = 0; i < State.Party.Count; i++)
+                {
+                    bool matches = eligible is not null ? eligible(State.Party[i]) : !State.Party[i].Durable.Dead;
+                    if (matches)
+                    {
+                        return (State.Party[i], i + 1);
+                    }
+                }
+
+                return (State.Party[0], 1);
+            }
+
+            if (int.TryParse(token, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int parsedSlot)
+                && parsedSlot >= 1 && parsedSlot <= State.Party.Count)
+            {
+                return (State.Party[parsedSlot - 1], parsedSlot);
+            }
+
+            for (int i = 0; i < State.Party.Count; i++)
+            {
+                if (string.Equals(State.Party[i].Id, token, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (State.Party[i], i + 1);
+                }
+            }
+
+            Character? outside = State.Characters.AllCharacters.Find(token);
+            return outside is not null ? (outside, 0) : (null, 0);
+        }
+
         bool damagedNonCombat = false;
         for (int index = 0; index < operations.GetArrayLength(); index++)
         {
@@ -858,7 +951,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                         break;
                     }
 
-                    Character? recipient = ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
+                    (Character? explicitItemRecipient, _) = ResolveExplicitMember(operation);
+                    Character? recipient = explicitItemRecipient ?? ResolveRecipient(operation).AffectedCharacter ?? State.Party.FirstOrDefault();
                     Pack targetPack = recipient is null ? State.Inventory : runner.Packs.PackOf(State, recipient);
                     foreach (ItemCopy copy in created)
                     {
@@ -867,7 +961,10 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     if (created.Count > 0 && !silent)
                     {
-                        facts.Add(new TextFact($"Received {created.Count}x {created[^1].DisplayName}."));
+                        string text = explicitItemRecipient is not null
+                            ? $"{explicitItemRecipient.Name} receives {created.Count}x {created[^1].DisplayName}."
+                            : $"Received {created.Count}x {created[^1].DisplayName}.";
+                        facts.Add(new TextFact(text));
                     }
 
                     break;
@@ -1057,17 +1154,80 @@ public sealed class SceneOperations(CampaignRunner runner)
                     }
                     else if (amount > 0m && State.Party.Count > 0)
                     {
-                        Character? recipient = operation.TryGetProperty("to", out _) ? ResolveRecipient(operation).AffectedCharacter : null;
+                        (Character? explicitRecipient, _) = ResolveExplicitMember(operation);
+                        Character? recipient = explicitRecipient ?? (operation.TryGetProperty("to", out _) ? ResolveRecipient(operation).AffectedCharacter : null);
                         if (recipient is not null)
                         {
                             recipient.Balances[currencyDef.Id] = checked(recipient.Balances.GetValueOrDefault(currencyDef.Id) + amount);
+                            facts.Add(new TextFact(explicitRecipient is not null
+                                ? $"{recipient.Name} receives {amount} {currencyDef.Name}."
+                                : $"Received {amount} {currencyDef.Name}."));
                         }
                         else
                         {
                             CurrencyLedger.CreditSplit(State.Party, currencyDef.Id, amount);
+                            facts.Add(new TextFact($"Received {amount} {currencyDef.Name}."));
+                        }
+                    }
+
+                    break;
+                }
+                case "give_xp":
+                {
+                    decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    bool each = operation.TryGetProperty("each", out JsonElement eachEl) && eachEl.ValueKind == JsonValueKind.True;
+                    if (operation.TryGetProperty("member", out _))
+                    {
+                        (Character? explicitRecipient, _) = ResolveExplicitMember(operation);
+                        if (explicitRecipient is null)
+                        {
+                            facts.Add(new RefusedFact("give_xp could not resolve the targeted member."));
+                            break;
                         }
 
-                        facts.Add(new TextFact($"Received {amount} {currencyDef.Name}."));
+                        runner.Advancement.AwardFromSource(owner, $"{path}.amount", "experience", amount, each: true, [!explicitRecipient.Durable.Dead], dice, facts, to: [explicitRecipient]);
+                    }
+                    else if (State.Party.Count > 0)
+                    {
+                        runner.Advancement.AwardFromSource(owner, $"{path}.amount", "experience", amount, each, State.Party.Select(c => !c.Durable.Dead).ToList(), dice, facts);
+                    }
+
+                    break;
+                }
+                case "learn_spell":
+                {
+                    Definition spellDef = Rules.Reference(owner, $"{path}.spell");
+                    bool bypass = operation.TryGetProperty("bypass_checks", out JsonElement bypassEl) && bypassEl.ValueKind == JsonValueKind.True;
+                    Func<Character, bool>? eligible = bypass ? null : candidate => CharacterRules.SpellProblem(Rules, candidate, spellDef) is null;
+                    Character? targetChar = operation.TryGetProperty("member", out _)
+                        ? ResolveExplicitMember(operation, eligible).TargetedCharacter
+                        : ResolveRecipient(operation).AffectedCharacter;
+                    if (targetChar is null)
+                    {
+                        facts.Add(new RefusedFact($"learn_spell could not resolve a target character for {spellDef.Name}."));
+                        break;
+                    }
+
+                    string? problem = CharacterRules.SpellProblem(Rules, targetChar, spellDef);
+                    if (!bypass && problem is not null)
+                    {
+                        facts.Add(new RefusedFact($"{targetChar.Name} cannot learn {spellDef.Name}: {problem}"));
+                        break;
+                    }
+
+                    if (bypass && problem is not null)
+                    {
+                        targetChar.RetainedSpells = true;
+                    }
+
+                    if (!targetChar.Spells.Contains(spellDef))
+                    {
+                        targetChar.Spells.Add(spellDef);
+                        facts.Add(new TextFact($"{targetChar.Name} learns {spellDef.Name}."));
+                    }
+                    else
+                    {
+                        facts.Add(new TextFact($"{targetChar.Name} already knows {spellDef.Name}."));
                     }
 
                     break;
@@ -1178,6 +1338,19 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
                     runner.Puzzles.ApplyTileRewrite(targetArea, atX, atY, direction, distance, tileToken, clear);
+                    break;
+                }
+                case "set_wall":
+                {
+                    Definition targetArea = operation.TryGetProperty("area", out _)
+                        ? Rules.Reference(owner, $"{path}.area")
+                        : State.Area;
+                    int changed = runner.Puzzles.ApplySingleEdgeRewrite(targetArea, operation, owner, path, dice, facts);
+                    if (changed > 0)
+                    {
+                        facts.Add(new Domains.WallsChangedFact(targetArea.QualifiedId, changed, 0));
+                    }
+
                     break;
                 }
                 case "move_party":
@@ -1478,6 +1651,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "set_behavior":
                 case "set_service":
                 case "move_object":
+                case "swap_objects":
                 case "set_object_state":
                 {
                     if (Domains.BoardOperations.Apply(op, Shared(operation, path) with { SpellTarget = worldTarget }) is string refusal)
@@ -1553,7 +1727,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "alter_stat":
                 {
-                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    (Character? explicitChar, int explicitMember) = ResolveExplicitMember(operation);
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = explicitChar is not null
+                        ? (explicitChar, explicitMember, explicitChar.ToLiveCreature())
+                        : ResolveRecipient(operation);
                     string stat = operation.GetProperty("stat").GetString()!;
                     decimal delta = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
@@ -1571,7 +1748,10 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "set_stat":
                 {
-                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
+                    (Character? explicitChar, int explicitMember) = ResolveExplicitMember(operation);
+                    (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = explicitChar is not null
+                        ? (explicitChar, explicitMember, explicitChar.ToLiveCreature())
+                        : ResolveRecipient(operation);
                     string stat = operation.GetProperty("stat").GetString()!;
                     decimal targetValue = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
                         Rules.Expression(owner, $"{path}.value"), CurrentScope()).Number);

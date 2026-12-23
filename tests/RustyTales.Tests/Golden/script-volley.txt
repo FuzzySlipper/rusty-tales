@@ -474,7 +474,7 @@ Operations:
   { "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }: Inscribes a spell into a carried physical spellbook item (spellbook: true) in the recipient's pack, equipment, or shared party inventory so the spell travels with the book and persists across saves.
   { "op": "cast_spell", "member": "aria.1", "spell": "rules:fireball", "power": 4, "context": "field" }: Casts a spell through the shared out-of-combat spell pipeline with optional power level and context (field, character, treasure, or custom).
   { "op": "memorise_spells", "member": "aria.1", "spells": ["rules:heal", "rules:light"] }: Sets a party member's daily memorised spell list (prepared on the next rest that prepares spells), respecting known spells, spell slots, and preparation rules. Pass an empty list to memorise known spells in order.
-  { "op": "learn_spell", "member": "aria.1", "spell": "rules:fireball", "bypass_checks": true }: Teaches a spell to a party member (adds it to their known spells list, persisting across saves).
+  { "op": "learn_spell", "member": "selected", "spell": "rules:fireball", "bypass_checks": true }: Teaches a spell to a party member (adds it to their known spells list, persisting across saves).
   { "op": "forget_spell", "member": "aria.1", "spell": "rules:fireball" }: Removes a spell from a party member's known, memorised, and prepared spell lists.
   { "op": "set_pool", "member": "aria.1", "pool": "fire", "delta_max": 4, "delta_current": 4 }: Creates, sets, or adjusts a named per-character resource pool (current and/or max), persisting across saves and combat.
   { "op": "restore_pools", "member": "aria.1" }: Restores one or all named resource pools toward their maximum for one party member or the whole party.
@@ -507,6 +507,7 @@ Operations:
   { "op": "spawn_object", "kind": "sapling", "at": [3, 4], "blocking": true, "tags": ["plant"] }: Creates a runtime grid board object at [x, y] with optional multi-cell footprint, blocking occupancy, sprite, tags, and custom state; persisted across saves.
   { "op": "destroy_object", "id": "obj_1" }: Removes an active static or runtime-spawned board object from the area (and detaches it if carried by the party).
   { "op": "move_object", "id": "crate_1", "direction": "east", "steps": "1" }: Moves a movable map or board object to explicit [x, y] coordinates or by direction and steps, respecting walls, bounds, and occupancy.
+  { "op": "swap_objects", "first": "statue_a", "second": "statue_b" }: Atomically exchanges the grid positions of two active board objects in an area, updating collision and rendering and persisting across saves.
   { "op": "slide_object", "id": "crate_1", "direction": "north", "max_distance": 10 }: Detaches (if carried) and slides a board object along a cardinal direction until stopped by a wall, closed door, room edge, actor, party, another blocking object, or max_distance.
   { "op": "attach_object", "id": "crate_1" }: Attaches a movable board object to the party at a fixed relative offset [dx, dy] (defaults to its current offset from the party), moving atomically with the party and persisting across saves.
   { "op": "detach_object" }: Detaches one party-attached board object by id, or all currently attached board objects when id is omitted.

@@ -656,7 +656,33 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         }
     }
 
-    private static Value BuiltIn(Creature creature, string name)
+    /// <summary>Total weight of carried currency on <paramref name="creature"/> using each currency definition's optional <c>weight</c> per unit.</summary>
+    public decimal CurrencyWeightOf(Creature creature)
+    {
+        decimal total = 0m;
+        foreach ((string currencyId, decimal amount) in creature.Balances)
+        {
+            if (amount <= 0m)
+            {
+                continue;
+            }
+
+            if (rules.Currencies.TryGetValue(currencyId, out Definition? currency)
+                && currency.Json.TryGetProperty("weight", out JsonElement weightEl)
+                && weightEl.ValueKind == JsonValueKind.Number)
+            {
+                decimal unitWeight = weightEl.GetDecimal();
+                if (unitWeight > 0m)
+                {
+                    total = Add(total, Arithmetic(() => amount * unitWeight, 1), 1);
+                }
+            }
+        }
+
+        return total;
+    }
+
+    private Value BuiltIn(Creature creature, string name)
     {
         switch (name)
         {
@@ -684,8 +710,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.EquippedWeight);
             case "pack_weight":
                 return Value.Of(creature.PackWeight);
+            case "currency_weight":
+                return Value.Of(CurrencyWeightOf(creature));
             case "carried_weight":
-                return Value.Of(creature.CarriedWeight);
+                return Value.Of(Add(creature.CarriedWeight, CurrencyWeightOf(creature), 1));
             case "class":
                 // A character may have no class, which reads as ""; a creature written out for a test has left it out.
                 return creature.Class is not null || creature.CharacterId is not null
@@ -1107,6 +1135,27 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 });
             }
 
+            if (call.Function == "class_level")
+            {
+                Creature self = scope.Self ?? throw new ExpressionException("class_level() needs a self creature, but none was given.", call.Column);
+                string classId = Evaluate(call.Arguments[0]).Text;
+                int colon = classId.IndexOf(':');
+                string localId = colon >= 0 ? classId[(colon + 1)..] : classId;
+                IReadOnlyDictionary<Definition, int> classes = self.ClassLevels.Count > 0 || self.Class is null || self.Level is not int level
+                    ? self.ClassLevels
+                    : new Dictionary<Definition, int> { [self.Class] = level };
+                foreach ((Definition characterClass, int classLevel) in classes)
+                {
+                    if (string.Equals(characterClass.Id, localId, StringComparison.Ordinal)
+                        || string.Equals(characterClass.QualifiedId, classId, StringComparison.Ordinal))
+                    {
+                        return Value.Of(classLevel);
+                    }
+                }
+
+                return Value.Of(0m);
+            }
+
             if (call.Function is "pool_current" or "pool_max")
             {
                 Creature self = scope.Self ?? throw new ExpressionException($"{call.Function}() needs a self creature, but none was given.", call.Column);
@@ -1165,6 +1214,42 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 IEnumerable<Creature> members = scope.PartyMembers ?? throw new ExpressionException("party_count() needs a running campaign's active party, but none was given.", call.Column);
                 int count = members.Count(member => new Run(evaluator, expression, scope with { Self = member }).Evaluate(call.Arguments[0]).Boolean);
                 return Value.Of(count);
+            }
+
+            if (call.Function == "party_sum")
+            {
+                IEnumerable<Creature> members = scope.PartyMembers ?? throw new ExpressionException("party_sum() needs a running campaign's active party, but none were given.", call.Column);
+                decimal total = 0m;
+                foreach (Creature member in members)
+                {
+                    total = Add(total, new Run(evaluator, expression, scope with { Self = member }).Evaluate(call.Arguments[0]).Number, call.Column);
+                }
+
+                return Value.Of(total);
+            }
+
+            if (call.Function == "balance")
+            {
+                Creature self = scope.Self ?? throw new ExpressionException("balance() needs a self creature, but none was given.", call.Column);
+                string currencyId = Evaluate(call.Arguments[0]).Text;
+                int colon = currencyId.IndexOf(':');
+                string localId = colon >= 0 ? currencyId[(colon + 1)..] : currencyId;
+                return Value.Of(self.Balances.GetValueOrDefault(localId));
+            }
+
+            if (call.Function == "party_balance")
+            {
+                IEnumerable<Creature> members = scope.PartyMembers ?? throw new ExpressionException("party_balance() needs a running campaign's active party, but none were given.", call.Column);
+                string currencyId = Evaluate(call.Arguments[0]).Text;
+                int colon = currencyId.IndexOf(':');
+                string localId = colon >= 0 ? currencyId[(colon + 1)..] : currencyId;
+                decimal total = 0m;
+                foreach (Creature member in members)
+                {
+                    total = Add(total, member.Balances.GetValueOrDefault(localId), call.Column);
+                }
+
+                return Value.Of(total);
             }
 
             if (call.Function == "party_size")

@@ -121,6 +121,7 @@ public sealed class RuleSet : IDefinitionLookup
         ["dead"] = ExprType.Boolean,
         ["equipped_weight"] = ExprType.Number,
         ["pack_weight"] = ExprType.Number,
+        ["currency_weight"] = ExprType.Number,
         ["carried_weight"] = ExprType.Number,
     };
 

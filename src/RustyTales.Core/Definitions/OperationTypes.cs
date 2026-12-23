@@ -15,6 +15,8 @@ public static class OperationTypes
 
     private static readonly Field To = new("to", new EnumKind(["target", "self"]), false, "Who it happens to: the action's target (the default) or the creature acting.");
 
+    private static readonly Field TargetMember = new("member", new TextKind(), false, "Optional single-member target: \"selected\", \"random\", \"first_eligible\", a 1-based party slot, or an explicit character ID.");
+
     private static readonly Field OnTrack = new("track", new ReferenceKind("track"), false, "The track it acts on; without it, the combat definition's track.");
 
     private static readonly Field ResourceTrack = new("track", new ReferenceKind("track"), true, "The resource track to spend or alter.");
@@ -221,6 +223,7 @@ public static class OperationTypes
         [
             new("stat", new TextKind(), true, "The stat to alter: an attribute ID, a numeric derived stat ID, \"max_<track>\", or \"age\"."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount added to the stat; negative values lower it."),
+            TargetMember,
             To,
         ],
         """{ "op": "alter_stat", "stat": "vit", "amount": "-1", "to": "self" }""");
@@ -645,6 +648,7 @@ public static class OperationTypes
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
             new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
             new("to", new TextKind(), false, "Optional recipient or destination holder: \"target\" (default), \"self\", \"pack\", \"pack:<member>\", \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", or \"vault\"."),
+            TargetMember,
             new("place", new TextKind(), false, "Alias for destination holder: \"own\", \"character:<id>\", \"party:<id>\", \"object:<id>\", \"object:<area>@<id>\", \"floor:<x>,<y>\", or \"vault\"."),
             new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Received ...\" text fact (default false; non-party destinations already emit no received line)."),
         ],
@@ -664,14 +668,62 @@ public static class OperationTypes
 
     public static DefinitionType GiveCurrency { get; } = new(
         "give_currency",
-        "Credits currency to the party (split evenly with remainder to the first member, or to the specific recipient).",
+        "Credits currency to the party (split evenly with remainder to the first member), or to a single targeted member.",
         [
             new("currency", new ReferenceKind("currency"), true, "The currency definition to grant."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to grant (>= 0)."),
+            TargetMember,
             To,
             new("place", new TextKind(), false, "Give it to someone outside the party or put it in an object instead: \"character:<id>\", \"party:<id>\" for what a party holds in common, or \"object:<area>@<id>\"."),
         ],
         """{ "op": "give_currency", "currency": "rules:gold", "amount": "250" }""");
+
+    public static DefinitionType GiveXp { get; } = new(
+        "give_xp",
+        "Awards experience to the active party (shared unless each is true), or to one explicit member (selected, random, first_eligible, slot, or character ID).",
+        [
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Experience amount to award (>= 0)."),
+            new("each", new BooleanKind(), false, "When awarding to the whole party, if true every member gets the full amount instead of splitting it."),
+            TargetMember,
+            To,
+        ],
+        """{ "op": "give_xp", "amount": "500", "member": "selected" }""");
+
+    public static DefinitionType LearnSpell { get; } = new(
+        "learn_spell",
+        "Teaches a spell to a targeted party member (selected, random, first_eligible, slot, explicit character ID, or operation recipient), checking class/level requirements unless bypass_checks is true.",
+        [
+            new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id) to teach."),
+            TargetMember,
+            new("bypass_checks", new BooleanKind(), false, "If true, bypasses class list/track checks so any member can learn the spell (default false)."),
+            To,
+        ],
+        """{ "op": "learn_spell", "spell": "rules:fireball", "member": "selected" }""");
+
+    public static DefinitionType SwapObjects { get; } = new(
+        "swap_objects",
+        "Atomically exchanges the grid positions of two active board objects in an area, updating collision and rendering and persisting across saves.",
+        [
+            new("first", new TextKind(), true, "ID of the first active board object."),
+            new("second", new TextKind(), true, "ID of the second active board object."),
+            new("area", new ReferenceKind("area"), false, "Target area (defaults to the current area)."),
+            new("check_collision", new BooleanKind(), false, "If true (default), verifies each object fits in the other's cell (ignoring each other)."),
+        ],
+        """{ "op": "swap_objects", "first": "statue_a", "second": "statue_b" }""");
+
+    public static DefinitionType SetWall { get; } = new(
+        "set_wall",
+        "Rewrites a single map edge (by named edge/door ID or [x, y] + facing) at runtime, immediately updating collision, sight, automap, and rendering and persisting across saves.",
+        [
+            new("area", new ReferenceKind("area"), false, "Target area (defaults to the current area)."),
+            new("id", new TextKind(), false, "Named edge or door ID in the area (alternative to at + facing)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Cell [x, y] of the edge to rewrite (required with facing when id is omitted)."),
+            new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Edge direction from [x, y] (required with at when id is omitted)."),
+            new("edge", new EnumKind(["open", "wall", "door", "secret", "locked", "illusion"]), false, "New edge state (required unless toggle is true)."),
+            new("toggle", new BooleanKind(), false, "If true, toggles the edge between open and closed_edge (default wall)."),
+            new("closed_edge", new EnumKind(["wall", "door", "secret", "locked", "illusion"]), false, "Closed edge kind used when toggle is true (default wall)."),
+        ],
+        """{ "op": "set_wall", "at": [2, 3], "facing": "east", "edge": "open" }""");
 
     public static DefinitionType TakeCurrency { get; } = new(
         "take_currency",
@@ -886,6 +938,7 @@ public static class OperationTypes
         [
             new("stat", new TextKind(), true, "Attribute ID, \"max_<track>\", numeric derived stat ID (sets its permanent bonus), or \"age\"."),
             new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
+            TargetMember,
             To,
         ],
         """{ "op": "set_stat", "stat": "attack", "value": "4" }""");
@@ -964,6 +1017,7 @@ public static class OperationTypes
         (DisarmTrap, OperationScope.World),
         (SetObjectState, OperationScope.World),
         (MoveObject, OperationScope.World),
+        (SwapObjects, OperationScope.World),
         (SpawnObject, OperationScope.World),
         (DestroyObject, OperationScope.World),
         (SlideObject, OperationScope.World),
@@ -982,6 +1036,8 @@ public static class OperationTypes
         (ClearInventory, OperationScope.Creature),
         (GiveCurrency, OperationScope.Creature),
         (TakeCurrency, OperationScope.Creature),
+        (GiveXp, OperationScope.Creature),
+        (LearnSpell, OperationScope.Creature),
         (SetVariable, OperationScope.World),
         (MapSet, OperationScope.World),
         (MapAdd, OperationScope.World),
@@ -992,6 +1048,7 @@ public static class OperationTypes
         (SetSpeakerAttitude, OperationScope.World),
         (UnlockTopic, OperationScope.World),
         (SetTile, OperationScope.World),
+        (SetWall, OperationScope.World),
         (MoveParty, OperationScope.World),
         (TeleportParty, OperationScope.World),
         (MoveCharacter, OperationScope.World),

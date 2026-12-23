@@ -1,0 +1,605 @@
+using System.Text;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Expressions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// Batch C tests covering:
+/// - #12101: training event optional per-member eligible expression + class_level(id)
+/// - #12102: party_sum(expr) party-wide aggregate expression (Gold Box PARTYSTRENGTH)
+/// - #12134: currency weight in carried_weight/currency_weight + balance()/party_balance()
+/// - #12133: input_number and input_text event kinds with variable binding, validation, cancel &amp; save/resume
+/// - #12158: single-member reward targeting (Studio #10), selected-member learn_spell (Studio #11),
+///           and runtime grid mutations swap_objects + set_wall (Studio #5)
+/// </summary>
+public sealed class BatchCRulesAndEventsTests
+{
+    private static CampaignRunner StartCampaign(ModuleSet set, List<Character> party, ulong seed = 7)
+    {
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).First();
+        CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, party, seed);
+        return new CampaignRunner(set.Rules!, state);
+    }
+
+    private static CampaignState RoundTripSave(CampaignState state, ModuleSet set)
+    {
+        string json = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(new ReadOnlyMemory<byte>(Encoding.UTF8.GetBytes(json)), "save.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loaded);
+        return loaded!;
+    }
+
+    private static Character MakeHero(
+        ModuleSet set,
+        string name,
+        string classId,
+        int level = 1,
+        string? secondClassId = null,
+        int secondLevel = 0,
+        decimal gold = 0,
+        decimal xp = 0,
+        int str = 14)
+    {
+        RuleSet rules = set.Rules!;
+        Definition race = rules.OfType(DefinitionTypes.Race).First();
+        Definition cls = rules.Find(DefinitionTypes.Class, classId, out _)!;
+        Character character = new()
+        {
+            Name = name,
+            Modules = Character.StampsOf(set),
+            Race = race,
+            Experience = xp,
+        };
+        character.Attributes["str"] = str;
+        for (int i = 0; i < level; i++)
+        {
+            character.Levels.Add(new LevelTaken(cls, 6, []));
+        }
+
+        if (secondClassId is not null && secondLevel > 0)
+        {
+            Definition cls2 = rules.Find(DefinitionTypes.Class, secondClassId, out _)!;
+            for (int i = 0; i < secondLevel; i++)
+            {
+                character.Levels.Add(new LevelTaken(cls2, 4, []));
+            }
+        }
+
+        if (rules.Tracks.ContainsKey("hp"))
+        {
+            decimal maxHp = level * 6 + secondLevel * 4;
+            character.Tracks["hp"] = new TrackValue { Current = maxHp, Max = maxHp };
+        }
+
+        if (gold > 0)
+        {
+            character.Balances["gold"] = gold;
+        }
+
+        return character;
+    }
+
+    private static void WriteCoreRuleset(TempModules scratch, string id = "batchc-rules")
+    {
+        scratch.Module("batchc-art", "assets");
+        scratch.Write("batchc-art/assets.json", "[]");
+        scratch.Module(id, "ruleset");
+        scratch.Write($"{id}/rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 25, "default": 10 },
+              { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
+              { "type": "currency", "id": "gold", "name": "Gold", "weight": 0.1 },
+              { "type": "currency", "id": "silver", "name": "Silver", "weight": 0.05 },
+              { "type": "derived", "id": "coin_load", "name": "Coin Load", "value": "self.currency_weight", "show_on_sheet": true },
+              { "type": "derived", "id": "total_load", "name": "Total Load", "value": "self.carried_weight", "show_on_sheet": true },
+              { "type": "derived", "id": "gold_owned", "name": "Gold Owned", "value": "balance('gold')", "show_on_sheet": true },
+              { "type": "derived", "id": "allowance_left", "name": "Allowance Left", "value": "self.str * 10 - self.carried_weight", "show_on_sheet": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              {
+                "type": "class", "id": "fighter", "name": "Fighter",
+                "levels": [
+                  { "xp": 0, "hp": "6" },
+                  { "xp": 1000, "hp": "6" },
+                  { "xp": 2000, "hp": "6" }
+                ]
+              },
+              {
+                "type": "class", "id": "cleric", "name": "Cleric",
+                "spell_slots": [[2], [3], [4]],
+                "levels": [
+                  { "xp": 0, "hp": "4" },
+                  { "xp": 1000, "hp": "4" },
+                  { "xp": 2000, "hp": "4" }
+                ]
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "spell_slots": [[2], [3], [4]],
+                "levels": [
+                  { "xp": 0, "hp": "4" },
+                  { "xp": 1000, "hp": "4" },
+                  { "xp": 2000, "hp": "4" }
+                ]
+              },
+              {
+                "type": "class", "id": "thief", "name": "Thief",
+                "levels": [
+                  { "xp": 0, "hp": "4" },
+                  { "xp": 1000, "hp": "4" },
+                  { "xp": 2000, "hp": "4" }
+                ]
+              },
+              {
+                "type": "advancement", "id": "adv", "name": "Advancement",
+                "kind": "experience",
+                "experience": "class",
+                "training": { "cost": "100", "currency": "gold", "days": "1" }
+              },
+              { "type": "item", "id": "sword", "name": "Short Sword", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 5 },
+              { "type": "item", "id": "torch", "name": "Torch", "kind": "gear", "cost": 1, "currency": "gold", "weight": 3 },
+              {
+                "type": "spell", "id": "spark", "name": "Spark",
+                "range": "self", "duration": "instant", "area": "one", "casting_time": "1 action", "description": "A healing spark.",
+                "lists": { "mage": 1 },
+                "field": { "target": "self", "operations": [{ "op": "heal", "track": "hp", "amount": "1" }] }
+              },
+              {
+                "type": "combat", "id": "fight", "name": "Fight",
+                "track": "hp",
+                "round_seconds": 6,
+                "initiative_mode": "elective",
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10"
+              }
+            ]
+            """);
+    }
+
+    [Fact]
+    public void TrainingEligible_FiltersMembersWithClassLevel_AndRefusesNonMatching()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("train-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("train-camp/campaign.json", """
+            [
+              {
+                "type": "event", "id": "cleric_hall", "kind": "training",
+                "text": "Cleric & Fighter Hall.",
+                "eligible": "class_level('cleric') > 0 or class_level('fighter') > 0"
+              },
+              {
+                "type": "event", "id": "open_hall", "kind": "training",
+                "text": "Open Hall."
+              },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+--+", "|        |", "+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "start": { "area": "hall", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        Character thief = MakeHero(set, "Vex", "thief", level: 1, gold: 500, xp: 1500);
+        Character clericFighter = MakeHero(set, "Bram", "fighter", level: 1, secondClassId: "cleric", secondLevel: 1, gold: 500, xp: 2500);
+        CampaignRunner runner = StartCampaign(set, [thief, clericFighter]);
+
+        Definition clericHall = set.Rules!.Find(DefinitionTypes.Event, "cleric_hall", out _)!;
+        TrainingDomain.StateOf(runner.State.Domains).Open = clericHall;
+
+        TextFact snap = runner.Trainer.Snapshot()!;
+        Assert.Contains("[1] Vex:", snap.Text);
+        Assert.Contains("(ineligible)", snap.Text);
+        Assert.Contains("[2] Bram:", snap.Text);
+        Assert.Contains("(ready)", snap.Text);
+
+        // Non-matching member refused without spending gold or time
+        List<PlayFact> refused = runner.Execute("train 1", DeterministicRandom.Shared);
+        RefusedFact refusal = Assert.Single(refused.OfType<RefusedFact>());
+        Assert.Contains("not eligible", refusal.Reason, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, runner.State.Party[0].Level);
+        Assert.Equal(1000, runner.State.Party.Sum(c => c.Balances["gold"]));
+        Assert.Equal(0, runner.State.ElapsedDays);
+
+        // Matching multi-class member trains cleanly
+        List<PlayFact> trained = runner.Execute("train 2 --class cleric", DeterministicRandom.Shared);
+        Assert.DoesNotContain(trained, f => f is RefusedFact);
+        Assert.Equal(3, runner.State.Party[1].Level);
+        Assert.Equal(900, runner.State.Party.Sum(c => c.Balances["gold"]));
+        Assert.Equal(1, runner.State.ElapsedDays);
+
+        // Trainer without eligible still allows the thief
+        Definition openHall = set.Rules!.Find(DefinitionTypes.Event, "open_hall", out _)!;
+        TrainingDomain.StateOf(runner.State.Domains).Open = openHall;
+        TextFact openSnap = runner.Trainer.Snapshot()!;
+        Assert.DoesNotContain("(ineligible)", openSnap.Text);
+        List<PlayFact> thiefTrained = runner.Execute("train 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(thiefTrained, f => f is RefusedFact);
+        Assert.Equal(2, runner.State.Party[0].Level);
+    }
+
+    [Fact]
+    public void PartySum_ComputesGoldBoxPartyStrength_WithMulticlassAndDeadMembers_AndBranchesThreshold()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("strength-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("strength-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "tier", "value_type": "text", "initial": "'none'" },
+              {
+                "type": "event", "id": "check_strength", "kind": "branch",
+                "branches": [
+                  {
+                    "when": "floor(party_sum(if self.dead then 0 else self.max_hp + class_level('cleric') * 4 + class_level('mage') * 8) / 10) >= 5",
+                    "next": "strong_party"
+                  }
+                ],
+                "otherwise": "weak_party"
+              },
+              { "type": "event", "id": "strong_party", "kind": "set", "variable": "tier", "value": "'strong'" },
+              { "type": "event", "id": "weak_party", "kind": "set", "variable": "tier", "value": "'weak'" },
+              {
+                "type": "area", "id": "plaza", "name": "Plaza",
+                "map": ["+--+--+--+", "|        |", "+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "cells": [
+                  { "at": [1, 0], "event": "check_strength", "once": false }
+                ]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "start": { "area": "plaza", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        // Hero 1: Fighter 2 / Cleric 2 => max_hp = 20, cleric*4 = 8 => 28
+        // Hero 2 (dead): Mage 3 => skipped because self.dead is true => 0
+        // Total = 28 => floor(28 / 10) = 2 (< 5 => weak)
+        Character hero1 = MakeHero(set, "Aric", "fighter", level: 2, secondClassId: "cleric", secondLevel: 2);
+        Character hero2 = MakeHero(set, "Lyra", "mage", level: 3);
+        hero2.Durable.Dead = true;
+
+        CampaignRunner runner = StartCampaign(set, [hero1, hero2]);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal("weak", runner.State.Variables["tier"].Text);
+
+        // Revive Hero 2: max_hp = 12, mage*8 = 24 => 36; Total = 28 + 36 = 64 => floor(64/10) = 6 (>= 5 => strong)
+        runner.State.Party[1].Durable.Dead = false;
+        runner.Execute("west", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal("strong", runner.State.Variables["tier"].Text);
+    }
+
+    [Fact]
+    public void CurrencyWeight_IncludedInCarriedWeight_AndBalancesReadableInExpressions_WithSaveRoundTrip()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("coin-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("coin-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "rich", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "event", "id": "check_wealth", "kind": "branch",
+                "branches": [
+                  { "when": "party_balance('gold') >= 150", "next": "mark_rich" }
+                ]
+              },
+              { "type": "event", "id": "mark_rich", "kind": "set", "variable": "rich", "value": "true" },
+              {
+                "type": "area", "id": "vault", "name": "Vault",
+                "map": ["+--+--+--+", "|        |", "+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "cells": [{ "at": [1, 0], "event": "check_wealth" }]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "party": { "min": 1, "max": 6 },
+                "start": { "area": "vault", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        Character hero1 = MakeHero(set, "Tarn", "fighter", level: 1, gold: 100, str: 10);
+        hero1.Balances["silver"] = 40; // 40 * 0.05 = 2.0 weight; 100 * 0.1 = 10.0 weight => currency_weight = 12.0
+        hero1.Equipment.Add(set.Rules!.Find(DefinitionTypes.Item, "sword", out _)!); // weight 5
+        hero1.Pack.Add(ItemCopy.Default(set.Rules!.Find(DefinitionTypes.Item, "torch", out _)!)); // weight 3
+
+        Character hero2 = MakeHero(set, "Nia", "cleric", level: 1, gold: 60);
+
+        // Verify CharacterSheet derived stats read currency_weight, carried_weight, and balance('gold')
+        List<SheetStat> stats = CharacterSheet.Stats(set.Rules!, hero1);
+        Assert.Equal(12m, stats.Single(s => s.Id == "coin_load").Value!.Value.Number);
+        Assert.Equal(20m, stats.Single(s => s.Id == "total_load").Value!.Value.Number);
+        Assert.Equal(100m, stats.Single(s => s.Id == "gold_owned").Value!.Value.Number);
+        Assert.Equal(80m, stats.Single(s => s.Id == "allowance_left").Value!.Value.Number);
+
+        // Verify party_balance('gold') in campaign expression (100 + 60 = 160 >= 150)
+        CampaignRunner runner = StartCampaign(set, [hero1, hero2]);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.True(runner.State.Variables["rich"].Boolean);
+
+        // Save and reload round-trip preserves balances and computed carried_weight (5 equipped sword + 12 coins = 17; shared-inventory ruleset moves pack items to State.Inventory)
+        CampaignState reloaded = RoundTripSave(runner.State, set);
+        Character reloadedHero1 = reloaded.Party[0];
+        Assert.Equal(100m, reloadedHero1.Balances["gold"]);
+        Assert.Equal(40m, reloadedHero1.Balances["silver"]);
+        List<SheetStat> reloadedStats = CharacterSheet.Stats(set.Rules!, reloadedHero1);
+        Assert.Equal(12m, reloadedStats.Single(s => s.Id == "coin_load").Value!.Value.Number);
+        Assert.Equal(17m, reloadedStats.Single(s => s.Id == "total_load").Value!.Value.Number);
+    }
+
+    [Fact]
+    public void InputNumberAndInputText_ValidateBindPersistAndChain_WithCancelAndSaveResume()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("input-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("input-camp/campaign.json", """
+            [
+              { "type": "variable", "id": "wager", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "inscription", "value_type": "text", "initial": "''" },
+              { "type": "variable", "id": "outcome", "value_type": "text", "initial": "'none'" },
+              {
+                "type": "event", "id": "ask_wager", "kind": "input_number",
+                "text": "How many?", "bind": "wager", "min": 0, "max": 99, "default": 12,
+                "next": "branch_wager", "on_cancel": "cancelled_evt"
+              },
+              {
+                "type": "event", "id": "branch_wager", "kind": "branch",
+                "branches": [
+                  { "when": "campaign.var.wager >= 50", "next": "high_wager" }
+                ],
+                "otherwise": "low_wager"
+              },
+              { "type": "event", "id": "high_wager", "kind": "set", "variable": "outcome", "value": "'high'" },
+              { "type": "event", "id": "low_wager", "kind": "set", "variable": "outcome", "value": "'low'" },
+              {
+                "type": "event", "id": "ask_name", "kind": "input_text",
+                "text": "Inscribe a name:", "bind": "inscription", "max_length": 10,
+                "next": "named_evt", "on_cancel": "cancelled_evt"
+              },
+              { "type": "event", "id": "named_evt", "kind": "set", "variable": "outcome", "value": "'named'" },
+              { "type": "event", "id": "cancelled_evt", "kind": "set", "variable": "outcome", "value": "'cancelled'" },
+              {
+                "type": "area", "id": "room", "name": "Room",
+                "map": ["+--+--+--+--+", "|           |", "+--+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "cells": [
+                  { "at": [1, 0], "event": "ask_wager", "once": false },
+                  { "at": [2, 0], "event": "ask_name", "once": false }
+                ]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "party": { "min": 1, "max": 6 },
+                "start": { "area": "room", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        CampaignRunner runner = StartCampaign(set, [MakeHero(set, "Ada", "fighter")]);
+
+        // Step to input_number
+        List<PlayFact> openNum = runner.Execute("east", DeterministicRandom.Shared);
+        PromptFact numPrompt = Assert.Single(openNum.OfType<PromptFact>());
+        Assert.Equal("number", numPrompt.InputMode);
+        Assert.Equal(0, numPrompt.Min);
+        Assert.Equal(99, numPrompt.Max);
+        Assert.Equal("12", numPrompt.DefaultValue);
+        Assert.True(runner.IsAwaitingInput());
+
+        // Save/resume while waiting on input_number
+        CampaignState loaded = RoundTripSave(runner.State, set);
+        Assert.Equal("input-camp:ask_wager", loaded.PendingPrompt?.QualifiedId);
+        runner = new CampaignRunner(set.Rules!, loaded);
+
+        // Invalid inputs are refused without dropping the wait
+        Assert.Single(runner.Execute("answer notanumber", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Single(runner.Execute("answer 150", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Single(runner.Execute("answer -1", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.True(runner.IsAwaitingInput());
+
+        // Valid integer binds variable and chains to branch
+        List<PlayFact> accepted = runner.Execute("answer 75", DeterministicRandom.Shared);
+        Assert.Single(accepted.OfType<AnsweredFact>(), a => a.Matched && a.Answer == "75");
+        Assert.False(runner.IsAwaitingInput());
+        Assert.Equal(75m, runner.State.Variables["wager"].Number);
+        Assert.Equal("high", runner.State.Variables["outcome"].Text);
+
+        // Step to input_text
+        List<PlayFact> openText = runner.Execute("east", DeterministicRandom.Shared);
+        PromptFact textPrompt = Assert.Single(openText.OfType<PromptFact>());
+        Assert.Equal("text", textPrompt.InputMode);
+        Assert.Equal(10, textPrompt.MaxLength);
+
+        // Too-long text refused while keeping prompt open
+        Assert.Single(runner.Execute("answer 12345678901", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.True(runner.IsAwaitingInput());
+
+        // Valid text binds variable and chains to next
+        List<PlayFact> textAccepted = runner.Execute("answer Starblade", DeterministicRandom.Shared);
+        Assert.Single(textAccepted.OfType<AnsweredFact>(), a => a.Matched && a.Answer == "Starblade");
+        Assert.Equal("Starblade", runner.State.Variables["inscription"].Text);
+        Assert.Equal("named", runner.State.Variables["outcome"].Text);
+
+        // Step back to ask_wager and cancel
+        runner.Execute("west", DeterministicRandom.Shared);
+        Assert.True(runner.IsAwaitingInput());
+        List<PlayFact> cancelled = runner.Execute("cancel", DeterministicRandom.Shared);
+        Assert.Single(cancelled.OfType<AnsweredFact>(), a => a.Cancelled);
+        Assert.False(runner.IsAwaitingInput());
+        Assert.Equal("cancelled", runner.State.Variables["outcome"].Text);
+    }
+
+    [Fact]
+    public void SingleMemberRewards_SelectedLearnSpell_AndRuntimeGridMutations_SwapObjectsAndSetWall()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("xeen-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("xeen-camp/campaign.json", """
+            [
+              {
+                "type": "event", "id": "grant_selected", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "give_xp", "amount": "250", "member": "selected" },
+                  { "op": "give_currency", "currency": "batchc-rules:gold", "amount": "75", "member": "selected" },
+                  { "op": "give_item", "item": "batchc-rules:torch", "member": "selected" },
+                  { "op": "alter_stat", "stat": "str", "amount": "2", "member": "selected" },
+                  { "op": "learn_spell", "spell": "batchc-rules:spark", "member": "selected" }
+                ]
+              },
+              {
+                "type": "event", "id": "grant_bypass_and_random", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "learn_spell", "spell": "batchc-rules:spark", "member": "selected", "bypass_checks": true },
+                  { "op": "give_currency", "currency": "batchc-rules:gold", "amount": "10", "member": "random" },
+                  { "op": "set_stat", "stat": "str", "value": "18", "member": "first_eligible" }
+                ]
+              },
+              {
+                "type": "event", "id": "mutate_grid", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "swap_objects", "first": "statue_a", "second": "statue_b" },
+                  { "op": "set_wall", "at": [0, 0], "facing": "east", "edge": "open" }
+                ]
+              },
+              {
+                "type": "event", "id": "shrine_menu", "kind": "menu",
+                "text": "Shrine actions:",
+                "options": [
+                  { "label": "Grant selected", "next": "grant_selected" },
+                  { "label": "Grant bypass & random", "next": "grant_bypass_and_random" },
+                  { "label": "Mutate grid", "next": "mutate_grid" }
+                ]
+              },
+              {
+                "type": "area", "id": "shrine", "name": "Shrine",
+                "map": [
+                  "+--+--+--+--+",
+                  "|  |        |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  { "id": "statue_a", "name": "Statue A", "kind": "statue", "at": [2, 0], "blocking": true },
+                  { "id": "statue_b", "name": "Statue B", "kind": "statue", "at": [3, 0], "blocking": true }
+                ]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "party": { "min": 1, "max": 6 },
+                "start": { "area": "shrine", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        Character fighter = MakeHero(set, "Kael", "fighter", level: 1, str: 12);
+        Character mage = MakeHero(set, "Mira", "mage", level: 1, str: 10);
+        CampaignRunner runner = StartCampaign(set, [fighter, mage], seed: 42);
+        Definition shrineMenu = set.Rules!.Find(DefinitionTypes.Event, "shrine_menu", out _)!;
+
+        // Select Mira (mage) and trigger grant_selected via menu choice 1
+        runner.State.SelectedMember = 2;
+        runner.State.PendingMenu = shrineMenu;
+        List<PlayFact> facts = runner.Execute("choose 1", DeterministicRandom.Shared);
+
+        Assert.Equal(0m, runner.State.Party[0].Experience);
+        Assert.Equal(250m, runner.State.Party[1].Experience);
+        Assert.Equal(0m, runner.State.Party[0].Balances.GetValueOrDefault("gold"));
+        Assert.Equal(75m, runner.State.Party[1].Balances.GetValueOrDefault("gold"));
+        Assert.Equal(12m, runner.State.Party[0].Attributes["str"]);
+        Assert.Equal(12m, runner.State.Party[1].Attributes["str"]);
+        Assert.Contains(runner.State.Party[1].Spells, s => s.Id == "spark");
+        Assert.Contains(facts.OfType<TextFact>(), t => t.Text.Contains("Mira receives 75 Gold", StringComparison.Ordinal));
+        Assert.Contains(facts.OfType<TextFact>(), t => t.Text.Contains("Mira learns Spark", StringComparison.Ordinal));
+
+        // Now select Kael (fighter): learn_spell without bypass refuses clearly
+        runner.State.SelectedMember = 1;
+        runner.State.PendingMenu = shrineMenu;
+        List<PlayFact> fighterFacts = runner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.Contains(fighterFacts.OfType<RefusedFact>(), r => r.Reason.Contains("Kael cannot learn Spark", StringComparison.Ordinal));
+        Assert.DoesNotContain(runner.State.Party[0].Spells, s => s.Id == "spark");
+
+        // With bypass_checks: true, Kael learns Spark; first_eligible sets Kael's str to 18; random gives 10 gold deterministically
+        runner.State.PendingMenu = shrineMenu;
+        runner.Execute("choose 2", DeterministicRandom.Shared);
+        Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "spark");
+        Assert.True(runner.State.Party[0].RetainedSpells);
+        Assert.Equal(18m, runner.State.Party[0].Attributes["str"]);
+        Assert.Equal(160m, runner.State.Party.Sum(c => c.Balances.GetValueOrDefault("gold"))); // 75 + 75 + 10
+
+        // Studio #5: initially [0,0] east is a wall (blocked), statue_a is at [2,0], statue_b is at [3,0]
+        Assert.Single(runner.Execute("east", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Definition shrine = set.Rules!.Find(DefinitionTypes.Area, "shrine", out _)!;
+        Assert.Equal((2, 0), (runner.Board.Find(shrine, "statue_a")!.X, runner.Board.Find(shrine, "statue_a")!.Y));
+        Assert.Equal((3, 0), (runner.Board.Find(shrine, "statue_b")!.X, runner.Board.Find(shrine, "statue_b")!.Y));
+
+        // Run mutate_grid: swaps statue_a & statue_b, opens wall [0,0] east
+        runner.State.PendingMenu = shrineMenu;
+        List<PlayFact> gridFacts = runner.Execute("choose 3", DeterministicRandom.Shared);
+        Assert.Equal((3, 0), (runner.Board.Find(shrine, "statue_a")!.X, runner.Board.Find(shrine, "statue_a")!.Y));
+        Assert.Equal((2, 0), (runner.Board.Find(shrine, "statue_b")!.X, runner.Board.Find(shrine, "statue_b")!.Y));
+        Assert.Contains(gridFacts.OfType<WallsChangedFact>(), w => w.EdgesChanged == 1);
+
+        // Save/reload persists both swapped object positions and rewritten wall edge (allowing east step!)
+        CampaignState reloadedState = RoundTripSave(runner.State, set);
+        CampaignRunner reloaded = new(set.Rules!, reloadedState);
+        Assert.Equal((3, 0), (reloaded.Board.Find(shrine, "statue_a")!.X, reloaded.Board.Find(shrine, "statue_a")!.Y));
+        Assert.Equal((2, 0), (reloaded.Board.Find(shrine, "statue_b")!.X, reloaded.Board.Find(shrine, "statue_b")!.Y));
+        List<PlayFact> stepEast = reloaded.Execute("east", DeterministicRandom.Shared);
+        Assert.DoesNotContain(stepEast, f => f is RefusedFact);
+        Assert.Equal(1, reloaded.State.X);
+    }
+
+    [Fact]
+    public void Schema_DocumentsNewEventKindsExpressionsCurrencyWeightAndOperations()
+    {
+        Assert.NotNull(ExpressionFunctions.Find("class_level"));
+        Assert.NotNull(ExpressionFunctions.Find("party_sum"));
+        Assert.NotNull(ExpressionFunctions.Find("balance"));
+        Assert.NotNull(ExpressionFunctions.Find("party_balance"));
+        Assert.Contains(TrainingDomain.Kind.Fields, f => f.Name == "eligible");
+        Assert.Contains(DefinitionTypes.Currency.Fields, f => f.Name == "weight");
+        Assert.Equal("input_number", ChoicesDomain.InputNumber.Name);
+        Assert.Equal("input_text", ChoicesDomain.InputText.Name);
+        Assert.NotNull(OperationTypes.Find("give_xp"));
+        Assert.NotNull(OperationTypes.Find("learn_spell"));
+        Assert.NotNull(OperationTypes.Find("swap_objects"));
+        Assert.NotNull(OperationTypes.Find("set_wall"));
+    }
+}

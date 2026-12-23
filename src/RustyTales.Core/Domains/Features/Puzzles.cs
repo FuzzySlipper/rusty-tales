@@ -1072,6 +1072,12 @@ public sealed class Puzzles(CampaignRunner runner)
         }
     }
 
+    internal int ApplySingleEdgeRewrite(Definition area, JsonElement entry, Definition owner, string path, DiceRoller? dice = null, List<PlayFact>? facts = null)
+    {
+        using JsonDocument doc = JsonDocument.Parse($"[{entry.GetRawText()}]");
+        return ApplyEdgeRewrites(area, doc.RootElement, owner, path, dice, facts);
+    }
+
     internal int ApplyEdgeRewrites(Definition area, JsonElement entries, Definition owner, string basePath, DiceRoller? dice = null, List<PlayFact>? facts = null)
     {
         AreaMap map = runner.Grid.Map(area);

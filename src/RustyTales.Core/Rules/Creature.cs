@@ -78,8 +78,11 @@ public sealed class Creature
     /// <summary>Total weight of equipped items (including container contents) on this creature; read as self.equipped_weight.</summary>
     public decimal EquippedWeight => Equipment.Copies.Sum(copy => copy.TotalWeight);
 
-    /// <summary>Total carried weight (equipped + pack); read as self.carried_weight.</summary>
+    /// <summary>Total carried item weight (equipped + pack); evaluator adds currency weight for self.carried_weight.</summary>
     public decimal CarriedWeight => EquippedWeight + PackWeight;
+
+    /// <summary>Money carried by this creature by local currency ID; read by balance(currency) and currency weight.</summary>
+    public Dictionary<string, decimal> Balances { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Per-character ranked skills keyed by local skill ID; read by skill_level(id) and skill_tier(id).</summary>
     public Dictionary<string, Characters.RankedSkill> RankedSkills { get; } = new(StringComparer.Ordinal);
@@ -319,6 +322,28 @@ public sealed class Creature
                     else
                     {
                         errors.Add($"{at} must be a nonnegative number.");
+                    }
+
+                    break;
+                case "balances":
+                    if (property.Value.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (JsonProperty entry in property.Value.EnumerateObject())
+                        {
+                            if (entry.Value.ValueKind == JsonValueKind.Number && entry.Value.TryGetDecimal(out decimal bal) && bal >= 0)
+                            {
+                                string key = entry.Name[(entry.Name.IndexOf(':', StringComparison.Ordinal) + 1)..];
+                                creature.Balances[key] = bal;
+                            }
+                            else
+                            {
+                                errors.Add($"{at}.{entry.Name} must be a nonnegative number.");
+                            }
+                        }
+                    }
+                    else
+                    {
+                        errors.Add($"{at} must be an object mapping currency IDs to nonnegative amounts.");
                     }
 
                     break;

@@ -459,6 +459,7 @@ public sealed class Character
         Replace(creature.Traits, Traits);
         creature.Equipment.Replace(Equipment.Copies);
         creature.PackWeight = Pack.Copies.Sum(copy => copy.TotalWeight);
+        Replace(creature.Balances, Balances);
     }
 
     /// <summary>

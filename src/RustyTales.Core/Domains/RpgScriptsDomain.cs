@@ -454,6 +454,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(BoardOperation(OperationTypes.SpawnObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.DestroyObject));
         domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.MoveObject, "steps", new WholeNumberOrExpressionKind(), "Number of cells to move (default 1): a whole number, or a number expression as text.")));
+        domain.ScriptOperation(BoardOperation(OperationTypes.SwapObjects));
         domain.ScriptOperation(BoardOperation(OperationTypes.SlideObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.AttachObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.DetachObject));

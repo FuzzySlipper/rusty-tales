@@ -37,6 +37,12 @@ internal static class BoardOperations
             "spawn_object" => Spawn(operation, area),
             "destroy_object" => campaign.Runner.Board.Destroy(area, Id(fields), campaign.FactSink),
             "move_object" => Move(operation, area),
+            "swap_objects" => campaign.Runner.Board.Swap(
+                area,
+                fields.OptionalText("first") ?? "",
+                fields.OptionalText("second") ?? "",
+                fields.OptionalBoolean("check_collision") ?? true,
+                campaign.FactSink),
             "slide_object" => Slide(campaign, fields, area),
             "attach_object" => campaign.Runner.Board.Attach(area, Id(fields), fields.OptionalInt32("dx"), fields.OptionalInt32("dy"), campaign.FactSink),
             "detach_object" => Detach(campaign, fields, area),

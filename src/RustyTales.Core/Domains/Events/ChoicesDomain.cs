@@ -94,6 +94,40 @@ public sealed class ChoicesDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "riddle_door", "kind": "prompt", "text": "The stone face asks: Speak the name of the founder.", "answers": ["aldric", "king aldric"], "on_success": "door_opens", "on_failure": "riddle_wrong", "retry": true, "allow_cancel": true }""");
 
+    /// <summary>The input_number event kind: prompts for an integer and stores it in a declared numeric variable.</summary>
+    public static DefinitionType InputNumber { get; } = new(
+        "input_number",
+        "Prompts the player for an integer (`answer <number>`), validates optional min/max bounds, stores the entered number in a declared campaign or area variable, and chains to next (or on_cancel when cancelled).",
+        [
+            new("text", new TextKind(), true, "Prompt text shown to the player."),
+            new("bind", new ReferenceKind("variable"), true, "Campaign or area variable (value_type \"number\") to store the entered integer into."),
+            new("min", new IntegerKind(), false, "Optional minimum accepted integer (inclusive)."),
+            new("max", new IntegerKind(), false, "Optional maximum accepted integer (inclusive)."),
+            new("default", new IntegerKind(), false, "Optional default integer used when the player submits an empty answer."),
+            new("allow_cancel", new BooleanKind(), false, "If true (default), the player may back out with cancel, leave or bye."),
+            new("on_cancel", new ReferenceKind("event"), false, "Optional event run when the player cancels."),
+            new("cancel_text", new TextKind(), false, "Optional narration emitted when the player cancels."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "ask_wager", "kind": "input_number", "text": "How many coins do you wager?", "bind": "wager", "min": 0, "max": 99, "default": 10, "next": "check_wager" }""");
+
+    /// <summary>The input_text event kind: prompts for an arbitrary string and stores it in a declared text variable.</summary>
+    public static DefinitionType InputText { get; } = new(
+        "input_text",
+        "Prompts the player for an arbitrary string (`answer <text>`), validates optional max_length, stores the entered text in a declared campaign or area variable, and chains to next (or on_cancel when cancelled).",
+        [
+            new("text", new TextKind(), true, "Prompt text shown to the player."),
+            new("bind", new ReferenceKind("variable"), true, "Campaign or area variable (value_type \"text\") to store the entered string into."),
+            new("max_length", new IntegerKind(), false, "Optional maximum character length (>= 1)."),
+            new("allow_empty", new BooleanKind(), false, "If true, an empty answer is accepted as \"\" when no default is given (default false)."),
+            new("default", new TextKind(), false, "Optional default text used when the player submits an empty answer."),
+            new("allow_cancel", new BooleanKind(), false, "If true (default), the player may back out with cancel, leave or bye."),
+            new("on_cancel", new ReferenceKind("event"), false, "Optional event run when the player cancels."),
+            new("cancel_text", new TextKind(), false, "Optional narration emitted when the player cancels."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "ask_name", "kind": "input_text", "text": "What name shall we inscribe?", "bind": "inscription", "max_length": 24, "next": "show_inscription" }""");
+
     public string Id => "choices";
 
     public string Description => "An event chain's choices: menus, typed-answer prompts, a check or payment whose member the player picks, and choose/answer/cancel.";
@@ -113,16 +147,19 @@ public sealed class ChoicesDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Menu, RunMenu));
         domain.Kind(new DefinitionKind("event", Pay, RunPay));
         domain.Kind(new DefinitionKind("event", Prompt, RunPrompt));
+        domain.Kind(new DefinitionKind("event", InputNumber, RunPrompt));
+        domain.Kind(new DefinitionKind("event", InputText, RunPrompt));
         domain.Command(new ChooseCommand());
         domain.Command(new AnswerCommand());
         domain.Command(new CancelCommand());
         domain.Fact("menu", "A menu's text and the options offered, numbered as choose takes them.");
-        domain.Fact("prompt", "A free-text prompt waiting for an answer (and whether it can be cancelled); never reveals accepted answers.");
+        domain.Fact("prompt", "A free-text or numeric prompt waiting for an answer (and whether it can be cancelled); never reveals accepted answers.");
         domain.Fact("answered", "The player's typed answer or cancellation of a waiting prompt.");
         domain.Fact("chose", "The option or member the player chose.");
         domain.Fact("pay", "A payment made, or refused for want of the money or items.");
         domain.SetCheck("event.pay", CheckPayments);
         domain.SetCheck("event.prompt", CheckPrompts);
+        domain.SetCheck("event.input", CheckInputs);
     }
 
     private static void CheckPayments(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -202,6 +239,78 @@ public sealed class ChoicesDomain : ITalesDomain
             if (json.TryGetProperty("on_success", out _) && json.TryGetProperty("next", out _))
             {
                 Error("$", "Give at most one of \"on_success\" or \"next\" on a prompt event, not both.");
+            }
+        }
+    }
+
+    private static void CheckInputs(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event))
+        {
+            string kind = definition.Json.GetProperty("kind").GetString()!;
+            if (kind != InputNumber.Name && kind != InputText.Name)
+            {
+                continue;
+            }
+
+            void Error(string path, string message)
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+                report(new ModuleDiagnostic($"event.{kind}", message, module, file, jsonPath));
+            }
+
+            JsonElement json = definition.Json;
+            if (string.IsNullOrWhiteSpace(json.GetProperty("text").GetString()))
+            {
+                Error("$.text", $"An {kind} event needs non-empty prompt text.");
+            }
+
+            if (rules.References.TryGetValue((definition, "$.bind"), out Definition? boundVar))
+            {
+                string varType = boundVar.Json.GetProperty("value_type").GetString()!;
+                string expectedType = kind == InputNumber.Name ? "number" : "text";
+                if (varType != expectedType)
+                {
+                    Error("$.bind", $"{kind} requires a variable with value_type \"{expectedType}\", but '{boundVar.QualifiedId}' has value_type \"{varType}\".");
+                }
+            }
+
+            if (kind == InputNumber.Name)
+            {
+                int? min = json.TryGetProperty("min", out JsonElement minEl) && minEl.TryGetInt32(out int lo) ? lo : null;
+                int? max = json.TryGetProperty("max", out JsonElement maxEl) && maxEl.TryGetInt32(out int hi) ? hi : null;
+                if (min is int loVal && max is int hiVal && loVal > hiVal)
+                {
+                    Error("$.min", $"min ({loVal}) cannot exceed max ({hiVal}).");
+                }
+
+                if (json.TryGetProperty("default", out JsonElement defEl) && defEl.TryGetInt32(out int defVal))
+                {
+                    if (min is int loBound && defVal < loBound)
+                    {
+                        Error("$.default", $"default ({defVal}) is below min ({loBound}).");
+                    }
+
+                    if (max is int hiBound && defVal > hiBound)
+                    {
+                        Error("$.default", $"default ({defVal}) is above max ({hiBound}).");
+                    }
+                }
+            }
+            else
+            {
+                int? maxLen = json.TryGetProperty("max_length", out JsonElement lenEl) && lenEl.TryGetInt32(out int len) ? len : null;
+                if (maxLen is int ml && ml < 1)
+                {
+                    Error("$.max_length", "max_length must be a positive whole number.");
+                }
+
+                if (maxLen is int limit && json.TryGetProperty("default", out JsonElement defEl) && defEl.ValueKind == JsonValueKind.String
+                    && defEl.GetString()!.Length > limit)
+                {
+                    Error("$.default", $"default text exceeds max_length ({limit}).");
+                }
             }
         }
     }
@@ -388,7 +497,10 @@ public sealed class ChoiceSection : StateSection<ChainChoice>
             return null;
         }
 
-        if (found.Json.GetProperty("kind").GetString() != kind)
+        string foundKind = found.Json.GetProperty("kind").GetString()!;
+        bool matches = foundKind == kind
+            || (kind == "prompt" && foundKind is "input_number" or "input_text");
+        if (!matches)
         {
             context.Dropped($"$.{kind}", $"{found.QualifiedId} is no longer a {kind} event.");
             return null;

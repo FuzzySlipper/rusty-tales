@@ -255,14 +255,45 @@ public sealed record MenuFact(string Text, IReadOnlyList<(int Number, string Lab
     public override string Describe() => $"{Text} {string.Join("  ", Options.Select(option => $"[{option.Number}] {option.Label}"))}";
 }
 
-/// <summary>A free-text typed-answer prompt waiting for <c>answer &lt;text&gt;</c> (or <c>cancel</c> when allowed). Never leaks accepted answers.</summary>
-public sealed record PromptFact(string Text, bool AllowCancel) : PlayFact
+/// <summary>A typed-answer or bound-input prompt waiting for <c>answer &lt;value&gt;</c> (or <c>cancel</c> when allowed). Never leaks accepted answers.</summary>
+public sealed record PromptFact(
+    string Text,
+    bool AllowCancel,
+    string InputMode = "match",
+    int? Min = null,
+    int? Max = null,
+    int? MaxLength = null,
+    string? DefaultValue = null) : PlayFact
 {
     public override string Kind => "prompt";
 
-    public override string Describe() => AllowCancel
-        ? $"{Text} (answer <text>, or cancel)"
-        : $"{Text} (answer <text>)";
+    public override (string Key, object Value)? Details => InputMode == "match"
+        ? null
+        : ("prompt", new
+        {
+            mode = InputMode,
+            allow_cancel = AllowCancel,
+            min = Min,
+            max = Max,
+            max_length = MaxLength,
+            @default = DefaultValue,
+        });
+
+    public override string Describe()
+    {
+        string hint = InputMode switch
+        {
+            "number" => Min is int lo && Max is int hi
+                ? $"answer <number> ({lo}..{hi})"
+                : Min is int loOnly
+                    ? $"answer <number> (>= {loOnly})"
+                    : Max is int hiOnly
+                        ? $"answer <number> (<= {hiOnly})"
+                        : "answer <number>",
+            _ => "answer <text>",
+        };
+        return AllowCancel ? $"{Text} ({hint}, or cancel)" : $"{Text} ({hint})";
+    }
 }
 
 /// <summary>The player's typed answer or cancellation of a waiting prompt.</summary>

@@ -1478,6 +1478,61 @@ public sealed class BoardObjects(CampaignRunner runner)
         return null;
     }
 
+    /// <summary>Atomically exchanges the grid positions of two active board objects in <paramref name="area"/>.</summary>
+    public string? Swap(
+        Definition area,
+        string firstId,
+        string secondId,
+        bool checkCollision,
+        List<PlayFact> facts)
+    {
+        if (string.IsNullOrWhiteSpace(firstId) || string.IsNullOrWhiteSpace(secondId))
+        {
+            return "swap_objects requires both first and second object IDs.";
+        }
+
+        if (string.Equals(firstId, secondId, StringComparison.Ordinal))
+        {
+            return $"cannot swap '{firstId}' with itself.";
+        }
+
+        BoardObject? first = Find(area, firstId);
+        if (first is null)
+        {
+            return $"no active object '{firstId}' exists in {area.Name}.";
+        }
+
+        BoardObject? second = Find(area, secondId);
+        if (second is null)
+        {
+            return $"no active object '{secondId}' exists in {area.Name}.";
+        }
+
+        if (checkCollision)
+        {
+            HashSet<string> ignore = new(StringComparer.Ordinal) { first.Id, second.Id };
+            if (!IsFootprintClear(area, second.X, second.Y, first.Width, first.Height, ignore, checkParty: true, out string stopA, out string? blockerA))
+            {
+                return $"cannot swap '{first.Id}' into [{second.X}, {second.Y}]: blocked by {stopA}{(blockerA is not null ? $" ({blockerA})" : "")}.";
+            }
+
+            if (!IsFootprintClear(area, first.X, first.Y, second.Width, second.Height, ignore, checkParty: true, out string stopB, out string? blockerB))
+            {
+                return $"cannot swap '{second.Id}' into [{first.X}, {first.Y}]: blocked by {stopB}{(blockerB is not null ? $" ({blockerB})" : "")}.";
+            }
+        }
+
+        int firstX = first.X;
+        int firstY = first.Y;
+        int secondX = second.X;
+        int secondY = second.Y;
+        SetObjectPositionInternal(area, first.Id, secondX, secondY);
+        SetObjectPositionInternal(area, second.Id, firstX, firstY);
+        facts.Add(new BoardObjectFact("move", first.Id, first.Kind, area.QualifiedId, secondX, secondY, firstX, firstY, Math.Abs(secondX - firstX) + Math.Abs(secondY - firstY)));
+        facts.Add(new BoardObjectFact("move", second.Id, second.Kind, area.QualifiedId, firstX, firstY, secondX, secondY, Math.Abs(firstX - secondX) + Math.Abs(firstY - secondY)));
+        return null;
+    }
+
     public ObjectSlideResult? Slide(Definition area, string id, Facing direction, int maxDistance, List<PlayFact> facts, out string? error, DiceRoller? dice = null)
     {
         error = null;

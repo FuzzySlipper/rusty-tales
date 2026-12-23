@@ -82,11 +82,11 @@ public sealed class SpellsDomain : ITalesDomain
         "learn_spell",
         "Teaches a spell to a party member (adds it to their known spells list, persisting across saves).",
         [
-            new("member", new TextKind(), true, "The party member's character ID."),
+            new("member", new TextKind(), true, "The party member's character ID, 1-based slot, \"selected\", \"random\", or \"first_eligible\"."),
             new("spell", new ReferenceKind("spell"), true, "Spell definition (module:id)."),
             new("bypass_checks", new BooleanKind(), false, "If true, bypasses class list/track checks so custom school/realm progression can teach any spell (default false)."),
         ],
-        """{ "op": "learn_spell", "member": "aria.1", "spell": "rules:fireball", "bypass_checks": true }""");
+        """{ "op": "learn_spell", "member": "selected", "spell": "rules:fireball", "bypass_checks": true }""");
 
     public static DefinitionType ForgetSpellOp { get; } = new(
         "forget_spell",
@@ -286,7 +286,6 @@ public sealed class SpellsDomain : ITalesDomain
     private static void ApplyLearnSpellScript(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        int member = ScriptMembers.Require(campaign, json, "learn_spell");
         if (!json.TryGetProperty("spell", out JsonElement spellEl) || spellEl.ValueKind != JsonValueKind.String)
         {
             throw new ScriptValueException("learn_spell needs spell, as text");
@@ -296,10 +295,10 @@ public sealed class SpellsDomain : ITalesDomain
         Definition spell = campaign.Rules.Find(DefinitionTypes.Spell, spellId, out string? problem)
             ?? throw new ScriptValueException(problem ?? $"learn_spell names unknown spell \"{spellId}\"");
         bool bypass = json.TryGetProperty("bypass_checks", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.True;
-        Character character = campaign.Campaign.Party[member - 1];
+        Character character = ResolveLearnSpellMember(campaign, json, spell, bypass);
         if (!bypass && CharacterRules.SpellProblem(campaign.Rules, character, spell) is string refusal)
         {
-            throw new ScriptRefusedException(refusal);
+            throw new ScriptRefusedException($"{character.Name} cannot learn {spell.Name}: {refusal}");
         }
 
         if (bypass && CharacterRules.SpellProblem(campaign.Rules, character, spell) is not null)
@@ -311,6 +310,65 @@ public sealed class SpellsDomain : ITalesDomain
         {
             character.Spells.Add(spell);
         }
+    }
+
+    private static Character ResolveLearnSpellMember(CampaignContext campaign, JsonElement json, Definition spell, bool bypass)
+    {
+        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.String)
+        {
+            string token = memberEl.GetString()!.Trim();
+            IReadOnlyList<Character> party = campaign.Campaign.Party;
+            if (string.Equals(token, "selected", StringComparison.OrdinalIgnoreCase))
+            {
+                if (party.Count == 0)
+                {
+                    throw new ScriptRefusedException("learn_spell cannot target selected member: the party is empty.");
+                }
+
+                int selected = Math.Clamp(campaign.Campaign.SelectedMember ?? 1, 1, party.Count);
+                return party[selected - 1];
+            }
+
+            if (string.Equals(token, "random", StringComparison.OrdinalIgnoreCase))
+            {
+                if (party.Count == 0)
+                {
+                    throw new ScriptRefusedException("learn_spell cannot target random member: the party is empty.");
+                }
+
+                List<Character> pool = bypass
+                    ? [.. party]
+                    : party.Where(c => CharacterRules.SpellProblem(campaign.Rules, c, spell) is null).ToList();
+                if (pool.Count == 0)
+                {
+                    pool.AddRange(party);
+                }
+
+                return pool[(int)campaign.Dice.Roll(1, pool.Count) - 1];
+            }
+
+            if (string.Equals(token, "first_eligible", StringComparison.OrdinalIgnoreCase))
+            {
+                if (party.Count == 0)
+                {
+                    throw new ScriptRefusedException("learn_spell cannot target first_eligible member: the party is empty.");
+                }
+
+                Character? match = bypass
+                    ? party[0]
+                    : party.FirstOrDefault(c => CharacterRules.SpellProblem(campaign.Rules, c, spell) is null);
+                return match ?? party[0];
+            }
+
+            if (int.TryParse(token, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int slot)
+                && slot >= 1 && slot <= party.Count)
+            {
+                return party[slot - 1];
+            }
+        }
+
+        int member = ScriptMembers.Require(campaign, json, "learn_spell");
+        return campaign.Campaign.Party[member - 1];
     }
 
     private static void ApplyForgetSpellScript(DomainContext context, JsonElement json)

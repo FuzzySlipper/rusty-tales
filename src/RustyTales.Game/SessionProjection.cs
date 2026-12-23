@@ -468,6 +468,11 @@ internal static partial class SessionProjection
             {
                 ["text"] = prompt.Text,
                 ["allowCancel"] = prompt.AllowCancel,
+                ["mode"] = prompt.InputMode,
+                ["min"] = prompt.Min,
+                ["max"] = prompt.Max,
+                ["maxLength"] = prompt.MaxLength,
+                ["defaultValue"] = prompt.DefaultValue,
             } : null;
             projection["lighting"] = new JsonObject
             {

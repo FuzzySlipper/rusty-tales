@@ -44,9 +44,11 @@ public sealed class Trainer(CampaignRunner runner)
 
             string prices = string.Join("; ", State.Party.Select((character, index) =>
             {
-                string status = maxLevel is int capLimit && character.Level >= capLimit
-                    ? $" (cap {capLimit} reached)"
-                    : CharacterRules.ReadyToLevel(Rules, character) ? " (ready)" : " (needs experience)";
+                string status = !IsEligible(trainer, character)
+                    ? " (ineligible)"
+                    : maxLevel is int capLimit && character.Level >= capLimit
+                        ? $" (cap {capLimit} reached)"
+                        : CharacterRules.ReadyToLevel(Rules, character) ? " (ready)" : " (needs experience)";
                 return $"[{index + 1}] {character.Name}: {CampaignRunner.Fact(runner.Temple.ServicePrice(advancement, "$.training.cost", character))} {currency.Name.ToLowerInvariant()}{status}";
             }));
             parts.Add($"{prices}.");
@@ -84,6 +86,12 @@ public sealed class Trainer(CampaignRunner runner)
         }
 
         Character character = State.Party[member - 1];
+        if (!IsEligible(trainer, character, dice))
+        {
+            facts.Add(new RefusedFact($"{character.Name} is not eligible to train at this trainer."));
+            return;
+        }
+
         if (IsPastCap(trainer, character))
         {
             facts.Add(new RefusedFact($"{character.Name} is already level {character.Level}; this trainer only trains up to level {trainer.Json.GetProperty("max_level").GetInt32()}."));
@@ -151,7 +159,10 @@ public sealed class Trainer(CampaignRunner runner)
         int index = State.Party.FindIndex(character => character.Id == lesson.Trainee);
         Character? trainee = index < 0 ? null : State.Party[index];
         bool taught = false;
-        if (trainee is not null && !RpgScriptReads.IsMemberDown(new CampaignContext(runner, dice, facts), trainee) && !IsPastCap(lesson.Trainer, trainee))
+        if (trainee is not null
+            && !RpgScriptReads.IsMemberDown(new CampaignContext(runner, dice, facts), trainee)
+            && IsEligible(lesson.Trainer, trainee, dice)
+            && !IsPastCap(lesson.Trainer, trainee))
         {
             int before = trainee.Level;
             taught = runner.Advancement.Level(index + 1, [.. lesson.Options], dice, facts, trained: true) || trainee.Level > before;
@@ -198,6 +209,20 @@ public sealed class Trainer(CampaignRunner runner)
 
     private static bool IsPastCap(Definition trainer, Character character) =>
         trainer.Json.TryGetProperty("max_level", out JsonElement cap) && cap.TryGetInt32(out int maxLevel) && character.Level >= maxLevel;
+
+    private bool IsEligible(Definition trainer, Character character, DiceRoller? dice = null)
+    {
+        if (!trainer.Json.TryGetProperty("eligible", out _))
+        {
+            return true;
+        }
+
+        return CampaignRunner.Located(trainer, "$.eligible", () =>
+        {
+            Evaluator evaluator = new(Rules, dice);
+            return evaluator.Evaluate(Rules.Expression(trainer, "$.eligible"), runner.Operations.Scope(character.ToCreature())).Boolean;
+        });
+    }
 
     internal bool Reclass(int member, string classId, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<string>? features = null)
     {

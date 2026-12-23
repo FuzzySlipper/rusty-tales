@@ -32,6 +32,7 @@ public sealed class TrainingDomain : ITalesDomain
         [
             new("text", new TextKind(), true, "The trainer's greeting."),
             new("max_level", new NumberKind(), false, "Optional highest level this trainer can train a character up to (for example 15 in a starter town; omit for no trainer cap)."),
+            new("eligible", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional per-member boolean eligibility expression evaluated with self bound to each active party member (for example \"class_level('cleric') > 0 or class_level('paladin') > 0\"). Non-matching members are marked ineligible and refused by train."),
             new("days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional expression overriding advancement.training.days for how many fictional days training at this hall takes."),
             new("interruptible", new BooleanKind(), false, "Whether what asks for the player (the interrupt operation) may stop a lesson partway (default false: it waits until the lesson ends). The party can then `continue` the lesson here with the time left and no second fee, or `abandon` it."),
             new("unfinished_event", new ReferenceKind("event"), false, "Event run when a lesson ends and the trainee can't take the level any more: down, gone from the party, or no longer ready. The fee is spent either way."),

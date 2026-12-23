@@ -45,9 +45,10 @@ public static partial class DefinitionTypes
         "A named kind of money a ruleset uses. Balances are kept separately for each currency; a ruleset may declare none.",
         [
             new("name", new TextKind(), true, "Display name, for example \"Gold pieces\" or \"Credits\"."),
+            new("weight", new NumberKind(), false, "Optional weight per single coin/unit (nonnegative; defaults to 0). Included in self.currency_weight and self.carried_weight."),
         ],
         """
-        { "type": "currency", "id": "gold", "name": "Gold" }
+        { "type": "currency", "id": "gold", "name": "Gold", "weight": 0.1 }
         """);
 
     public static DefinitionType Derived { get; } = new(
