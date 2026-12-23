@@ -393,12 +393,24 @@ export function createLog(send, ui) {
         answerInput,
         button('Answer', null, { type: 'submit', class: 'gb-choice' }),
         ...(typedPrompt.allowCancel ? [button('Cancel', () => send({ action: 'play', command: 'cancel' }), { class: 'gb-choice gb-ask-bye' })] : []));
+      const isBoundPrompt = typedPrompt.mode === 'number' || typedPrompt.mode === 'text';
       answerForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        const value = answerInput.value.trim();
-        if (!value) return;
+        const raw = answerInput.value;
+        const trimmed = raw.trim();
+        if (!isBoundPrompt) {
+          if (!trimmed) return;
+          answerInput.value = '';
+          send({ action: 'play', command: `answer ${trimmed}` });
+          return;
+        }
         answerInput.value = '';
-        send({ action: 'play', command: `answer ${value}` });
+        if (!trimmed) {
+          send({ action: 'play', command: 'answer' });
+          return;
+        }
+        const escaped = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        send({ action: 'play', command: `answer "${escaped}"` });
       });
       promptPanel.push(answerForm);
     }

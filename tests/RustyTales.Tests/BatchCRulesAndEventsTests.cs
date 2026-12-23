@@ -505,6 +505,11 @@ public sealed class BatchCRulesAndEventsTests
         scratch.Write("coin-camp/campaign.json", """
             [
               { "type": "variable", "id": "rich", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "after_give_gold", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "after_give_coin_wt", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "after_give_carried_wt", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "after_take_gold", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "after_take_coin_wt", "value_type": "number", "initial": "0" },
               {
                 "type": "event", "id": "check_wealth", "kind": "branch",
                 "branches": [
@@ -513,10 +518,26 @@ public sealed class BatchCRulesAndEventsTests
               },
               { "type": "event", "id": "mark_rich", "kind": "set", "variable": "rich", "value": "true" },
               {
+                "type": "event", "id": "same_list_coins", "kind": "effect",
+                "member": 1,
+                "operations": [
+                  { "op": "give_currency", "currency": "batchc-rules:gold", "amount": "100", "to": "self" },
+                  { "op": "set_variable", "variable": "after_give_gold", "value": "balance('gold')" },
+                  { "op": "set_variable", "variable": "after_give_coin_wt", "value": "self.currency_weight" },
+                  { "op": "set_variable", "variable": "after_give_carried_wt", "value": "self.carried_weight" },
+                  { "op": "take_currency", "currency": "batchc-rules:gold", "amount": "40" },
+                  { "op": "set_variable", "variable": "after_take_gold", "value": "balance('gold')" },
+                  { "op": "set_variable", "variable": "after_take_coin_wt", "value": "self.currency_weight" }
+                ]
+              },
+              {
                 "type": "area", "id": "vault", "name": "Vault",
                 "map": ["+--+--+--+", "|        |", "+--+--+--+"],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "cells": [{ "at": [1, 0], "event": "check_wealth" }]
+                "cells": [
+                  { "at": [1, 0], "event": "check_wealth" },
+                  { "at": [2, 0], "event": "same_list_coins" }
+                ]
               },
               {
                 "type": "campaign", "id": "tale", "name": "Tale",
@@ -556,6 +577,18 @@ public sealed class BatchCRulesAndEventsTests
         List<SheetStat> reloadedStats = CharacterSheet.Stats(set.Rules!, reloadedHero1);
         Assert.Equal(12m, reloadedStats.Single(s => s.Id == "coin_load").Value!.Value.Number);
         Assert.Equal(17m, reloadedStats.Single(s => s.Id == "total_load").Value!.Value.Number);
+
+        // R12134-1: same-list currency ops refresh self/target balances and carried_weight immediately before the effect returns.
+        Character freshHero = MakeHero(set, "Orrin", "fighter", level: 1, gold: 0, str: 10);
+        freshHero.Equipment.Add(set.Rules!.Find(DefinitionTypes.Item, "sword", out _)!); // weight 5
+        CampaignRunner freshRunner = StartCampaign(set, [freshHero]);
+        freshRunner.Execute("east", DeterministicRandom.Shared);
+        freshRunner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(100m, freshRunner.State.Variables["after_give_gold"].Number);
+        Assert.Equal(10m, freshRunner.State.Variables["after_give_coin_wt"].Number);
+        Assert.Equal(15m, freshRunner.State.Variables["after_give_carried_wt"].Number);
+        Assert.Equal(60m, freshRunner.State.Variables["after_take_gold"].Number);
+        Assert.Equal(6m, freshRunner.State.Variables["after_take_coin_wt"].Number);
     }
 
     [Fact]
@@ -584,10 +617,25 @@ public sealed class BatchCRulesAndEventsTests
               { "type": "event", "id": "high_wager", "kind": "set", "variable": "outcome", "value": "'high'" },
               { "type": "event", "id": "low_wager", "kind": "set", "variable": "outcome", "value": "'low'" },
               {
+                "type": "character", "id": "ada", "name": "Ada",
+                "race": "batchc-rules:human",
+                "stats": { "str": 14 },
+                "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
+                "progression": { "levels": [{ "class": "batchc-rules:fighter", "gain": 6 }] }
+              },
+              {
                 "type": "event", "id": "ask_name", "kind": "input_text",
                 "text": "Inscribe a name:", "bind": "inscription", "max_length": 10,
-                "next": "named_evt", "on_cancel": "cancelled_evt"
+                "next": "branch_name", "on_cancel": "cancelled_evt"
               },
+              {
+                "type": "event", "id": "branch_name", "kind": "branch",
+                "branches": [
+                  { "when": "campaign.var.inscription == 'Gate #2'", "next": "named_gate2" }
+                ],
+                "otherwise": "named_evt"
+              },
+              { "type": "event", "id": "named_gate2", "kind": "text", "text": "INSCRIPTION:GATE2", "next": "named_evt" },
               { "type": "event", "id": "named_evt", "kind": "set", "variable": "outcome", "value": "'named'" },
               { "type": "event", "id": "cancelled_evt", "kind": "set", "variable": "outcome", "value": "'cancelled'" },
               {
@@ -602,6 +650,7 @@ public sealed class BatchCRulesAndEventsTests
               {
                 "type": "campaign", "id": "tale", "name": "Tale",
                 "party": { "min": 1, "max": 6 },
+                "starting_party": ["ada"],
                 "start": { "area": "room", "entry": "start" }
               }
             ]
@@ -662,6 +711,27 @@ public sealed class BatchCRulesAndEventsTests
         Assert.Single(cancelled.OfType<AnsweredFact>(), a => a.Cancelled);
         Assert.False(runner.IsAwaitingInput());
         Assert.Equal("cancelled", runner.State.Variables["outcome"].Text);
+
+        // R12133-3: Escaped quoted text preserves literal quotes and repeated spaces verbatim through SplitWords and max_length validation.
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Single(runner.Execute("answer \"A \\\"B\\\"  1234\"", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.True(runner.IsAwaitingInput());
+        List<PlayFact> quotedAccepted = runner.Execute("answer \"A \\\"B\\\"  C\"", DeterministicRandom.Shared);
+        Assert.Single(quotedAccepted.OfType<AnsweredFact>(), a => a.Matched && a.Answer == "A \"B\"  C");
+        Assert.Equal("A \"B\"  C", runner.State.Variables["inscription"].Text);
+
+        // R12133-1: Headless `tales play --script` preserves literal `#` inside quoted answers while stripping trailing comments,
+        // and bare `answer` accepts the authored default on input_number.
+        scratch.Write("input.script", """
+            east # step to ask_wager
+            answer # accept default 12
+            east # step to ask_name
+            answer "Gate #2" # trailing comment after quoted #
+            """);
+        string scriptOut = CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", campDir, "--seed", "7", "--script", "input.script"]);
+        Assert.Contains("INSCRIPTION:GATE2", scriptOut, StringComparison.Ordinal);
+        Assert.Contains("12", scriptOut, StringComparison.Ordinal);
     }
 
     [Fact]

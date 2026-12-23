@@ -659,11 +659,48 @@ internal static class PlayCommand
             ? ReadAll(Console.In)
             : File.ReadAllLines(scriptPath);
         return lines
-            .Select((line, index) => new ScriptLine(
-                (line.Contains('#', StringComparison.Ordinal) ? line[..line.IndexOf('#', StringComparison.Ordinal)] : line).Trim(),
-                index + 1))
+            .Select((line, index) => new ScriptLine(StripComment(line).Trim(), index + 1))
             .Where(line => line.Text.Length > 0)
             .ToList();
+    }
+
+    private static string StripComment(string line)
+    {
+        char quote = '\0';
+        bool hasToken = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (quote != '\0')
+            {
+                if (c == '\\' && i + 1 < line.Length && (line[i + 1] == quote || line[i + 1] == '\\'))
+                {
+                    i++;
+                }
+                else if (c == quote)
+                {
+                    quote = '\0';
+                }
+
+                continue;
+            }
+
+            if (c == '#')
+            {
+                return line[..i];
+            }
+
+            if (c == '"' || (c == '\'' && !hasToken && line.IndexOf('\'', i + 1) >= 0))
+            {
+                quote = c;
+                hasToken = true;
+                continue;
+            }
+
+            hasToken = !char.IsWhiteSpace(c);
+        }
+
+        return line;
     }
 
     private static IEnumerable<string> ReadAll(TextReader reader)

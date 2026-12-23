@@ -1170,6 +1170,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         }
                     }
 
+                    RefreshSheets();
                     break;
                 }
                 case "give_xp":
@@ -1253,6 +1254,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                         facts.Add(new TextFact($"Paid {amount} {currencyDef.Name}."));
                     }
 
+                    RefreshSheets();
                     break;
                 }
                 case "set_variable":
