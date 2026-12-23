@@ -11,7 +11,7 @@ Write each one as a definition of its own, and its people as characters:
 ```json
 [
   { "type": "character", "id": "trooper", "name": "Trooper", "look": { "sprite": "art:trooper" },
-    "faction": { "id": "umpani" }, "vitals": { "tracks": { "my-rules:hit_points": "2d8" } } },
+    "faction": { "id": "umpani" }, "vitals": { "tracks": { "hit_points": "2d8" } } },
   { "type": "party", "id": "patrol", "name": "Umpani patrol", "members": [{ "character": "trooper", "count": 3 }],
     "items": ["my-rules:flare"], "money": { "my-rules:gold": 50 }, "talk": "patrol_talk",
     "route": [{ "area": "road", "at": [2, 0] }, { "area": "camp", "at": [1, 1], "wait": 2 }] }

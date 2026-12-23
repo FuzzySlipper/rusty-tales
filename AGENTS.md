@@ -27,6 +27,9 @@ you change the Engine boundary, read the Engine's
 and check what you need against the **pinned** package (its release notes and
 API surface), not Engine source at another revision.
 
+Read [docs/characters.md](docs/characters.md) before changing anything about
+characters, parties, fights or where someone is.
+
 [docs/architecture.md](docs/architecture.md) records what exists; when you
 add or move an owner, update it and `README.md` in the same change.
 

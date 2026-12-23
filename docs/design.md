@@ -326,6 +326,8 @@ for creatures that have none.
 
 #### Characters
 
+[characters.md](characters.md) is an overview of the model, with one person followed from start to end.
+
 There is one definition type for anyone, `character`: a rat, a shopkeeper, a
 companion, the wolf a druid turns into. What sets them apart is which parts
 they have. Only `name` is required. Identity is at the top (`race`, `age`,

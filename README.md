@@ -425,7 +425,8 @@ dotnet run --project src/RustyTales.Cli -- authoring list --json   # embedded ca
   or `off` to disable). Inspect a live session with `tales live history` or
   export any recorded playthrough into a deterministic `tales play` test script
   with `tales replay list` and `tales replay export <latest|session> --out test.script`.
-- **Additional docs:** [docs/authoring-workspaces.md](docs/authoring-workspaces.md),
+- **Additional docs:** [docs/characters.md](docs/characters.md),
+  [docs/authoring-workspaces.md](docs/authoring-workspaces.md),
   [docs/combat-authoring.md](docs/combat-authoring.md),
   [docs/solo-agent-play.md](docs/solo-agent-play.md),
   [docs/pair-gaming-sherpa.md](docs/pair-gaming-sherpa.md), and

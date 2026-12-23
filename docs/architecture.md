@@ -535,8 +535,8 @@ event, `move_character` and `set_behavior`. `Services` reads a character's `serv
 object a shop trades from. `Witnesses` answers who perceives a place, for `world.witnesses`, `witnesses()`, `observe`
 and the faults of a tactics fight. `AreaActors` (`runner.Actors`) works them over the runner: who is present
 and where (`InArea`, `At`, `Adjacent`), `Routine` for the part of the schedule that runs, their step after each party
-step or `tick`, `talk` and `service`. Its `actors` save section (version 3) holds what factions remember, faults and roaming
-parties. Without the domain an area may not have `characters`.
+step or `tick`, `talk` and `service`. Its `actors` save section (version 4) holds what factions remember, faults and until
+when roaming parties wait. Without the domain an area may not have `characters`.
 
 There is one on-map combat system: the tactics domain's bodies, in a
 real-time or stepped area. What a creature carries between fights and
@@ -1827,6 +1827,8 @@ recovery and defeat routing. Campaign expression scopes expose the current
 active count to `party_size()` rather than storing a second capacity value.
 
 ## Characters
+
+[characters.md](characters.md) explains the model: what a character is, where someone is, parties, fights and leaving.
 
 `CharacterRules` reads everything from data: the character-creation
 definition's attribute order, roll and assignment, optional staged skill-point
