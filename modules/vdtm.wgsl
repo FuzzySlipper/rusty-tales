@@ -24,7 +24,7 @@
 //   product_map_b          = optional 256x128 (32^3) 3D baked per-vertex fallback RGB volume (#11335)
 
 #import rusty::types::Surface
-#import rusty::view::frame
+#import rusty::view::{frame, view_back}
 #import rusty::material::{
     material,
     albedo,
@@ -96,12 +96,9 @@ fn shade(surface: Surface) -> vec4<f32> {
     let n_world = normalize(surface.normal);
 
     // Exact camera view direction toward the eye in world space (both ortho & perspective).
-    // Rusty Engine uses DirectX NDC depth: z = 0 is near plane, z = 1 is far plane.
     var v_to_cam: vec3<f32>;
     if frame.cluster_depth.w > 0.5 {
-        let p_near = frame.inv_view_proj * vec4<f32>(0.0, 0.0, 0.0, 1.0);
-        let p_far = frame.inv_view_proj * vec4<f32>(0.0, 0.0, 1.0, 1.0);
-        v_to_cam = normalize(p_near.xyz / p_near.w - p_far.xyz / p_far.w);
+        v_to_cam = view_back();
     } else {
         v_to_cam = normalize(frame.camera.xyz - surface.world_position);
     }
