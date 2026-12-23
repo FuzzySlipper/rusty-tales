@@ -165,7 +165,7 @@ sed -e 's|"requires": \[\],|"requires": [],\
   "scripts": { "files": ["scripts/rules.ts"], "state": { "rests": 0 } },|' "$rules/module.json" > "$rules/module.json.new"
 mv "$rules/module.json.new" "$rules/module.json"
 printf 'scripts/*.ts\n' >> "$rules/.rusty-exclude"
-printf 'const restBonus: number = "two";\non("signal:rested", (_payload, state) => {\n    set("rests", state.rests + restBonus);\n});\n' > "$rules/scripts/rules.ts"
+printf 'const restBonus: number = "two";\non("rest.completed", (_event, state) => {\n    set("rests", state.rests + restBonus);\n});\n' > "$rules/scripts/rules.ts"
 if tales module validate "$rules" > "$work/type-error.txt" 2>&1; then
   fail "a type error in rules.ts validated: $(cat "$work/type-error.txt")"
 fi
