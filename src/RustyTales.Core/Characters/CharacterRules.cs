@@ -1423,8 +1423,8 @@ public static partial class CharacterRules
             return null;
         }
 
-        Definition? activeClass = forClass ?? character.LatestClass ?? character.Class;
-        if (enforceCap && EvaluateMaxLevel(rules, advancement, character, activeClass, character.Level) is int cap && targetLevel > cap)
+        Definition? capClass = forClass ?? character.LatestClass ?? character.Class;
+        if (enforceCap && EvaluateMaxLevel(rules, advancement, character, capClass, character.Level) is int cap && targetLevel > cap)
         {
             return null;
         }
@@ -1442,12 +1442,13 @@ public static partial class CharacterRules
 
         Evaluator evaluator = new(rules, null);
         Creature creature = character.ToCreature();
-        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: activeClass)).Number;
+        Definition? formulaClass = character.LatestClass;
+        decimal threshold = evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel, Class: formulaClass)).Number;
         if (targetLevel > 1)
         {
             decimal prev = targetLevel - 1 <= tableLen
                 ? levels[targetLevel - 2].GetDecimal()
-                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: activeClass)).Number;
+                : evaluator.Evaluate(formula!, new Scope(creature, null, ClassLevel: targetLevel - 1, Class: formulaClass)).Number;
             if (threshold <= prev)
             {
                 return null;
@@ -1897,14 +1898,14 @@ public static partial class CharacterRules
     }
 
     /// <summary>Whether the character has the experience for a level it hasn't taken.</summary>
-    public static bool ReadyToLevel(RuleSet rules, Character character)
+    public static bool ReadyToLevel(RuleSet rules, Character character, Definition? forClass = null)
     {
         if (rules.ExperienceSplit)
         {
             return character.ClassProgress(rules).Any(progress => progress.Next is decimal needed && progress.Experience >= needed);
         }
 
-        return character.NextLevelExperience(rules) is decimal next && character.Experience >= next;
+        return character.NextLevelExperience(rules, forClass) is decimal next && character.Experience >= next;
     }
 
     /// <summary>With experience split, divides experience evenly (rounding down) between the classes the character advances in.</summary>

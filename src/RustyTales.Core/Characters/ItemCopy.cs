@@ -215,12 +215,12 @@ public sealed record ItemCopy
     public ItemCopy WithConditions(IReadOnlyList<ActiveCondition>? conditions) =>
         new(Item, _state, Contents, Owner, conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
-    /// <summary>Returns a fresh copy with identical state, contents, owner, conditions, inscribed spells, and generated attributes, but a new physical <see cref="Identity"/>.</summary>
-    public ItemCopy Duplicate()
+    /// <summary>Returns a fresh copy with identical state, optional contents, owner, conditions, inscribed spells, and generated attributes, but a new physical <see cref="Identity"/>.</summary>
+    public ItemCopy Duplicate(bool includeContents = true)
     {
-        ItemCopy?[]? clonedContents = Contents.Count == 0
+        ItemCopy?[]? clonedContents = !includeContents || Contents.Count == 0
             ? null
-            : Contents.Select(child => child?.Duplicate()).ToArray();
+            : Contents.Select(child => child?.Duplicate(includeContents: true)).ToArray();
         return new ItemCopy(
             Item,
             _state,

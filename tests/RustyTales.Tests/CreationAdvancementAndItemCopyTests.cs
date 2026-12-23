@@ -603,6 +603,255 @@ public sealed class CreationAdvancementAndItemCopyTests
     }
 
     [Fact]
+    public void NpcLevelPlan_CappedLatestClass_TakesLegalPlannedClassLevel_WhileCappedPlanStaysBlocked()
+    {
+        // R12244-4: Under character XP with advancement.max_level = "if class.id == 'vanguard' then 3 else 10":
+        // An NPC at level 3 vanguard with progression.plan choosing mage at level 4 must reach mage level 1 (total level 4)
+        // via both LevelPlan.Take (300 XP) and LevelPlan.Give (granted level), while an NPC planning vanguard at level 4 stays blocked.
+        using TempModules scratch = new();
+        WriteArtModule(scratch);
+        string rulesDir = WriteModule(
+            scratch,
+            "rules",
+            """
+            {
+              "format": 1,
+              "id": "rules",
+              "title": "Char XP Plan Rules",
+              "version": "1.0.0",
+              "kind": "ruleset",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """,
+            ("stats.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" }
+            ]
+            """),
+            ("rules.json", """
+            [
+              {
+                "type": "advancement", "id": "adv", "name": "By Character",
+                "experience": "character",
+                "levels": [0, 100, 200, 300, 400, 500],
+                "max_level": "if class.id == 'vanguard' then 3 else 10"
+              },
+              { "type": "race", "id": "human", "name": "Human" },
+              {
+                "type": "class", "id": "vanguard", "name": "Vanguard",
+                "levels": [{ "hp": "10" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }, { "hp": "5" }]
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }]
+              },
+              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+            ]
+            """));
+
+        string campDir = WriteModule(
+            scratch,
+            "camp",
+            """
+            {
+              "format": 1,
+              "id": "camp",
+              "title": "NPC Plan Camp",
+              "version": "1.0.0",
+              "kind": "campaign",
+              "requires": [{ "id": "rules", "version": "^1.0.0" }, { "id": "art", "version": "^1.0.0" }],
+              "provenance": "Test fixture.",
+              "scripts": { "files": ["scripts/plan.ts"] }
+            }
+            """,
+            ("camp.json", """
+            [
+              {
+                "type": "character", "id": "hero", "name": "Hero",
+                "race": "rules:human",
+                "stats": { "might": "12" },
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "rules:vanguard", "gain": 10 }] }
+              },
+              {
+                "type": "event", "id": "award_xp", "kind": "experience",
+                "amount": "300", "each": true,
+                "to": ["camp.hall.npc_mage_xp", "camp.hall.npc_van_blocked"]
+              },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "characters": [
+                  {
+                    "id": "npc_mage_xp", "name": "Switch Guard",
+                    "race": "rules:human",
+                    "position": { "at": [0, 0] },
+                    "stats": { "might": "12" },
+                    "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                    "progression": {
+                      "levels": [
+                        { "class": "rules:vanguard", "gain": 10 },
+                        { "class": "rules:vanguard", "gain": 5 },
+                        { "class": "rules:vanguard", "gain": 5 }
+                      ],
+                      "plan": [{ "level": 4, "class": "rules:mage" }]
+                    }
+                  },
+                  {
+                    "id": "npc_mage_grant", "name": "Granted Guard",
+                    "race": "rules:human",
+                    "position": { "at": [0, 0] },
+                    "stats": { "might": "12" },
+                    "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                    "progression": {
+                      "levels": [
+                        { "class": "rules:vanguard", "gain": 10 },
+                        { "class": "rules:vanguard", "gain": 5 },
+                        { "class": "rules:vanguard", "gain": 5 }
+                      ],
+                      "plan": [{ "level": 4, "class": "rules:mage" }]
+                    }
+                  },
+                  {
+                    "id": "npc_van_blocked", "name": "Capped Guard",
+                    "race": "rules:human",
+                    "position": { "at": [0, 0] },
+                    "stats": { "might": "12" },
+                    "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                    "progression": {
+                      "levels": [
+                        { "class": "rules:vanguard", "gain": 10 },
+                        { "class": "rules:vanguard", "gain": 5 },
+                        { "class": "rules:vanguard", "gain": 5 }
+                      ],
+                      "plan": [{ "level": 4, "class": "rules:vanguard" }]
+                    }
+                  }
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign", "id": "main", "name": "NPC Plan Camp",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """),
+            ("scripts/plan.ts", """
+            command("award-npcs", () => { op({ op: "run_event", event: "camp:award_xp" }); });
+            command("grant-npcs", () => {
+              op({ op: "apply", creature: "camp.hall.npc_mage_grant", do: { op: "alter_level", amount: "1" } });
+              op({ op: "apply", creature: "camp.hall.npc_van_blocked", do: { op: "alter_level", amount: "1" } });
+            });
+            """));
+
+        ModuleSet set = LoadCompiled(scratch, campDir, rulesDir);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 1));
+        runner.Begin(Random);
+
+        Definition mageClass = rules.Find(DefinitionTypes.Class, "rules:mage", out _)!;
+        Character switcherXp = runner.State.Characters.AllCharacters.Find("camp.hall.npc_mage_xp")!;
+        Character switcherGrant = runner.State.Characters.AllCharacters.Find("camp.hall.npc_mage_grant")!;
+        Character capped = runner.State.Characters.AllCharacters.Find("camp.hall.npc_van_blocked")!;
+        Assert.Equal(3, switcherXp.Level);
+        Assert.Equal(3, switcherGrant.Level);
+        Assert.Equal(3, capped.Level);
+
+        // 1. Experience award (Advancement.Earn -> LevelPlan.Take): switcher reaches mage level 1 (total level 4), capped vanguard stays at 3.
+        runner.Execute("award-npcs", Random);
+        Assert.Equal(4, switcherXp.Level);
+        Assert.Equal(1, switcherXp.ClassLevels().GetValueOrDefault(mageClass));
+        Assert.Equal(3, capped.Level);
+
+        // 2. alter_level grant (Advancement.GiveLevels -> LevelPlan.Give -> ReachNext): switcher reaches mage level 1 (total level 4), capped stays at 3.
+        runner.Execute("grant-npcs", Random);
+        Assert.Equal(4, switcherGrant.Level);
+        Assert.Equal(1, switcherGrant.ClassLevels().GetValueOrDefault(mageClass));
+        Assert.Equal(3, capped.Level);
+    }
+
+    [Fact]
+    public void CharacterXp_XpFormula_PreservesLatestClassThreshold_WhenChoosingClassBeyondTable()
+    {
+        // R12244-5: Choosing a different class must NOT alter xp_formula evaluation scope when taking a level past the XP table.
+        using TempModules scratch = new();
+        string rulesDir = WriteModule(
+            scratch,
+            "rules",
+            """
+            {
+              "format": 1,
+              "id": "rules",
+              "title": "Char XP Formula Rules",
+              "version": "1.0.0",
+              "kind": "ruleset",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """,
+            ("stats.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" }
+            ]
+            """),
+            ("rules.json", """
+            [
+              {
+                "type": "advancement", "id": "adv", "name": "By Character Formula",
+                "experience": "character",
+                "levels": [0, 100, 200],
+                "max_level": 10,
+                "xp_formula": "if class.id == 'mage' then class.level * 200 else class.level * 100"
+              },
+              { "type": "race", "id": "human", "name": "Human" },
+              {
+                "type": "class", "id": "vanguard", "name": "Vanguard",
+                "levels": [{ "hp": "10" }, { "hp": "5" }, { "hp": "5" }]
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }]
+              },
+              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+            ]
+            """));
+
+        ModuleSet set = LoadCompiled(scratch, rulesDir);
+        RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> problems = [];
+
+        Character van3 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Corin", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new DiceRoller(Random, 1, "test.corin"),
+            problems)!;
+        Assert.Empty(problems);
+        CharacterRules.AddExperience(rules, van3, 200, new DiceRoller(Random, 2, "test.corin.l3"), problems, nextClass: "vanguard");
+        Assert.Equal(3, van3.Level);
+
+        Definition mageDef = rules.Find(DefinitionTypes.Class, "rules:mage", out _)!;
+        Assert.Equal(400m, van3.NextLevelExperience(rules));
+        Assert.Equal(400m, van3.NextLevelExperience(rules, mageDef));
+
+        // 400 total XP (200 existing + 200 added) qualifies for level 4 as mage (threshold 400, not 800!).
+        List<LevelGain>? gains = CharacterRules.AddExperience(rules, van3, 200, new DiceRoller(Random, 3, "test.corin.l4"), problems, nextClass: "mage");
+        Assert.Empty(problems);
+        Assert.NotNull(gains);
+        Assert.Single(gains!);
+        Assert.Equal(4, van3.Level);
+        Assert.Equal("mage", van3.LatestClass!.Id);
+    }
+
+    [Fact]
     public void ImportTrimming_AboveDynamicLevelCap_PreservesLevelThresholdXp_WhileBlockingFurtherAdvancement()
     {
         // R12244-3: Trimming an imported L6 character to policy max_level 5 (above dynamic cap 3)
@@ -704,6 +953,36 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Equal(["rules:spark"], clonedSapphire.InscribedSpells);
         Assert.Equal(origSapphire, clonedSapphire);
         Assert.False(ReferenceEquals(origSapphire, clonedSapphire));
+
+        // R12249-6: copy_item on a container with contents preserves generated fields & fresh identity while leaving the cloned container empty (does NOT duplicate contained treasures).
+        Definition satchelDef = rules.Find(DefinitionTypes.Item, "rules:satchel", out _)!;
+        Definition gemDef = rules.Find(DefinitionTypes.Item, "rules:gem", out _)!;
+        ItemCopy housedTreasure = ItemCopy.Default(gemDef);
+        ItemCopy customSatchel = new(
+            satchelDef,
+            contents: [housedTreasure],
+            customName: "Gilded Satchel",
+            customCost: 150m,
+            customWeight: 0.5m,
+            props: new Dictionary<string, Value>(StringComparer.Ordinal) { ["tag"] = Value.Of(42m) });
+        runner.Packs.Stow(runner.State, customSatchel);
+        int gemsBeforeBagClone = pack.Copies.Count(c => c.Item.Id == "gem") + pack.Copies.SelectMany(c => c.Contents).Count(c => c is { Item.Id: "gem" });
+
+        List<PlayFact> bagCloneFacts = runner.Execute("cast 1 clone_item at satchel", Random);
+        Assert.DoesNotContain(bagCloneFacts, f => f is RefusedFact);
+        ItemCopy[] satchels = [.. pack.Copies.Where(c => c.Item.Id == "satchel")];
+        Assert.Equal(2, satchels.Length);
+        ItemCopy origBag = satchels[0];
+        ItemCopy clonedBag = satchels[1];
+        Assert.Equal("Gilded Satchel", clonedBag.DisplayName);
+        Assert.Equal(150m, clonedBag.UnitCost);
+        Assert.Equal(0.5m, clonedBag.UnitWeight);
+        Assert.Equal(Value.Of(42m), clonedBag.Props["tag"]);
+        Assert.False(ReferenceEquals(origBag, clonedBag));
+        Assert.Single(origBag.Contents, c => c is { Item.Id: "gem" });
+        Assert.DoesNotContain(clonedBag.Contents, c => c is not null);
+        int gemsAfterBagClone = pack.Copies.Count(c => c.Item.Id == "gem") + pack.Copies.SelectMany(c => c.Contents).Count(c => c is { Item.Id: "gem" });
+        Assert.Equal(gemsBeforeBagClone, gemsAfterBagClone);
 
         // R12249-2: Drop two identified gems of the same item definition with different names/costs/props on the same grid cell -> stay separate & survive pickup!
         runner.Execute("drop 1 1", Random); // Star Ruby (800)
@@ -819,6 +1098,10 @@ public sealed class CreationAdvancementAndItemCopyTests
               {
                 "type": "item", "id": "relic", "name": "Blank Relic", "kind": "treasure",
                 "cost": 0, "currency": "gold", "weight": 1
+              },
+              {
+                "type": "item", "id": "satchel", "name": "Satchel", "kind": "gear",
+                "cost": 5, "currency": "gold", "weight": 1, "container": { "spaces": 4 }
               }
             ]
             """));

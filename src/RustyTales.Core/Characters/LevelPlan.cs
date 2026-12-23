@@ -29,7 +29,7 @@ internal static class LevelPlan
         "The choices it makes for levels it has yet to take while no player controls it, for example [ { \"level\": 3, \"features\": [\"toughness\"] } ]. It takes those levels as soon as it earns them, without training. Someone who goes about by themselves or in another party needs a plan for every level that gives a choice.");
 
     /// <summary>The choices for one level, or null when the plan has none for it.</summary>
-    private sealed record Planned(string? Class, IReadOnlyList<string> Features, IReadOnlyList<string> Boosts);
+    private sealed record Planned(Definition? Class, IReadOnlyList<string> Features, IReadOnlyList<string> Boosts);
 
     private static Planned? For(RuleSet rules, Character character, int level)
     {
@@ -48,7 +48,7 @@ internal static class LevelPlan
             string path = $"$.progression.plan[{index}]";
             int features = plan[index].TryGetProperty("features", out JsonElement chosen) ? chosen.GetArrayLength() : 0;
             return new Planned(
-                rules.TryReference(definition, $"{path}.class")?.QualifiedId,
+                rules.TryReference(definition, $"{path}.class"),
                 [.. Enumerable.Range(0, features).Select(item => rules.Reference(definition, $"{path}.features[{item}]").QualifiedId)],
                 plan[index].TryGetProperty("boosts", out JsonElement boosts) ? [.. boosts.EnumerateArray().Select(boost => boost.GetString()!)] : []);
         }
@@ -64,16 +64,21 @@ internal static class LevelPlan
     public static List<LevelGain> Take(RuleSet rules, Character character, DiceRoller dice, List<ModuleDiagnostic> problems, CharacterRules.LevelHooks? hooks = null, int most = int.MaxValue)
     {
         List<LevelGain> taken = [];
-        while (taken.Count < most && CharacterRules.ReadyToLevel(rules, character))
+        while (taken.Count < most)
         {
             Planned? planned = For(rules, character, character.Level + 1);
+            if (!CharacterRules.ReadyToLevel(rules, character, planned?.Class))
+            {
+                break;
+            }
+
             List<LevelGain>? gains = CharacterRules.AddExperience(
                 rules,
                 character,
                 0,
                 dice,
                 problems,
-                planned?.Class,
+                planned?.Class?.QualifiedId,
                 planned?.Features,
                 planned?.Boosts,
                 trained: true,
@@ -104,8 +109,14 @@ internal static class LevelPlan
         }
 
         int taken = 0;
-        while (taken < count && ReachNext(rules, character))
+        while (taken < count)
         {
+            Definition? plannedClass = chooses ? null : For(rules, character, character.Level + 1)?.Class;
+            if (!ReachNext(rules, character, plannedClass))
+            {
+                break;
+            }
+
             if (chooses && rules.ExperienceByCharacter)
             {
                 // The player picks the class of every level.
@@ -127,9 +138,9 @@ internal static class LevelPlan
     }
 
     /// <summary>Raises the character's experience to what its next level needs. False when there is none.</summary>
-    private static bool ReachNext(RuleSet rules, Character character)
+    private static bool ReachNext(RuleSet rules, Character character, Definition? forClass = null)
     {
-        if (CharacterRules.ReadyToLevel(rules, character))
+        if (CharacterRules.ReadyToLevel(rules, character, forClass))
         {
             return true;
         }
@@ -151,7 +162,7 @@ internal static class LevelPlan
             return true;
         }
 
-        if (character.NextLevelExperience(rules) is not decimal next)
+        if (character.NextLevelExperience(rules, forClass) is not decimal next)
         {
             return false;
         }

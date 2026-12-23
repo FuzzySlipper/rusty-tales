@@ -1047,7 +1047,7 @@ internal static class WorldSpellOperations
 
         for (int i = 0; i < count; i++)
         {
-            ItemCopy clone = held.Copy.Duplicate();
+            ItemCopy clone = held.Copy.Duplicate(includeContents: false);
             runner.Packs.Stow(runner.State, clone);
         }
 
