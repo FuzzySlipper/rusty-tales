@@ -345,7 +345,12 @@ public sealed class BatchFProjectionTraceUiTests
                   "label": "{name} ({row},{col})",
                   "rows_label": "Rank {row}",
                   "cols_label": "File {col}",
-                  "empty": "{row}:{col}"
+                  "empty": "{row}:{col}",
+                  "pick": "slot",
+                  "place": {
+                    "label": "Check {to.row} ({row},{col})",
+                    "command": "check-secret {from.name} {to.row}"
+                  }
                 }
               ]
             }
@@ -380,7 +385,12 @@ public sealed class BatchFProjectionTraceUiTests
                   "col": "c",
                   "label": "{name}",
                   "rows_label": "Rank {$.row}",
-                  "tone": "$.good"
+                  "tone": "$.good",
+                  "pick": "slot",
+                  "place": {
+                    "label": "Leak {$.target}",
+                    "command": "check-secret {from.name} {to.row}"
+                  }
                 }
               ]
             }
@@ -389,10 +399,11 @@ public sealed class BatchFProjectionTraceUiTests
         ModuleSet badLoaded = ModuleSets.Load(badCampDir, [scratchBad.Root], TalesDomains.Default);
         Assert.False(badLoaded.IsValid);
         List<ModuleDiagnostic> badDiags = badLoaded.Diagnostics.Where(d => d.Rule == "panel.private-state").ToList();
-        Assert.Equal(3, badDiags.Count);
+        Assert.Equal(4, badDiags.Count);
         Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[1].text", StringComparison.Ordinal) == true);
         Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[2].rows_label", StringComparison.Ordinal) == true);
         Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[2].tone", StringComparison.Ordinal) == true);
+        Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[2].place.label", StringComparison.Ordinal) == true);
     }
 
     [Fact]

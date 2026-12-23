@@ -344,47 +344,39 @@ public sealed class PanelsDomain : ITalesDomain
             foreach (JsonProperty property in node.EnumerateObject())
             {
                 string propPath = $"{path}.{property.Name}";
-                bool pushesScope = false;
+                int savedDepth = scopeStack.Count;
                 if (kind == "grid" && property.Name == "rows_label")
                 {
                     scopeStack.Add(GridRowAxisSchema);
-                    pushesScope = true;
                 }
                 else if (kind == "grid" && property.Name == "cols_label")
                 {
                     scopeStack.Add(GridColAxisSchema);
-                    pushesScope = true;
                 }
                 else if (kind == "grid" && property.Name == "empty")
                 {
                     scopeStack.Add(GridCoordSchema);
-                    pushesScope = true;
                 }
                 else if (kind == "grid" && property.Name == "place")
                 {
                     ScriptSchemaType cellType = pushedItemSchema ?? ScriptAnyJsonType.Optional;
+                    scopeStack.Add(GridCoordSchema);
+                    scopeStack.Add(pushedItemSchema);
                     scopeStack.Add(new ScriptRecordType(
                         [new("from", cellType), new("to", cellType)],
                         Nullable: false,
                         Open: false));
-                    pushesScope = true;
                 }
                 else if (itemFields is not null && itemFields.Contains(property.Name))
                 {
                     if (kind == "grid" && property.Name is not ("row" or "col"))
                     {
                         scopeStack.Add(GridCoordSchema);
-                        scopeStack.Add(pushedItemSchema);
-                        pushesScope = true;
                     }
-                    else
-                    {
-                        scopeStack.Add(pushedItemSchema);
-                        pushesScope = true;
-                    }
+
+                    scopeStack.Add(pushedItemSchema);
                 }
 
-                bool pushedGridCoord = kind == "grid" && itemFields is not null && itemFields.Contains(property.Name) && property.Name is not ("row" or "col");
                 try
                 {
                     if (property.Value.ValueKind == JsonValueKind.String)
@@ -413,13 +405,9 @@ public sealed class PanelsDomain : ITalesDomain
                 }
                 finally
                 {
-                    if (pushesScope)
+                    while (scopeStack.Count > savedDepth)
                     {
                         scopeStack.RemoveAt(scopeStack.Count - 1);
-                        if (pushedGridCoord)
-                        {
-                            scopeStack.RemoveAt(scopeStack.Count - 1);
-                        }
                     }
                 }
             }
