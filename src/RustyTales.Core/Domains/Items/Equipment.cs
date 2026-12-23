@@ -796,7 +796,7 @@ public sealed class Equipment(CampaignRunner runner)
         if (!ReferenceEquals(fromPack, toPack))
         {
             int transferredCount = merged.Count - dstCopy!.Count;
-            decimal addedWeight = Creature.WeightOf(merged.Item) * transferredCount;
+            decimal addedWeight = merged.UnitWeight * transferredCount;
             Character? dstOwner = OwnerOfPack(toPack!);
             if (addedWeight > 0m && runner.Packs.WeightRefusal(runner, dstOwner, addedWeight) is string overweight)
             {

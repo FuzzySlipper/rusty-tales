@@ -17,6 +17,8 @@ public static partial class CharacterRules
 {
     private sealed class CreationHookState
     {
+        public int? Age { get; set; }
+
         public Dictionary<string, JsonNode?> StageChoices { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, JsonNode?> Context { get; } = new(StringComparer.Ordinal);
@@ -28,7 +30,15 @@ public static partial class CharacterRules
         public bool FlushedToCharacter { get; set; }
     }
 
-    private sealed record CreationItemGrant(string ItemId, Dictionary<string, JsonElement>? State = null);
+    private sealed record CreationItemGrant(
+        string ItemId,
+        Dictionary<string, JsonElement>? State = null,
+        string? Name = null,
+        string? UnknownName = null,
+        decimal? Cost = null,
+        decimal? Weight = null,
+        Dictionary<string, Value>? Props = null,
+        List<string>? Spells = null);
 
     private sealed record CreationStepDirective(
         string? Error = null,
@@ -61,7 +71,7 @@ public static partial class CharacterRules
         Definition creation,
         CreationRequest request,
         Definition? race,
-        Definition? characterClass,
+        IReadOnlyList<Definition> classes,
         Dictionary<string, decimal> scores,
         Dictionary<string, string> resolvedTraits,
         Dictionary<string, decimal> traitStatModifiers,
@@ -82,7 +92,7 @@ public static partial class CharacterRules
         }
 
         if (!RunCreationStepHook(
-            rules, hookContext, "traits", creation, request.Name, race, characterClass,
+            rules, hookContext, "traits", creation, request.Name, race, classes,
             resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
             hookState, out CreationStepDirective? directive, problems))
         {
@@ -232,7 +242,7 @@ public static partial class CharacterRules
 
         if (hasDeclaredBonus)
         {
-            Creature draftCreature = BuildDraftCreature(race, classes.FirstOrDefault(), scores, resolvedTraits);
+            Creature draftCreature = BuildDraftCreature(race, classes, scores, resolvedTraits, hookState.Age ?? 0);
             bonusBudget = evaluator.Evaluate(rules.Expression(creation, "$.bonus_points.roll"), new Scope(draftCreature, null)).Number;
             if (bonusBudget < 0m)
             {
@@ -248,7 +258,7 @@ public static partial class CharacterRules
         }
 
         if (!RunCreationStepHook(
-            rules, hookContext, "bonus", creation, request.Name, race, classes.FirstOrDefault(),
+            rules, hookContext, "bonus", creation, request.Name, race, classes,
             resolvedTraits, scores, bonusBudget, bonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null,
             hookState, out CreationStepDirective? directive, problems))
         {
@@ -535,7 +545,7 @@ public static partial class CharacterRules
         // so rulesets can publish choices, adjust pool budgets, or apply authored skill math in TS.
         Dictionary<string, decimal> budgetMap = orderedPools.ToDictionary(p => p.Id, p => p.Budget, StringComparer.Ordinal);
         if (!RunCreationStepHook(
-            rules, hookContext, "skills", creation, character.Name, character.Race, classes.FirstOrDefault(),
+            rules, hookContext, "skills", creation, character.Name, character.Race, classes,
             character.Traits, character.Attributes, null, null, null, budgetMap, allocations, null, null, character,
             hookState, out CreationStepDirective? directive, problems))
         {
@@ -904,7 +914,7 @@ public static partial class CharacterRules
         }
 
         if (!RunCreationStepHook(
-            rules, hookContext, "kits", creation, character.Name, character.Race, classes.FirstOrDefault(),
+            rules, hookContext, "kits", creation, character.Name, character.Race, classes,
             character.Traits, character.Attributes, null, null, null, null, null, spellPicks, equipmentPicks, character,
             hookState, out CreationStepDirective? directive, problems))
         {
@@ -1027,15 +1037,16 @@ public static partial class CharacterRules
         if (entry.ValueKind == JsonValueKind.Object)
         {
             Definition item = rules.Reference(owner, $"{path}.item");
-            return TryBuildItemCopyWithState(item, entry, owner.Module, owner.File, path, ruleCode, problems, out copy);
+            return TryBuildItemCopyWithState(rules, item, entry, owner.Module, owner.File, path, ruleCode, problems, out copy);
         }
 
-        problems.Add(new ModuleDiagnostic(ruleCode, $"Starting kit item entry must be an item reference or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object.", owner.Module, owner.File, path));
+        problems.Add(new ModuleDiagnostic(ruleCode, $"Starting kit item entry must be an item reference or {{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }} object.", owner.Module, owner.File, path));
         copy = null;
         return false;
     }
 
     private static bool TryBuildItemCopyWithState(
+        RuleSet rules,
         Definition item,
         JsonElement entry,
         string? module,
@@ -1046,12 +1057,87 @@ public static partial class CharacterRules
         out ItemCopy? copy)
     {
         int before = problems.Count;
+        string? customUnknownName = entry.TryGetProperty("unknown_name", out JsonElement unkEl) && unkEl.ValueKind == JsonValueKind.String
+            ? unkEl.GetString()
+            : null;
         copy = ItemStates.ReadEntry(
             item,
             entry,
             path,
             (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, module, file, errPath)),
-            enforceStackBounds: true);
+            enforceStackBounds: true,
+            customUnknownName: customUnknownName);
+        if (entry.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String)
+        {
+            copy = copy.WithName(nameEl.GetString());
+        }
+
+        if (entry.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Number && costEl.TryGetDecimal(out decimal parsedCost))
+        {
+            if (parsedCost < 0m)
+            {
+                problems.Add(new ModuleDiagnostic(ruleCode, "Item entry cost must be nonnegative.", module, file, $"{path}.cost"));
+            }
+            else
+            {
+                copy = copy.WithCost(parsedCost);
+            }
+        }
+
+        if (entry.TryGetProperty("weight", out JsonElement weightEl) && weightEl.ValueKind == JsonValueKind.Number && weightEl.TryGetDecimal(out decimal parsedWeight))
+        {
+            if (parsedWeight < 0m)
+            {
+                problems.Add(new ModuleDiagnostic(ruleCode, "Item entry weight must be nonnegative.", module, file, $"{path}.weight"));
+            }
+            else
+            {
+                copy = copy.WithWeight(parsedWeight);
+            }
+        }
+
+        if (entry.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind == JsonValueKind.Object)
+        {
+            Dictionary<string, Value> props = new(StringComparer.Ordinal);
+            foreach (JsonProperty prop in propsEl.EnumerateObject())
+            {
+                if (ItemStates.ReadScalar(prop.Value) is Value scalar)
+                {
+                    props[prop.Name] = scalar;
+                }
+                else
+                {
+                    problems.Add(new ModuleDiagnostic(ruleCode, $"Property '{prop.Name}' must be a number, boolean, or string.", module, file, $"{path}.props.{prop.Name}"));
+                }
+            }
+
+            if (props.Count > 0)
+            {
+                copy = copy.WithProps(props);
+            }
+        }
+
+        if (entry.TryGetProperty("spells", out JsonElement spellsEl) && spellsEl.ValueKind == JsonValueKind.Array)
+        {
+            List<string> spellIds = [];
+            int si = 0;
+            foreach (JsonElement sEl in spellsEl.EnumerateArray())
+            {
+                if (sEl.ValueKind == JsonValueKind.String && ResolveByIdOrLocal(rules, DefinitionTypes.Spell, module ?? item.Module, sEl.GetString()!) is Definition spell)
+                {
+                    spellIds.Add(spell.QualifiedId);
+                }
+                else
+                {
+                    problems.Add(new ModuleDiagnostic(ruleCode, $"Unknown spell in item entry spells[{si}].", module, file, $"{path}.spells[{si}]"));
+                }
+
+                si++;
+            }
+
+            copy = copy.WithSpells(spellIds);
+        }
+
         return problems.Count == before;
     }
 
@@ -1079,7 +1165,7 @@ public static partial class CharacterRules
         Definition creation,
         string name,
         Definition? race,
-        Definition? characterClass,
+        IReadOnlyList<Definition> classes,
         IReadOnlyDictionary<string, string> traits,
         IReadOnlyDictionary<string, decimal> attributes,
         decimal? bonusBudget,
@@ -1104,9 +1190,15 @@ public static partial class CharacterRules
             hookState.FlushedToCharacter && character is not null ? character.Maps : hookState.PendingMaps;
         IReadOnlyDictionary<string, SortedSet<int>> currentBitsets =
             hookState.FlushedToCharacter && character is not null ? character.Bitsets : hookState.PendingBitsets;
+        string[] classIds = classes.Select(c => c.QualifiedId).ToArray();
+        int? currentAge = character is not null && (character.Age > 0 || hookState.Age is not null)
+            ? character.Age
+            : hookState.Age;
 
         JsonObject draft = new()
         {
+            ["classes"] = new JsonArray(classIds.Select(id => (JsonNode)id).ToArray()),
+            ["age"] = currentAge,
             ["traits"] = DictToJson(traits),
             ["attributes"] = DecDictToJson(attributes),
             ["bonus_budget"] = bonusBudget,
@@ -1133,7 +1225,8 @@ public static partial class CharacterRules
             creation.QualifiedId,
             name,
             race?.QualifiedId ?? "",
-            characterClass?.QualifiedId ?? "",
+            classIds.Length > 0 ? classIds[0] : "",
+            classIds,
             ToJsonElement(draft));
 
         int factsBefore = hookContext.Facts.Count;
@@ -1179,6 +1272,21 @@ public static partial class CharacterRules
         {
             problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
             return false;
+        }
+
+        if (root.TryGetProperty("age", out JsonElement ageEl) && ageEl.ValueKind != JsonValueKind.Null)
+        {
+            if (ageEl.ValueKind != JsonValueKind.Number || !ageEl.TryGetInt32(out int parsedAge) || parsedAge < 0)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') age must be a nonnegative whole number."));
+                return false;
+            }
+
+            hookState.Age = parsedAge;
+            if (character is not null)
+            {
+                character.Age = parsedAge;
+            }
         }
 
         if (root.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.Object)
@@ -1273,11 +1381,14 @@ public static partial class CharacterRules
             return true;
         }
 
+        string[] classIds = character.ClassLevels().Keys.Select(c => c.QualifiedId).ToArray();
         JsonObject summary = new()
         {
             ["name"] = character.Name,
             ["race"] = character.Race?.QualifiedId,
             ["class_id"] = character.Class?.QualifiedId,
+            ["classes"] = new JsonArray(classIds.Select(id => (JsonNode)id).ToArray()),
+            ["age"] = character.Age,
             ["traits"] = DictToJson(character.Traits),
             ["attributes"] = DecDictToJson(character.Attributes),
             ["stat_bonuses"] = DecDictToJson(character.StatBonuses),
@@ -1303,6 +1414,7 @@ public static partial class CharacterRules
             character.Name,
             character.Race?.QualifiedId ?? "",
             character.Class?.QualifiedId ?? "",
+            classIds,
             ToJsonElement(summary));
 
         int factsBefore = hookContext.Facts.Count;
@@ -1338,6 +1450,17 @@ public static partial class CharacterRules
         {
             problems.Add(new ModuleDiagnostic("character.creation-finalize", errEl.GetString()!));
             return false;
+        }
+
+        if (root.TryGetProperty("age", out JsonElement ageEl) && ageEl.ValueKind != JsonValueKind.Null)
+        {
+            if (ageEl.ValueKind != JsonValueKind.Number || !ageEl.TryGetInt32(out int parsedAge) || parsedAge < 0)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize age must be a nonnegative whole number."));
+                return false;
+            }
+
+            character.Age = parsedAge;
         }
 
         if (ReadDecMap(root, "attributes") is Dictionary<string, decimal> attrOverrides)
@@ -1491,7 +1614,7 @@ public static partial class CharacterRules
                 }
                 else
                 {
-                    ItemCopy copy = BuildGrantCopy(item, grant, "character.kit", "$.equipment", problems);
+                    ItemCopy copy = BuildGrantCopy(rules, defaultModule, item, grant, "character.kit", "$.equipment", problems);
                     TryAddLegalEquipment(rules, character, copy, "character.kit", problems);
                 }
             }
@@ -1508,7 +1631,7 @@ public static partial class CharacterRules
                 }
                 else
                 {
-                    ItemCopy copy = BuildGrantCopy(item, grant, "character.kit", "$.pack", problems);
+                    ItemCopy copy = BuildGrantCopy(rules, defaultModule, item, grant, "character.kit", "$.pack", problems);
                     character.Pack.Add(copy);
                 }
             }
@@ -1566,16 +1689,23 @@ public static partial class CharacterRules
 
     private static Creature BuildDraftCreature(
         Definition? race,
-        Definition? characterClass,
+        IReadOnlyList<Definition> classes,
         IReadOnlyDictionary<string, decimal> scores,
-        IReadOnlyDictionary<string, string> traits)
+        IReadOnlyDictionary<string, string> traits,
+        int age = 0)
     {
         Creature creature = new("self")
         {
             Race = race,
-            Class = characterClass,
+            Class = classes.FirstOrDefault(),
             Level = 1,
+            Age = age,
         };
+        foreach (Definition cls in classes)
+        {
+            creature.ClassLevels[cls] = 1;
+        }
+
         foreach ((string k, decimal v) in scores)
         {
             creature.Values[k] = v;
@@ -2059,19 +2189,58 @@ public static partial class CharacterRules
         return result;
     }
 
-    private static ItemCopy BuildGrantCopy(Definition item, CreationItemGrant grant, string ruleCode, string path, List<ModuleDiagnostic> problems)
+    private static ItemCopy BuildGrantCopy(RuleSet rules, string defaultModule, Definition item, CreationItemGrant grant, string ruleCode, string path, List<ModuleDiagnostic> problems)
     {
-        if (grant.State is null || grant.State.Count == 0)
+        ItemCopy copy = grant.State is null || grant.State.Count == 0
+            ? new ItemCopy(item, customUnknownName: grant.UnknownName)
+            : ItemStates.Read(
+                item,
+                grant.State,
+                path,
+                (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, item.Module, item.File, errPath)),
+                enforceStackBounds: true,
+                customUnknownName: grant.UnknownName);
+
+        if (grant.Name is not null)
         {
-            return ItemCopy.Default(item);
+            copy = copy.WithName(grant.Name);
         }
 
-        return ItemStates.Read(
-            item,
-            grant.State,
-            path,
-            (errPath, message) => problems.Add(new ModuleDiagnostic(ruleCode, message, item.Module, item.File, errPath)),
-            enforceStackBounds: true);
+        if (grant.Cost.HasValue)
+        {
+            copy = copy.WithCost(grant.Cost.Value);
+        }
+
+        if (grant.Weight.HasValue)
+        {
+            copy = copy.WithWeight(grant.Weight.Value);
+        }
+
+        if (grant.Props is not null && grant.Props.Count > 0)
+        {
+            copy = copy.WithProps(grant.Props);
+        }
+
+        if (grant.Spells is not null)
+        {
+            List<string> resolved = [];
+            foreach (string rawSpell in grant.Spells)
+            {
+                Definition? spell = ResolveByIdOrLocal(rules, DefinitionTypes.Spell, defaultModule, rawSpell);
+                if (spell is null)
+                {
+                    problems.Add(new ModuleDiagnostic(ruleCode, $"Creation hook item grant referenced unknown spell '{rawSpell}'."));
+                }
+                else
+                {
+                    resolved.Add(spell.QualifiedId);
+                }
+            }
+
+            copy = copy.WithSpells(resolved);
+        }
+
+        return copy;
     }
 
     private static List<CreationItemGrant>? ReadItemGrantList(
@@ -2139,11 +2308,68 @@ public static partial class CharacterRules
                     }
                 }
 
-                result.Add(new CreationItemGrant(idEl.GetString()!.Trim(), state));
+                string? customName = item.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                    ? nameEl.GetString()
+                    : null;
+                string? customUnknownName = item.TryGetProperty("unknown_name", out JsonElement unkEl) && unkEl.ValueKind == JsonValueKind.String
+                    ? unkEl.GetString()
+                    : null;
+                decimal? customCost = null;
+                if (item.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (costEl.ValueKind != JsonValueKind.Number || !costEl.TryGetDecimal(out decimal parsedCost) || parsedCost < 0m)
+                    {
+                        problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}].cost' must be a nonnegative number."));
+                        index++;
+                        continue;
+                    }
+
+                    customCost = parsedCost;
+                }
+
+                decimal? customWeight = null;
+                if (item.TryGetProperty("weight", out JsonElement weightEl) && weightEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (weightEl.ValueKind != JsonValueKind.Number || !weightEl.TryGetDecimal(out decimal parsedWeight) || parsedWeight < 0m)
+                    {
+                        problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}].weight' must be a nonnegative number."));
+                        index++;
+                        continue;
+                    }
+
+                    customWeight = parsedWeight;
+                }
+
+                Dictionary<string, Value>? props = null;
+                if (item.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (propsEl.ValueKind != JsonValueKind.Object)
+                    {
+                        problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}].props' must be a JSON object."));
+                        index++;
+                        continue;
+                    }
+
+                    props = new Dictionary<string, Value>(StringComparer.Ordinal);
+                    foreach (JsonProperty prop in propsEl.EnumerateObject())
+                    {
+                        if (ItemStates.ReadScalar(prop.Value) is Value scalar)
+                        {
+                            props[prop.Name] = scalar;
+                        }
+                        else
+                        {
+                            problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}].props.{prop.Name}' must be a number, boolean, or string."));
+                        }
+                    }
+                }
+
+                List<string>? spells = ReadStringList(item, "spells");
+                result.Add(new CreationItemGrant(idEl.GetString()!.Trim(), state, customName, customUnknownName, customCost, customWeight, props, spells));
             }
             else
             {
-                problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}]' must be an item ID string or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object."));
+                problems.Add(new ModuleDiagnostic(ruleCode, $"{hookLabel} '{name}[{index}]' must be an item ID string or {{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }} object."));
             }
 
             index++;
@@ -2168,15 +2394,33 @@ public static partial class CharacterRules
                 };
             }
 
+            JsonObject propsObj = [];
+            foreach ((string key, Value value) in copy.Props.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                propsObj[key] = value.Type switch
+                {
+                    ExprType.Number => value.Number,
+                    ExprType.Boolean => value.Boolean,
+                    _ => value.Text,
+                };
+            }
+
             arr.Add(new JsonObject
             {
                 ["item"] = copy.Item.QualifiedId,
+                ["name"] = copy.DisplayName,
+                ["custom_name"] = copy.CustomName,
+                ["unknown_name"] = copy.EffectiveUnknownName,
+                ["cost"] = copy.UnitCost,
+                ["weight"] = copy.UnitWeight,
                 ["level"] = copy.Level,
                 ["charges"] = copy.Charges,
                 ["count"] = copy.Count,
                 ["identified"] = copy.Identified,
                 ["cursed"] = copy.Cursed,
                 ["state"] = stateObj,
+                ["props"] = propsObj,
+                ["spells"] = new JsonArray((copy.InscribedSpells ?? []).Select(s => (JsonNode)s).ToArray()),
             });
         }
 

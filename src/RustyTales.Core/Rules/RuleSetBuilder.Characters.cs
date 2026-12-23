@@ -178,9 +178,18 @@ public sealed partial class RuleSetBuilder
                 Error(advancement, "advancement.xp-formula", "$.xp_formula", "advancement.xp_formula applies only to experience \"character\"; put xp_formula on each class for experience \"class\" or \"split\".");
             }
 
-            if (advancement.Json.TryGetProperty("max_level", out JsonElement advMaxEl) && advMaxEl.GetInt32() < 1)
+            if (advancement.Json.TryGetProperty("max_level", out JsonElement advMaxEl))
             {
-                Error(advancement, "advancement.max-level", "$.max_level", "max_level must be at least 1.");
+                if (advMaxEl.ValueKind == JsonValueKind.Number && advMaxEl.GetInt32() < 1)
+                {
+                    Error(advancement, "advancement.max-level", "$.max_level", "max_level must be at least 1.");
+                }
+                else if (advMaxEl.ValueKind == JsonValueKind.String
+                    && _rules.TryExpression(advancement, "$.max_level", out CompiledExpression? advMaxExpr)
+                    && ContainsDice(advMaxExpr!.Root))
+                {
+                    Error(advancement, "advancement.max-level", "$.max_level", "max_level expression must not roll dice.");
+                }
             }
 
             if (advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
@@ -206,9 +215,18 @@ public sealed partial class RuleSetBuilder
                 Error(characterClass, "class.xp-formula", "$.xp_formula", $"{advancement!.QualifiedId} sets experience by character level, so class xp_formula does not apply; put xp_formula on the advancement instead.");
             }
 
-            if (characterClass.Json.TryGetProperty("max_level", out JsonElement classMaxEl) && classMaxEl.GetInt32() < 1)
+            if (characterClass.Json.TryGetProperty("max_level", out JsonElement classMaxEl))
             {
-                Error(characterClass, "class.max-level", "$.max_level", "max_level must be at least 1.");
+                if (classMaxEl.ValueKind == JsonValueKind.Number && classMaxEl.GetInt32() < 1)
+                {
+                    Error(characterClass, "class.max-level", "$.max_level", "max_level must be at least 1.");
+                }
+                else if (classMaxEl.ValueKind == JsonValueKind.String
+                    && _rules.TryExpression(characterClass, "$.max_level", out CompiledExpression? classMaxExpr)
+                    && ContainsDice(classMaxExpr!.Root))
+                {
+                    Error(characterClass, "class.max-level", "$.max_level", "max_level expression must not roll dice.");
+                }
             }
 
             int index = 0;

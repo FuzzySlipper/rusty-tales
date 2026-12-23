@@ -608,16 +608,23 @@ public static class OperationTypes
 
     public static DefinitionType EnchantItem { get; } = new(
         "enchant_item",
-        "Enchants a targeted carried or equipped item by updating a state key, adding charges, or transforming it into another item definition.",
+        "Enchants or updates a targeted carried or equipped item by updating a state key, adding charges, setting per-copy generated attributes (name, unknown_name, cost, weight, props, spells), or transforming it into another item definition.",
         [
             new("state", new TextKind(), false, "Optional item state key to set (for example \"charges\" or a declared item_state)."),
             new("value", new ExpressionKind(null, ActionRoots | Roots.Item), false, "Value to assign when state is specified."),
             new("charges_delta", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), false, "Optional whole-number delta added to the item's charges."),
             new("to_item", new ReferenceKind("item"), false, "Optional replacement item definition to upgrade the carried copy into."),
+            new("name", new OrNullKind(new TextKind()), false, "Optional per-copy identified display name override (pass null to clear and restore the item definition's default name)."),
+            new("unknown_name", new OrNullKind(new TextKind()), false, "Optional per-copy unidentified display name override (pass null to clear; setting a name also enables per-copy identified state)."),
+            new("cost", new OrNullKind(new NumberKind()), false, "Optional per-copy unit cost override (>= 0; pass null to restore the item definition's cost)."),
+            new("weight", new OrNullKind(new NumberKind()), false, "Optional per-copy unit weight override (>= 0; pass null to restore the item definition's weight)."),
+            new("props", new MapKind(new TextKind(), new OrNullKind(new ScalarKind())), false, "Optional per-copy scalar properties shallow-merged onto the copy (number, boolean, or string; pass null for a key to remove it)."),
+            new("spells", new OrNullKind(new ListKind(new ReferenceKind("spell"))), false, "Optional per-copy inscribed spell IDs replacing the copy's spell list (pass null to clear)."),
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers) targeting one exact item copy in any holder."),
             new("slot", new TextKind(), false, "Optional equipped slot ID or item kind (for example \"weapon\" or \"armor\") to target."),
             new("pack_index", new IntegerKind(), false, "Optional 0-based index into the party's shared pack or recipient's pack to target."),
             new("item", new ReferenceKind("item"), false, "Optional item definition ID to locate the first equipped or carried copy of."),
+            new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"is enchanted\" text fact (default false)."),
             To,
         ],
         """{ "op": "enchant_item", "slot": "weapon", "charges_delta": "3" }""");
@@ -652,10 +659,20 @@ public static class OperationTypes
 
     public static DefinitionType GiveItem { get; } = new(
         "give_item",
-        "Creates one or more copies of an item and stows them into the party's shared pack, a recipient's pack, or directly into any item holder (object container, floor cell, character pack, party stash, or vault), with optional per-copy initial item_state overrides.",
+        "Creates one or more copies of an item and stows them into the party's shared pack, a recipient's pack, or directly into any item holder (object container, floor cell, character pack, party stash, or vault), with optional per-copy initial item_state and generated copy attribute overrides (name, unknown_name, cost, weight, props, spells).",
         [
             new("item", new ReferenceKind("item"), true, "The item definition to grant."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to grant (whole number >= 1; default 1)."),
+            new("name", new TextKind(), false, "Optional per-copy identified display name override (for example \"Long Sword +2\" or \"Star Ruby\")."),
+            new("unknown_name", new TextKind(), false, "Optional per-copy unidentified display name override (for example \"Magic Sword\" or \"Red Gem\"); also enables per-copy identified state."),
+            new("cost", new NumberKind(), false, "Optional per-copy unit cost override (>= 0), used by item.cost, shops, and UI."),
+            new("weight", new NumberKind(), false, "Optional per-copy unit weight override (>= 0), used by item.weight, encumbrance, and UI."),
+            new("props", new MapKind(new TextKind(), new ScalarKind()), false, "Optional arbitrary per-copy scalar properties (number, boolean, or string), readable as item.prop.<key> / item.prop_text.<key> / item.prop_flag.<key> in expressions and copy.props in scripts."),
+            new("spells", new ListKind(new ReferenceKind("spell")), false, "Optional per-copy inscribed spell IDs stored on each created copy."),
+            new("identified", new BooleanKind(), false, "Optional shorthand for setting each created copy's built-in identified state (works when the item or copy declares unknown_name)."),
+            new("cursed", new BooleanKind(), false, "Optional shorthand for setting each created copy's built-in cursed state (when the item carries cursed)."),
+            new("charges", new IntegerKind(), false, "Optional shorthand for setting each created copy's built-in charges state (when the item carries charges)."),
+            new("level", new IntegerKind(), false, "Optional shorthand for setting each created copy's built-in level state (when the item carries level)."),
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
             new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
             new("to", new TextKind(), false, "Optional recipient or destination holder: \"target\" (default), \"self\", \"pack\", \"pack:<member>\", \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", or \"vault\"."),
@@ -663,7 +680,7 @@ public static class OperationTypes
             new("place", new TextKind(), false, "Alias for destination holder: \"own\", \"character:<id>\", \"party:<id>\", \"object:<id>\", \"object:<area>@<id>\", \"floor:<x>,<y>\", or \"vault\"."),
             new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Received ...\" text fact (default false; non-party destinations already emit no received line)."),
         ],
-        """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "state": { "prefix": "'Fine'", "bonus_dmg": "2" } }""");
+        """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "name": "Fine Short Sword", "cost": 80, "props": { "plus": 1 } }""");
 
     public static DefinitionType TakeItem { get; } = new(
         "take_item",

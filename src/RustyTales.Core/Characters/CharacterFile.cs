@@ -815,7 +815,13 @@ public static class CharacterFile
         bool hasOwner = copy.Owner is not null;
         bool hasConditions = copy.Conditions.Count > 0;
         bool hasSpells = copy.InscribedSpells is not null;
-        if (changed is null && !hasContents && !hasOwner && !hasConditions && !hasSpells)
+        bool hasName = copy.CustomName is not null;
+        bool hasUnknownName = copy.CustomUnknownName is not null;
+        bool hasCost = copy.CustomCost.HasValue;
+        bool hasWeight = copy.CustomWeight.HasValue;
+        bool hasProps = copy.Props.Count > 0;
+        if (changed is null && !hasContents && !hasOwner && !hasConditions && !hasSpells
+            && !hasName && !hasUnknownName && !hasCost && !hasWeight && !hasProps)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
@@ -823,10 +829,31 @@ public static class CharacterFile
 
         writer.WriteStartObject();
         writer.WriteString("item", copy.Item.QualifiedId);
+        if (hasName)
+        {
+            writer.WriteString("name", copy.CustomName);
+        }
+
+        if (hasUnknownName)
+        {
+            writer.WriteString("unknown_name", copy.CustomUnknownName);
+        }
+
+        if (hasCost)
+        {
+            writer.WriteNumber("cost", copy.CustomCost!.Value);
+        }
+
+        if (hasWeight)
+        {
+            writer.WriteNumber("weight", copy.CustomWeight!.Value);
+        }
+
         if (hasOwner)
         {
             writer.WriteString("owner", copy.Owner);
         }
+
         if (changed is not null)
         {
             writer.WriteStartObject("state");
@@ -836,6 +863,17 @@ public static class CharacterFile
                 {
                     ItemStates.WriteValue(writer, key, value);
                 }
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (hasProps)
+        {
+            writer.WriteStartObject("props");
+            foreach ((string key, Value value) in copy.Props)
+            {
+                ItemStates.WriteValue(writer, key, value);
             }
 
             writer.WriteEndObject();
@@ -902,10 +940,10 @@ public static class CharacterFile
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "state" or "level" or "charges" or "count" or "identified" or "cursed" or "contents" or "owner" or "spells")
+            if (property.Name is not ("item" or "name" or "unknown_name" or "cost" or "weight" or "props" or "state" or "level" or "charges" or "count" or "identified" or "cursed" or "contents" or "owner" or "spells")
                 && !Conditions.ConditionSet.JsonFields.Contains(property.Name))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, level, charges, count, identified, cursed, state, contents, owner, spells, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, name, unknown_name, cost, weight, props, level, charges, count, identified, cursed, state, contents, owner, spells, {string.Join(", ", Conditions.ConditionSet.JsonFields)}.");
             }
         }
 
@@ -922,7 +960,84 @@ public static class CharacterFile
             return null;
         }
 
-        ItemCopy copy = ItemStates.ReadEntry(item, entry, at, error);
+        string? customUnknownName = null;
+        if (entry.TryGetProperty("unknown_name", out JsonElement unkEl))
+        {
+            if (unkEl.ValueKind == JsonValueKind.String)
+            {
+                customUnknownName = unkEl.GetString();
+            }
+            else if (unkEl.ValueKind != JsonValueKind.Null)
+            {
+                error($"{at}.unknown_name", "\"unknown_name\" must be a string.");
+            }
+        }
+
+        ItemCopy copy = ItemStates.ReadEntry(item, entry, at, error, customUnknownName: customUnknownName);
+
+        if (entry.TryGetProperty("name", out JsonElement nameEl))
+        {
+            if (nameEl.ValueKind == JsonValueKind.String)
+            {
+                copy = copy.WithName(nameEl.GetString());
+            }
+            else if (nameEl.ValueKind != JsonValueKind.Null)
+            {
+                error($"{at}.name", "\"name\" must be a string.");
+            }
+        }
+
+        if (entry.TryGetProperty("cost", out JsonElement costEl))
+        {
+            if (costEl.ValueKind == JsonValueKind.Number && costEl.TryGetDecimal(out decimal parsedCost) && parsedCost >= 0m)
+            {
+                copy = copy.WithCost(parsedCost);
+            }
+            else if (costEl.ValueKind != JsonValueKind.Null)
+            {
+                error($"{at}.cost", "\"cost\" must be a nonnegative number.");
+            }
+        }
+
+        if (entry.TryGetProperty("weight", out JsonElement weightEl))
+        {
+            if (weightEl.ValueKind == JsonValueKind.Number && weightEl.TryGetDecimal(out decimal parsedWeight) && parsedWeight >= 0m)
+            {
+                copy = copy.WithWeight(parsedWeight);
+            }
+            else if (weightEl.ValueKind != JsonValueKind.Null)
+            {
+                error($"{at}.weight", "\"weight\" must be a nonnegative number.");
+            }
+        }
+
+        if (entry.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind != JsonValueKind.Null)
+        {
+            if (propsEl.ValueKind != JsonValueKind.Object)
+            {
+                error($"{at}.props", "\"props\" must be an object mapping property keys to numbers, booleans, or strings.");
+            }
+            else
+            {
+                Dictionary<string, Value> props = new(StringComparer.Ordinal);
+                foreach (JsonProperty prop in propsEl.EnumerateObject())
+                {
+                    if (ItemStates.ReadScalar(prop.Value) is Value scalar)
+                    {
+                        props[prop.Name] = scalar;
+                    }
+                    else
+                    {
+                        error($"{at}.props.{prop.Name}", $"Property '{prop.Name}' must be a number, boolean, or string.");
+                    }
+                }
+
+                if (props.Count > 0)
+                {
+                    copy = copy.WithProps(props);
+                }
+            }
+        }
 
         if (entry.TryGetProperty("owner", out JsonElement ownerEl))
         {

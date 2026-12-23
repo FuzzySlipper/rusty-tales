@@ -3127,7 +3127,7 @@ internal static partial class SessionProjection
                 ["mode"] = perception.Mode,
             } : null,
             ["view"] = view is ViewPresentation selected ? Presentation(rules, selected, imageUrl) : null,
-            ["age"] = character.Lifepath is null ? null : character.Age,
+            ["age"] = character.Lifepath is null && character.Age <= 0 ? null : character.Age,
             ["lifepath"] = character.Lifepath?.QualifiedId,
             ["careerTerms"] = new JsonArray(character.CareerTerms.Select(term => new JsonObject
             {
@@ -3182,8 +3182,8 @@ internal static partial class SessionProjection
         member["pack"] = runner.Packs.Shared ? null : Cells(rules, character.Pack, imageUrl);
         member["figure"] = CharacterFigure.SheetOf(rules, character)?.QualifiedId;
         Pack carried = runner.Packs.PackOf(runner.State, character);
-        decimal weight = character.Equipment.Concat(runner.Packs.Shared ? [] : character.Pack)
-            .Sum(item => item.Json.GetProperty("weight").GetDecimal());
+        decimal weight = character.Equipment.Copies.Concat(runner.Packs.Shared ? [] : character.Pack.Copies)
+            .Sum(copy => copy.TotalWeight);
         member["weight"] = weight;
         member["forbidden"] = new JsonArray(carried.Concat(character.Equipment)
             .Distinct()
@@ -3238,11 +3238,11 @@ internal static partial class SessionProjection
 
         string? valueText = null;
         decimal? valueNumber = null;
-        if (copy.Identified && item.Json.TryGetProperty("cost", out JsonElement itemCostEl))
+        if (copy.Identified && (copy.CustomCost.HasValue || item.Json.TryGetProperty("cost", out _)))
         {
-            if (itemCostEl.ValueKind == JsonValueKind.Number && itemCostEl.TryGetDecimal(out decimal scalarCost))
+            if (copy.CustomCost is decimal customCost)
             {
-                valueNumber = scalarCost;
+                valueNumber = customCost;
                 string? currencyLabel = null;
                 if (item.Json.TryGetProperty("currency", out JsonElement currEl) && currEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(currEl.GetString()))
                 {
@@ -3253,23 +3253,41 @@ internal static partial class SessionProjection
                             : rawCurrency);
                 }
 
-                valueText = string.IsNullOrEmpty(currencyLabel) ? Number(scalarCost) : $"{Number(scalarCost)} {currencyLabel}";
+                valueText = string.IsNullOrEmpty(currencyLabel) ? Number(customCost) : $"{Number(customCost)} {currencyLabel}";
             }
-            else if (itemCostEl.ValueKind == JsonValueKind.Object)
+            else if (item.Json.TryGetProperty("cost", out JsonElement itemCostEl))
             {
-                List<string> costParts = [];
-                foreach (JsonProperty cp in itemCostEl.EnumerateObject())
+                if (itemCostEl.ValueKind == JsonValueKind.Number && itemCostEl.TryGetDecimal(out decimal scalarCost))
                 {
-                    if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
+                    valueNumber = scalarCost;
+                    string? currencyLabel = null;
+                    if (item.Json.TryGetProperty("currency", out JsonElement currEl) && currEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(currEl.GetString()))
                     {
-                        valueNumber ??= amt;
-                        costParts.Add($"{Number(amt)} {cp.Name}");
+                        string rawCurrency = currEl.GetString()!;
+                        currencyLabel = rules.Find(DefinitionTypes.Currency, rawCurrency, out _)?.Name
+                            ?? (rawCurrency.Contains(':', StringComparison.Ordinal)
+                                ? rawCurrency[(rawCurrency.IndexOf(':', StringComparison.Ordinal) + 1)..]
+                                : rawCurrency);
                     }
-                }
 
-                if (costParts.Count > 0)
+                    valueText = string.IsNullOrEmpty(currencyLabel) ? Number(scalarCost) : $"{Number(scalarCost)} {currencyLabel}";
+                }
+                else if (itemCostEl.ValueKind == JsonValueKind.Object)
                 {
-                    valueText = string.Join(", ", costParts);
+                    List<string> costParts = [];
+                    foreach (JsonProperty cp in itemCostEl.EnumerateObject())
+                    {
+                        if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
+                        {
+                            valueNumber ??= amt;
+                            costParts.Add($"{Number(amt)} {cp.Name}");
+                        }
+                    }
+
+                    if (costParts.Count > 0)
+                    {
+                        valueText = string.Join(", ", costParts);
+                    }
                 }
             }
         }
@@ -3281,19 +3299,35 @@ internal static partial class SessionProjection
             ? Strings(tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).Order(StringComparer.Ordinal))
             : [];
 
+        JsonObject? propsNode = null;
+        if (copy.Identified && copy.Props.Count > 0)
+        {
+            propsNode = [];
+            foreach ((string propKey, Value propVal) in copy.Props)
+            {
+                propsNode[propKey] = propVal.Type switch
+                {
+                    ExprType.Number => propVal.Number,
+                    ExprType.Boolean => propVal.Boolean,
+                    _ => propVal.Text,
+                };
+            }
+        }
+
         (int itemW, int itemH) = PackRules.ItemSize(item);
         return new JsonObject
         {
             ["id"] = item.QualifiedId,
             ["name"] = copy.DisplayName,
             ["kind"] = item.Json.GetProperty("kind").GetString(),
-            ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
+            ["weight"] = copy.UnitWeight,
             ["width"] = itemW,
             ["height"] = itemH,
             ["value"] = valueText,
             ["valueNumber"] = valueNumber,
             ["count"] = copy.Count,
             ["tags"] = tags,
+            ["props"] = propsNode,
             ["description"] = description,
             ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),
             ["useTarget"] = copy.Identified && item.Json.TryGetProperty("use", out JsonElement useTargetEl)

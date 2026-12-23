@@ -186,7 +186,7 @@ public static partial class CharacterRules
             new Dictionary<string, decimal>(observedPoolBudgets, StringComparer.Ordinal),
             hookState.StageChoices);
 
-        if (!ResolveCreationTraits(rules, creation, request, race, characterClass, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, hookState, problems))
+        if (!ResolveCreationTraits(rules, creation, request, race, classes, scores, resolvedTraits, traitStatModifiers, traitTags, hookContext, hookState, problems))
         {
             metadata = BuildMetadata(scores);
             return null;
@@ -206,7 +206,7 @@ public static partial class CharacterRules
         }
 
         // Stage 2: creation.step("attributes") + race limits.
-        if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, characterClass, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, hookState, out CreationStepDirective? attrDirective, problems))
+        if (!RunCreationStepHook(rules, hookContext, "attributes", creation, request.Name, race, classes, resolvedTraits, scores, null, null, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, hookState, out CreationStepDirective? attrDirective, problems))
         {
             metadata = BuildMetadata(scores);
             return null;
@@ -227,7 +227,7 @@ public static partial class CharacterRules
         }
 
         // Stage 4: creation.step("class") + race/class & class attribute requirement checks.
-        if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, characterClass, resolvedTraits, scores, observedBonusBudget, observedBonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, hookState, out CreationStepDirective? classDirective, problems))
+        if (!RunCreationStepHook(rules, hookContext, "class", creation, request.Name, race, classes, resolvedTraits, scores, observedBonusBudget, observedBonusCap, request.BonusAllocations, null, request.PoolAllocations, request.SpellPicks, request.EquipmentPicks, null, hookState, out CreationStepDirective? classDirective, problems))
         {
             metadata = BuildMetadata(scores);
             return null;
@@ -259,7 +259,14 @@ public static partial class CharacterRules
             return null;
         }
 
-        Character character = new() { Name = request.Name, Modules = modules, Race = race, Creation = creation };
+        Character character = new()
+        {
+            Name = request.Name,
+            Modules = modules,
+            Race = race,
+            Creation = creation,
+            Age = hookState.Age ?? 0,
+        };
         foreach ((string tk, string tv) in resolvedTraits)
         {
             character.Traits[tk] = tv;
@@ -1337,18 +1344,22 @@ public static partial class CharacterRules
         && advancement.Json.TryGetProperty("defer_level_up", out JsonElement defer)
         && defer.ValueKind == JsonValueKind.True;
 
-    /// <summary>Maximum level allowed for <paramref name="characterClass"/>, or null when formula continuation is unbounded.</summary>
-    public static int? ClassMaxLevel(RuleSet rules, Definition characterClass)
+    /// <summary>
+    /// Maximum level allowed for <paramref name="characterClass"/>, or null when formula continuation is unbounded.
+    /// When <paramref name="character"/> is supplied, dynamic <c>max_level</c> expressions on the class and advancement
+    /// are also evaluated against that character; without a character, only fixed integer caps apply so imported
+    /// characters already above a dynamic cap remain valid.
+    /// </summary>
+    public static int? ClassMaxLevel(RuleSet rules, Definition characterClass, Character? character = null)
     {
         int tableLen = characterClass.Json.GetProperty("levels").GetArrayLength();
         bool hasFormula = rules.ExperienceByCharacter
             ? rules.Advancement?.Json.TryGetProperty("xp_formula", out _) == true
             : characterClass.Json.TryGetProperty("xp_formula", out _);
-        int? classCap = characterClass.Json.TryGetProperty("max_level", out JsonElement classMax) && classMax.TryGetInt32(out int cm)
-            ? cm
-            : null;
-        int? advCap = rules.Advancement is Definition adv && adv.Json.TryGetProperty("max_level", out JsonElement advMax) && advMax.TryGetInt32(out int am)
-            ? am
+        int? currentClassLevel = character is not null ? character.ClassLevels().GetValueOrDefault(characterClass) : null;
+        int? classCap = EvaluateMaxLevel(rules, characterClass, character, characterClass, currentClassLevel);
+        int? advCap = rules.Advancement is Definition adv
+            ? EvaluateMaxLevel(rules, adv, character, characterClass, currentClassLevel)
             : null;
 
         if (!hasFormula)
@@ -1375,6 +1386,35 @@ public static partial class CharacterRules
         return classCap ?? advCap;
     }
 
+    private static int? EvaluateMaxLevel(RuleSet rules, Definition owner, Character? character, Definition? characterClass, int? classLevel)
+    {
+        if (!owner.Json.TryGetProperty("max_level", out JsonElement maxEl))
+        {
+            return null;
+        }
+
+        if (maxEl.ValueKind == JsonValueKind.Number && maxEl.TryGetInt32(out int fixedCap))
+        {
+            return fixedCap;
+        }
+
+        if (character is not null
+            && maxEl.ValueKind == JsonValueKind.String
+            && rules.TryExpression(owner, "$.max_level", out CompiledExpression? expr))
+        {
+            Evaluator evaluator = new(rules, null);
+            Creature creature = character.ToCreature();
+            Scope scope = new(
+                creature,
+                null,
+                ClassLevel: classLevel ?? character.Level,
+                Class: characterClass ?? character.LatestClass ?? character.Class);
+            return (int)decimal.Floor(evaluator.Evaluate(expr!, scope).Number);
+        }
+
+        return null;
+    }
+
     /// <summary>Cumulative experience required for total character level <paramref name="targetLevel"/> (1-based) under experience "character".</summary>
     public static decimal? CharacterLevelExperience(RuleSet rules, Character character, int targetLevel)
     {
@@ -1383,7 +1423,7 @@ public static partial class CharacterRules
             return null;
         }
 
-        if (advancement.Json.TryGetProperty("max_level", out JsonElement advMax) && advMax.TryGetInt32(out int cap) && targetLevel > cap)
+        if (EvaluateMaxLevel(rules, advancement, character, character.LatestClass ?? character.Class, character.Level) is int cap && targetLevel > cap)
         {
             return null;
         }
@@ -1424,7 +1464,7 @@ public static partial class CharacterRules
             return null;
         }
 
-        if (ClassMaxLevel(rules, characterClass) is int cap && targetLevel > cap)
+        if (ClassMaxLevel(rules, characterClass, character) is int cap && targetLevel > cap)
         {
             return null;
         }
@@ -2014,7 +2054,7 @@ public static partial class CharacterRules
                     break;
                 }
 
-                int? maxClassLevels = ClassMaxLevel(rules, characterClass);
+                int? maxClassLevels = ClassMaxLevel(rules, characterClass, character);
                 if (maxClassLevels is int cap && character.ClassLevels().GetValueOrDefault(characterClass) >= cap)
                 {
                     break;

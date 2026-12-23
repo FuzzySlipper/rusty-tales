@@ -280,13 +280,31 @@ internal sealed class ExpressionChecker(
                 return CheckItemState(stateKey, path.Column);
             }
 
+            if (path.Key is string propKey && path.Name is "prop" or "prop_text" or "prop_flag")
+            {
+                if (!DefinitionIds.IsValid(propKey))
+                {
+                    throw new ExpressionException($"'{propKey}' is not a valid item property key. Use {DefinitionIds.FormatDescription}.", path.Column);
+                }
+
+                return path.Name switch
+                {
+                    "prop" => ExprType.Number,
+                    "prop_text" => ExprType.Text,
+                    _ => ExprType.Boolean,
+                };
+            }
+
             return path.Name switch
             {
-                "id" or "name" or "kind" or "owner" => ExprType.Text,
+                "id" or "name" or "unknown_name" or "display_name" or "kind" or "owner" => ExprType.Text,
                 "weight" or "cost" or "count" or "level" => ExprType.Number,
                 "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
                 "state" => throw new ExpressionException("Read a copy's state as item.state.<key>.", path.Column),
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.name, item.kind, item.owner, item.weight, item.cost, item.count, item.level, item.tag.<tag> or item.state.<key>.", path.Column),
+                "prop" => throw new ExpressionException("Read a copy's numeric prop as item.prop.<key>.", path.Column),
+                "prop_text" => throw new ExpressionException("Read a copy's text prop as item.prop_text.<key>.", path.Column),
+                "prop_flag" => throw new ExpressionException("Read a copy's boolean prop as item.prop_flag.<key>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.name, item.unknown_name, item.display_name, item.kind, item.owner, item.weight, item.cost, item.count, item.level, item.tag.<tag>, item.state.<key>, item.prop.<key>, item.prop_text.<key> or item.prop_flag.<key>.", path.Column),
             };
         }
 

@@ -843,6 +843,79 @@ public sealed class SceneOperations(CampaignRunner runner)
                     string? ownerStamp = operation.TryGetProperty("owner", out JsonElement ownEl) && ownEl.ValueKind == JsonValueKind.String
                         ? ownEl.GetString()
                         : null;
+                    string? customName = operation.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+                        ? nameEl.GetString()
+                        : null;
+                    string? customUnknownName = operation.TryGetProperty("unknown_name", out JsonElement unkEl) && unkEl.ValueKind == JsonValueKind.String
+                        ? unkEl.GetString()
+                        : null;
+                    decimal? customCost = null;
+                    if (operation.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Number && costEl.TryGetDecimal(out decimal parsedCost))
+                    {
+                        if (parsedCost < 0m)
+                        {
+                            facts.Add(new RefusedFact("give_item cost must be nonnegative."));
+                            break;
+                        }
+
+                        customCost = parsedCost;
+                    }
+
+                    decimal? customWeight = null;
+                    if (operation.TryGetProperty("weight", out JsonElement weightEl) && weightEl.ValueKind == JsonValueKind.Number && weightEl.TryGetDecimal(out decimal parsedWeight))
+                    {
+                        if (parsedWeight < 0m)
+                        {
+                            facts.Add(new RefusedFact("give_item weight must be nonnegative."));
+                            break;
+                        }
+
+                        customWeight = parsedWeight;
+                    }
+
+                    Dictionary<string, Kernel.Expressions.Value>? customProps = null;
+                    if (operation.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind == JsonValueKind.Object)
+                    {
+                        customProps = new Dictionary<string, Kernel.Expressions.Value>(StringComparer.Ordinal);
+                        foreach (JsonProperty prop in propsEl.EnumerateObject())
+                        {
+                            if (ItemStates.ReadScalar(prop.Value) is Kernel.Expressions.Value scalar)
+                            {
+                                customProps[prop.Name] = scalar;
+                            }
+                        }
+                    }
+
+                    List<string>? customSpells = null;
+                    if (operation.TryGetProperty("spells", out JsonElement spellsEl) && spellsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        customSpells = [];
+                        int si = 0;
+                        foreach (JsonElement spellEntry in spellsEl.EnumerateArray())
+                        {
+                            Definition? resolvedSpell = Rules.TryReference(owner, $"{path}.spells[{si}]")
+                                ?? (spellEntry.ValueKind == JsonValueKind.String ? Rules.Find(DefinitionTypes.Spell, spellEntry.GetString()!, out _) : null);
+                            if (resolvedSpell is not null)
+                            {
+                                customSpells.Add(resolvedSpell.QualifiedId);
+                            }
+
+                            si++;
+                        }
+                    }
+
+                    bool? identifiedShorthand = operation.TryGetProperty("identified", out JsonElement idShortEl) && idShortEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? idShortEl.GetBoolean()
+                        : null;
+                    bool? cursedShorthand = operation.TryGetProperty("cursed", out JsonElement curShortEl) && curShortEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? curShortEl.GetBoolean()
+                        : null;
+                    int? chargesShorthand = operation.TryGetProperty("charges", out JsonElement chShortEl) && chShortEl.ValueKind == JsonValueKind.Number && chShortEl.TryGetInt32(out int chVal)
+                        ? chVal
+                        : null;
+                    int? levelShorthand = operation.TryGetProperty("level", out JsonElement lvlShortEl) && lvlShortEl.ValueKind == JsonValueKind.Number && lvlShortEl.TryGetInt32(out int lvlVal)
+                        ? lvlVal
+                        : null;
                     bool hasStateOverrides = operation.TryGetProperty("state", out JsonElement stateMap) && stateMap.ValueKind == JsonValueKind.Object;
                     bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
 
@@ -919,11 +992,15 @@ public sealed class SceneOperations(CampaignRunner runner)
                     List<ItemCopy> created = new(count);
                     for (int n = 0; n < count; n++)
                     {
-                        ItemCopy copy = ItemCopy.Default(itemDef);
-                        if (!string.IsNullOrWhiteSpace(ownerStamp))
-                        {
-                            copy = copy.WithOwner(string.Equals(ownerStamp, "none", StringComparison.OrdinalIgnoreCase) ? null : ownerStamp);
-                        }
+                        ItemCopy copy = new(
+                            itemDef,
+                            owner: string.IsNullOrWhiteSpace(ownerStamp) || string.Equals(ownerStamp, "none", StringComparison.OrdinalIgnoreCase) ? null : ownerStamp,
+                            inscribedSpells: customSpells,
+                            customName: customName,
+                            customUnknownName: customUnknownName,
+                            customCost: customCost,
+                            customWeight: customWeight,
+                            props: customProps);
 
                         if (hasStateOverrides)
                         {
@@ -937,6 +1014,26 @@ public sealed class SceneOperations(CampaignRunner runner)
                                     copy = copy.With(prop.Name, val);
                                 }
                             }
+                        }
+
+                        if (identifiedShorthand is bool idFlag && copy.Carries(ItemStates.Identified))
+                        {
+                            copy = copy.WithIdentified(idFlag);
+                        }
+
+                        if (cursedShorthand is bool curFlag && copy.Carries(ItemStates.Cursed))
+                        {
+                            copy = copy.WithCursed(curFlag);
+                        }
+
+                        if (chargesShorthand is int chCount && copy.Carries(ItemStates.Charges))
+                        {
+                            copy = copy.WithCharges(chCount);
+                        }
+
+                        if (levelShorthand is int lvlCount && copy.Carries(ItemStates.Level))
+                        {
+                            copy = copy.With(ItemStates.Level, Kernel.Expressions.Value.Of(lvlCount));
                         }
 
                         created.Add(copy);

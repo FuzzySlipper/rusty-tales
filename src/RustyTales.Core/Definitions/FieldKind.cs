@@ -170,6 +170,17 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots, bool Never 
     }
 }
 
+/// <summary>A whole number (&gt;= 1) or a numeric expression string that may read <see cref="Roots"/>.</summary>
+public sealed record IntegerOrExpressionKind(Roots Roots) : FieldKind
+{
+    public override string? ShapeError(JsonElement value, string path) =>
+        Unless(value.ValueKind == JsonValueKind.String || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _)), value, path);
+
+    public override string Describe() => $"whole number or {new ExpressionKind(ExprType.Number, Roots).Describe()}";
+
+    public override string ScriptType(Func<string, bool> hasType) => "number | string";
+}
+
 /// <summary>The ID of a stat: an attribute or a derived value.</summary>
 public sealed record StatKind(bool AttributesOnly) : FieldKind
 {
@@ -202,11 +213,11 @@ public sealed record ItemEntryKind : FieldKind
     public override string? ShapeError(JsonElement value, string path) =>
         Unless(value.ValueKind is JsonValueKind.String or JsonValueKind.Object, value, path);
 
-    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, level?, charges?, count?, identified?, cursed?, state? } setting per-copy state keys (the item definition must enable each state key used: `level` for level, `charges` for charges, `stackable`/`max_stack` for count, `unknown_name` for identified, `cursed` for cursed, or declared `item_state`)";
+    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? } setting per-copy attributes and state keys (the item definition must enable each state key used: `level` for level, `charges` for charges, `stackable`/`max_stack` for count, `unknown_name` (on the item or copy) for identified, `cursed` for cursed, or declared `item_state`)";
 
     public override string ScriptType(Func<string, bool> hasType) =>
         hasType("item")
-            ? "Ids[\"item\"] | { item: Ids[\"item\"]; level?: number; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string> }"
+            ? "Ids[\"item\"] | { item: Ids[\"item\"]; name?: string; unknown_name?: string; cost?: number; weight?: number; level?: number; count?: number; identified?: boolean; cursed?: boolean; charges?: number; state?: Record<string, number | boolean | string>; props?: Record<string, number | boolean | string>; spells?: readonly string[] }"
             : "never";
 }
 

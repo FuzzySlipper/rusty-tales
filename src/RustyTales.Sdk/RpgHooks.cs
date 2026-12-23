@@ -193,12 +193,19 @@ public static class RpgHooks
     private static ScriptRecordType CreationItemSummarySchema { get; } = new(
     [
         new("item", ScriptPrimitiveType.String),
+        new("name", ScriptPrimitiveType.String),
+        new("custom_name", NullableString),
+        new("unknown_name", NullableString),
+        new("cost", ScriptPrimitiveType.Number),
+        new("weight", ScriptPrimitiveType.Number),
         new("level", NullableNumber),
         new("charges", NullableNumber),
         new("count", ScriptPrimitiveType.Number),
         new("identified", ScriptPrimitiveType.Boolean),
         new("cursed", ScriptPrimitiveType.Boolean),
         new("state", new ScriptMapType(ScriptUnionType.Scalar)),
+        new("props", new ScriptMapType(ScriptUnionType.Scalar)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
     ]);
 
     private static ScriptSchemaType CreationItemGrantSchema { get; } = new ScriptUnionType(
@@ -207,17 +214,25 @@ public static class RpgHooks
         new ScriptRecordType(
         [
             new("item", ScriptPrimitiveType.String),
+            new("name", NullableString),
+            new("unknown_name", NullableString),
+            new("cost", NullableNumber),
+            new("weight", NullableNumber),
             new("level", NullableNumber),
             new("charges", NullableNumber),
             new("count", NullableNumber),
             new("identified", NullableBoolean),
             new("cursed", NullableBoolean),
             new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+            new("props", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+            new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
         ]),
     ]);
 
     private static ScriptRecordType CreationDraftSchema { get; } = new(
     [
+        new("classes", new ScriptListType(ScriptPrimitiveType.String)),
+        new("age", NullableNumber),
         new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
         new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
         new("bonus_budget", NullableNumber),
@@ -242,6 +257,7 @@ public static class RpgHooks
     private static ScriptRecordType CreationStepAnswerSchema { get; } = new(
     [
         new("error", NullableString),
+        new("age", NullableNumber),
         new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
         new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
         new("bonus_budget", NullableNumber),
@@ -265,6 +281,8 @@ public static class RpgHooks
         new("name", ScriptPrimitiveType.String),
         new("race", NullableString),
         new("class_id", NullableString),
+        new("classes", new ScriptListType(ScriptPrimitiveType.String)),
+        new("age", ScriptPrimitiveType.Number),
         new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
         new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
         new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number)),
@@ -288,6 +306,7 @@ public static class RpgHooks
     private static ScriptRecordType CreationFinalizeAnswerSchema { get; } = new(
     [
         new("error", NullableString),
+        new("age", NullableNumber),
         new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
         new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
         new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
@@ -1503,33 +1522,35 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, per-creation context, or UI choice metadata.</summary>
+    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, age, per-creation context, or UI choice metadata.</summary>
     public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
         "creation.step",
-        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `q.draft` exposes `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `equipment_items`, `pack_items`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return an override object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `context` shallow-merges across stages (`null` deletes a key) into `draft.context` and `character.context`, `maps` is `Record<string, Record<string, number>>`, `bitsets` is `Record<string, number[]>`, and `equipment`/`pack`/`spells`/`portrait` grants are applied at stage `\"kits\"` (with `equipment`/`pack` entries accepting item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects for state keys enabled by the item definition); or return null/undefined for default creation rules. Examples: `{ when: q => q.stage === \"class\", run: () => ({ context: { age_days: roll(1000) - 1 + 6570 } }) }`; `{ when: q => q.stage === \"kits\", run: () => ({ pack: [{ item: \"elixir\", level: 5 }] }) }`.",
+        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `q.classes` lists every selected class in order (including multiclass combinations; empty when classless), while `q.class_id` remains the primary class. `q.draft` exposes `classes`, `age`, `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `equipment_items`, `pack_items`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return an override object ({ error?, age?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `age` sets a nonnegative whole-number character age carried into later stages, `self.age` expressions, and `creation.finalize`, `context` shallow-merges across stages (`null` deletes a key) into `draft.context` and `character.context`, `maps` is `Record<string, Record<string, number>>`, `bitsets` is `Record<string, number[]>`, and `equipment`/`pack`/`spells`/`portrait` grants are applied at stage `\"kits\"` (with `equipment`/`pack` entries accepting item IDs or `{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }` objects); or return null/undefined for default creation rules. Examples: `{ when: q => q.stage === \"class\", run: () => ({ age: 18 + roll(4) }) }`; `{ when: q => q.stage === \"kits\", run: () => ({ pack: [{ item: \"elixir\", level: 5 }] }) }`.",
         [
             HookField<CreationStepQuery>.Text("stage", "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\".", q => q.Stage),
             HookField<CreationStepQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
             HookField<CreationStepQuery>.Text("name", "Character name.", q => q.Name),
             HookField<CreationStepQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
             HookField<CreationStepQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
-            HookField<CreationStepQuery>.Schema("draft", CreationDraftSchema, "Live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`).", q => q.Draft),
+            HookField<CreationStepQuery>.TextList("classes", "All selected classes (module:id) in order, including multiclass combinations (empty when classless).", q => q.Classes, "class"),
+            HookField<CreationStepQuery>.Schema("draft", CreationDraftSchema, "Live character creation draft (classes, age, traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`).", q => q.Draft),
         ],
         CreationStepAnswerSchema,
         answer => new CreationStepAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked right before character creation completes to finalize stats, kits, spells, traits, tags, balances, portraits, pools, tracks, maps, or bitsets.</summary>
+    /// <summary>Asked right before character creation completes to finalize age, stats, kits, spells, traits, tags, balances, portraits, pools, tracks, maps, or bitsets.</summary>
     public static HookPoint<CreationFinalizeQuery, CreationFinalizeAnswer> CreationFinalize { get; } = new(
         "creation.finalize",
-        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `q.character` includes `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max, base_max }>` where `max` is the effective play maximum including modifiers and `base_max` is the stored pre-modifier maximum), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `equipment_items`, `pack_items`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a patch object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `equipment`/`pack` entries accept item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects, `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max?, base_max? }` (`max` sets the effective play maximum accounting for modifiers; `base_max` sets the stored base directly; tracks/pools are applied before validating `spells`), `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => ({ maps: { raw: { age_days: Number(q.character.context.age_days ?? 0) } }, pools: { fire: { current: 5, max: 5 } } })`.",
+        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `q.classes` lists every class on the character in order (including multiclass combinations). `q.character` includes `classes`, `age`, `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max, base_max }>` where `max` is the effective play maximum including modifiers and `base_max` is the stored pre-modifier maximum), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `equipment_items`, `pack_items`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a patch object ({ error?, age?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `age` sets a nonnegative whole-number character age persisted on the character, `equipment`/`pack` entries accept item IDs or `{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }` objects, `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max?, base_max? }` (`max` sets the effective play maximum accounting for modifiers; `base_max` sets the stored base directly; tracks/pools are applied before validating `spells`), `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => ({ age: 21, pools: { fire: { current: 5, max: 5 } } })`.",
         [
             HookField<CreationFinalizeQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
             HookField<CreationFinalizeQuery>.Text("name", "Character name.", q => q.Name),
             HookField<CreationFinalizeQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
             HookField<CreationFinalizeQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
-            HookField<CreationFinalizeQuery>.Schema("character", CreationCharacterSchema, "Summary of the completed character, including `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`.", q => q.Character),
+            HookField<CreationFinalizeQuery>.TextList("classes", "All classes on the character (module:id) in order, including multiclass combinations (empty when classless).", q => q.Classes, "class"),
+            HookField<CreationFinalizeQuery>.Schema("character", CreationCharacterSchema, "Summary of the completed character, including `classes`, `age`, `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`.", q => q.Character),
         ],
         CreationFinalizeAnswerSchema,
         answer => new CreationFinalizeAnswer(answer),
@@ -2680,6 +2701,7 @@ public sealed record CreationStepQuery(
     string Name,
     string Race,
     string ClassId,
+    IReadOnlyList<string> Classes,
     JsonElement Draft);
 
 /// <summary>Optional typed overrides/validation returned by <see cref="RpgHooks.CreationStep"/>.</summary>
@@ -2691,6 +2713,7 @@ public sealed record CreationFinalizeQuery(
     string Name,
     string Race,
     string ClassId,
+    IReadOnlyList<string> Classes,
     JsonElement Character);
 
 /// <summary>Optional typed finalization patch returned by <see cref="RpgHooks.CreationFinalize"/>.</summary>

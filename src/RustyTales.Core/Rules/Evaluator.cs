@@ -1093,16 +1093,28 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         };
                 }
 
+                if (path.Key is string propKey && path.Name is "prop" or "prop_text" or "prop_flag")
+                {
+                    return path.Name switch
+                    {
+                        "prop" => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Number ? pv : Value.Of(0m),
+                        "prop_text" => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Text ? pv : Value.Of(""),
+                        _ => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Boolean ? pv : Value.Of(false),
+                    };
+                }
+
                 return path.Name switch
                 {
                     "id" => Value.Of(item.Id),
-                    "name" => Value.Of(item.Name),
+                    "name" => Value.Of(copy.EffectiveName),
+                    "unknown_name" => Value.Of(copy.EffectiveUnknownName ?? ""),
+                    "display_name" => Value.Of(copy.DisplayName),
                     "kind" => Value.Of(item.Json.GetProperty("kind").GetString()!),
                     "owner" => Value.Of(copy.Owner ?? "none"),
-                    "weight" => Value.Of(item.Json.GetProperty("weight").GetDecimal()),
+                    "weight" => Value.Of(copy.UnitWeight),
                     "count" => Value.Of(copy.Count),
                     "level" => Value.Of(copy.Level ?? 0),
-                    _ => Value.Of(item.Json.GetProperty("cost").GetDecimal()),
+                    _ => Value.Of(copy.UnitCost),
                 };
             }
 

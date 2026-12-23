@@ -1474,6 +1474,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         string who = string.Join(" ", new[] { character.Race?.Name, character.ClassText }.Where(part => !string.IsNullOrEmpty(part)));
         string progress = character.Class is null && !rules.ExperienceByCharacter ? "" : $" ({total}{character.Experience} xp, {next}{left})";
         writer.WriteLine($"{character.Name}{(who.Length > 0 ? ": " + who : "")}{progress}");
+        if (character.Age > 0)
+        {
+            writer.WriteLine($"  age {character.Age}");
+        }
         if (character.HasDormantClasses())
         {
             string former = string.Join(" and ", character.LeftClasses.Select(left => left.Name));

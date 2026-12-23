@@ -1,5 +1,6 @@
 $ tales character new --module modules/scifi-2d6 --name Vance --lifepath prior_history --career marine --terms 1 --skill-table service,service,service --benefit cash --priority end,dex,str,int,edu,soc --seed 3 --out vance.json
 Vance
+  age 18
   dexterity 7/7
   endurance 8/8
   strength 7/7
@@ -25,6 +26,7 @@ Saved to vance.json.
 
 $ tales character new --module modules/scifi-2d6 --name Kira --lifepath prior_history --career mercenary --terms 1 --skill-table service,service,service --benefit cash --priority str,dex,end,int,edu,soc --seed 5 --out kira.json
 Kira
+  age 22
   dexterity 11/11
   endurance 8/8
   strength 12/12

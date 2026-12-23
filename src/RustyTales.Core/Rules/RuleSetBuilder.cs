@@ -716,12 +716,27 @@ public sealed partial class RuleSetBuilder
                 CheckItemStateAssignment(definition, stateKey.GetString()!, $"{path}.state", $"{path}.value", "operation.set-item-state");
             }
 
-            if (element.TryGetProperty("op", out JsonElement giveOp) && giveOp.ValueKind == JsonValueKind.String && giveOp.GetString() == "give_item"
-                && element.TryGetProperty("state", out JsonElement giveState) && giveState.ValueKind == JsonValueKind.Object)
+            if (element.TryGetProperty("op", out JsonElement giveOp) && giveOp.ValueKind == JsonValueKind.String && giveOp.GetString() is "give_item" or "enchant_item")
             {
-                foreach (JsonProperty prop in giveState.EnumerateObject())
+                string opName = giveOp.GetString()!;
+                string opRule = opName == "give_item" ? "operation.give-item" : "operation.enchant-item";
+                if (opName == "give_item"
+                    && element.TryGetProperty("state", out JsonElement giveState) && giveState.ValueKind == JsonValueKind.Object)
                 {
-                    CheckItemStateAssignment(definition, prop.Name, $"{path}.state.{prop.Name}", $"{path}.state.{prop.Name}", "operation.give-item");
+                    foreach (JsonProperty prop in giveState.EnumerateObject())
+                    {
+                        CheckItemStateAssignment(definition, prop.Name, $"{path}.state.{prop.Name}", $"{path}.state.{prop.Name}", opRule);
+                    }
+                }
+
+                if (element.TryGetProperty("cost", out JsonElement opCost) && opCost.ValueKind == JsonValueKind.Number && opCost.TryGetDecimal(out decimal parsedCost) && parsedCost < 0m)
+                {
+                    Error(definition, opRule, $"{path}.cost", $"{opName} cost must be nonnegative.");
+                }
+
+                if (element.TryGetProperty("weight", out JsonElement opWeight) && opWeight.ValueKind == JsonValueKind.Number && opWeight.TryGetDecimal(out decimal parsedWeight) && parsedWeight < 0m)
+                {
+                    Error(definition, opRule, $"{path}.weight", $"{opName} weight must be nonnegative.");
                 }
             }
 

@@ -24,22 +24,42 @@ public sealed record ItemCopy
 
     private static readonly IReadOnlyList<ActiveCondition> EmptyConditions = [];
 
+    private static readonly IReadOnlyDictionary<string, Value> EmptyProps = new Dictionary<string, Value>(StringComparer.Ordinal);
+
     private readonly SortedDictionary<string, Value> _state;
 
-    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, optional <paramref name="owner"/>, optional active <paramref name="conditions"/>, and optional per-copy inscribed <paramref name="inscribedSpells"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    /// <summary>A copy holding <paramref name="state"/>, optional nested <paramref name="contents"/>, optional <paramref name="owner"/>, optional active <paramref name="conditions"/>, optional per-copy inscribed <paramref name="inscribedSpells"/>, and optional per-copy overrides (<paramref name="customName"/>, <paramref name="customUnknownName"/>, <paramref name="customCost"/>, <paramref name="customWeight"/>, <paramref name="props"/>); keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
     public ItemCopy(
         Definition item,
         IReadOnlyDictionary<string, Value>? state = null,
         IReadOnlyList<ItemCopy?>? contents = null,
         string? owner = null,
         IReadOnlyList<ActiveCondition>? conditions = null,
-        IReadOnlyList<string>? inscribedSpells = null)
+        IReadOnlyList<string>? inscribedSpells = null,
+        string? customName = null,
+        string? customUnknownName = null,
+        decimal? customCost = null,
+        decimal? customWeight = null,
+        IReadOnlyDictionary<string, Value>? props = null)
     {
         Item = item;
+        CustomName = string.IsNullOrWhiteSpace(customName) ? null : customName.Trim();
+        CustomUnknownName = string.IsNullOrWhiteSpace(customUnknownName) ? null : customUnknownName.Trim();
+        CustomCost = customCost is decimal c ? Math.Max(0m, c) : null;
+        CustomWeight = customWeight is decimal w ? Math.Max(0m, w) : null;
         _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
         foreach ((string key, Value start) in ItemStates.StartOf(item))
         {
             _state[key] = state is not null && state.TryGetValue(key, out Value given) ? given : start;
+        }
+
+        if (CustomUnknownName is not null && !_state.ContainsKey(ItemStates.Identified))
+        {
+            _state[ItemStates.Identified] = state is not null
+                && state.TryGetValue(ItemStates.Identified, out Value givenId)
+                && givenId.Type == ExprType.Boolean
+                    ? givenId
+                    : Value.Of(true);
         }
 
         Contents = TrimContents(contents);
@@ -54,9 +74,53 @@ public sealed record ItemCopy
                 .Select(s => s.Trim())
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
+        if (props is not null && props.Count > 0)
+        {
+            SortedDictionary<string, Value> sortedProps = new(StringComparer.Ordinal);
+            foreach ((string k, Value v) in props)
+            {
+                if (!string.IsNullOrWhiteSpace(k))
+                {
+                    sortedProps[k.Trim()] = v;
+                }
+            }
+
+            Props = sortedProps.Count > 0 ? sortedProps : EmptyProps;
+        }
+        else
+        {
+            Props = EmptyProps;
+        }
     }
 
     public Definition Item { get; }
+
+    /// <summary>Optional per-copy identified display name override (null to use the item definition's <c>display_name</c>/<c>name</c>).</summary>
+    public string? CustomName { get; }
+
+    /// <summary>Optional per-copy unidentified display name override (null to use the item definition's <c>unknown_name</c>).</summary>
+    public string? CustomUnknownName { get; }
+
+    /// <summary>Optional per-copy unit cost override (null to use the item definition's <c>cost</c>).</summary>
+    public decimal? CustomCost { get; }
+
+    /// <summary>Optional per-copy unit weight override (null to use the item definition's <c>weight</c>).</summary>
+    public decimal? CustomWeight { get; }
+
+    /// <summary>Arbitrary per-copy scalar properties (<c>number | boolean | text</c>) carried by this copy, readable in scripts and expressions.</summary>
+    public IReadOnlyDictionary<string, Value> Props { get; }
+
+    /// <summary>Effective identified name (<see cref="CustomName"/> or <see cref="Definition.Name"/>).</summary>
+    public string EffectiveName => CustomName ?? Item.Name;
+
+    /// <summary>Effective unidentified name (<see cref="CustomUnknownName"/> or the item definition's <c>unknown_name</c>).</summary>
+    public string? EffectiveUnknownName => CustomUnknownName ?? ItemProperties.UnknownName(Item);
+
+    /// <summary>Effective unit cost (<see cref="CustomCost"/> or the item definition's <c>cost</c>).</summary>
+    public decimal UnitCost => CustomCost ?? ItemProperties.UnitCost(Item);
+
+    /// <summary>Effective unit weight (<see cref="CustomWeight"/> or the item definition's <c>weight</c>).</summary>
+    public decimal UnitWeight => CustomWeight ?? Creature.WeightOf(Item);
 
     /// <summary>Optional owner reference for this copy (for example <c>"party"</c>, <c>"character:camp.hall.smith"</c>, or <c>"faction:britain"</c>; null when unowned).</summary>
     public string? Owner { get; }
@@ -124,9 +188,9 @@ public sealed record ItemCopy
         return result;
     }
 
-    /// <summary>Returns a copy with <see cref="InscribedSpells"/> replaced, preserving identity, state, contents, owner, and conditions.</summary>
+    /// <summary>Returns a copy with <see cref="InscribedSpells"/> replaced, preserving identity, state, contents, owner, conditions, and per-copy attributes.</summary>
     public ItemCopy WithSpells(IReadOnlyList<string>? spellIds) =>
-        new(Item, _state, Contents, Owner, Conditions, spellIds) { Identity = Identity };
+        new(Item, _state, Contents, Owner, Conditions, spellIds, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
     /// <summary>Returns a copy with <paramref name="spell"/> inscribed into this spellbook (no-op if already present), preserving identity and state.</summary>
     public ItemCopy WithInscribedSpell(RuleSet rules, Definition spell)
@@ -143,13 +207,63 @@ public sealed record ItemCopy
     /// <summary>Builds a mutable <see cref="ConditionSet"/> snapshot of this copy's active conditions.</summary>
     public ConditionSet CopyConditionSet() => ConditionSet.Of(Conditions);
 
-    /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, owner, and inscribed spells.</summary>
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced from <paramref name="conditions"/>, preserving identity, state, contents, owner, inscribed spells, and per-copy attributes.</summary>
     public ItemCopy WithConditions(ConditionSet conditions) =>
-        new(Item, _state, Contents, Owner, conditions.Entries, InscribedSpells) { Identity = Identity };
+        new(Item, _state, Contents, Owner, conditions.Entries, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
-    /// <summary>Returns a copy with <see cref="Conditions"/> replaced, preserving identity, state, contents, owner, and inscribed spells.</summary>
+    /// <summary>Returns a copy with <see cref="Conditions"/> replaced, preserving identity, state, contents, owner, inscribed spells, and per-copy attributes.</summary>
     public ItemCopy WithConditions(IReadOnlyList<ActiveCondition>? conditions) =>
-        new(Item, _state, Contents, Owner, conditions, InscribedSpells) { Identity = Identity };
+        new(Item, _state, Contents, Owner, conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="CustomName"/> replaced (null clears the override), preserving identity and all other copy data.</summary>
+    public ItemCopy WithName(string? customName) =>
+        new(Item, _state, Contents, Owner, Conditions, InscribedSpells, customName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="CustomUnknownName"/> replaced (null clears the override), preserving identity and all other copy data.</summary>
+    public ItemCopy WithUnknownName(string? customUnknownName) =>
+        new(Item, _state, Contents, Owner, Conditions, InscribedSpells, CustomName, customUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="CustomCost"/> replaced (null clears the override), preserving identity and all other copy data.</summary>
+    public ItemCopy WithCost(decimal? customCost) =>
+        new(Item, _state, Contents, Owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, customCost, CustomWeight, Props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="CustomWeight"/> replaced (null clears the override), preserving identity and all other copy data.</summary>
+    public ItemCopy WithWeight(decimal? customWeight) =>
+        new(Item, _state, Contents, Owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, customWeight, Props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <see cref="Props"/> replaced, preserving identity and all other copy data.</summary>
+    public ItemCopy WithProps(IReadOnlyDictionary<string, Value>? props) =>
+        new(Item, _state, Contents, Owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, props) { Identity = Identity };
+
+    /// <summary>Returns a copy with <paramref name="patch"/> shallow-merged into <see cref="Props"/> (<c>null</c> removes a key), preserving identity and all other copy data.</summary>
+    public ItemCopy WithMergedProps(IReadOnlyDictionary<string, Value?> patch)
+    {
+        if (patch.Count == 0)
+        {
+            return this;
+        }
+
+        Dictionary<string, Value> merged = new(Props, StringComparer.Ordinal);
+        foreach ((string key, Value? value) in patch)
+        {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                continue;
+            }
+
+            string trimmed = key.Trim();
+            if (value is Value scalar)
+            {
+                merged[trimmed] = scalar;
+            }
+            else
+            {
+                merged.Remove(trimmed);
+            }
+        }
+
+        return WithProps(merged);
+    }
 
     /// <summary>Whether this item definition declares a <c>container</c> block.</summary>
     public bool IsContainer => ContainerSpaces > 0;
@@ -176,7 +290,7 @@ public sealed record ItemCopy
     public decimal ContentsWeight => Contents.OfType<ItemCopy>().Sum(child => child.TotalWeight);
 
     /// <summary>Total carried weight of this copy: unit weight × <see cref="Count"/> plus <see cref="ContainerWeightMultiplier"/> × <see cref="ContentsWeight"/>.</summary>
-    public decimal TotalWeight => Creature.WeightOf(Item) * Count + (Contents.Count == 0 ? 0m : ContainerWeightMultiplier * ContentsWeight);
+    public decimal TotalWeight => UnitWeight * Count + (Contents.Count == 0 ? 0m : ContainerWeightMultiplier * ContentsWeight);
 
     /// <summary>Enumerates this copy followed recursively by every item copy stored inside its container slots.</summary>
     public IEnumerable<ItemCopy> AllCopiesRecursive()
@@ -241,13 +355,13 @@ public sealed record ItemCopy
         return -1;
     }
 
-    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, owner, conditions, and inscribed spells.</summary>
+    /// <summary>Returns a copy with <see cref="Contents"/> replaced, preserving identity, state, owner, conditions, inscribed spells, and per-copy attributes.</summary>
     public ItemCopy WithContents(IReadOnlyList<ItemCopy?> contents) =>
-        new(Item, _state, contents, Owner, Conditions, InscribedSpells) { Identity = Identity };
+        new(Item, _state, contents, Owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
-    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, contents, conditions, and inscribed spells.</summary>
+    /// <summary>Returns a copy with <see cref="Owner"/> replaced, preserving identity, state, contents, conditions, inscribed spells, and per-copy attributes.</summary>
     public ItemCopy WithOwner(string? owner) =>
-        new(Item, _state, Contents, owner, Conditions, InscribedSpells) { Identity = Identity };
+        new(Item, _state, Contents, owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
 
     /// <summary>Returns a copy with container slot <paramref name="cell"/> set to <paramref name="child"/> (null empties the slot).</summary>
     public ItemCopy PutInContainer(int cell, ItemCopy? child)
@@ -289,7 +403,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state, Contents, Owner, Conditions, InscribedSpells) { Identity = Identity };
+        return new ItemCopy(Item, state, Contents, Owner, Conditions, InscribedSpells, CustomName, CustomUnknownName, CustomCost, CustomWeight, Props) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
@@ -307,22 +421,37 @@ public sealed record ItemCopy
         return identified ? copy : copy.WithIdentified(false);
     }
 
-    /// <summary>Whether every key holds the item's start value, the container is empty, no owner is set, no conditions are active, and no custom spellbook spells are inscribed, so the copy is written as its bare ID.</summary>
-    public bool IsDefault => Owner is null && Contents.Count == 0 && Conditions.Count == 0 && InscribedSpells is null && ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+    /// <summary>Whether every key holds the item's start value, the container is empty, no owner/custom attributes/props are set, no conditions are active, and no custom spellbook spells are inscribed, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => Owner is null
+        && CustomName is null
+        && CustomUnknownName is null
+        && CustomCost is null
+        && CustomWeight is null
+        && Props.Count == 0
+        && Contents.Count == 0
+        && Conditions.Count == 0
+        && InscribedSpells is null
+        && ItemStates.Changed(this) is null;
 
-    public string DisplayName => Identified ? ItemProperties.FormatDisplayName(this) : ItemProperties.UnknownName(Item) ?? Item.Name;
+    public string DisplayName => Identified ? (CustomName ?? ItemProperties.FormatDisplayName(this)) : (EffectiveUnknownName ?? Item.Name);
 
     public bool Equals(ItemCopy? other)
     {
         if (other is null
             || other.Item != Item
             || !string.Equals(other.Owner, Owner, StringComparison.Ordinal)
+            || !string.Equals(other.CustomName, CustomName, StringComparison.Ordinal)
+            || !string.Equals(other.CustomUnknownName, CustomUnknownName, StringComparison.Ordinal)
+            || other.CustomCost != CustomCost
+            || other.CustomWeight != CustomWeight
+            || other.Props.Count != Props.Count
             || other._state.Count != _state.Count
             || other.Contents.Count != Contents.Count
             || other.Conditions.Count != Conditions.Count
             || (other.InscribedSpells is null) != (InscribedSpells is null)
             || (InscribedSpells is not null && other.InscribedSpells!.Count != InscribedSpells.Count)
-            || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value))
+            || !_state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value)
+            || !Props.All(entry => other.Props.TryGetValue(entry.Key, out Value value) && value == entry.Value))
         {
             return false;
         }
@@ -362,6 +491,16 @@ public sealed record ItemCopy
         HashCode hash = new();
         hash.Add(Item);
         hash.Add(Owner, StringComparer.Ordinal);
+        hash.Add(CustomName, StringComparer.Ordinal);
+        hash.Add(CustomUnknownName, StringComparer.Ordinal);
+        hash.Add(CustomCost);
+        hash.Add(CustomWeight);
+        foreach ((string key, Value value) in Props)
+        {
+            hash.Add(key, StringComparer.Ordinal);
+            hash.Add(value);
+        }
+
         foreach ((string key, Value value) in _state)
         {
             hash.Add(key);
@@ -494,11 +633,14 @@ public static class ItemStates
     /// <summary>The keys whose value differs from the item's start, as JSON scalars; null when the copy is in its start state.</summary>
     public static Dictionary<string, JsonElement>? Changed(ItemCopy copy)
     {
+        IReadOnlyDictionary<string, Value> startMap = StartOf(copy.Item);
         Dictionary<string, JsonElement>? changed = null;
-        foreach ((string key, Value start) in StartOf(copy.Item))
+        foreach ((string key, Value value) in copy.State)
         {
-            Value value = copy.State[key];
-            if (value != start)
+            Value baseline = startMap.TryGetValue(key, out Value declaredStart)
+                ? declaredStart
+                : key == Identified ? Value.Of(true) : Value.Of(0m);
+            if (value != baseline)
             {
                 changed ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
                 changed[key] = value.Type switch
@@ -523,9 +665,10 @@ public static class ItemStates
         IEnumerable<KeyValuePair<string, JsonElement>> given,
         string at,
         Action<string, string> error,
-        bool enforceStackBounds = false)
+        bool enforceStackBounds = false,
+        string? customUnknownName = null)
     {
-        return ReadWithPaths(item, given.Select(kv => (kv.Key, kv.Value, $"{at}.{kv.Key}")), error, enforceStackBounds);
+        return ReadWithPaths(item, given.Select(kv => (kv.Key, kv.Value, $"{at}.{kv.Key}")), error, enforceStackBounds, customUnknownName);
     }
 
     /// <summary>
@@ -538,7 +681,8 @@ public static class ItemStates
         JsonElement entry,
         string at,
         Action<string, string> error,
-        bool enforceStackBounds = false)
+        bool enforceStackBounds = false,
+        string? customUnknownName = null)
     {
         List<(string Key, JsonElement Element, string Path)> entries = [];
         if (entry.TryGetProperty("state", out JsonElement state) && state.ValueKind != JsonValueKind.Null)
@@ -564,7 +708,9 @@ public static class ItemStates
             }
         }
 
-        return entries.Count == 0 ? ItemCopy.Default(item) : ReadWithPaths(item, entries, error, enforceStackBounds);
+        return entries.Count == 0
+            ? new ItemCopy(item, customUnknownName: customUnknownName)
+            : ReadWithPaths(item, entries, error, enforceStackBounds, customUnknownName);
     }
 
     /// <summary>Validates <paramref name="entries"/> (each carrying its own diagnostic JSON path) and returns the resulting <see cref="ItemCopy"/>.</summary>
@@ -572,15 +718,32 @@ public static class ItemStates
         Definition item,
         IEnumerable<(string Key, JsonElement Element, string Path)> entries,
         Action<string, string> error,
-        bool enforceStackBounds = false)
+        bool enforceStackBounds = false,
+        string? customUnknownName = null)
     {
-        IReadOnlyDictionary<string, Value> start = StartOf(item);
+        IReadOnlyDictionary<string, Value> declaredStart = StartOf(item);
+        bool allowIdentified = !string.IsNullOrWhiteSpace(customUnknownName);
         Dictionary<string, Value> state = new(StringComparer.Ordinal);
         foreach ((string key, JsonElement element, string fieldPath) in entries)
         {
-            if (!start.TryGetValue(key, out Value startValue))
+            Value startValue;
+            if (declaredStart.TryGetValue(key, out Value foundStart))
             {
-                string carried = start.Count == 0 ? $"{item.QualifiedId} carries no state." : $"{item.QualifiedId} carries: {string.Join(", ", start.Keys)}.";
+                startValue = foundStart;
+            }
+            else if (allowIdentified && key == Identified)
+            {
+                startValue = Value.Of(true);
+            }
+            else
+            {
+                List<string> keys = [.. declaredStart.Keys];
+                if (allowIdentified && !keys.Contains(Identified, StringComparer.Ordinal))
+                {
+                    keys.Add(Identified);
+                }
+
+                string carried = keys.Count == 0 ? $"{item.QualifiedId} carries no state." : $"{item.QualifiedId} carries: {string.Join(", ", keys)}.";
                 error(fieldPath, $"'{key}' is not state this item carries. {carried} An item carries identified with unknown_name, cursed with cursed, charges with charges, count with stackable/max_stack, level with level, and any declared item_state in its \"state\".");
                 continue;
             }
@@ -609,7 +772,7 @@ public static class ItemStates
             state[key] = value;
         }
 
-        return new ItemCopy(item, state);
+        return new ItemCopy(item, state, customUnknownName: customUnknownName);
     }
 
     /// <summary>Writes a value as its JSON scalar.</summary>
@@ -628,6 +791,16 @@ public static class ItemStates
                 break;
         }
     }
+
+    /// <summary>Reads any JSON scalar (<c>number | boolean | string</c>) into a <see cref="Value"/>, or null otherwise.</summary>
+    public static Value? ReadScalar(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Number when element.TryGetDecimal(out decimal number) => Value.Of(number),
+        JsonValueKind.True => Value.Of(true),
+        JsonValueKind.False => Value.Of(false),
+        JsonValueKind.String => Value.Of(element.GetString()!),
+        _ => null,
+    };
 
     /// <summary>Reads a JSON scalar of <paramref name="type"/>, or null when it is another kind of JSON value.</summary>
     public static Value? ReadValue(JsonElement element, ExprType type)
@@ -759,14 +932,26 @@ public static class ItemProperties
             return Value.Of(hasTag);
         }
 
+        if (path.Key is string propKey && path.Name is "prop" or "prop_text" or "prop_flag")
+        {
+            return path.Name switch
+            {
+                "prop" => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Number ? pv : Value.Of(0m),
+                "prop_text" => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Text ? pv : Value.Of(""),
+                _ => copy.Props.TryGetValue(propKey, out Value pv) && pv.Type == ExprType.Boolean ? pv : Value.Of(false),
+            };
+        }
+
         return path.Name switch
         {
             "id" => Value.Of(copy.Item.Id),
-            "name" => Value.Of(copy.Item.Name),
+            "name" => Value.Of(copy.EffectiveName),
+            "unknown_name" => Value.Of(copy.EffectiveUnknownName ?? ""),
+            "display_name" => Value.Of(copy.DisplayName),
             "kind" => Value.Of(copy.Item.Json.GetProperty("kind").GetString()!),
             "owner" => Value.Of(copy.Owner ?? "none"),
-            "weight" => Value.Of(copy.Item.Json.GetProperty("weight").GetDecimal()),
-            "cost" => Value.Of(copy.Item.Json.GetProperty("cost").GetDecimal()),
+            "weight" => Value.Of(copy.UnitWeight),
+            "cost" => Value.Of(copy.UnitCost),
             "count" => Value.Of(copy.Count),
             "level" => Value.Of(copy.Level ?? 0),
             _ => Value.Of(""),
@@ -783,6 +968,11 @@ public static class ItemProperties
         "abs" => Value.Of(Math.Abs(EvalItemExpr(call.Arguments[0], copy).Number)),
         _ => throw new ExpressionException($"Unsupported function '{call.Function}' in display_name.", call.Column),
     };
+
+    public static decimal UnitCost(Definition item) =>
+        item.Json.TryGetProperty("cost", out JsonElement cost) && cost.ValueKind == JsonValueKind.Number && cost.TryGetDecimal(out decimal parsed)
+            ? parsed
+            : 0m;
 
     public static bool HasUnknownName(Definition item) =>
         item.Json.TryGetProperty("unknown_name", out JsonElement value)
@@ -839,6 +1029,12 @@ public static class ItemProperties
             || target.Contents.Count > 0
             || source.Contents.Count > 0
             || !string.Equals(target.Owner, source.Owner, StringComparison.Ordinal)
+            || !string.Equals(target.CustomName, source.CustomName, StringComparison.Ordinal)
+            || !string.Equals(target.CustomUnknownName, source.CustomUnknownName, StringComparison.Ordinal)
+            || target.CustomCost != source.CustomCost
+            || target.CustomWeight != source.CustomWeight
+            || target.Props.Count != source.Props.Count
+            || !target.Props.All(entry => source.Props.TryGetValue(entry.Key, out Value ov) && ov == entry.Value)
             || target.Conditions.Count != source.Conditions.Count
             || (target.InscribedSpells is null) != (source.InscribedSpells is null))
         {
@@ -919,7 +1115,7 @@ public static class ItemProperties
 
         ItemCopy kept = source.WithCount(source.Count - takeCount);
         Dictionary<string, Value> splitState = new(source.State, StringComparer.Ordinal) { [ItemStates.Count] = Value.Of(takeCount) };
-        ItemCopy splitOff = new(source.Item, splitState, source.Contents, source.Owner, source.Conditions, source.InscribedSpells);
+        ItemCopy splitOff = new(source.Item, splitState, source.Contents, source.Owner, source.Conditions, source.InscribedSpells, source.CustomName, source.CustomUnknownName, source.CustomCost, source.CustomWeight, source.Props);
         return (kept, splitOff);
     }
 

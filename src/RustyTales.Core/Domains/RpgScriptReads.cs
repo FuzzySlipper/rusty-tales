@@ -43,7 +43,11 @@ internal static class RpgScriptReads
             new("slot_position", ExprType.Number, "1-based position within the equipment slot for worn items (distinguishing e.g. two rings in one slot), or null otherwise.", Nullable: true),
             new("id", ExprType.Text, "Item qualified ID (module:id)."),
             new("local_id", ExprType.Text, "Item local ID."),
-            new("name", ExprType.Text, "Copy display name (respects identified state)."),
+            new("name", ExprType.Text, "Copy display name (respects identified state and per-copy name overrides)."),
+            new("custom_name", ExprType.Text, "Per-copy identified name override, or null when using the item definition's default name.", Nullable: true),
+            new("unknown_name", ExprType.Text, "Effective unidentified name (per-copy override or item definition's unknown_name), or null.", Nullable: true),
+            new("cost", ExprType.Number, "Effective unit cost (per-copy override or item definition's cost)."),
+            new("weight", ExprType.Number, "Effective unit weight (per-copy override or item definition's weight)."),
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
             new("charges", ExprType.Number, "Remaining charges when the item carries charges, or null.", Nullable: true),
@@ -57,6 +61,7 @@ internal static class RpgScriptReads
             new("inscribed_spells", ExprType.Text, "Spell qualified IDs inscribed on this copy.", List: true),
             ScriptField.ScalarMap("state", "Full per-copy item_state map (built-in and declared item_state keys)."),
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries with explicit value types.", list: true),
+            ScriptField.ScalarMap("props", "Arbitrary per-copy scalar properties (number, boolean, or string) set on this copy."),
         ]);
 
     public static ScriptRecord FoundItemInfo { get; } = new(
@@ -816,6 +821,10 @@ internal static class RpgScriptReads
             ("id", ScriptArg.Of(copy.Item.QualifiedId)),
             ("local_id", ScriptArg.Of(copy.Item.Id)),
             ("name", ScriptArg.Of(copy.DisplayName)),
+            ("custom_name", copy.CustomName is not null ? ScriptArg.Of(copy.CustomName) : ScriptArg.Null),
+            ("unknown_name", copy.EffectiveUnknownName is not null ? ScriptArg.Of(copy.EffectiveUnknownName) : ScriptArg.Null),
+            ("cost", ScriptArg.Of(copy.UnitCost)),
+            ("weight", ScriptArg.Of(copy.UnitWeight)),
             ("identified", ScriptArg.Of(copy.Identified)),
             ("cursed", ScriptArg.Of(copy.Cursed)),
             ("charges", copy.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
@@ -829,6 +838,7 @@ internal static class RpgScriptReads
             ("inscribed_spells", ScriptArg.List(inscribed)),
             ("state", ScriptArg.Map(copy.State)),
             ("states", ScriptArg.Records(states)),
+            ("props", ScriptArg.Map(copy.Props)),
         ];
     }
 

@@ -495,6 +495,20 @@ public static partial class DefinitionReader
                 case ExpressionKind expression:
                     ReadExpression(value, expression, path);
                     break;
+                case IntegerOrExpressionKind intOrExpr:
+                    if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
+                    {
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        ReadExpression(value, new ExpressionKind(ExprType.Number, intOrExpr.Roots), path);
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {intOrExpr.Describe()}, but this is {Show(value)}.");
+                    break;
                 case ReferenceKind or StatKind or SharedIdKind:
                     if (ExpectKind(value, JsonValueKind.String, path, kind))
                     {
@@ -521,9 +535,9 @@ public static partial class DefinitionReader
                     {
                         // The state's keys and value types depend on the item; reading the copy checks them.
                         foreach (JsonProperty property in value.EnumerateObject().Where(property =>
-                            property.Name is not ("item" or "state" or "level" or "charges" or "count" or "identified" or "cursed")))
+                            property.Name is not ("item" or "name" or "unknown_name" or "cost" or "weight" or "props" or "spells" or "state" or "level" or "charges" or "count" or "identified" or "cursed")))
                         {
-                            Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, level, charges, count, identified, cursed, state.");
+                            Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, name, unknown_name, cost, weight, level, charges, count, identified, cursed, state, props, spells.");
                         }
 
                         if (!value.TryGetProperty("item", out JsonElement entryItem))
@@ -533,6 +547,26 @@ public static partial class DefinitionReader
                         else
                         {
                             ReadValue(entryItem, new ReferenceKind("item"), $"{path}.item");
+                        }
+
+                        if (value.TryGetProperty("name", out JsonElement entryName))
+                        {
+                            ReadValue(entryName, new TextKind(), $"{path}.name");
+                        }
+
+                        if (value.TryGetProperty("unknown_name", out JsonElement entryUnknownName))
+                        {
+                            ReadValue(entryUnknownName, new TextKind(), $"{path}.unknown_name");
+                        }
+
+                        if (value.TryGetProperty("cost", out JsonElement entryCost))
+                        {
+                            ReadValue(entryCost, new NumberKind(), $"{path}.cost");
+                        }
+
+                        if (value.TryGetProperty("weight", out JsonElement entryWeight))
+                        {
+                            ReadValue(entryWeight, new NumberKind(), $"{path}.weight");
                         }
 
                         if (value.TryGetProperty("level", out JsonElement entryLevel))
@@ -564,10 +598,20 @@ public static partial class DefinitionReader
                         {
                             Error("definition.field-type", $"{path}.state", $"Expected an object mapping the item's state keys to values, but this is {Show(entryState)}.");
                         }
+
+                        if (value.TryGetProperty("props", out JsonElement entryProps))
+                        {
+                            ReadValue(entryProps, new MapKind(new TextKind(), new ScalarKind()), $"{path}.props");
+                        }
+
+                        if (value.TryGetProperty("spells", out JsonElement entrySpells))
+                        {
+                            ReadValue(entrySpells, new ListKind(new ReferenceKind("spell")), $"{path}.spells");
+                        }
                     }
                     else
                     {
-                        Error("definition.field-type", path, $"Expected an item reference or {{ item, level?, charges?, count?, identified?, cursed?, state? }} object, but this is {Show(value)}.");
+                        Error("definition.field-type", path, $"Expected an item reference or {{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }} object, but this is {Show(value)}.");
                     }
 
                     break;

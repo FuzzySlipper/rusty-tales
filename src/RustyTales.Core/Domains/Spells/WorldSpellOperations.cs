@@ -1108,6 +1108,108 @@ internal static class WorldSpellOperations
             changed = true;
         }
 
+        if (operation.TryGetProperty("name", out JsonElement nameEl))
+        {
+            updated = updated.WithName(nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString() : null);
+            changed = true;
+        }
+
+        if (operation.TryGetProperty("unknown_name", out JsonElement unkEl))
+        {
+            updated = updated.WithUnknownName(unkEl.ValueKind == JsonValueKind.String ? unkEl.GetString() : null);
+            changed = true;
+        }
+
+        if (operation.TryGetProperty("cost", out JsonElement costEl))
+        {
+            if (costEl.ValueKind == JsonValueKind.Null)
+            {
+                updated = updated.WithCost(null);
+                changed = true;
+            }
+            else if (costEl.ValueKind == JsonValueKind.Number && costEl.TryGetDecimal(out decimal parsedCost))
+            {
+                if (parsedCost < 0m)
+                {
+                    facts.Add(new RefusedFact("enchant_item cost must be nonnegative."));
+                    return;
+                }
+
+                updated = updated.WithCost(parsedCost);
+                changed = true;
+            }
+        }
+
+        if (operation.TryGetProperty("weight", out JsonElement weightEl))
+        {
+            if (weightEl.ValueKind == JsonValueKind.Null)
+            {
+                updated = updated.WithWeight(null);
+                changed = true;
+            }
+            else if (weightEl.ValueKind == JsonValueKind.Number && weightEl.TryGetDecimal(out decimal parsedWeight))
+            {
+                if (parsedWeight < 0m)
+                {
+                    facts.Add(new RefusedFact("enchant_item weight must be nonnegative."));
+                    return;
+                }
+
+                updated = updated.WithWeight(parsedWeight);
+                changed = true;
+            }
+        }
+
+        if (operation.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind == JsonValueKind.Object)
+        {
+            Dictionary<string, Value?> patch = new(StringComparer.Ordinal);
+            foreach (JsonProperty prop in propsEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Null)
+                {
+                    patch[prop.Name] = null;
+                }
+                else if (ItemStates.ReadScalar(prop.Value) is Value scalar)
+                {
+                    patch[prop.Name] = scalar;
+                }
+            }
+
+            if (patch.Count > 0)
+            {
+                updated = updated.WithMergedProps(patch);
+                changed = true;
+            }
+        }
+
+        if (operation.TryGetProperty("spells", out JsonElement spellsEl))
+        {
+            if (spellsEl.ValueKind == JsonValueKind.Null)
+            {
+                updated = updated.WithSpells(null);
+                changed = true;
+            }
+            else if (spellsEl.ValueKind == JsonValueKind.Array)
+            {
+                List<string> spellIds = [];
+                int si = 0;
+                foreach (JsonElement spellEntry in spellsEl.EnumerateArray())
+                {
+                    Definition? resolvedSpell = runner.Rules.TryReference(owner, $"{path}.spells[{si}]")
+                        ?? (spellEntry.ValueKind == JsonValueKind.String ? runner.Rules.Find(DefinitionTypes.Spell, spellEntry.GetString()!, out _) : null);
+                    if (resolvedSpell is not null)
+                    {
+                        spellIds.Add(resolvedSpell.QualifiedId);
+                    }
+
+                    si++;
+                }
+
+                updated = updated.WithSpells(spellIds);
+                changed = true;
+            }
+        }
+
         if (operation.TryGetProperty("charges_delta", out _))
         {
             Scope itemScope = scope with { Item = updated };
@@ -1133,14 +1235,22 @@ internal static class WorldSpellOperations
             }
         }
 
+        bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
         if (!changed)
         {
-            facts.Add(new TextFact($"{initialCopy.DisplayName} is unaffected by the enchantment."));
+            if (!silent)
+            {
+                facts.Add(new TextFact($"{initialCopy.DisplayName} is unaffected by the enchantment."));
+            }
+
             return;
         }
 
         replaceCopy(updated);
-        facts.Add(new TextFact($"{initialCopy.DisplayName} is enchanted (now {updated.DisplayName})."));
+        if (!silent)
+        {
+            facts.Add(new TextFact($"{initialCopy.DisplayName} is enchanted (now {updated.DisplayName})."));
+        }
     }
 
     private static void ApplyGrantVision(

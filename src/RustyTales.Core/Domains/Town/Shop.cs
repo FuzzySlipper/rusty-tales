@@ -343,7 +343,8 @@ public sealed partial class Shop(CampaignRunner runner)
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
-            decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * copy.Count * fraction));
+            decimal unitCost = copy.CustomCost ?? ItemCost(item);
+            decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(unitCost * copy.Count * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
             decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
             int? displayCell = held.Place is { Kind: Conditions.EntityPlaceKind.PackItem } p
@@ -357,7 +358,7 @@ public sealed partial class Shop(CampaignRunner runner)
                 price,
                 currency,
                 held.Holder,
-                DisplayName: copy.Identified ? null : copy.DisplayName,
+                DisplayName: string.Equals(copy.DisplayName, item.Name, StringComparison.Ordinal) ? null : copy.DisplayName,
                 Identified: copy.Identified,
                 Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
                 Charges: copy.Identified ? copy.Charges : null,

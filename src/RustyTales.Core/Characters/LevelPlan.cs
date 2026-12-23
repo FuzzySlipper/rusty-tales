@@ -246,7 +246,7 @@ internal static class LevelPlan
         int planned = definition.TryGet("progression.plan", out JsonElement plan) && plan.GetArrayLength() > 0
             ? plan.EnumerateArray().Max(entry => entry.GetProperty("level").GetInt32())
             : 0;
-        int tables = character.ClassLevels().Keys.Sum(each => CharacterRules.ClassMaxLevel(rules, each) ?? each.Json.GetProperty("levels").GetArrayLength());
+        int tables = character.ClassLevels().Keys.Sum(each => CharacterRules.ClassMaxLevel(rules, each, character) ?? each.Json.GetProperty("levels").GetArrayLength());
         return Math.Max(planned, tables);
     }
 }

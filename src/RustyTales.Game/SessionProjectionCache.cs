@@ -1098,9 +1098,31 @@ internal sealed class SessionProjectionCache
     {
         h = MixStr(h, copy.Item.QualifiedId);
         h = MixStr(h, copy.DisplayName);
+        h = MixStr(h, copy.CustomName ?? "");
+        h = MixStr(h, copy.CustomUnknownName ?? "");
+        h = MixStr(h, copy.CustomCost?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+        h = MixStr(h, copy.CustomWeight?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
         h = Mix(h, copy.Identified ? 1UL : 0UL);
         h = Mix(h, copy.Cursed ? 2UL : 0UL);
         h = Mix(h, (ulong)(copy.Charges ?? -1));
+        h = Mix(h, (ulong)copy.Count);
+        h = Mix(h, (ulong)(copy.Level ?? -1));
+        h = Mix(h, (ulong)copy.Props.Count);
+        foreach ((string k, Value v) in copy.Props)
+        {
+            h = MixStr(h, k);
+            h = MixStr(h, v.ToString());
+        }
+
+        if (copy.InscribedSpells is not null)
+        {
+            h = Mix(h, (ulong)copy.InscribedSpells.Count);
+            foreach (string spell in copy.InscribedSpells)
+            {
+                h = MixStr(h, spell);
+            }
+        }
+
         return h;
     }
 
