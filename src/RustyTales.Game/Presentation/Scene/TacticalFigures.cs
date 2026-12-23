@@ -80,7 +80,7 @@ public sealed class TacticalFigures : IDisposable
     internal bool IsBodyHitFlashing(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && d.Figure.IsHitFlashing;
 
     /// <summary>Exposes whether the drawn figure for <paramref name="bodyId"/> is currently paused by hit-stop (for tests, #12153).</summary>
-    internal bool IsBodyPaused(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && (d.HitStopRemaining > 0f || d.Figure.IsPaused);
+    internal bool IsBodyPaused(string bodyId) => _bodies.TryGetValue(bodyId, out Drawn? d) && d.HitStopRemaining > 0f && d.Figure.IsPaused;
 
     /// <summary>Exposes how many shared custom projectile mesh appearances are cached for the active module set (for tests, #12147).</summary>
     internal int ShotMeshCacheCount => _shotMeshCache.Count;
@@ -160,6 +160,7 @@ public sealed class TacticalFigures : IDisposable
         RuleSet rules = ctx.Rules;
         CampaignRunner runner = ctx.Runner;
         string areaId = ctx.Area.QualifiedId;
+        SyncModuleSet(ctx.Set);
         if (_areaId != areaId)
         {
             Clear();
@@ -490,7 +491,9 @@ public sealed class TacticalFigures : IDisposable
 
                         if (hitStopSec > 0f)
                         {
+                            struckDrawn.PendingClip = null;
                             struckDrawn.HitStopRemaining = MathF.Max(struckDrawn.HitStopRemaining, hitStopSec);
+                            struckDrawn.HitStopJustStarted = true;
                             struckDrawn.Figure.SetPaused(true);
                         }
 
@@ -598,11 +601,7 @@ public sealed class TacticalFigures : IDisposable
     /// </summary>
     private void ShowShots(GameAreaContext ctx, TacticsState state, string areaId, string? partyBody, long nowMs, Func<float, float, float> groundAt)
     {
-        if (!ReferenceEquals(_shotVisualSet, ctx.Set))
-        {
-            RetireShotMeshes();
-            _shotVisualSet = ctx.Set;
-        }
+        SyncModuleSet(ctx.Set);
 
         HashSet<long> flying = [];
         foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && shot.Continuous))
@@ -709,6 +708,16 @@ public sealed class TacticalFigures : IDisposable
         return (appearance, scale, spin);
     }
 
+    /// <summary>Retires cached per-module-set projectile meshes whenever the active module set changes or clears.</summary>
+    public void SyncModuleSet(ModuleSet? set)
+    {
+        if (!ReferenceEquals(_shotVisualSet, set))
+        {
+            RetireShotMeshes();
+            _shotVisualSet = set;
+        }
+    }
+
     private void RetireShotMeshes()
     {
         if (_shotMeshHandles.Count > 0)
@@ -734,6 +743,35 @@ public sealed class TacticalFigures : IDisposable
         _fx.EmitFacts(facts.Appearances);
     }
 
+    internal static List<TweenSegment> BuildShotFlightSegments(Vector3 offset, float seconds, float spinDegPerSec)
+    {
+        List<TweenSegment> flight = [TweenSegment.Move(offset, Vector3.Zero, seconds, TweenEasing.Linear)];
+        if (MathF.Abs(spinDegPerSec) > 1e-4f && seconds > 0f)
+        {
+            float totalDeg = spinDegPerSec * seconds;
+            int steps = Math.Max(1, (int)MathF.Ceiling(MathF.Abs(totalDeg) / 90f));
+            float stepSeconds = seconds / steps;
+            for (int i = 0; i < steps; i++)
+            {
+                float a0 = (totalDeg * i / steps) * (MathF.PI / 180f);
+                float a1 = (totalDeg * (i + 1) / steps) * (MathF.PI / 180f);
+                TweenSegment rot = TweenSegment.Rotate(
+                    Quaternion.CreateFromAxisAngle(Vector3.UnitX, a0),
+                    Quaternion.CreateFromAxisAngle(Vector3.UnitX, a1),
+                    stepSeconds,
+                    TweenEasing.Linear);
+                if (i > 0)
+                {
+                    rot = rot.At(stepSeconds * i);
+                }
+
+                flight.Add(rot);
+            }
+        }
+
+        return flight;
+    }
+
     /// <summary>Starts the Engine tweens <see cref="Show"/> chose; call after the scene it drew is published, so each starts from what was shown before.</summary>
     public void StartTweens()
     {
@@ -742,13 +780,7 @@ public sealed class TacticalFigures : IDisposable
         {
             if (elapsed < seconds)
             {
-                List<TweenSegment> flight = [TweenSegment.Move(offset, Vector3.Zero, seconds, TweenEasing.Linear)];
-                if (MathF.Abs(spinDegPerSec) > 1e-4f)
-                {
-                    float totalRad = spinDegPerSec * seconds * (MathF.PI / 180f);
-                    flight.Add(TweenSegment.Rotate(Quaternion.Identity, Quaternion.CreateFromAxisAngle(Vector3.UnitX, totalRad), seconds, TweenEasing.Linear));
-                }
-
+                List<TweenSegment> flight = BuildShotFlightSegments(offset, seconds, spinDegPerSec);
                 _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, flight.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Replace, elapsed)));
             }
         }
@@ -872,19 +904,30 @@ public sealed class TacticalFigures : IDisposable
 
     private void AdvanceHitStops(float presentSeconds)
     {
-        if (presentSeconds <= 0f)
-        {
-            return;
-        }
-
         foreach (Drawn drawn in _bodies.Values)
         {
             if (drawn.HitStopRemaining > 0f)
             {
-                drawn.HitStopRemaining = MathF.Max(0f, drawn.HitStopRemaining - presentSeconds);
-                if (drawn.HitStopRemaining <= 0f && drawn.Figure.IsPaused)
+                if (drawn.HitStopJustStarted)
                 {
-                    drawn.Figure.SetPaused(false);
+                    drawn.HitStopJustStarted = false;
+                    continue;
+                }
+
+                if (presentSeconds <= 0f)
+                {
+                    continue;
+                }
+
+                drawn.HitStopRemaining = MathF.Max(0f, drawn.HitStopRemaining - presentSeconds);
+                if (drawn.HitStopRemaining <= 0f)
+                {
+                    if (drawn.Figure.IsPaused)
+                    {
+                        drawn.Figure.SetPaused(false);
+                    }
+
+                    drawn.FlushPendingClip();
                 }
             }
         }
@@ -1352,8 +1395,7 @@ public sealed class TacticalFigures : IDisposable
                 : drawn.Figure.HasAnimation(phase.Phase) ? phase.Phase
                 : (phase.Phase is "windup" or "commit" or "effect") && drawn.Figure.HasAnimation("attack") ? "attack"
                 : phase.Phase;
-            drawn.Figure.PlayTimed(clip, seconds, elapsed);
-            drawn.Standing = null;
+            drawn.PlayTimedOrDefer(clip, seconds, elapsed);
         }
 
         // Earlier phases' FX play out unless the action is cut short.
@@ -1598,7 +1640,50 @@ public sealed class TacticalFigures : IDisposable
             if (Standing != animation)
             {
                 Standing = animation;
-                Figure.Play(animation, loop: true);
+                if (HitStopRemaining > 0f)
+                {
+                    PendingClip = (animation, true, null, 0f);
+                }
+                else
+                {
+                    Figure.Play(animation, loop: true);
+                }
+            }
+        }
+
+        public void PlayTimedOrDefer(string clip, float seconds, float elapsed)
+        {
+            Standing = null;
+            if (HitStopRemaining > 0f)
+            {
+                PendingClip = (clip, false, seconds, elapsed);
+            }
+            else
+            {
+                Figure.PlayTimed(clip, seconds, elapsed);
+            }
+        }
+
+        public void FlushPendingClip()
+        {
+            if (PendingClip is not { } pending)
+            {
+                return;
+            }
+
+            PendingClip = null;
+            if (Dead)
+            {
+                return;
+            }
+
+            if (pending.TimedDuration is float dur)
+            {
+                Figure.PlayTimed(pending.Clip, dur, pending.TimedElapsed);
+            }
+            else
+            {
+                Figure.Play(pending.Clip, loop: pending.Loop);
             }
         }
 
@@ -1640,6 +1725,12 @@ public sealed class TacticalFigures : IDisposable
 
         /// <summary>Remaining presentation seconds to hold this figure's flinch animation paused for hit-stop (#12153).</summary>
         public float HitStopRemaining { get; set; }
+
+        /// <summary>True on the impact update where hit-stop began so the impact frame holds before timing down (#12153).</summary>
+        public bool HitStopJustStarted { get; set; }
+
+        /// <summary>Clip transition deferred while hit-stop holds the impact pose, reconciled on release (#12153).</summary>
+        public (string Clip, bool Loop, float? TimedDuration, float TimedElapsed)? PendingClip { get; set; }
 
         /// <summary>Cached facing polarity for socket attachment emission (#11952).</summary>
         public bool FaceRight { get; set; } = true;

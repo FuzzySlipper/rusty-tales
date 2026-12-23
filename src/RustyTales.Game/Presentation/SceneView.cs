@@ -254,6 +254,8 @@ internal sealed class SceneView : IDisposable
     private float _fpsBodyActionRemaining;
     private (string Clip, long StartMs)? _fpsBodyAction;
     private float _fpsHitStopRemaining;
+    private bool _fpsHitStopJustStarted;
+    private (string Clip, bool Loop, float? TimedDuration, float TimedElapsed)? _pendingFpsClip;
     private float _fpsBodyEyeHeight;
     private Vector3 _fpsBodyOffset;
     private Vector3 _lastFpsCameraEye;
@@ -528,6 +530,7 @@ internal sealed class SceneView : IDisposable
         _activeSession = session;
         List<PlayFact> news = session.TakeSceneFacts();
         _lights.ShowCampaign(session.Campaign);
+        _tactical.SyncModuleSet(session.Set);
         List<AppearanceFact> facts = [];
         List<MeshJointAttachment> jointAttachments = [];
         bool paperdoll = false;
@@ -742,6 +745,7 @@ internal sealed class SceneView : IDisposable
                 if (_tactical.ConsumeHitStop(out float rtHitStop) && _showingFpsBody && _partyLeader is not null)
                 {
                     _fpsHitStopRemaining = MathF.Max(_fpsHitStopRemaining, rtHitStop);
+                    _fpsHitStopJustStarted = true;
                     _partyLeader.SetPaused(true);
                 }
 
@@ -1050,14 +1054,27 @@ internal sealed class SceneView : IDisposable
                 bool hitStopHeld = false;
                 if (_fpsHitStopRemaining > 0f)
                 {
-                    _fpsHitStopRemaining = MathF.Max(0f, _fpsHitStopRemaining - (float)_presentSeconds);
-                    if (_fpsHitStopRemaining > 0f)
+                    if (_fpsHitStopJustStarted)
                     {
+                        _fpsHitStopJustStarted = false;
                         hitStopHeld = true;
                     }
-                    else if (fpsLeader.IsPaused)
+                    else
                     {
-                        fpsLeader.SetPaused(false);
+                        _fpsHitStopRemaining = MathF.Max(0f, _fpsHitStopRemaining - (float)_presentSeconds);
+                        if (_fpsHitStopRemaining > 0f)
+                        {
+                            hitStopHeld = true;
+                        }
+                        else
+                        {
+                            if (fpsLeader.IsPaused)
+                            {
+                                fpsLeader.SetPaused(false);
+                            }
+
+                            FlushPendingFpsClip(fpsLeader);
+                        }
                     }
                 }
 
@@ -1072,7 +1089,7 @@ internal sealed class SceneView : IDisposable
                     if (_fpsBodyWalkHold <= 0f && _fpsBodyStanding == "walk")
                     {
                         string idleClip = fpsLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
-                        fpsLeader.Play(idleClip, loop: true);
+                        PlayFpsClip(fpsLeader, idleClip, loop: true);
                         _fpsBodyStanding = "idle";
                     }
                 }
@@ -1916,7 +1933,7 @@ internal sealed class SceneView : IDisposable
                     {
                         float into = (phase.StartMs - phase.ActionStartMs) / 1000f;
                         float whole = MathF.Max(0.08f, phase.ActionMs / 1000f);
-                        _partyLeader.PlayTimed(own, whole, into);
+                        PlayFpsClipTimed(_partyLeader, own, whole, into);
                         _fpsBodyAction = (own, phase.ActionStartMs);
                         _fpsBodyActionRemaining = MathF.Max(0.08f, whole - into);
                     }
@@ -1933,7 +1950,7 @@ internal sealed class SceneView : IDisposable
                         : _partyLeader.HasAnimation("attack") ? "attack"
                         : phase.Phase;
                     float dur = MathF.Max(0.08f, phase.DurationMs / 1000f);
-                    _partyLeader.PlayTimed(clip, dur, 0f);
+                    PlayFpsClipTimed(_partyLeader, clip, dur, 0f);
                     _fpsBodyAction = null;
                     _fpsBodyActionRemaining = dur;
                     _fpsBodyStanding = null;
@@ -1945,14 +1962,8 @@ internal sealed class SceneView : IDisposable
             {
                 _fpsBodyActionRemaining = 0f;
                 _fpsBodyAction = null;
-                _fpsHitStopRemaining = 0f;
-                if (_partyLeader.IsPaused)
-                {
-                    _partyLeader.SetPaused(false);
-                }
-
                 string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
-                _partyLeader.Play(idleClip, loop: true);
+                PlayFpsClip(_partyLeader, idleClip, loop: true);
                 _fpsBodyStanding = "idle";
             }
         }
@@ -1970,7 +1981,7 @@ internal sealed class SceneView : IDisposable
                     long actionMs = activeRunning.Durations.Sum();
                     float into = MathF.Max(0f, (state.Clock.ElapsedMs - actionStartMs) / 1000f);
                     float whole = MathF.Max(0.08f, actionMs / 1000f);
-                    _partyLeader.PlayTimed(own, whole, into);
+                    PlayFpsClipTimed(_partyLeader, own, whole, into);
                     _fpsBodyAction = (own, actionStartMs);
                     _fpsBodyActionRemaining = MathF.Max(0.08f, whole - into);
                     _fpsBodyStanding = null;
@@ -1993,14 +2004,14 @@ internal sealed class SceneView : IDisposable
                         string walkClip = _partyLeader.HasAnimation("fps_walk") ? "fps_walk"
                             : _partyLeader.HasAnimation("walk") ? "walk"
                             : "idle";
-                        _partyLeader.Play(walkClip, loop: true);
+                        PlayFpsClip(_partyLeader, walkClip, loop: true);
                         _fpsBodyStanding = "walk";
                     }
                 }
                 else if (_fpsBodyStanding is null && _fpsBodyWalkHold <= 0f)
                 {
                     string idleClip = _partyLeader.HasAnimation("fps_idle") ? "fps_idle" : "idle";
-                    _partyLeader.Play(idleClip, loop: true);
+                    PlayFpsClip(_partyLeader, idleClip, loop: true);
                     _fpsBodyStanding = "idle";
                 }
             }
@@ -2024,6 +2035,46 @@ internal sealed class SceneView : IDisposable
         _lastFpsCameraPitch = livePitch;
         _hasLastFpsCamera = true;
         return true;
+    }
+
+    private void PlayFpsClip(IFigure leader, string clip, bool loop)
+    {
+        if (_fpsHitStopRemaining > 0f)
+        {
+            _pendingFpsClip = (clip, loop, null, 0f);
+            return;
+        }
+
+        leader.Play(clip, loop: loop);
+    }
+
+    private void PlayFpsClipTimed(IFigure leader, string clip, float duration, float elapsed)
+    {
+        if (_fpsHitStopRemaining > 0f)
+        {
+            _pendingFpsClip = (clip, false, duration, elapsed);
+            return;
+        }
+
+        leader.PlayTimed(clip, duration, elapsed);
+    }
+
+    private void FlushPendingFpsClip(IFigure leader)
+    {
+        if (_pendingFpsClip is not { } pending)
+        {
+            return;
+        }
+
+        _pendingFpsClip = null;
+        if (pending.TimedDuration is float dur)
+        {
+            leader.PlayTimed(pending.Clip, dur, pending.TimedElapsed);
+        }
+        else
+        {
+            leader.Play(pending.Clip, loop: pending.Loop);
+        }
     }
 
     private void EmitFpsBody(IFigure fpsLeaderFig, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
@@ -2139,6 +2190,8 @@ internal sealed class SceneView : IDisposable
         _fpsBodyActionRemaining = 0f;
         _fpsBodyAction = null;
         _fpsHitStopRemaining = 0f;
+        _fpsHitStopJustStarted = false;
+        _pendingFpsClip = null;
         _hasLastFpsCamera = false;
     }
 

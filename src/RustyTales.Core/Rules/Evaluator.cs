@@ -1139,15 +1139,16 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             {
                 Creature self = scope.Self ?? throw new ExpressionException("class_level() needs a self creature, but none was given.", call.Column);
                 string classId = Evaluate(call.Arguments[0]).Text;
-                int colon = classId.IndexOf(':');
-                string localId = colon >= 0 ? classId[(colon + 1)..] : classId;
+                bool qualified = classId.Contains(':');
                 IReadOnlyDictionary<Definition, int> classes = self.ClassLevels.Count > 0 || self.Class is null || self.Level is not int level
                     ? self.ClassLevels
                     : new Dictionary<Definition, int> { [self.Class] = level };
                 foreach ((Definition characterClass, int classLevel) in classes)
                 {
-                    if (string.Equals(characterClass.Id, localId, StringComparison.Ordinal)
-                        || string.Equals(characterClass.QualifiedId, classId, StringComparison.Ordinal))
+                    bool matches = qualified
+                        ? string.Equals(characterClass.QualifiedId, classId, StringComparison.Ordinal)
+                        : string.Equals(characterClass.Id, classId, StringComparison.Ordinal);
+                    if (matches)
                     {
                         return Value.Of(classLevel);
                     }

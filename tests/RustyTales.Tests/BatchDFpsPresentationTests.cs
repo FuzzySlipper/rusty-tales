@@ -344,13 +344,47 @@ public sealed class BatchDFpsPresentationTests
                 Assert.Contains(view.PublishedAppearances, f => f.Appearance == view.PartyProjectileAppearance);
                 Assert.Equal(1, view.TacticalShotMeshCacheCount);
 
-                // Retiring the module set by showing a fresh session with a different ModuleSet releases cached shot meshes.
-                ModuleLibrary otherLibrary = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
-                GameSession otherSession = new(otherLibrary);
-                TalesDebugModule otherDebug = new(otherSession, engine, () => { });
-                Assert.True(otherDebug.Start("shotmesh-camp", "702").Succeeded);
-                Assert.NotSame(session.Set, otherSession.Set);
-                view.Show(otherSession);
+                // Retiring the module set by switching to a non-tactical campaign releases cached shot meshes immediately (R12147-1).
+                string quietCampDir = WriteModule(
+                    scratch,
+                    "shotmesh-quiet",
+                    """{ "format": 1, "id": "shotmesh-quiet", "kind": "campaign", "version": "0.1.0", "title": "Quiet", "requires": [{ "id": "shotmesh-rules", "version": "^0.1.0" }, { "id": "shotmesh-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+                    ("quiet.json", """
+                    [
+                      {
+                        "type": "character",
+                        "id": "lead",
+                        "name": "Lead",
+                        "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                        "stats": { "str": 10 },
+                        "progression": { "creation": "shotmesh-rules:std", "levels": [{ "class": "shotmesh-rules:marine", "gain": 10 }], "experience": 0 }
+                      },
+                      {
+                        "type": "area",
+                        "id": "hall",
+                        "name": "Hall",
+                        "map": ["+--+", "|  |", "+--+"],
+                        "entries": { "start": { "at": [0, 0], "facing": "north" } }
+                      },
+                      {
+                        "type": "campaign",
+                        "id": "main",
+                        "name": "Quiet",
+                        "party": { "min": 1, "max": 4 },
+                        "starting_party": ["lead"],
+                        "start": { "area": "hall", "entry": "start" }
+                      }
+                    ]
+                    """));
+                List<string> quietContainers = new[] { rulesDir, artDir, quietCampDir }
+                    .Select(path => EngineContentTests.Pack(path, scratch))
+                    .ToList();
+                ModuleLibrary quietLibrary = new(_ => quietContainers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                GameSession quietSession = new(quietLibrary);
+                TalesDebugModule quietDebug = new(quietSession, engine, () => { });
+                Assert.True(quietDebug.Start("shotmesh-quiet", "702").Succeeded);
+                Assert.NotSame(session.Set, quietSession.Set);
+                view.Show(quietSession);
                 Assert.Equal(0, view.TacticalShotMeshCacheCount);
             });
         }
@@ -358,6 +392,34 @@ public sealed class BatchDFpsPresentationTests
         {
             host.Call(_ => view?.Dispose());
         }
+    }
+
+    [Fact]
+    public void GridShotSpin_PreservesFullTurnsAt125MsAndNegativeSpin()
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            // 1-second flight at 720 deg/sec = 2 full turns; must rotate +90 deg around X at 125 ms and +180 deg at 250 ms (R12147-2).
+            List<TweenSegment> segments = TacticalFigures.BuildShotFlightSegments(new Vector3(0f, 0f, -2f), 1.0f, 720f);
+            TweenSample at125 = engine.Tween.Sample(new TweenSampleRequest(segments.ToArray(), 1, false, false, 0.125));
+            Vector3 upAt125 = Vector3.Transform(Vector3.UnitY, at125.Rotation);
+            Assert.True(MathF.Abs(upAt125.Y) < 0.05f && upAt125.Z > 0.95f, $"Expected +90 deg X spin at 125ms (+Y -> +Z), got {upAt125}");
+
+            TweenSample at250 = engine.Tween.Sample(new TweenSampleRequest(segments.ToArray(), 1, false, false, 0.250));
+            Vector3 upAt250 = Vector3.Transform(Vector3.UnitY, at250.Rotation);
+            Assert.True(upAt250.Y < -0.95f, $"Expected +180 deg X spin at 250ms (+Y -> -Y), got {upAt250}");
+
+            TweenSample at625 = engine.Tween.Sample(new TweenSampleRequest(segments.ToArray(), 1, false, false, 0.625));
+            Vector3 upAt625 = Vector3.Transform(Vector3.UnitY, at625.Rotation);
+            Assert.True(MathF.Abs(upAt625.Y) < 0.05f && upAt625.Z > 0.95f, $"Expected +450 deg X spin at 625ms (+Y -> +Z), got {upAt625}");
+
+            // Negative spin preserves sign (-90 deg around X at 125 ms: +Y -> -Z).
+            List<TweenSegment> negSegments = TacticalFigures.BuildShotFlightSegments(new Vector3(0f, 0f, -2f), 1.0f, -720f);
+            TweenSample negAt125 = engine.Tween.Sample(new TweenSampleRequest(negSegments.ToArray(), 1, false, false, 0.125));
+            Vector3 upNeg125 = Vector3.Transform(Vector3.UnitY, negAt125.Rotation);
+            Assert.True(MathF.Abs(upNeg125.Y) < 0.05f && upNeg125.Z < -0.95f, $"Expected -90 deg X spin at 125ms (+Y -> -Z), got {upNeg125}");
+        });
     }
 
     [Fact]
@@ -395,47 +457,119 @@ public sealed class BatchDFpsPresentationTests
                 // 1. Confirmed hit on dummy (standing straight ahead at [25, 22], party at [25, 25] facing north):
                 session.Execute(engine, "act strike");
                 view.Show(session);
+                view.Tick();
                 // Advance to effect phase (windup 60ms + commit 60ms = 120ms -> strike hits!).
                 session.Execute(engine, "wait 140ms");
+                view.Advance(simulationStep: 2, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
                 view.Show(session);
+                view.Tick();
 
                 Assert.True(view.FpsHitStopRemaining > 0.05f, $"Expected ~0.08s FPS hit-stop, got {view.FpsHitStopRemaining}");
-                Assert.True(fpsRig.IsPaused, "Expected rigged FPS arms to be paused during hit_stop_ms.");
-                Assert.True(view.IsTacticalBodyPaused("dummy"), "Expected struck enemy flinch to be paused during hit_stop_ms.");
+                Assert.True(fpsRig.IsPaused, "Expected rigged FPS arms to be paused through impact Tick.");
+                Assert.True(view.IsTacticalBodyPaused("dummy"), "Expected struck enemy flinch to be paused through impact Tick.");
                 float shakeAtImpact = view.RealtimeCameraImpulseRemaining;
                 Assert.True(shakeAtImpact > 0.1f, "Expected camera shake/kick to start on impact.");
 
-                // 2. Advance 40ms of presentation & world time: still held paused, camera shake keeps ticking, rules clock keeps running!
+                // 2. Advance 40ms of presentation & world time + let the party action finish (ActionDoneFact) while hit-stop is still active (R12153-1):
                 long clockBefore = session.Runner!.State.Clock.ElapsedMs;
-                session.Execute(engine, "wait 40ms");
-                Assert.Equal(clockBefore + 40, session.Runner.State.Clock.ElapsedMs);
+                session.Execute(engine, "wait 220ms");
+                Assert.Equal(clockBefore + 220, session.Runner.State.Clock.ElapsedMs);
 
-                view.Advance(simulationStep: 2, admittedSteps: 2, stepSeconds: 0.02, hostSeconds: 0.04);
+                view.Advance(simulationStep: 3, admittedSteps: 2, stepSeconds: 0.02, hostSeconds: 0.04);
+                view.Show(session);
                 view.Tick();
-                Assert.True(fpsRig.IsPaused, "FPS rig should still be held halfway through 80ms hit-stop.");
+                Assert.True(fpsRig.IsPaused, "FPS rig must stay paused across ActionDoneFact while hit-stop is still active.");
                 Assert.True(view.IsTacticalBodyPaused("dummy"), "Struck figure should still be held halfway through 80ms hit-stop.");
                 Assert.True(view.RealtimeCameraImpulseRemaining < shakeAtImpact, "Camera shake/kick must keep ticking through hit-stop.");
 
-                // 3. Advance another 50ms of presentation time (total 90ms > 80ms): both resume cleanly!
-                view.Advance(simulationStep: 4, admittedSteps: 2, stepSeconds: 0.025, hostSeconds: 0.05);
+                // 3. Advance another 50ms of presentation time (total 90ms > 80ms): both resume cleanly and reconcile deferred idle!
+                view.Advance(simulationStep: 5, admittedSteps: 2, stepSeconds: 0.025, hostSeconds: 0.05);
                 view.Tick();
                 Assert.Equal(0f, view.FpsHitStopRemaining);
                 Assert.False(fpsRig.IsPaused, "FPS rig must resume after hit_stop_ms elapses.");
                 Assert.False(view.IsTacticalBodyPaused("dummy"), "Struck figure must resume after hit_stop_ms elapses.");
-
-                // Wait for recovery to finish.
-                session.Execute(engine, "wait 300ms");
-                view.Show(session);
+                Assert.Equal("idle", view.FpsBodyStanding);
 
                 // 4. Miss: turn away from dummy and strike empty air -> NO hit-stop!
                 session.Execute(engine, "turn right 180");
                 session.Execute(engine, "act strike");
                 session.Execute(engine, "wait 140ms");
+                view.Advance(simulationStep: 6, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
                 view.Show(session);
+                view.Tick();
 
                 Assert.Equal(0f, view.FpsHitStopRemaining);
                 Assert.False(fpsRig.IsPaused, "A miss must NOT trigger hit-stop pause on the FPS rig.");
                 Assert.False(view.IsTacticalBodyPaused("dummy"), "A miss must NOT pause unhit figures.");
+            });
+        }
+        finally
+        {
+            host.Call(_ => view?.Dispose());
+        }
+    }
+
+    [Fact]
+    public void HitStopMs_Short15MsCueHoldsImpactFrameAt60Hz_AndDefersStruckEnemyPhaseTransition()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = BuildFixture(
+            scratch,
+            "shortstop",
+            extraHitCueFields: "\"hit_stop_ms\": 15, \"shake\": 0.2");
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        SceneView? view = null;
+        try
+        {
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                GameSession session = new(library);
+                TalesDebugModule debug = new(session, engine, () => { });
+                Assert.True(debug.Start("shortstop-camp", "705").Succeeded);
+
+                CampaignRunner runner = session.Runner!;
+                runner.DisposeSpatial();
+                runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+
+                view = new SceneView(engine, library);
+                view.Advance(simulationStep: 1, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
+                view.Show(session);
+                view.Tick();
+
+                IFigure fpsRig = Assert.IsAssignableFrom<IFigure>(view.PartyLeaderFigure);
+
+                // R12153-2: Advance(16ms) -> Show(hit with 15ms cue) -> Tick() must keep BOTH rigs paused through the impact frame.
+                session.Execute(engine, "act strike");
+                session.Execute(engine, "wait 140ms");
+                view.Advance(simulationStep: 2, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
+                view.Show(session);
+                view.Tick();
+                Assert.True(fpsRig.IsPaused, "15ms hit-stop must hold FPS rig through the 16ms impact frame's Tick.");
+                Assert.True(view.IsTacticalBodyPaused("dummy"), "15ms hit-stop must hold struck enemy through the 16ms impact frame's Tick.");
+
+                // R12153-1: An enemy ActionPhaseFact arriving during hit-stop must NOT unpause the struck enemy until the hold expires.
+                string areaId = runner.State.Area.QualifiedId;
+                long nowMs = runner.State.Clock.ElapsedMs;
+                AreaScene areaScene = new(runner.State.Area, new GameAreaContext(session.Rules!, session.Set!, runner, runner.State.Area));
+                view.Tactical.Show(
+                    areaScene,
+                    [new ActionPhaseFact(areaId, "dummy", "d1", "shortstop-rules:strike", "windup", nowMs, 100, nowMs, 260)],
+                    (_, _) => 0f,
+                    new Vector3(25f, 1.45f, 25f),
+                    -Vector3.UnitZ);
+                Assert.True(view.IsTacticalBodyPaused("dummy"), "Enemy phase transition during active hit-stop must defer clip replacement and stay paused.");
+
+                // Following 16ms update (> 15ms) resumes both figures cleanly and flushes the deferred phase clip.
+                view.Advance(simulationStep: 3, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
+                view.Tick();
+                Assert.Equal(0f, view.FpsHitStopRemaining);
+                Assert.False(fpsRig.IsPaused, "15ms hit-stop must resume FPS rig on the following 16ms update.");
+                Assert.False(view.IsTacticalBodyPaused("dummy"), "15ms hit-stop must resume struck enemy on the following 16ms update.");
             });
         }
         finally

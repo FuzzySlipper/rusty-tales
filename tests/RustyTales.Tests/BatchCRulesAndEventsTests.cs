@@ -181,16 +181,54 @@ public sealed class BatchCRulesAndEventsTests
                 "eligible": "class_level('cleric') > 0 or class_level('fighter') > 0"
               },
               {
+                "type": "event", "id": "cleric_only_hall", "kind": "training",
+                "text": "Cleric Sanctuary.",
+                "eligible": "class_level('batchc-rules:cleric') > 0"
+              },
+              {
+                "type": "event", "id": "wrong_module_hall", "kind": "training",
+                "text": "Foreign Cleric Hall.",
+                "eligible": "class_level('other:cleric') > 0"
+              },
+              {
                 "type": "event", "id": "open_hall", "kind": "training",
                 "text": "Open Hall."
               },
               {
+                "type": "character", "id": "vex", "name": "Vex",
+                "race": "batchc-rules:human",
+                "stats": { "str": 14 },
+                "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
+                "progression": { "levels": [{ "class": "batchc-rules:thief", "gain": 6 }], "experience": 1500 },
+                "belongings": { "balances": { "gold": 500 } }
+              },
+              {
+                "type": "character", "id": "bram", "name": "Bram",
+                "race": "batchc-rules:human",
+                "stats": { "str": 14 },
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "progression": {
+                  "levels": [
+                    { "class": "batchc-rules:fighter", "gain": 6 },
+                    { "class": "batchc-rules:cleric", "gain": 4 }
+                  ],
+                  "experience": 2500
+                },
+                "belongings": { "balances": { "gold": 500 } }
+              },
+              {
                 "type": "area", "id": "hall", "name": "Hall",
                 "map": ["+--+--+--+", "|        |", "+--+--+--+"],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "cells": [
+                  { "at": [1, 0], "event": "cleric_only_hall" },
+                  { "at": [2, 0], "event": "open_hall" }
+                ]
               },
               {
                 "type": "campaign", "id": "tale", "name": "Tale",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["vex", "bram"],
                 "start": { "area": "hall", "entry": "start" }
               }
             ]
@@ -203,9 +241,18 @@ public sealed class BatchCRulesAndEventsTests
         Character clericFighter = MakeHero(set, "Bram", "fighter", level: 1, secondClassId: "cleric", secondLevel: 1, gold: 500, xp: 2500);
         CampaignRunner runner = StartCampaign(set, [thief, clericFighter]);
 
-        Definition clericHall = set.Rules!.Find(DefinitionTypes.Event, "cleric_hall", out _)!;
-        TrainingDomain.StateOf(runner.State.Domains).Open = clericHall;
+        // R12101-2: qualified class_level must match module qualifier, not only local ID.
+        Definition wrongModuleHall = set.Rules!.Find(DefinitionTypes.Event, "wrong_module_hall", out _)!;
+        TrainingDomain.StateOf(runner.State.Domains).Open = wrongModuleHall;
+        TextFact wrongSnap = runner.Trainer.Snapshot()!;
+        Assert.Contains("[1] Vex:", wrongSnap.Text);
+        Assert.Contains("[2] Bram:", wrongSnap.Text);
+        Assert.Equal(2, wrongSnap.Text.Split("(ineligible)").Length - 1);
+        Assert.Contains(runner.Execute("train 2 --class cleric", DeterministicRandom.Shared), f => f is RefusedFact);
 
+        // Matching qualified secondary class admits Bram while refusing Vex.
+        Definition clericOnlyHall = set.Rules!.Find(DefinitionTypes.Event, "cleric_only_hall", out _)!;
+        TrainingDomain.StateOf(runner.State.Domains).Open = clericOnlyHall;
         TextFact snap = runner.Trainer.Snapshot()!;
         Assert.Contains("[1] Vex:", snap.Text);
         Assert.Contains("(ineligible)", snap.Text);
@@ -235,6 +282,19 @@ public sealed class BatchCRulesAndEventsTests
         List<PlayFact> thiefTrained = runner.Execute("train 1", DeterministicRandom.Shared);
         Assert.DoesNotContain(thiefTrained, f => f is RefusedFact);
         Assert.Equal(2, runner.State.Party[0].Level);
+
+        // R12101-1: golden tales play transcript stepping into the secondary-class-restricted hall and open hall.
+        scratch.Write("train.script", """
+            east
+            train 1
+            train 2 --class cleric
+            leave
+            east
+            train 1
+            leave
+            """);
+        Golden.Verify("training-eligible.txt", CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", campDir, "--seed", "7", "--script", "train.script"]));
     }
 
     [Fact]
