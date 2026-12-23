@@ -400,7 +400,7 @@ public sealed class TagsAndDamageTypeTests
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "definition.tag" && (d.JsonPath?.Contains("tags[0]") ?? false));
         Assert.Contains(set.Diagnostics, d => d.Rule == "definition.field-value" && (d.JsonPath?.Contains("multiplier") ?? false));
-        Assert.Contains(set.Diagnostics, d => d.Rule == "definition.field-required" && d.Message.Contains("damage_type modifier"));
+        Assert.Contains(set.Diagnostics, d => d.Rule == "definition.field-required" && d.Message.Contains("damage_type or outgoing_damage modifier"));
         Assert.Contains(set.Diagnostics, d => d.Rule == "definition.field-value" && (d.JsonPath?.Contains("damage_type") ?? false) && d.Message.Contains("reserved"));
 
         ModuleSet exprSet = ModuleLoader.Load(Path.Combine(modules.Root, "bad-expr"), [modules.Root]);

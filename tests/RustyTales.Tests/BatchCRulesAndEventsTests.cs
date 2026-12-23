@@ -301,57 +301,199 @@ public sealed class BatchCRulesAndEventsTests
     public void PartySum_ComputesGoldBoxPartyStrength_WithMulticlassAndDeadMembers_AndBranchesThreshold()
     {
         using TempModules scratch = new();
-        WriteCoreRuleset(scratch);
-        string campDir = scratch.Module("strength-camp", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
-        scratch.Write("strength-camp/campaign.json", """
+        scratch.Module("strength-art", "assets");
+        string rulesDir = scratch.Module("strength-rules", "ruleset");
+        scratch.Write("strength-rules/rules.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "attribute", "id": "thac0", "name": "THAC0", "min": 1, "max": 25 },
+              { "type": "attribute", "id": "ac", "name": "AC", "min": -10, "max": 10 },
+              { "type": "track", "id": "hp", "name": "Hit Points", "min": -10, "max": "10", "from_levels": true },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 1000, "hp": "10" }] },
+              { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "6" }, { "xp": 1000, "hp": "6" }, { "xp": 2000, "hp": "6" }] },
+              { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "4" }, { "xp": 1000, "hp": "4" }, { "xp": 2000, "hp": "4" }] },
+              { "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "round_seconds": 6, "initiative_mode": "elective", "budget": [{ "id": "action", "per_turn": 1 }], "defeated": "self.hp <= 0", "dead": "self.hp <= -10" }
+            ]
+            """);
+
+        // Full Gold Box PARTYSTRENGTH expression: biased THAC0 (*5), max HP, biased AC (*5), cleric (*4), mage (*8), skipping dead members.
+        const string strengthExpr = "floor(party_sum(if self.dead then 0 else (20 - self.thac0) * 5 + self.max_hp + (10 - self.ac) * 5 + class_level('cleric') * 4 + class_level('mage') * 8) / 10)";
+
+        string partialCampDir = scratch.Module("strength-partial", "campaign", requires: """{ "id": "strength-rules", "version": "^0.1.0" }, { "id": "strength-art", "version": "^0.1.0" }""");
+        scratch.Write("strength-partial/campaign.json", $$"""
             [
               { "type": "variable", "id": "tier", "value_type": "text", "initial": "'none'" },
+              { "type": "variable", "id": "score", "value_type": "number", "initial": "0" },
+              {
+                "type": "character", "id": "aric", "name": "Aric",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 18, "ac": 6 },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": {
+                  "levels": [
+                    { "class": "strength-rules:fighter", "gain": 6 },
+                    { "class": "strength-rules:fighter", "gain": 5 },
+                    { "class": "strength-rules:cleric", "gain": 3 },
+                    { "class": "strength-rules:cleric", "gain": 3 },
+                    { "class": "strength-rules:cleric", "gain": 3 }
+                  ]
+                }
+              },
+              {
+                "type": "character", "id": "bram", "name": "Bram",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 19, "ac": 8 },
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "strength-rules:fighter", "gain": 10 }] }
+              },
+              {
+                "type": "event", "id": "record_and_check", "kind": "set",
+                "variable": "score", "value": "{{strengthExpr}}",
+                "next": "check_strength"
+              },
               {
                 "type": "event", "id": "check_strength", "kind": "branch",
                 "branches": [
-                  {
-                    "when": "floor(party_sum(if self.dead then 0 else self.max_hp + class_level('cleric') * 4 + class_level('mage') * 8) / 10) >= 5",
-                    "next": "strong_party"
-                  }
+                  { "when": "{{strengthExpr}} >= 8", "next": "strong_party" }
                 ],
                 "otherwise": "weak_party"
               },
-              { "type": "event", "id": "strong_party", "kind": "set", "variable": "tier", "value": "'strong'" },
-              { "type": "event", "id": "weak_party", "kind": "set", "variable": "tier", "value": "'weak'" },
+              { "type": "event", "id": "strong_party", "kind": "text", "text": "COMMISSION:STRONG", "next": "set_strong" },
+              { "type": "event", "id": "set_strong", "kind": "set", "variable": "tier", "value": "'strong'" },
+              { "type": "event", "id": "weak_party", "kind": "text", "text": "COMMISSION:WEAK", "next": "set_weak" },
+              { "type": "event", "id": "set_weak", "kind": "set", "variable": "tier", "value": "'weak'" },
+              {
+                "type": "event", "id": "slay_bram", "kind": "effect",
+                "member": 2,
+                "operations": [{ "op": "kill" }]
+              },
               {
                 "type": "area", "id": "plaza", "name": "Plaza",
                 "map": ["+--+--+--+", "|        |", "+--+--+--+"],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } },
                 "cells": [
-                  { "at": [1, 0], "event": "check_strength", "once": false }
+                  { "at": [1, 0], "event": "record_and_check", "once": false },
+                  { "at": [2, 0], "event": "slay_bram", "once": true }
                 ]
               },
               {
-                "type": "campaign", "id": "tale", "name": "Tale",
+                "type": "campaign", "id": "tale", "name": "Partial Strength Tale",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["aric", "bram"],
                 "start": { "area": "plaza", "entry": "start" }
               }
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
-        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        // Full 4-member roster campaign verifying all 4 slots (Aric 62 + Bram 25 + Lyra 51 + Dara 42 = 180 -> 18).
+        string fullCampDir = scratch.Module("strength-full", "campaign", requires: """{ "id": "strength-rules", "version": "^0.1.0" }, { "id": "strength-art", "version": "^0.1.0" }""");
+        scratch.Write("strength-full/campaign.json", $$"""
+            [
+              { "type": "variable", "id": "score", "value_type": "number", "initial": "0" },
+              {
+                "type": "character", "id": "aric", "name": "Aric",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 18, "ac": 6 },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": {
+                  "levels": [
+                    { "class": "strength-rules:fighter", "gain": 6 },
+                    { "class": "strength-rules:fighter", "gain": 5 },
+                    { "class": "strength-rules:cleric", "gain": 3 },
+                    { "class": "strength-rules:cleric", "gain": 3 },
+                    { "class": "strength-rules:cleric", "gain": 3 }
+                  ]
+                }
+              },
+              {
+                "type": "character", "id": "bram", "name": "Bram",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 19, "ac": 8 },
+                "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "strength-rules:fighter", "gain": 10 }] }
+              },
+              {
+                "type": "character", "id": "lyra", "name": "Lyra",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 19, "ac": 8 },
+                "vitals": { "tracks": { "hp": { "current": 12, "max": 12 } } },
+                "progression": {
+                  "levels": [
+                    { "class": "strength-rules:mage", "gain": 4 },
+                    { "class": "strength-rules:mage", "gain": 4 },
+                    { "class": "strength-rules:mage", "gain": 4 }
+                  ]
+                }
+              },
+              {
+                "type": "character", "id": "dara", "name": "Dara",
+                "race": "strength-rules:human",
+                "stats": { "thac0": 19, "ac": 7 },
+                "vitals": { "tracks": { "hp": { "current": 14, "max": 14 } } },
+                "progression": {
+                  "levels": [
+                    { "class": "strength-rules:cleric", "gain": 7 },
+                    { "class": "strength-rules:cleric", "gain": 7 }
+                  ]
+                }
+              },
+              {
+                "type": "event", "id": "record_and_check", "kind": "set",
+                "variable": "score", "value": "{{strengthExpr}}",
+                "next": "check_full"
+              },
+              {
+                "type": "event", "id": "check_full", "kind": "branch",
+                "branches": [
+                  { "when": "{{strengthExpr}} == 18", "next": "grand_party" }
+                ],
+                "otherwise": "not_grand"
+              },
+              { "type": "event", "id": "grand_party", "kind": "text", "text": "COMMISSION:GRAND_18" },
+              { "type": "event", "id": "not_grand", "kind": "text", "text": "COMMISSION:OTHER" },
+              {
+                "type": "area", "id": "plaza", "name": "Plaza",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "cells": [{ "at": [1, 0], "event": "record_and_check", "once": false }]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Full Strength Tale",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["aric", "bram", "lyra", "dara"],
+                "start": { "area": "plaza", "entry": "start" }
+              }
+            ]
+            """);
 
-        // Hero 1: Fighter 2 / Cleric 2 => max_hp = 20, cleric*4 = 8 => 28
-        // Hero 2 (dead): Mage 3 => skipped because self.dead is true => 0
-        // Total = 28 => floor(28 / 10) = 2 (< 5 => weak)
-        Character hero1 = MakeHero(set, "Aric", "fighter", level: 2, secondClassId: "cleric", secondLevel: 2);
-        Character hero2 = MakeHero(set, "Lyra", "mage", level: 3);
-        hero2.Durable.Dead = true;
+        // Verify exact score math on partial roster (Aric 62 + Bram 25 = 87 -> floor(87/10) = 8; without Aric's secondary cleric +12 it would be 7 < 8!)
+        ModuleSet partialSet = ModuleLoader.Load(partialCampDir, [scratch.Root]);
+        Assert.True(partialSet.IsValid, string.Join(Environment.NewLine, partialSet.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        Definition partialCamp = partialSet.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner partialRunner = new(partialSet.Rules!, CampaignRunner.NewState(partialSet.Rules!, partialCamp, CampaignRunner.StartingParty(partialSet.Rules!, partialCamp)!, seed: 7));
+        partialRunner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(8m, partialRunner.State.Variables["score"].Number);
+        Assert.Equal("strong", partialRunner.State.Variables["tier"].Text);
 
-        CampaignRunner runner = StartCampaign(set, [hero1, hero2]);
-        runner.Execute("east", DeterministicRandom.Shared);
-        Assert.Equal("weak", runner.State.Variables["tier"].Text);
+        // Authored kill event drops Bram (25), leaving Aric (62 -> floor(62/10) = 6 < 8 => weak)
+        partialRunner.Execute("east", DeterministicRandom.Shared);
+        partialRunner.Execute("west", DeterministicRandom.Shared);
+        Assert.Equal(6m, partialRunner.State.Variables["score"].Number);
+        Assert.Equal("weak", partialRunner.State.Variables["tier"].Text);
 
-        // Revive Hero 2: max_hp = 12, mage*8 = 24 => 36; Total = 28 + 36 = 64 => floor(64/10) = 6 (>= 5 => strong)
-        runner.State.Party[1].Durable.Dead = false;
-        runner.Execute("west", DeterministicRandom.Shared);
-        runner.Execute("east", DeterministicRandom.Shared);
-        Assert.Equal("strong", runner.State.Variables["tier"].Text);
+        // R12102-1: Deterministic seeded `tales play` runs exercising both threshold outcomes (and full 4-member roster = 18).
+        scratch.Write("both-sides.script", "east\neast\nwest\n");
+        string partialTranscript = CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", partialCampDir, "--seed", "7", "--script", "both-sides.script"]);
+        int strongIdx = partialTranscript.IndexOf("COMMISSION:STRONG", StringComparison.Ordinal);
+        int weakIdx = partialTranscript.IndexOf("COMMISSION:WEAK", StringComparison.Ordinal);
+        Assert.True(strongIdx >= 0 && weakIdx > strongIdx, partialTranscript);
+
+        scratch.Write("full.script", "east\n");
+        string fullTranscript = CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", fullCampDir, "--seed", "7", "--script", "full.script"]);
+        Assert.Contains("COMMISSION:GRAND_18", fullTranscript, StringComparison.Ordinal);
     }
 
     [Fact]
