@@ -22,6 +22,7 @@ public sealed class CharactersAndGroupsTests
         on("character.down", (event, state) => { tell(state, event.now_ms, `${event.character} down`); });
         on("character.died", (event, state) => { tell(state, event.now_ms, `${event.character} died`); });
         on("character.removed", (event, state) => { tell(state, event.now_ms, `${event.character} ${event.reason}`); });
+        on("stimulus.delivered", (event, state) => { tell(state, event.now_ms, `${event.stimulus.split(":").pop()} from ${event.source_place} to ${event.target_place}`); });
         command("heard", (words, state) => { say(state.heard); });
         command("whose", () => { say(find_items("far:gate", "serial", "G-7").map((copy) => copy.holder).join(" ")); });
         command("scout", (words) => {
@@ -34,16 +35,17 @@ public sealed class CharactersAndGroupsTests
     private const string Fight = """
         [
           { "type": "item", "id": "arrow", "name": "Arrow", "kind": "gear", "cost": 1, "currency": "tiny-rules:gold", "weight": 0, "stackable": true, "initial_count": 5 },
-          { "type": "condition", "id": "grit", "name": "Grit", "after_ms": 3000 },
-          { "type": "action", "id": "shot", "name": "Shot", "cost": { "action": 1 }, "target": "enemy", "lands_at": "30", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "3" }] },
-          { "type": "action", "id": "jab", "name": "Jab", "cost": { "action": 1 }, "target": "enemy", "lands_at": "30", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "1d2" }] },
+          { "type": "condition", "id": "grit", "name": "Grit", "after_ms": 3000, "modifiers": [{ "stat": "aim", "value": "2" }] },
+          { "type": "action", "id": "shot", "name": "Shot", "cost": { "action": 1 }, "target": "enemy", "lands_at": "30", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "self.aim" }] },
+          { "type": "action", "id": "jab", "name": "Jab", "cost": { "action": 1 }, "target": "enemy", "lands_at": "30", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "target.aim" }] },
+          { "type": "action", "id": "poke", "name": "Poke", "cost": { "action": 1 }, "target": "enemy", "lands_at": "31", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "target.aim" }] },
           { "type": "action", "id": "swing", "name": "Swing", "cost": { "action": 1 }, "target": "enemy", "lands_at": "80", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "1d3" }] },
           { "type": "action", "id": "fumble", "name": "Fumble", "cost": { "action": 1 }, "target": "enemy", "lands_at": "30", "always": [{ "op": "damage", "track": "tiny-rules:hp", "amount": "3 / (self.str - 12)" }] },
           { "type": "spell", "id": "loose", "name": "Loose", "lists": {}, "range": "Far", "duration": "Instantaneous", "area": "One foe", "casting_time": "1 action", "item_costs": [{ "item": "arrow" }], "effect": { "action": "shot" }, "description": "An arrow." },
           { "type": "spell", "id": "snap", "name": "Snap", "lists": {}, "range": "Far", "duration": "Instantaneous", "area": "One foe", "casting_time": "1 action", "item_costs": [{ "item": "arrow" }], "effect": { "action": "fumble" }, "description": "A string that breaks." },
           { "type": "combat", "id": "volley", "name": "Volley", "round_seconds": 10, "track": "tiny-rules:hp", "defeated": "self.hp <= 0", "dead": "never", "turns": "simultaneous",
-            "budget": [{ "id": "action", "per_turn": 1 }], "actions": [{ "action": "jab" }, { "action": "swing" }] },
-          { "type": "encounter", "id": "robbers", "name": "Robbers", "members": [{ "character": "porter", "count": 2 }] },
+            "budget": [{ "id": "action", "per_turn": 1 }], "actions": [{ "action": "jab" }, { "action": "poke" }, { "action": "swing" }] },
+          { "type": "encounter", "id": "robbers", "name": "Robbers", "members": [{ "character": "porter", "count": 3 }] },
           { "type": "event", "id": "ambush", "kind": "combat", "encounter": "robbers", "combat": "volley" }
         ]
         """;
@@ -77,20 +79,22 @@ public sealed class CharactersAndGroupsTests
     /// <summary>
     /// An arrow lands at 3 s and a group fails at 5 s of the same round. What landed stays, once; after the fix the round
     /// ends when it would have, with the same later messages and rolls, whatever order the orders came in and wherever it was saved.
+    /// Hero's grit ends at 3 s too, after what lands then: it counts for the arrow and against the jab, and no more for the
+    /// poke a tenth of a second later.
     /// </summary>
     [Fact]
     public void A_group_that_fails_partway_through_a_round_undoes_and_repeats_nothing()
     {
-        string expected = Round([0, 1, 2], fails: false, save: false);
-        Assert.Equal(expected, Round([2, 0, 1], fails: false, save: true));
-        Assert.Equal(expected, Round([0, 1, 2], fails: true, save: false));
-        Assert.Equal(expected, Round([1, 2, 0], fails: true, save: true));
+        string expected = Round([0, 1, 2, 3], fails: false, save: false);
+        Assert.Equal(expected, Round([2, 0, 3, 1], fails: false, save: true));
+        Assert.Equal(expected, Round([0, 1, 2, 3], fails: true, save: false));
+        Assert.Equal(expected, Round([3, 1, 2, 0], fails: true, save: true));
 
         static string Round(int[] order, bool fails, bool save)
         {
             using Play play = Ambush();
-            string first = TestFighters.At(play.Runner, 2, 1), second = TestFighters.At(play.Runner, 2, 2);
-            (string Actor, string Action, string Target)[] orders = [("far.hero", "far:shot", first), (first, "far:jab", "far.hero"), (second, "far:swing", "far.hero")];
+            string first = TestFighters.At(play.Runner, 2, 1), second = TestFighters.At(play.Runner, 2, 2), third = TestFighters.At(play.Runner, 2, 3);
+            (string Actor, string Action, string Target)[] orders = [("far.hero", "far:shot", first), (first, "far:jab", "far.hero"), (second, "far:swing", "far.hero"), (third, "far:poke", "far.hero")];
             void Maybe()
             {
                 if (save)
@@ -111,7 +115,7 @@ public sealed class CharactersAndGroupsTests
 
             if (fails)
             {
-                Assert.Equal((5_000, 4, 3m), (play.Runner.State.Time.GameMs, Arrows(play), play.Hp(first)));
+                Assert.Equal((5_000, 4, 3m, 6m), (play.Runner.State.Time.GameMs, Arrows(play), play.Hp(first), play.Hp("far.hero")));
                 Assert.DoesNotContain(play.Who("far.hero").Conditions, condition => condition.Id == "grit");
                 Assert.Contains("lost the trail", play.Runner.Execute("simulation", DeterministicRandom.Shared).Single().Describe(), StringComparison.Ordinal);
                 Maybe();
@@ -121,6 +125,7 @@ public sealed class CharactersAndGroupsTests
             }
 
             Assert.Equal((10_000, 4, 3m), (play.Runner.State.Time.GameMs, Arrows(play), play.Hp(first)));
+            Assert.InRange(play.Hp("far.hero"), 3m, 5m);
             Assert.Equal(2, play.Runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.Round);
             Assert.Equal(3, play.Groups.Find("far:scouts", "trail")!.State.GetProperty("seen").GetArrayLength());
             return $"{play.Say("heard")}\n{play.Hp("far.hero")}\n{play.Groups.Find("far:scouts", "trail")!.State}\n{play.Runner.State.Time.GameMs}";
@@ -138,6 +143,7 @@ public sealed class CharactersAndGroupsTests
         string first = TestFighters.At(play.Runner, 2, 1), second = TestFighters.At(play.Runner, 2, 2);
         Order(play, first, "far:jab", "far.hero");
         Order(play, second, "far:swing", "far.hero");
+        Order(play, TestFighters.At(play.Runner, 2, 3), "far:swing", "far.hero");
         Assert.Throws<RuleFailure>(() => Order(play, "far.hero", "far:fumble", first));
         Assert.Equal((3_000, 5, 6m, 10m), (play.Runner.State.Time.GameMs, Arrows(play), play.Hp(first), play.Hp("far.hero")));
         play.Do("reload");
@@ -343,6 +349,14 @@ public sealed class CharactersAndGroupsTests
             play.Do("wait 1m");
             Assert.Empty(Torch().Conditions);
             string now = play.Say("heard") + string.Join('\n', play.Log("north"));
+
+            // Its next pulse was half an hour off when the claim began, so it comes half an hour after the satchel was given
+            // away, once for each thing in the cell, and there was none before.
+            long pulse = (30 * Minute) + (5 * Hour) + (30 * Minute) + 1;
+            string from = $"{pulse} smoke from floor:far:camp@0,0:0/0 to ";
+            Assert.Equal(
+                [from + "tile:far:camp@0,0", from + "floor:far:camp@0,0:0", from + "character:far.hero"],
+                play.Say("heard").Split(';').Where(line => line.Contains(" smoke ", StringComparison.Ordinal)));
             told ??= now;
             Assert.Equal(told, now);
         }

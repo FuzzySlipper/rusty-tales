@@ -105,6 +105,7 @@ internal static class CrewFixture
             [
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 9, "default": 1 },
               { "type": "track", "id": "hp", "name": "HP", "min": "0", "max": "10" },
               { "type": "stimulus", "id": "smoke", "name": "Smoke" },
               { "type": "action", "id": "slap", "name": "Slap", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "amount": "1" }] },
