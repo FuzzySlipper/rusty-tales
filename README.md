@@ -92,7 +92,7 @@ A prebuilt Tales release has the desktop player and the `tales` CLI, plus the
 .NET runtime, TypeScript's native compiler and the content packer they use. An
 author needs no .NET SDK, Node.js, `rusty` or checkout of this repository.
 Releases are published on this repository's GitHub Releases as `tales-v<version>`,
-for linux-x64, win-x64, and osx-arm64 (Apple Silicon). On Windows the player
+for linux-x64 and win-x64 (the last macOS build is 0.1.1). On Windows the player
 needs a Vulkan driver (or DX12 fallback).
 
 ```bash

@@ -9,8 +9,12 @@ name: release
 # `tales` launcher fetch them; run by hand, it only builds them as workflow
 # artifacts and publishes nothing.
 #
-# Builds Linux (linux-x64), Windows (win-x64), and Apple Silicon macOS
-# (osx-arm64, Chromium window UI per rusty-engine #11950).
+# Builds Linux (linux-x64) and Windows (win-x64). macOS (osx-arm64) is off
+# until it is needed: publishing waits for every platform, and GitHub's Mac
+# runners can be unavailable for hours. The release scripts still support it.
+# To turn it on, add `{ os: macos-15, rid: osx-arm64 }` to the matrix and pin an
+# Engine pair with osx-arm64 archives (rusty-engine docs/csharp-distribution.md,
+# "macOS"); tales-v0.1.1 was the last release with a macOS build.
 
 on:
   push:
@@ -34,8 +38,6 @@ jobs:
             rid: linux-x64
           - os: windows-latest
             rid: win-x64
-          - os: macos-15
-            rid: osx-arm64
     runs-on: ${{ matrix.os }}
     defaults:
       run:
