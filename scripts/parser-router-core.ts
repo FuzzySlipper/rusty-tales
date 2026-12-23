@@ -339,13 +339,28 @@ export function formatParserRoomContext(obs: any): string {
       const topics = Array.isArray(obs.ask.topics) ? obs.ask.topics.join(", ") : "";
       lines.push(`ASK_DIALOGUE: npc="${obs.ask.speaker || "NPC"}" topics=[${topics}]`);
     }
+    const surfacedPlaces = new Set<string>();
     for (const svc of ["shop", "tavern", "temple", "vault", "training"] as const) {
       if (obs.slices?.[svc]) {
+        surfacedPlaces.add(svc);
         const items = Array.isArray(obs.slices?.[svc].items)
           ? obs.slices?.[svc].items.slice(0, 10).map((it: any, i: number) => `${i + 1}:${it.name || it.id}(${it.price ?? "?"})`).join(", ")
           : "";
         lines.push(`SERVICE_${svc.toUpperCase()}: open${items ? ` items=[${items}]` : ""} (use buy <n>, sell <n>, leave)`);
       }
+    }
+    if (obs.slices?.travel_service) {
+      surfacedPlaces.add("travel_service");
+      const routes = Array.isArray(obs.slices.travel_service.routes)
+        ? obs.slices.travel_service.routes
+            .slice(0, 10)
+            .map((r: any, i: number) => `${r.number ?? i + 1}:${r.label || r.id}(${r.cost ?? "?"}${r.currency ? ` ${r.currency}` : ""}${r.departs_today === false ? ", not today" : ""})`)
+            .join(", ")
+        : "";
+      lines.push(`SERVICE_TRAVEL_SERVICE: open${routes ? ` routes=[${routes}]` : ""} (use board <n|id>, leave)`);
+    }
+    if (typeof obs.openPlace === "string" && obs.openPlace.trim() && !surfacedPlaces.has(obs.openPlace.trim())) {
+      lines.push(`OPEN_PLACE: ${obs.openPlace.trim()} (use leave)`);
     }
 
     // Campaign actions (e.g. `act leave_town`, `act climb_to_lord_british`)
@@ -401,13 +416,12 @@ export function formatParserRoomContext(obs: any): string {
       }
     }
 
-    // Custom module script commands (registered after built-in `help [command]`)
+    // Custom module script commands (registered after built-in `help [command]` / `help [command|all]`)
     if (typeof obs.commands === "string" && obs.commands.trim()) {
-      const marker = "help [command],";
-      const idx = obs.commands.indexOf(marker);
-      if (idx >= 0) {
+      const match = /help\s*\[[^\]]+\]\s*,/.exec(obs.commands);
+      if (match) {
         const customCmds = obs.commands
-          .slice(idx + marker.length)
+          .slice(match.index + match[0].length)
           .split(",")
           .map((s: string) => s.trim())
           .filter(Boolean)

@@ -282,10 +282,15 @@ export function formatInReachSummary(obs: any): string[] {
     lines.push(`In reach — Actors: ${parts.join(" | ")}`);
   }
 
-  for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
+  const surfacedPlaces = new Set<string>();
+  for (const service of ["shop", "tavern", "temple", "vault", "training", "travel_service"] as const) {
     if (obs.slices?.[service]) {
+      surfacedPlaces.add(service);
       lines.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
     }
+  }
+  if (typeof obs.openPlace === "string" && obs.openPlace.trim() && !surfacedPlaces.has(obs.openPlace.trim())) {
+    lines.push(`Active place: ${obs.openPlace.trim()} (use \`leave\` to exit)`);
   }
 
   return lines;
@@ -902,10 +907,25 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       const topics = Array.isArray(obs.ask.topics) ? obs.ask.topics.join(", ") : "";
       lines.push(`Ask ${obs.ask.speaker || "NPC"}: topics=[${topics}] (use ask <topic> or bye)`);
     }
+    const surfacedPlaces = new Set<string>();
     for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
       if (obs.slices?.[service]) {
+        surfacedPlaces.add(service);
         lines.push(`Active ${service} open (use \`leave\` to exit)`);
       }
+    }
+    if (obs.slices?.travel_service) {
+      surfacedPlaces.add("travel_service");
+      const routes = Array.isArray(obs.slices.travel_service.routes)
+        ? obs.slices.travel_service.routes
+            .slice(0, 8)
+            .map((r: any, i: number) => `${r.number ?? i + 1}:${r.label || r.id}(${r.cost ?? "?"} ${r.currency || ""}${r.departs_today === false ? ", not today" : ""})`.replace(/\s+\)/g, ")"))
+            .join(", ")
+        : "";
+      lines.push(`Active travel_service open${routes ? ` routes=[${routes}]` : ""} (use \`board <n|id>\` or \`leave\`)`);
+    }
+    if (typeof obs.openPlace === "string" && obs.openPlace.trim() && !surfacedPlaces.has(obs.openPlace.trim())) {
+      lines.push(`Active place open: ${obs.openPlace.trim()} (use \`leave\` to exit)`);
     }
   }
 

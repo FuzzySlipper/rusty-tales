@@ -1801,15 +1801,52 @@ test("formatParserRoomContext surfaces tactics bodies/actions and custom module 
   assert.match(ctx, /TACTICAL_BODIES: raider_patrol:"Garrison Raider"\(d=1 ahead \[2,1\] in_sight hostile\)/);
   assert.match(ctx, /TACTICAL_ACTIONS: musket_fire\("act musket_fire all" actors=Edda,Fenn r=5\)\[ready\]/);
   assert.match(ctx, /MODULE_COMMANDS: ability, charge, descend, fire, march, reload/);
+
+  const ctxAll = formatParserRoomContext({
+    screen: "play",
+    position: { area: "underworlds-lost-gate:ford", name: "The Ford", x: 2, y: 2, facing: "east" },
+    commands: "look, status, help [command|all], go, note, notebook",
+  });
+  assert.match(ctxAll, /MODULE_COMMANDS: go, note, notebook/);
 });
 
 test("an open place under slices reaches the pinned state, the in-reach summary and the parser", () => {
   const obs = {
     screen: "play",
     position: { area: "crypt:market", name: "Market", x: 1, y: 1, facing: "north" },
+    openPlace: "shop",
     slices: { shop: { name: "Smithy", items: [{ name: "Torch", price: 2 }] }, tavern: null, temple: null, vault: null, training: null },
   };
   assert.match(formatPinnedLiveState(obs)!, /Active shop open/);
+  assert.doesNotMatch(formatPinnedLiveState(obs)!, /Active place open:/);
   assert.match(formatInReachSummary(obs).join("\n"), /Active shop: .*Smithy/);
   assert.match(formatParserRoomContext(obs), /SERVICE_SHOP: open items=\[1:Torch\(2\)\]/);
+  assert.doesNotMatch(formatParserRoomContext(obs), /OPEN_PLACE:/);
+
+  const travelObs = {
+    screen: "play",
+    position: { area: "harbor:docks", name: "Harbor Docks", x: 3, y: 4, facing: "east" },
+    openPlace: "travel_service",
+    slices: {
+      travel_service: {
+        text: "Ships sail on the tide.",
+        routes: [
+          { number: 1, id: "mist", label: "Mist Isle", cost: 250, currency: "gold", departs_today: true },
+        ],
+      },
+    },
+  };
+  assert.match(formatPinnedLiveState(travelObs)!, /Active travel_service open routes=\[1:Mist Isle\(250 gold\)\]/);
+  assert.match(formatInReachSummary(travelObs).join("\n"), /Active travel_service: .*Mist Isle/);
+  assert.match(formatParserRoomContext(travelObs), /SERVICE_TRAVEL_SERVICE: open routes=\[1:Mist Isle\(250 gold\)\] \(use board <n\|id>, leave\)/);
+
+  const customPlaceObs = {
+    screen: "play",
+    position: { area: "guild:hall", name: "Guild Hall", x: 1, y: 1, facing: "north" },
+    openPlace: "guild_ledger",
+    slices: {},
+  };
+  assert.match(formatPinnedLiveState(customPlaceObs)!, /Active place open: guild_ledger/);
+  assert.match(formatInReachSummary(customPlaceObs).join("\n"), /Active place: guild_ledger/);
+  assert.match(formatParserRoomContext(customPlaceObs), /OPEN_PLACE: guild_ledger \(use leave\)/);
 });
