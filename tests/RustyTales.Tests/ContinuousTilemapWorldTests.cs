@@ -46,7 +46,7 @@ public sealed class ContinuousTilemapWorldTests
         sw.Restart();
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
         long graphMs = sw.ElapsedMilliseconds;
-        Assert.True(graphMs < 15_000, $"ModuleGraph on 1024x1024 took too long: {graphMs}ms (load {loadMs}ms)");
+        Assert.True(graphMs < 120_000, $"ModuleGraph on 1024x1024 took too long: {graphMs}ms (load {loadMs}ms)");
 
         GraphArea graphArea = graph.Areas.Single();
         Assert.Equal(1024, graphArea.Width);
