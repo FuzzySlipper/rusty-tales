@@ -470,10 +470,10 @@ public sealed class BatchDFpsPresentationTests
                 float shakeAtImpact = view.RealtimeCameraImpulseRemaining;
                 Assert.True(shakeAtImpact > 0.1f, "Expected camera shake/kick to start on impact.");
 
-                // 2. Advance 40ms of presentation & world time + let the party action finish (ActionDoneFact) while hit-stop is still active (R12153-1):
+                // 2. Advance 40ms of presentation & world time + let the party action finish (400ms total -> ActionDoneFact) while hit-stop is still active (R12153-1):
                 long clockBefore = session.Runner!.State.Clock.ElapsedMs;
-                session.Execute(engine, "wait 220ms");
-                Assert.Equal(clockBefore + 220, session.Runner.State.Clock.ElapsedMs);
+                session.Execute(engine, "wait 300ms");
+                Assert.Equal(clockBefore + 300, session.Runner.State.Clock.ElapsedMs);
 
                 view.Advance(simulationStep: 3, admittedSteps: 2, stepSeconds: 0.02, hostSeconds: 0.04);
                 view.Show(session);
@@ -555,10 +555,10 @@ public sealed class BatchDFpsPresentationTests
                 // R12153-1: An enemy ActionPhaseFact arriving during hit-stop must NOT unpause the struck enemy until the hold expires.
                 string areaId = runner.State.Area.QualifiedId;
                 long nowMs = runner.State.Clock.ElapsedMs;
-                AreaScene areaScene = new(runner.State.Area, new GameAreaContext(session.Rules!, session.Set!, runner, runner.State.Area));
+                AreaScene areaScene = GameAreaScene.Create(session.Rules!, session.Set!, runner, runner.State.Area, AreaViewMode.FirstPerson, dark: false, default!);
                 view.Tactical.Show(
                     areaScene,
-                    [new ActionPhaseFact(areaId, "dummy", "d1", "shortstop-rules:strike", "windup", nowMs, 100, nowMs, 260)],
+                    [new ActionPhaseFact(areaId, "dummy", "d1", "Target Dummy", "shortstop-rules:strike", "Strike", "windup", nowMs, 100, false, nowMs, 260)],
                     (_, _) => 0f,
                     new Vector3(25f, 1.45f, 25f),
                     -Vector3.UnitZ);
@@ -624,6 +624,87 @@ public sealed class BatchDFpsPresentationTests
                 (string Clip, long StartMs) joined = Assert.NotNull(joinedView.FpsBodyAction);
                 Assert.Equal(initial, joined);
                 Assert.Null(joinedView.FpsBodyStanding);
+            });
+        }
+        finally
+        {
+            host.Call(_ => view?.Dispose());
+        }
+    }
+
+    [Fact]
+    public void FpsOwnActionClip_LeaderSwapToIdleMember_StaysIdleAndSwitchingBackResumesAtOffset()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = BuildFixture(scratch, "swaplead");
+        // Add a second party member sharing the party body (companions disabled) with the same fps_strike rig (R12142-1).
+        string campJsonPath = Path.Combine(campDir, "camp.json");
+        string campJson = File.ReadAllText(campJsonPath)
+            .Replace(
+                """
+                  {
+                    "type": "character",
+                    "id": "lead",
+                """,
+                """
+                  {
+                    "type": "character",
+                    "id": "wing",
+                    "name": "Wing",
+                    "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                    "stats": { "str": 10 },
+                    "progression": { "creation": "swaplead-rules:std", "levels": [{ "class": "swaplead-rules:marine", "gain": 20 }], "experience": 0 }
+                  },
+                  {
+                    "type": "character",
+                    "id": "lead",
+                """)
+            .Replace("\"starting_party\": [\"lead\"]", "\"starting_party\": [\"lead\", \"wing\"]");
+        File.WriteAllText(campJsonPath, campJson);
+
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        SceneView? view = null;
+        try
+        {
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                GameSession session = new(library);
+                TalesDebugModule debug = new(session, engine, () => { });
+                Assert.True(debug.Start("swaplead-camp", "706").Succeeded);
+
+                CampaignRunner runner = session.Runner!;
+                runner.DisposeSpatial();
+                runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+
+                view = new SceneView(engine, library);
+                view.Advance(simulationStep: 1, admittedSteps: 1, stepSeconds: 0.016, hostSeconds: 0.016);
+                view.Show(session);
+
+                // Member 1 starts strike (windup 60 + commit 60 + effect 60 + recovery 220 = 400ms).
+                session.Execute(engine, "turn right 180");
+                session.Execute(engine, "act strike 1");
+                view.Show(session);
+                (string Clip, long StartMs) leadAction = Assert.NotNull(view.FpsBodyAction);
+                Assert.Equal("fps_strike", leadAction.Clip);
+
+                // Advance 100ms (still mid-action for member 1), then swap to idle member 2: member 2 must stay idle!
+                session.Execute(engine, "wait 100ms");
+                session.Execute(engine, "lead 2");
+                view.Show(session);
+                Assert.Null(view.FpsBodyAction);
+                Assert.Equal("idle", view.FpsBodyStanding);
+
+                // Swap back to member 1 while strike is still running (at ~100ms / 300ms): resumes fps_strike at the elapsed offset!
+                session.Execute(engine, "lead 1");
+                view.Show(session);
+                (string Clip, long StartMs) resumed = Assert.NotNull(view.FpsBodyAction);
+                Assert.Equal(leadAction, resumed);
+                Assert.Null(view.FpsBodyStanding);
             });
         }
         finally

@@ -1,0 +1,27 @@
+$ tales play --campaign train-camp --seed 7 --script train.script
+seed 7
+  The party is in Hall at [0, 0], facing east.
+> east
+  The party moves to [1, 0], facing east.
+  Cleric Sanctuary. [1] Vex: 100 gold (ineligible); [2] Bram: 100 gold (ready). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+> train 1
+  Can't: Vex is not eligible to train at this trainer.
+> train 2 --class cleric
+  Bram trains for 1 days and 100 gold.
+  Bram reaches level 3 (Cleric 2): +4 hit points.
+  Bram's training is done. Campaign time: 1.000694444444 days.
+  Cleric Sanctuary. [1] Vex: 100 gold (ineligible); [2] Bram: 100 gold (needs experience). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+> leave
+  The party leaves the trainer.
+> east
+  The party moves to [2, 0], facing east.
+  Open Hall. [1] Vex: 100 gold (ready); [2] Bram: 100 gold (needs experience). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+> train 1
+  Vex trains for 1 days and 100 gold.
+  Vex reaches level 2 (Thief 2): +4 hit points.
+  Vex's training is done. Campaign time: 2.001388888889 days.
+  Open Hall. [1] Vex: 100 gold (needs experience); [2] Bram: 100 gold (needs experience). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+> leave
+  The party leaves the trainer.
+[exit 0]
+

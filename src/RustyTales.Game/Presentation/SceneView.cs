@@ -1922,7 +1922,8 @@ internal sealed class SceneView : IDisposable
         {
             if (fact is ActionPhaseFact phase
                 && phase.Area == state.Area.QualifiedId
-                && phase.Body == partyBodyId)
+                && phase.Body == partyBodyId
+                && string.Equals(phase.Actor, leader.Id, StringComparison.Ordinal))
             {
                 string local = phase.Action[(phase.Action.IndexOf(':') + 1)..];
                 string own = $"fps_{local}";
@@ -1957,8 +1958,8 @@ internal sealed class SceneView : IDisposable
                     startedActionClip = true;
                 }
             }
-            else if ((fact is ActionDoneFact done && done.Area == state.Area.QualifiedId && done.Body == partyBodyId)
-                || (fact is ActionInterruptedFact interrupted && interrupted.Area == state.Area.QualifiedId && interrupted.Body == partyBodyId))
+            else if ((fact is ActionDoneFact done && done.Area == state.Area.QualifiedId && done.Body == partyBodyId && string.Equals(done.Actor, leader.Id, StringComparison.Ordinal))
+                || (fact is ActionInterruptedFact interrupted && interrupted.Area == state.Area.QualifiedId && interrupted.Body == partyBodyId && string.Equals(interrupted.Actor, leader.Id, StringComparison.Ordinal)))
             {
                 _fpsBodyActionRemaining = 0f;
                 _fpsBodyAction = null;
@@ -1970,7 +1971,7 @@ internal sealed class SceneView : IDisposable
 
         if (!startedActionClip)
         {
-            RunningAction? activeRunning = ActivePartyRunningAction(state, partyBodyId);
+            RunningAction? activeRunning = ActiveLeaderRunningAction(state, partyBodyId, leader.Id);
             if (_fpsBodyAction is null && activeRunning is not null)
             {
                 string local = activeRunning.Action[(activeRunning.Action.IndexOf(':') + 1)..];
@@ -1993,7 +1994,7 @@ internal sealed class SceneView : IDisposable
         if (!startedActionClip)
         {
             // Keep an in-progress timed action clip playing across look-only republishes until its phase/action ends (#12001).
-            bool actionActive = _fpsBodyActionRemaining > 0f || ActivePartyRunningAction(state, partyBodyId) is not null;
+            bool actionActive = _fpsBodyActionRemaining > 0f || ActiveLeaderRunningAction(state, partyBodyId, leader.Id) is not null;
             if (!actionActive)
             {
                 if (moved)
@@ -2093,7 +2094,7 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private static RunningAction? ActivePartyRunningAction(CampaignState state, string? partyBodyId)
+    private static RunningAction? ActiveLeaderRunningAction(CampaignState state, string? partyBodyId, string leaderId)
     {
         if (partyBodyId is null)
         {
@@ -2107,15 +2108,9 @@ internal sealed class SceneView : IDisposable
             return null;
         }
 
-        int leaderIdx = TacticsDomain.ActiveLeaderIndex(state);
-        if (leaderIdx >= 0 && leaderIdx < state.Party.Count
-            && partyBody.Actors.TryGetValue(state.Party[leaderIdx].Id, out ActorState? leaderActor)
-            && leaderActor.Action is RunningAction leaderAction)
-        {
-            return leaderAction;
-        }
-
-        return partyBody.Actors.Values.Select(a => a.Action).FirstOrDefault(a => a is not null);
+        return partyBody.Actors.TryGetValue(leaderId, out ActorState? leaderActor)
+            ? leaderActor.Action
+            : null;
     }
 
     private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
