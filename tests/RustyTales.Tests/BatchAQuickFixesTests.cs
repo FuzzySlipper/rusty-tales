@@ -145,7 +145,31 @@ public sealed class BatchAQuickFixesTests
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "item_state", "id": "serial", "value_type": "text", "initial": "''" },
           { "type": "item", "id": "gate", "name": "Sluice Gate", "kind": "misc", "cost": 0, "currency": "gold", "weight": 1, "state": { "serial": "''" } },
-          { "type": "item", "id": "apple", "name": "Apple", "kind": "misc", "cost": 1, "currency": "gold", "weight": 0.2 }
+          { "type": "item", "id": "apple", "name": "Apple", "kind": "misc", "cost": 1, "currency": "gold", "weight": 0.2 },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "levels": [{ "xp": 0 }]
+          },
+          {
+            "type": "spell",
+            "id": "conjure_gate",
+            "name": "Conjure Gate",
+            "school": "conjuration",
+            "lists": { "mage": 1 },
+            "range": "touch",
+            "duration": "instant",
+            "area": "one container",
+            "casting_time": "1 action",
+            "description": "Conjures a sluice gate into a targeted container.",
+            "field": {
+              "target": "object",
+              "operations": [
+                { "op": "give_item", "item": "batcha-rules:gate", "count": "1", "to": "target", "state": { "serial": "'G-SPELL'" } }
+              ]
+            }
+          }
         ]
         """);
 
@@ -190,8 +214,10 @@ public sealed class BatchAQuickFixesTests
             "type": "character",
             "id": "ada",
             "name": "Ada",
+            "progression": { "levels": [{ "class": "batcha-rules:mage", "gain": 0 }] },
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
+            "spells": { "known": ["batcha-rules:conjure_gate"] },
             "belongings": {}
           },
           {
@@ -229,6 +255,12 @@ public sealed class BatchAQuickFixesTests
                 "name": "Upper Crate",
                 "at": [0, 0],
                 "container": { "spaces": 1 }
+              },
+              {
+                "id": "spell_crate",
+                "name": "Spell Crate",
+                "at": [0, 0],
+                "container": { "spaces": 1 }
               }
             ]
           }
@@ -246,7 +278,11 @@ public sealed class BatchAQuickFixesTests
 
         extendCommand("look", {
           owner: "interaction",
-          decide: (words) => words.length >= 2 && words.slice(1)[0] === "sliceprobe" ? "take" : "pass",
+          decide: (words) =>
+            JSON.stringify(words.slice(1)) === '["sliceprobe","x","y"]'
+            && JSON.stringify(words.slice(1, 3)) === '["sliceprobe","x"]'
+              ? "take"
+              : "pass",
           run: (words) => {
             say(`EXT:${JSON.stringify(words.slice(1))}|${JSON.stringify(words.slice(1, 3))}`);
           },
@@ -269,6 +305,12 @@ public sealed class BatchAQuickFixesTests
         });
         command("place-gate-bad", () => {
           op({ op: "apply", do: { op: "give_item", item: "batcha-rules:gate", count: "1", to: "object:missing", state: { serial: "'G-BAD'" } } });
+        });
+        command("place-gate-blank-to", () => {
+          op({ op: "apply", do: { op: "give_item", item: "batcha-rules:gate", count: "1", to: "   " } });
+        });
+        command("place-gate-blank-place", () => {
+          op({ op: "apply", do: { op: "give_item", item: "batcha-rules:gate", count: "1", place: "" } });
         });
         command("give-apple-silent", () => {
           op({ op: "apply", do: { op: "give_item", item: "batcha-rules:apple", count: "1", silent: true } });
@@ -316,7 +358,7 @@ public sealed class BatchAQuickFixesTests
         string extSlice = string.Join("\n", runner.Execute("look sliceprobe x y", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("EXT:[\"sliceprobe\",\"x\",\"y\"]|[\"sliceprobe\",\"x\"]", extSlice, StringComparison.Ordinal);
 
-        // 2) #12096: dialogue.input verb for one-shot tell <actor> about <topic>, plus ask/tell/bare inside open conversation.
+        // 2) #12096: dialogue.input verb for one-shot tell <actor> about <topic>, plus ask/tell/tell-about/bare inside open conversation AND via CLI `tales play`.
         string oneShotTell = string.Join("\n", runner.Execute("tell Porter about gate", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("VERB=tell|RAW=gate|NORM=gate", oneShotTell, StringComparison.Ordinal);
 
@@ -325,9 +367,25 @@ public sealed class BatchAQuickFixesTests
         Assert.Contains("VERB=ask|RAW=gate|NORM=gate", inAsk, StringComparison.Ordinal);
         string inTell = string.Join("\n", runner.Execute("tell gate", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("VERB=tell|RAW=gate|NORM=gate", inTell, StringComparison.Ordinal);
+        string inTellAbout = string.Join("\n", runner.Execute("tell Porter about gate", DeterministicRandom.Shared).Select(f => f.Describe()));
+        Assert.Contains("VERB=tell|RAW=gate|NORM=gate", inTellAbout, StringComparison.Ordinal);
         string inBare = string.Join("\n", runner.Execute("gate", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("VERB=|RAW=gate|NORM=gate", inBare, StringComparison.Ordinal);
         Assert.DoesNotContain(runner.Execute("bye", DeterministicRandom.Shared), f => f is RefusedFact);
+
+        string cliScript = Path.Combine(scratch.Root, "dialogue-verb.txt");
+        File.WriteAllText(cliScript, "talk Porter\nask gate\ntell gate\ntell Porter about gate\ngate\nbye\n");
+        using (StringWriter cliOut = new())
+        {
+            int cliCode = TalesCli.Run(["play", "--campaign", campDir, "--modules", scratch.Root, "--script", cliScript, "--seed", "11", "--fail-on-refusal"], cliOut, scratch.Root, TalesDomains.Default);
+            string transcript = cliOut.ToString();
+            Assert.True(cliCode == TalesCli.Ok, transcript);
+            int idx1 = transcript.IndexOf("VERB=ask|RAW=gate|NORM=gate", StringComparison.Ordinal);
+            int idx2 = transcript.IndexOf("VERB=tell|RAW=gate|NORM=gate", idx1 + 1, StringComparison.Ordinal);
+            int idx3 = transcript.IndexOf("VERB=tell|RAW=gate|NORM=gate", idx2 + 1, StringComparison.Ordinal);
+            int idx4 = transcript.IndexOf("VERB=|RAW=gate|NORM=gate", idx3 + 1, StringComparison.Ordinal);
+            Assert.True(idx1 >= 0 && idx2 > idx1 && idx3 > idx2 && idx4 > idx3, transcript);
+        }
 
         // 3) #12103: direct give_item to crate and floor, atomic refusal on bad/full destination, silent give/take.
         List<PlayFact> crateFacts = runner.Execute("place-gate-crate", DeterministicRandom.Shared);
@@ -346,11 +404,32 @@ public sealed class BatchAQuickFixesTests
         Assert.Single(crateContainer.Value.Contents);
         Assert.Empty(runner.State.Inventory.Copies);
 
-        // Missing destination must refuse and create nothing anywhere.
+        // Missing or blank explicit destinations must refuse and create nothing anywhere (R12103-2).
         List<PlayFact> badDestFacts = runner.Execute("place-gate-bad", DeterministicRandom.Shared);
         Assert.Contains(badDestFacts, f => f is RefusedFact);
+        List<PlayFact> blankToFacts = runner.Execute("place-gate-blank-to", DeterministicRandom.Shared);
+        Assert.Contains(blankToFacts, f => f is RefusedFact);
+        List<PlayFact> blankPlaceFacts = runner.Execute("place-gate-blank-place", DeterministicRandom.Shared);
+        Assert.Contains(blankPlaceFacts, f => f is RefusedFact);
         Assert.Empty(runner.State.Inventory.Copies);
+        Assert.All(runner.State.Party, m => Assert.Empty(m.Pack.Copies));
         Assert.Empty(runner.State.Features.FloorItems);
+
+        // Object-targeted field spell with explicit to: "target" places copy in crate and refuses when full without touching caster pack (R12103-1).
+        List<PlayFact> spellIntoEmpty = runner.Execute("cast 1 conjure_gate spell_crate", DeterministicRandom.Shared);
+        Assert.DoesNotContain(spellIntoEmpty, f => f is RefusedFact or ScriptFailedFact);
+        var spellCrate = runner.AreaObjects.ContainerOf(runner.State.Area, "spell_crate");
+        Assert.NotNull(spellCrate);
+        ItemCopy spellCopy = Assert.Single(spellCrate!.Value.Contents);
+        Assert.Equal("G-SPELL", spellCopy.State["serial"].Text);
+        Assert.Empty(runner.State.Inventory.Copies);
+        Assert.All(runner.State.Party, m => Assert.Empty(m.Pack.Copies));
+
+        List<PlayFact> spellIntoFull = runner.Execute("cast 1 conjure_gate spell_crate", DeterministicRandom.Shared);
+        Assert.Contains(spellIntoFull, f => f is RefusedFact);
+        Assert.Single(spellCrate.Value.Contents);
+        Assert.Empty(runner.State.Inventory.Copies);
+        Assert.All(runner.State.Party, m => Assert.Empty(m.Pack.Copies));
 
         // Direct put onto floor cell.
         List<PlayFact> floorFacts = runner.Execute("place-gate-floor", DeterministicRandom.Shared);

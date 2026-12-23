@@ -717,18 +717,47 @@ public sealed class SceneOperations(CampaignRunner runner)
                     bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
 
                     string? holderSpec = null;
-                    if (operation.TryGetProperty("place", out JsonElement putEl) && putEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(putEl.GetString()))
+                    bool blankDestination = false;
+                    if (operation.TryGetProperty("place", out JsonElement putEl) && putEl.ValueKind != JsonValueKind.Null)
                     {
-                        holderSpec = putEl.GetString()!.Trim();
-                    }
-                    else if (operation.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(toEl.GetString()))
-                    {
-                        string rawTo = toEl.GetString()!.Trim();
-                        if (!string.Equals(rawTo, "target", StringComparison.OrdinalIgnoreCase)
-                            && !string.Equals(rawTo, "self", StringComparison.OrdinalIgnoreCase))
+                        string? rawPlace = putEl.ValueKind == JsonValueKind.String ? putEl.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(rawPlace))
                         {
-                            holderSpec = rawTo;
+                            blankDestination = true;
                         }
+                        else
+                        {
+                            holderSpec = rawPlace.Trim();
+                        }
+                    }
+                    else if (operation.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind != JsonValueKind.Null)
+                    {
+                        string? rawTo = toEl.ValueKind == JsonValueKind.String ? toEl.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(rawTo))
+                        {
+                            blankDestination = true;
+                        }
+                        else
+                        {
+                            string trimmedTo = rawTo.Trim();
+                            if (string.Equals(trimmedTo, "target", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (worldTarget is { Kind: Domains.WorldTargetKind.Object or Domains.WorldTargetKind.Character })
+                                {
+                                    holderSpec = "target";
+                                }
+                            }
+                            else if (!string.Equals(trimmedTo, "self", StringComparison.OrdinalIgnoreCase))
+                            {
+                                holderSpec = trimmedTo;
+                            }
+                        }
+                    }
+
+                    if (blankDestination)
+                    {
+                        facts.Add(new RefusedFact("give_item destination ('to' or 'place') cannot be blank."));
+                        break;
                     }
 
                     Domains.Goods? goodsHolder = null;
