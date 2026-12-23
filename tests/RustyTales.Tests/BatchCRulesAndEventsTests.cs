@@ -9,6 +9,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Tests;
 
@@ -153,6 +154,13 @@ public sealed class BatchCRulesAndEventsTests
                 "range": "self", "duration": "instant", "area": "one", "casting_time": "1 action", "description": "A healing spark.",
                 "lists": { "mage": 1 },
                 "field": { "target": "self", "operations": [{ "op": "heal", "track": "hp", "amount": "1" }] }
+              },
+              {
+                "type": "spell", "id": "firestorm", "name": "Firestorm",
+                "range": "self", "duration": "instant", "area": "one", "casting_time": "1 action", "description": "High-level flame.",
+                "lists": { "mage": 3 },
+                "min_level": 3,
+                "field": { "target": "self", "operations": [{ "op": "heal", "track": "hp", "amount": "2" }] }
               },
               {
                 "type": "combat", "id": "fight", "name": "Fight",
@@ -856,6 +864,186 @@ public sealed class BatchCRulesAndEventsTests
         List<PlayFact> stepEast = reloaded.Execute("east", DeterministicRandom.Shared);
         Assert.DoesNotContain(stepEast, f => f is RefusedFact);
         Assert.Equal(1, reloaded.State.X);
+    }
+
+    [Fact]
+    public void SingleMemberRewards_ReviewRegressions_LearnLevelGate_UnresolvedMember_OverlapAndAttachedSwap_IllusorySetWall()
+    {
+        using TempModules scratch = new();
+        WriteCoreRuleset(scratch);
+        string campDir = scratch.Module("xeen-reg", "campaign", requires: """{ "id": "batchc-rules", "version": "^0.1.0" }, { "id": "batchc-art", "version": "^0.1.0" }""");
+        scratch.Write("xeen-reg/module.json", """
+            {
+              "format": 1,
+              "id": "xeen-reg",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Xeen Regressions",
+              "provenance": "Test fixture.",
+              "requires": [
+                { "id": "batchc-rules", "version": "^0.1.0" },
+                { "id": "batchc-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/reg.ts"] }
+            }
+            """);
+        scratch.Write("xeen-reg/scripts/reg.ts", """
+            command("teach-script", (words) => {
+              const member = words[1] ?? "selected";
+              const bypass = words[2] === "bypass";
+              op({ op: "learn_spell", member, spell: "batchc-rules:firestorm", bypass_checks: bypass });
+            });
+            command("swap-pair", (words) => {
+              op({ op: "swap_objects", first: words[1] ?? "", second: words[2] ?? "" });
+            });
+            command("attach-obj", (words) => {
+              op({ op: "attach_object", id: words[1] ?? "" });
+            });
+            """);
+        scratch.Write("xeen-reg/campaign.json", """
+            [
+              {
+                "type": "event", "id": "bad_member_rewards", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "give_currency", "currency": "batchc-rules:gold", "amount": "10", "member": "3" },
+                  { "op": "give_item", "item": "batchc-rules:torch", "member": "nobody" },
+                  { "op": "alter_stat", "stat": "str", "amount": "3", "member": "3" },
+                  { "op": "set_stat", "stat": "str", "value": "18", "member": "nobody" }
+                ]
+              },
+              {
+                "type": "event", "id": "teach_selected", "kind": "effect", "member": 1,
+                "operations": [{ "op": "learn_spell", "spell": "batchc-rules:firestorm", "member": "selected" }]
+              },
+              {
+                "type": "event", "id": "teach_first_eligible", "kind": "effect", "member": 1,
+                "operations": [{ "op": "learn_spell", "spell": "batchc-rules:firestorm", "member": "first_eligible" }]
+              },
+              {
+                "type": "event", "id": "teach_bypass", "kind": "effect", "member": 1,
+                "operations": [{ "op": "learn_spell", "spell": "batchc-rules:firestorm", "member": "selected", "bypass_checks": true }]
+              },
+              {
+                "type": "event", "id": "make_illusory", "kind": "effect", "member": 1,
+                "operations": [{ "op": "set_wall", "at": [1, 2], "facing": "east", "edge": "illusory" }]
+              },
+              {
+                "type": "event", "id": "menu", "kind": "menu",
+                "text": "Test menu:",
+                "options": [
+                  { "label": "Bad rewards", "next": "bad_member_rewards" },
+                  { "label": "Teach selected", "next": "teach_selected" },
+                  { "label": "Teach first eligible", "next": "teach_first_eligible" },
+                  { "label": "Teach bypass", "next": "teach_bypass" },
+                  { "label": "Illusory wall", "next": "make_illusory" }
+                ]
+              },
+              {
+                "type": "area", "id": "lab", "name": "Lab",
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|           |",
+                  "+  +  +  +  +",
+                  "|     |     |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [1, 2], "facing": "east" } },
+                "objects": [
+                  { "id": "small_blk", "name": "Small", "kind": "block", "at": [1, 0], "blocking": true },
+                  { "id": "wide_blk", "name": "Wide", "kind": "block", "at": [2, 0], "footprint": [2, 1], "blocking": true },
+                  { "id": "west_crate", "name": "West", "kind": "crate", "at": [0, 2], "blocking": false },
+                  { "id": "east_crate", "name": "East", "kind": "crate", "at": [2, 2], "blocking": false }
+                ]
+              },
+              {
+                "type": "campaign", "id": "tale", "name": "Tale",
+                "party": { "min": 1, "max": 4 },
+                "start": { "area": "lab", "entry": "start" }
+              }
+            ]
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(RustyTales.Cli.TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == RustyTales.Cli.TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        Character apprentice = MakeHero(set, "Pip", "mage", level: 1, str: 10);
+        Character archmage = MakeHero(set, "Zara", "mage", level: 3, str: 12);
+        CampaignRunner runner = StartCampaign(set, [apprentice, archmage], seed: 9);
+        Definition menu = set.Rules!.Find(DefinitionTypes.Event, "menu", out _)!;
+        Definition lab = set.Rules!.Find(DefinitionTypes.Area, "lab", out _)!;
+
+        // R12158-4: Unresolved explicit member refuses all 4 reward ops without touching either party member.
+        runner.State.PendingMenu = menu;
+        List<PlayFact> badFacts = runner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.Equal(4, badFacts.OfType<RefusedFact>().Count());
+        Assert.Equal(0m, runner.State.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+        Assert.Empty(runner.State.Inventory.Copies);
+        Assert.All(runner.State.Party, c => Assert.Empty(c.Pack.Copies));
+        Assert.Equal(10m, runner.State.Party[0].Attributes["str"]);
+        Assert.Equal(12m, runner.State.Party[1].Attributes["str"]);
+
+        // R12158-1: Both data and script learn_spell enforce min_level 3, skip under-level candidates for first_eligible, and allow bypass_checks.
+        runner.State.SelectedMember = 1;
+        runner.State.PendingMenu = menu;
+        List<PlayFact> dataUnder = runner.Execute("choose 2", DeterministicRandom.Shared);
+        Assert.Contains(dataUnder.OfType<RefusedFact>(), r => r.Reason.Contains("level 3", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+
+        List<PlayFact> scriptUnder = runner.Execute("teach-script selected", DeterministicRandom.Shared);
+        Assert.Contains(scriptUnder, f => f.Describe().Contains("level 3", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+
+        // first_eligible skips level-1 Pip and teaches level-3 Zara (both data and script).
+        runner.State.PendingMenu = menu;
+        runner.Execute("choose 3", DeterministicRandom.Shared);
+        Assert.DoesNotContain(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+        Assert.Contains(runner.State.Party[1].Spells, s => s.Id == "firestorm");
+
+        runner.State.Party[1].Spells.Clear();
+        List<PlayFact> scriptFirst = runner.Execute("teach-script first_eligible", DeterministicRandom.Shared);
+        Assert.DoesNotContain(scriptFirst, f => f is RefusedFact or ScriptRefusedFact or ScriptFailedFact);
+        Assert.DoesNotContain(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+        Assert.Contains(runner.State.Party[1].Spells, s => s.Id == "firestorm");
+
+        // bypass_checks allows level-1 Pip to learn firestorm (data and script).
+        runner.State.PendingMenu = menu;
+        runner.Execute("choose 4", DeterministicRandom.Shared);
+        Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+
+        runner.State.Party[0].Spells.Clear();
+        List<PlayFact> scriptBypass = runner.Execute("teach-script selected bypass", DeterministicRandom.Shared);
+        Assert.DoesNotContain(scriptBypass, f => f is RefusedFact or ScriptRefusedFact or ScriptFailedFact);
+        Assert.Contains(runner.State.Party[0].Spells, s => s.Id == "firestorm");
+
+        // R12158-2: Collision-checked swap between 1-cell blocker [1,0] and 2-cell blocker [2..3,0] refuses because swapped footprints overlap at [2,0].
+        List<PlayFact> overlapSwap = runner.Execute("swap-pair small_blk wide_blk", DeterministicRandom.Shared);
+        Assert.Contains(overlapSwap, f => f is RefusedFact or ScriptRefusedFact);
+        Assert.Equal((1, 0), (runner.Board.Find(lab, "small_blk")!.X, runner.Board.Find(lab, "small_blk")!.Y));
+        Assert.Equal((2, 0), (runner.Board.Find(lab, "wide_blk")!.X, runner.Board.Find(lab, "wide_blk")!.Y));
+
+        // R12158-3: Swapping an attached object updates its party-relative offset so the next step keeps it on the new side.
+        Assert.DoesNotContain(runner.Execute("attach-obj east_crate", DeterministicRandom.Shared), f => f is RefusedFact or ScriptRefusedFact or ScriptFailedFact);
+        Assert.DoesNotContain(runner.Execute("swap-pair east_crate west_crate", DeterministicRandom.Shared), f => f is RefusedFact or ScriptRefusedFact or ScriptFailedFact);
+        Assert.Equal((0, 2), (runner.Board.Find(lab, "east_crate")!.X, runner.Board.Find(lab, "east_crate")!.Y));
+        Assert.DoesNotContain(runner.Execute("north", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
+        Assert.Equal((0, 1), (runner.Board.Find(lab, "east_crate")!.X, runner.Board.Find(lab, "east_crate")!.Y));
+
+        // R12158-5: Inline set_wall with canonical "illusory" edge updates the edge and survives save/reload.
+        runner.State.PendingMenu = menu;
+        List<PlayFact> illusoryFacts = runner.Execute("choose 5", DeterministicRandom.Shared);
+        Assert.Contains(illusoryFacts.OfType<WallsChangedFact>(), w => w.EdgesChanged == 1);
+        Assert.Equal(Edge.Illusory, runner.Grid.PlayerMap(lab).EdgeOf(1, 2, Facing.East));
+        CampaignState reloadedState = RoundTripSave(runner.State, set);
+        CampaignRunner reloaded = new(set.Rules!, reloadedState);
+        Assert.Equal(Edge.Illusory, reloaded.Grid.PlayerMap(lab).EdgeOf(1, 2, Facing.East));
     }
 
     [Fact]

@@ -296,7 +296,8 @@ public sealed class SpellsDomain : ITalesDomain
             ?? throw new ScriptValueException(problem ?? $"learn_spell names unknown spell \"{spellId}\"");
         bool bypass = json.TryGetProperty("bypass_checks", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.True;
         Character character = ResolveLearnSpellMember(campaign, json, spell, bypass);
-        if (!bypass && CharacterRules.SpellProblem(campaign.Rules, character, spell) is string refusal)
+        string? problemToLearn = SpellAccess.LearnProblem(campaign.Rules, character, spell);
+        if (!bypass && problemToLearn is string refusal)
         {
             throw new ScriptRefusedException($"{character.Name} cannot learn {spell.Name}: {refusal}");
         }
@@ -338,7 +339,7 @@ public sealed class SpellsDomain : ITalesDomain
 
                 List<Character> pool = bypass
                     ? [.. party]
-                    : party.Where(c => CharacterRules.SpellProblem(campaign.Rules, c, spell) is null).ToList();
+                    : party.Where(c => SpellAccess.LearnProblem(campaign.Rules, c, spell) is null).ToList();
                 if (pool.Count == 0)
                 {
                     pool.AddRange(party);
@@ -356,7 +357,7 @@ public sealed class SpellsDomain : ITalesDomain
 
                 Character? match = bypass
                     ? party[0]
-                    : party.FirstOrDefault(c => CharacterRules.SpellProblem(campaign.Rules, c, spell) is null);
+                    : party.FirstOrDefault(c => SpellAccess.LearnProblem(campaign.Rules, c, spell) is null);
                 return match ?? party[0];
             }
 

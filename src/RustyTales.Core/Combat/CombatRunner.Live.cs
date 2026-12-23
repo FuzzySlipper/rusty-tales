@@ -790,7 +790,8 @@ public sealed partial class CombatRunner
         Definition budget,
         IReadOnlyDictionary<string, decimal>? spellCosts,
         IReadOnlyDictionary<string, decimal>? spellPoolCosts,
-        int available)
+        int available,
+        bool isReaction = false)
     {
         Spend(actor, budget);
         PayUse(actor, use, spellCosts, spellPoolCosts, payItem: false);
@@ -799,6 +800,24 @@ public sealed partial class CombatRunner
         if (count == 0)
         {
             HandleZeroTargetItemUse(actor, use);
+            Definition? itemDef = use.Item ?? use.ItemCopy?.Item;
+            Definition? spellDef = use.Spell ?? use.DeviceSpell;
+            bool isItemUse = use.ItemCopy is not null && (use.DeviceSpell is not null || use.Item is not null);
+            RaiseCombatActionResolved(
+                actor,
+                use,
+                itemDef,
+                spellDef,
+                isItemUse,
+                isReaction,
+                [],
+                succeeded: false,
+                hit: false,
+                outcome: "no_target",
+                damageDealt: 0m,
+                hits: 0,
+                misses: 0,
+                defeatedTargets: []);
         }
 
         return count;

@@ -24,6 +24,7 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly ulong _areaObject;
     private readonly Material _plain;
+    private readonly Material _plainDoubleSided;
     private readonly Material _pit;
     private readonly List<IDisposable> _retired = [];
     private string? _key;
@@ -36,10 +37,13 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         _art = services.Art;
         _areaObject = services.Ids.Objects.Take();
         _plain = AreaMaterials.Plain(_engine.Graphics);
+        _plainDoubleSided = AreaMaterials.PlainDoubleSided(_engine.Graphics);
         _pit = AreaMaterials.Pit(_engine.Graphics);
     }
 
     public string Kind => RendererKinds.EdgeWalls;
+
+    internal bool LastWallDoubleSided { get; private set; }
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
@@ -83,6 +87,7 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         Leave();
         ReleaseRetired();
         _pit.Dispose();
+        _plainDoubleSided.Dispose();
         _plain.Dispose();
     }
 
@@ -97,7 +102,7 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         bool includeCeiling = !hasSky && scene.View == AreaViewMode.FirstPerson;
         AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
         bool spriteQuads = wallStyle == AreaWallStyle.SpriteQuads;
-        bool separateFlats = art is not null && (art.AlphaMode != MaterialAlphaMode.Opaque || spriteQuads);
+        bool separateFlats = spriteQuads || (art is not null && art.AlphaMode != MaterialAlphaMode.Opaque);
         AreaGeometry geometry = AreaMesh.Build(
             map,
             frames,
@@ -106,7 +111,8 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
             pitCells: AreaMaterials.PitCells(ctx.Runner, area),
             wallStyle: wallStyle,
             separateOpaqueFlats: separateFlats);
-        Material wallMat = art is not null ? art.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : _plain;
+        Material wallMat = art is not null ? art.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : (spriteQuads ? _plainDoubleSided : _plain);
+        LastWallDoubleSided = spriteQuads;
         Material flatMat = art is not null ? art.GetOpaqueMaterial(_engine.Graphics) : _plain;
         _mesh = AreaMaterials.Mesh(_engine.Graphics, geometry, slot => slot switch
         {
@@ -150,6 +156,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
     private readonly ulong _wallsObject;
     private readonly ulong _fogObject;
     private readonly Material _plain;
+    private readonly Material _plainDoubleSided;
     private readonly Material _pit;
     private readonly Material _fogMaterial;
     private readonly List<IDisposable> _retired = [];
@@ -182,11 +189,14 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         _wallsObject = services.Ids.Objects.Take();
         _fogObject = services.Ids.Objects.Take();
         _plain = AreaMaterials.Plain(_engine.Graphics);
+        _plainDoubleSided = AreaMaterials.PlainDoubleSided(_engine.Graphics);
         _pit = AreaMaterials.Pit(_engine.Graphics);
         _fogMaterial = _engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.004f, 0.004f, 0.008f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
     }
 
     public string Kind => RendererKinds.Tilemap;
+
+    internal bool LastWallDoubleSided { get; private set; }
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
@@ -543,6 +553,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         _placeMesh.Dispose();
         _fogMaterial.Dispose();
         _pit.Dispose();
+        _plainDoubleSided.Dispose();
         _plain.Dispose();
     }
 
@@ -597,13 +608,14 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         bool hasSky = area.Json.TryGetProperty("sky", out _);
         AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
         bool spriteQuads = hasMap && wallStyle == AreaWallStyle.SpriteQuads;
-        bool separateFlats = hasMap && wallArt is not null && (wallArt.AlphaMode != MaterialAlphaMode.Opaque || spriteQuads);
+        bool separateFlats = hasMap && (spriteQuads || (wallArt is not null && wallArt.AlphaMode != MaterialAlphaMode.Opaque));
         AreaGeometry wallGeo = hasMap
             ? AreaMesh.Build(runner.Grid.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky, wallStyle: wallStyle, separateOpaqueFlats: separateFlats)
             : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, opened, closed, frameOverrides, passabilityOverrides);
         if (wallGeo.Indices.Length > 0)
         {
-            Material wallMat = wallArt is not null ? wallArt.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : (hasMap ? _plain : tileMat);
+            Material wallMat = wallArt is not null ? wallArt.GetWallMaterial(_engine.Graphics, doubleSided: spriteQuads) : (hasMap ? (spriteQuads ? _plainDoubleSided : _plain) : tileMat);
+            LastWallDoubleSided = spriteQuads;
             Material flatMat = wallArt is not null ? wallArt.GetOpaqueMaterial(_engine.Graphics) : _plain;
             _wallsMesh = AreaMaterials.Mesh(_engine.Graphics, wallGeo, slot => slot switch
             {
@@ -735,6 +747,9 @@ internal static class AreaMaterials
 
     public static Material Plain(IGraphicsService graphics) =>
         graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+
+    public static Material PlainDoubleSided(IGraphicsService graphics) =>
+        graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, true));
 
     public static Material Pit(IGraphicsService graphics) =>
         graphics.CreateMaterial(new MaterialRequest(new Color(0.03f, 0.03f, 0.05f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));

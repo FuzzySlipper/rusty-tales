@@ -313,6 +313,239 @@ public sealed class BatchBCombatAndCharacterTests
     }
 
     [Fact]
+    public void CombatActionResolved_ReviewRegressions_ZeroMaxTargets_LethalTargetedReaction_AndSaveRestoreMidInterrupt()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("bb-reg-art", """
+            { "format": 1, "id": "bb-reg-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "bb-reg-rules");
+        string campDir = Path.Combine(scratch.Root, "bb-reg-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "bb-reg-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Combat Action Resolved Regressions",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
+          { "type": "track", "id": "hp", "name": "HP", "max": "10", "min": -20, "from_levels": true },
+          { "type": "race", "id": "human", "name": "Human" },
+          { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+          {
+            "type": "check", "id": "always_hit", "name": "Always Hit",
+            "roll": "20", "target": "10", "succeeds": "at-least",
+            "tiers": [{ "name": "hit", "when": "check.total >= check.target" }]
+          },
+          {
+            "type": "action", "id": "zero_cap", "name": "Zero Cap",
+            "cost": { "action": 1 }, "target": "enemy", "max_targets": "0",
+            "always": [{ "op": "damage", "amount": "2" }]
+          },
+          {
+            "type": "action", "id": "sweep", "name": "Sweep",
+            "cost": { "action": 1 }, "target": "all_enemies",
+            "always": [{ "op": "damage", "amount": "2" }]
+          },
+          {
+            "type": "action", "id": "lunge", "name": "Lunge",
+            "cost": { "action": 1 }, "target": "enemy",
+            "check": "always_hit",
+            "outcomes": { "hit": [{ "op": "damage", "amount": "3" }] }
+          },
+          {
+            "type": "action", "id": "counter_kill", "name": "Counter Kill",
+            "cost": { "reaction": 0 }, "target": "enemy",
+            "always": [{ "op": "damage", "amount": "99" }]
+          },
+          {
+            "type": "action", "id": "guard_stance", "name": "Guard Stance",
+            "cost": { "reaction": 0 }, "target": "self",
+            "always": []
+          },
+          {
+            "type": "reaction", "id": "lethal_riposte", "name": "Lethal Riposte",
+            "trigger": "targeted", "cost": { "reaction": 1 },
+            "use": { "action": "counter_kill" }
+          },
+          {
+            "type": "reaction", "id": "damage_guard", "name": "Damage Guard",
+            "trigger": "damaged", "cost": { "reaction": 1 },
+            "use": { "action": "guard_stance" }
+          },
+          {
+            "type": "character", "id": "riposte_foe", "name": "Riposte Foe",
+            "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+            "stats": { "str": 10 },
+            "combat": { "actions": [{ "action": "lunge" }], "reactions": ["lethal_riposte"] }
+          },
+          {
+            "type": "character", "id": "guard_foe", "name": "Guard Foe",
+            "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+            "stats": { "str": 10 },
+            "combat": { "actions": [{ "action": "lunge" }], "reactions": ["damage_guard"] }
+          },
+          {
+            "type": "combat", "id": "bout", "name": "Bout",
+            "track": "hp", "round_seconds": 6,
+            "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+            "budget": [{ "id": "action", "per_turn": "1" }, { "id": "reaction", "per_turn": "1" }],
+            "defeated": "self.hp <= 0", "dead": "self.hp <= -10"
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "bb-reg-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Combat Regressions",
+          "requires": [
+            { "id": "bb-reg-rules", "version": ">=1.0.0" },
+            { "id": "bb-reg-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/main.ts"],
+            "state": {
+              "log": { "type": "string", "default": "" }
+            }
+          },
+          "provenance": "Test."
+        }
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "scripts", "main.ts"), """
+        on("combat.action_resolved", (ev, s) => {
+          const entry = `${ev.action_id}|react=${ev.is_reaction}|ok=${ev.succeeded}|hit=${ev.hit}|out=${ev.outcome}|dmg=${ev.damage_dealt}|tgts=${ev.targets.length}`;
+          set("log", s.log ? `${s.log}\n${entry}` : entry);
+        });
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "area", "id": "ring", "name": "Ring",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          },
+          {
+            "type": "character", "id": "hero", "name": "Hero",
+            "race": "bb-reg-rules:human", "stats": { "str": 12 },
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "progression": { "levels": [{ "class": "bb-reg-rules:fighter", "gain": 10 }] },
+            "combat": { "control": "manual", "actions": [{ "action": "bb-reg-rules:zero_cap" }, { "action": "bb-reg-rules:sweep" }, { "action": "bb-reg-rules:lunge" }], "reactions": ["bb-reg-rules:damage_guard"] }
+          },
+          {
+            "type": "encounter", "id": "enc_riposte", "name": "Riposte",
+            "members": [{ "character": "bb-reg-rules:riposte_foe", "count": "1" }]
+          },
+          {
+            "type": "encounter", "id": "enc_guards", "name": "Guards",
+            "members": [{ "character": "bb-reg-rules:guard_foe", "count": "2" }]
+          },
+          { "type": "event", "id": "start_riposte", "kind": "combat", "combat": "bb-reg-rules:bout", "encounter": "enc_riposte" },
+          { "type": "event", "id": "start_guards", "kind": "combat", "combat": "bb-reg-rules:bout", "encounter": "enc_guards" },
+          {
+            "type": "campaign", "id": "main", "name": "Main",
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["hero"],
+            "start": { "area": "ring", "entry": "start" }
+          }
+        ]
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // 1) R12122-1 & R12122-2: zero max_targets emits no_target; lethal targeted reaction emits interrupted with succeeded=false.
+        CampaignRunner runner1 = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+        runner1.Begin(DeterministicRandom.Shared);
+        runner1.RunEvent(rules.Find(DefinitionTypes.Event, "bb-reg-camp:start_riposte", out _)!, DeterministicRandom.Shared);
+        CombatObservation obs1 = runner1.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string hero1 = obs1.Combatants.First(c => c.Side == 0).Id;
+        string foe1 = obs1.Combatants.First(c => c.Side == 1).Id;
+        string zeroCapId = obs1.PendingDecision!.Actions.First(a => a.ActionId == "bb-reg-rules:zero_cap").Id;
+        CampaignCombatCommandResult zRes = runner1.Fights.SubmitCombat(new CombatCommand.UseAction(hero1, zeroCapId, [foe1]), DeterministicRandom.Shared);
+        Assert.True(zRes.Accepted, zRes.Reason);
+        string log1 = runner1.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance).Of("bb-reg-camp").Fields["log"].GetString()!;
+        Assert.Contains("bb-reg-rules:zero_cap|react=false|ok=false|hit=false|out=no_target|dmg=0|tgts=0", log1, StringComparison.Ordinal);
+
+        // Next round (or fresh fight): Hero lunges at Riposte Foe -> lethal targeted reaction kills hero before check -> interrupted & ok=false!
+        CampaignRunner runner2 = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 4));
+        runner2.Begin(DeterministicRandom.Shared);
+        runner2.RunEvent(rules.Find(DefinitionTypes.Event, "bb-reg-camp:start_riposte", out _)!, DeterministicRandom.Shared);
+        CombatObservation obs2 = runner2.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string hero2 = obs2.Combatants.First(c => c.Side == 0).Id;
+        string foe2 = obs2.Combatants.First(c => c.Side == 1).Id;
+        string lungeId = obs2.PendingDecision!.Actions.First(a => a.ActionId == "bb-reg-rules:lunge").Id;
+        CampaignCombatCommandResult rRes = runner2.Fights.SubmitCombat(new CombatCommand.UseAction(hero2, lungeId, [foe2]), DeterministicRandom.Shared);
+        Assert.True(rRes.Accepted, rRes.Reason);
+        string log2 = runner2.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance).Of("bb-reg-camp").Fields["log"].GetString()!;
+        Assert.Contains("bb-reg-rules:lunge|react=false|ok=false|hit=false|out=interrupted|dmg=0|tgts=1", log2, StringComparison.Ordinal);
+
+        // 2) R12122-3: Multi-target sweep interrupted for a manual reaction, saved and reloaded mid-interrupt, must emit identical 2-target / 4-damage outcome as uninterrupted!
+        string RunSweep(bool saveMidInterrupt)
+        {
+            CampaignRunner r = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+            r.Begin(DeterministicRandom.Shared);
+            r.RunEvent(rules.Find(DefinitionTypes.Event, "bb-reg-camp:start_guards", out _)!, DeterministicRandom.Shared);
+            CombatObservation startObs = r.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+            string hId = startObs.Combatants.First(c => c.Side == 0).Id;
+            List<string> foes = startObs.Combatants.Where(c => c.Side == 1).Select(c => c.Id).ToList();
+            // Switch both guards to manual so damaged reaction stops for a prompt mid-sweep!
+            Assert.True(r.Fights.SetCombatController(foes[0], CombatControlMode.Manual, DeterministicRandom.Shared).Accepted);
+            Assert.True(r.Fights.SetCombatController(foes[1], CombatControlMode.Manual, DeterministicRandom.Shared).Accepted);
+            string sweepId = startObs.PendingDecision!.Actions.First(a => a.ActionId == "bb-reg-rules:sweep").Id;
+            CampaignCombatCommandResult mid = r.Fights.SubmitCombat(new CombatCommand.UseAction(hId, sweepId, foes), DeterministicRandom.Shared);
+            Assert.Equal(CombatDecisionKind.Interrupt, mid.Observation.PendingDecision!.Kind);
+            string firstInterruptId = mid.Observation.PendingDecision.Id;
+
+            if (saveMidInterrupt)
+            {
+                string json = SaveFile.ToJson(r.State, set);
+                List<ModuleDiagnostic> problems = [];
+                CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(json), "mid-combat.json", set, problems);
+                Assert.True(loaded is not null, string.Join(Environment.NewLine, problems));
+                r = new CampaignRunner(rules, loaded!);
+                r.Fights.ObserveCombat(DeterministicRandom.Shared);
+            }
+
+            CampaignCombatCommandResult afterFirst = r.Fights.SubmitCombat(new CombatCommand.Decide(firstInterruptId), DeterministicRandom.Shared);
+            Assert.Equal(CombatDecisionKind.Interrupt, afterFirst.Observation.PendingDecision!.Kind);
+            CampaignCombatCommandResult done = r.Fights.SubmitCombat(new CombatCommand.Decide(afterFirst.Observation.PendingDecision.Id), DeterministicRandom.Shared);
+            Assert.True(done.Accepted, done.Reason);
+            return r.State.Domains.Get(RustyTales.Sdk.Scripts.ScriptsSection.Instance).Of("bb-reg-camp").Fields["log"].GetString()!;
+        }
+
+        string uninterruptedLog = RunSweep(saveMidInterrupt: false);
+        string restoredLog = RunSweep(saveMidInterrupt: true);
+        Assert.Contains("bb-reg-rules:sweep|react=false|ok=true|hit=true|out=resolved|dmg=4|tgts=2", uninterruptedLog, StringComparison.Ordinal);
+        Assert.Equal(uninterruptedLog, restoredLog);
+    }
+
+    [Fact]
     public void InertAndRetainedKnownSpells_RoundTrip_Import_Show_AndRefuseCast()
     {
         using TempModules scratch = new();
@@ -1142,6 +1375,16 @@ public sealed class BatchBCombatAndCharacterTests
             "currency": "gold"
           },
           {
+            "type": "item",
+            "id": "satchel",
+            "name": "Leather Satchel",
+            "kind": "container",
+            "container": { "spaces": 4 },
+            "weight": 1,
+            "cost": 15,
+            "currency": "gold"
+          },
+          {
             "type": "class",
             "id": "guard",
             "name": "Guard",
@@ -1319,5 +1562,35 @@ public sealed class BatchBCombatAndCharacterTests
         runner.Execute("bulk-restore", DeterministicRandom.Shared);
         Assert.False(kira.Equipment.CopyAt(0).Cursed);
         Assert.False(runner.State.Inventory.CopyAt(0)!.State["broken"].Boolean);
+
+        // R12157-1: Nested container contents (two broken items inside a satchel in the shared pack, plus a loose broken item)
+        // must ALL be updated by set_all_item_state and persist across save/reload!
+        Definition satchelDef = rules.Find(DefinitionTypes.Item, "bb-shop-rules:satchel", out _)!;
+        Definition shieldDef = rules.Find(DefinitionTypes.Item, "bb-shop-rules:iron_shield", out _)!;
+        Definition swordDef = rules.Find(DefinitionTypes.Item, "bb-shop-rules:steel_sword", out _)!;
+        ItemCopy bagWithTwoBroken = new(
+            satchelDef,
+            null,
+            [
+                ItemCopy.Default(shieldDef).With("broken", RustyTales.Kernel.Expressions.Value.Of(true)),
+                ItemCopy.Default(swordDef).With("broken", RustyTales.Kernel.Expressions.Value.Of(true)),
+            ]);
+        runner.State.Inventory.Put(0, ItemCopy.Default(shieldDef).With("broken", RustyTales.Kernel.Expressions.Value.Of(true)));
+        runner.State.Inventory.Add(bagWithTwoBroken);
+
+        runner.Execute("bulk-restore", DeterministicRandom.Shared);
+        Assert.False(runner.State.Inventory.CopyAt(0)!.State["broken"].Boolean);
+        ItemCopy restoredBag = Assert.Single(runner.State.Inventory.Copies, c => c.Item.Id == "satchel");
+        Assert.Equal(2, restoredBag.Contents.OfType<ItemCopy>().Count());
+        Assert.All(restoredBag.Contents.OfType<ItemCopy>(), child => Assert.False(child.State["broken"].Boolean));
+
+        // Verify nested repairs survive save & reload!
+        string savedAfterBag = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> bagSaveProblems = [];
+        CampaignState? reloadedBagState = SaveFile.Read(Encoding.UTF8.GetBytes(savedAfterBag), "bag-repaired.json", set, bagSaveProblems);
+        Assert.True(reloadedBagState is not null, string.Join(Environment.NewLine, bagSaveProblems));
+        ItemCopy reloadedBag = Assert.Single(reloadedBagState!.Inventory.Copies, c => c.Item.Id == "satchel");
+        Assert.Equal(2, reloadedBag.Contents.OfType<ItemCopy>().Count());
+        Assert.All(reloadedBag.Contents.OfType<ItemCopy>(), child => Assert.False(child.State["broken"].Boolean));
     }
 }

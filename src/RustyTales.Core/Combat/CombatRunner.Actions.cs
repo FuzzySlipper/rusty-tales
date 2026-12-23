@@ -116,6 +116,10 @@ public sealed partial class CombatRunner
 
         public decimal TotalDamageDealt { get; set; }
 
+        public bool Interrupted { get; set; }
+
+        public bool AnyBlowCompleted { get; set; }
+
         public List<string> ResolvedTargets { get; } = [];
 
         public List<string> DefeatedTargets { get; } = [];
@@ -313,8 +317,11 @@ public sealed partial class CombatRunner
     {
         bool hadChecks = action.Hits + action.Misses > 0;
         bool hit = action.Hits > 0 || action.TotalDamageDealt > 0m;
-        bool succeeded = hadChecks ? action.Hits > 0 : true;
-        string outcome = action.LastOutcome ?? (hadChecks ? (action.Hits > 0 ? "success" : "failure") : "resolved");
+        bool abortedBeforeAnyBlow = action.Interrupted && !action.AnyBlowCompleted && !hadChecks && action.TotalDamageDealt == 0m;
+        bool succeeded = abortedBeforeAnyBlow ? false : (hadChecks ? action.Hits > 0 : true);
+        string outcome = abortedBeforeAnyBlow
+            ? "interrupted"
+            : (action.LastOutcome ?? (hadChecks ? (action.Hits > 0 ? "success" : "failure") : "resolved"));
         IReadOnlyList<string> targetIds = action.ResolvedTargets.Count > 0
             ? action.ResolvedTargets
             : action.Targets.Select(t => t.Id).Distinct(StringComparer.Ordinal).ToList();
@@ -525,6 +532,7 @@ public sealed partial class CombatRunner
         {
             if (blow.AgainstEnemy && actor.Defeated)
             {
+                blow.Interrupted = true;
                 return false;
             }
 
@@ -606,6 +614,7 @@ public sealed partial class CombatRunner
             }
         }
 
+        blow.AnyBlowCompleted = true;
         return true;
     }
 
@@ -806,7 +815,7 @@ public sealed partial class CombatRunner
             }
 
             int rollsBefore = _dice.Rolls.Count;
-            int cap = PayAndCountTargets(frame.Reactor, use, reaction, null, null, targets.Count);
+            int cap = PayAndCountTargets(frame.Reactor, use, reaction, null, null, targets.Count, isReaction: true);
             if (cap > 0)
             {
                 Act(frame.Reactor, use, targets, committedMaxTargets: cap, rollsBefore: rollsBefore, alreadyPaid: true);

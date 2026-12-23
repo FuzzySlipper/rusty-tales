@@ -203,7 +203,19 @@ public sealed partial class CombatRunner
                 action.Path,
                 action.Spell?.QualifiedId,
                 action.SpellPower,
-                action.SpellMaxPower);
+                action.SpellMaxPower,
+                action.ItemDefinition?.QualifiedId,
+                action.ResolvedSpell?.QualifiedId,
+                action.IsItemUse,
+                action.IsReaction,
+                action.Hits,
+                action.Misses,
+                action.LastOutcome,
+                action.TotalDamageDealt,
+                action.ResolvedTargets.ToList(),
+                action.DefeatedTargets.ToList(),
+                action.Interrupted,
+                action.AnyBlowCompleted);
     }
 
     private static CombatMovementState? CaptureMovement(MovementProgress? movement)
@@ -409,7 +421,7 @@ public sealed partial class CombatRunner
         }
 
         Combatant actor = Saved(saved.ActorId);
-        return new ActionProgress
+        ActionProgress restored = new()
         {
             Actor = actor,
             Use = SavedUse(actor, saved.Use),
@@ -427,7 +439,28 @@ public sealed partial class CombatRunner
             Spell = SavedDefinition(DefinitionTypes.Spell, saved.SpellId),
             SpellPower = saved.SpellPower,
             SpellMaxPower = saved.SpellMaxPower,
+            ItemDefinition = SavedDefinition(DefinitionTypes.Item, saved.ItemDefinitionId),
+            ResolvedSpell = SavedDefinition(DefinitionTypes.Spell, saved.ResolvedSpellId),
+            IsItemUse = saved.IsItemUse,
+            IsReaction = saved.IsReaction,
+            Hits = saved.Hits,
+            Misses = saved.Misses,
+            LastOutcome = saved.LastOutcome,
+            TotalDamageDealt = saved.TotalDamageDealt,
+            Interrupted = saved.Interrupted,
+            AnyBlowCompleted = saved.AnyBlowCompleted,
         };
+        if (saved.ResolvedTargets is not null)
+        {
+            restored.ResolvedTargets.AddRange(saved.ResolvedTargets);
+        }
+
+        if (saved.DefeatedTargets is not null)
+        {
+            restored.DefeatedTargets.AddRange(saved.DefeatedTargets);
+        }
+
+        return restored;
     }
 
     private MovementProgress? RestoreMovement(CombatMovementState? saved)

@@ -234,7 +234,19 @@ public sealed record CombatActionState(
     IReadOnlyList<Cell>? Path = null,
     string? SpellId = null,
     int SpellPower = 1,
-    int SpellMaxPower = 1);
+    int SpellMaxPower = 1,
+    string? ItemDefinitionId = null,
+    string? ResolvedSpellId = null,
+    bool IsItemUse = false,
+    bool IsReaction = false,
+    int Hits = 0,
+    int Misses = 0,
+    string? LastOutcome = null,
+    decimal TotalDamageDealt = 0m,
+    IReadOnlyList<string>? ResolvedTargets = null,
+    IReadOnlyList<string>? DefeatedTargets = null,
+    bool Interrupted = false,
+    bool AnyBlowCompleted = false);
 
 /// <summary>What a reaction interrupts: the reaction itself, the damage it answers and the dice rolled for that, and the action and move under way.</summary>
 public sealed class CombatInterruptFrameState

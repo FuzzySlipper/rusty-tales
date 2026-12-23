@@ -1520,6 +1520,15 @@ public sealed class BoardObjects(CampaignRunner runner)
             {
                 return $"cannot swap '{second.Id}' into [{first.X}, {first.Y}]: blocked by {stopB}{(blockerB is not null ? $" ({blockerB})" : "")}.";
             }
+
+            if (first.Blocking && second.Blocking
+                && second.X < first.X + second.Width
+                && first.X < second.X + first.Width
+                && second.Y < first.Y + second.Height
+                && first.Y < second.Y + first.Height)
+            {
+                return $"cannot swap '{first.Id}' and '{second.Id}': swapped footprints would overlap.";
+            }
         }
 
         int firstX = first.X;
@@ -1528,9 +1537,22 @@ public sealed class BoardObjects(CampaignRunner runner)
         int secondY = second.Y;
         SetObjectPositionInternal(area, first.Id, secondX, secondY);
         SetObjectPositionInternal(area, second.Id, firstX, firstY);
+        SyncAttachedOffset(area, first.Id, secondX, secondY);
+        SyncAttachedOffset(area, second.Id, firstX, firstY);
         facts.Add(new BoardObjectFact("move", first.Id, first.Kind, area.QualifiedId, secondX, secondY, firstX, firstY, Math.Abs(secondX - firstX) + Math.Abs(secondY - firstY)));
         facts.Add(new BoardObjectFact("move", second.Id, second.Kind, area.QualifiedId, firstX, firstY, secondX, secondY, Math.Abs(firstX - secondX) + Math.Abs(firstY - secondY)));
         return null;
+    }
+
+    private void SyncAttachedOffset(Definition area, string id, int destX, int destY)
+    {
+        if (State.Features.AttachedObjects.FirstOrDefault(a =>
+            string.Equals(a.AreaId, area.QualifiedId, StringComparison.Ordinal)
+            && string.Equals(a.Id, id, StringComparison.Ordinal)) is AttachedBoardObject att)
+        {
+            att.Dx = destX - State.X;
+            att.Dy = destY - State.Y;
+        }
     }
 
     public ObjectSlideResult? Slide(Definition area, string id, Facing direction, int maxDistance, List<PlayFact> facts, out string? error, DiceRoller? dice = null)

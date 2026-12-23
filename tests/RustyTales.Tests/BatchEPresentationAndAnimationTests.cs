@@ -69,6 +69,61 @@ public sealed class BatchEPresentationAndAnimationTests
         return wav;
     }
 
+    private static byte[] MakeTreeCutoutRgbaPng(int width, int height)
+    {
+        byte[] rgba = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int idx = (y * width + x) * 4;
+                if (y >= height / 2)
+                {
+                    // Bottom half: opaque mossy forest floor tile.
+                    rgba[idx] = 48;
+                    rgba[idx + 1] = 110;
+                    rgba[idx + 2] = 42;
+                    rgba[idx + 3] = 255;
+                }
+                else
+                {
+                    // Top half (wall & door regions): tree trunk + canopy silhouette with alpha=0 sky cutouts.
+                    int lx = x % (width / 2);
+                    int ly = y;
+                    int cellW = width / 2;
+                    int cellH = height / 2;
+                    bool inTrunk = Math.Abs(lx - (cellW / 2)) <= cellW / 8 && ly >= cellH / 2;
+                    int dx = lx - (cellW / 2);
+                    int dy = ly - (cellH / 3);
+                    bool inCanopy = (dx * dx) + (dy * dy) <= (cellW / 3) * (cellW / 3);
+                    if (inTrunk)
+                    {
+                        rgba[idx] = 92;
+                        rgba[idx + 1] = 60;
+                        rgba[idx + 2] = 36;
+                        rgba[idx + 3] = 255;
+                    }
+                    else if (inCanopy)
+                    {
+                        rgba[idx] = 36;
+                        rgba[idx + 1] = 148;
+                        rgba[idx + 2] = 52;
+                        rgba[idx + 3] = 255;
+                    }
+                    else
+                    {
+                        rgba[idx] = 0;
+                        rgba[idx + 1] = 0;
+                        rgba[idx + 2] = 0;
+                        rgba[idx + 3] = 0;
+                    }
+                }
+            }
+        }
+
+        return EnvironmentalFx.EncodeRgbaPng(width, height, rgba);
+    }
+
     // =========================================================================
     // #12123 — Alpha-clipped wall_set textures & optional sprite_quads edge walls
     // =========================================================================
@@ -191,7 +246,7 @@ public sealed class BatchEPresentationAndAnimationTests
     {
         using TempModules scratch = new();
         string artDir = scratch.Module("w7-art", "assets");
-        File.WriteAllBytes(Path.Combine(artDir, "forest.png"), MakeSolidRgbaPng(64, 64, 40, 140, 50, 200));
+        File.WriteAllBytes(Path.Combine(artDir, "forest.png"), MakeTreeCutoutRgbaPng(64, 64));
         File.WriteAllBytes(Path.Combine(artDir, "stone.png"), MakeSolidRgbaPng(64, 64, 120, 120, 120, 255));
         scratch.Write("w7-art/assets.json", """
             [
@@ -245,11 +300,40 @@ public sealed class BatchEPresentationAndAnimationTests
                 "entries": { "in": { "at": [0, 0], "facing": "east" } }
               },
               {
+                "type": "area",
+                "id": "plain_quads",
+                "name": "Plain Quads",
+                "wall_style": "sprite_quads",
+                "map": [
+                  "+--+--+",
+                  "|  |  |",
+                  "+--+--+"
+                ],
+                "entries": {
+                  "left": { "at": [0, 0], "facing": "east" },
+                  "right": { "at": [1, 0], "facing": "west" }
+                }
+              },
+              {
                 "type": "event",
                 "id": "to_crypt",
                 "kind": "teleport",
                 "area": "crypt",
                 "entry": "in"
+              },
+              {
+                "type": "event",
+                "id": "to_plain_left",
+                "kind": "teleport",
+                "area": "plain_quads",
+                "entry": "left"
+              },
+              {
+                "type": "event",
+                "id": "to_plain_right",
+                "kind": "teleport",
+                "area": "plain_quads",
+                "entry": "right"
               },
               {
                 "type": "campaign",
@@ -294,6 +378,31 @@ public sealed class BatchEPresentationAndAnimationTests
             session.Execute(engine, "forward");
             Assert.Equal((1, 0), (session.Runner.State.X, session.Runner.State.Y));
             Assert.NotEmpty(scene.PublishedAppearances);
+
+            // Transition to opaque slab crypt: default slab rendering builds cleanly (single-sided opaque slabs).
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Event("to_crypt").Succeeded);
+            scene.Show(session);
+            Assert.Equal("w7-camp:crypt", session.Runner.State.Area.QualifiedId);
+            Assert.False(scene.LastAreaWallDoubleSided);
+            Assert.NotEmpty(scene.PublishedAppearances);
+
+            // R12123-2: Plain sprite_quads area with NO wall_set uses double-sided plain wall material so shared wall renders from both left and right cells while blocking movement.
+            Assert.True(debug.Event("to_plain_left").Succeeded);
+            scene.Show(session);
+            Assert.True(scene.LastAreaWallDoubleSided, "Plain sprite_quads wall without wall_set must use a double-sided material.");
+            Assert.NotEmpty(scene.PublishedAppearances);
+            // Movement from left (0,0) east is blocked by the shared wall.
+            session.Execute(engine, "forward");
+            Assert.Equal((0, 0), (session.Runner.State.X, session.Runner.State.Y));
+
+            // From right cell (1,0) looking west, the shared wall renders via the same double-sided material and blocks movement west.
+            Assert.True(debug.Event("to_plain_right").Succeeded);
+            scene.Show(session);
+            Assert.True(scene.LastAreaWallDoubleSided);
+            Assert.NotEmpty(scene.PublishedAppearances);
+            session.Execute(engine, "forward");
+            Assert.Equal((1, 0), (session.Runner.State.X, session.Runner.State.Y));
         });
     }
 

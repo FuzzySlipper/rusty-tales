@@ -182,6 +182,22 @@ public static class SpellAccess
     public static string? LevelProblem(RuleSet rules, Character character, Definition spell) =>
         LevelProblem(rules, character.Name, character.Level, character.ClassLevels(), spell);
 
+    /// <summary>Returns a clear refusal message when <paramref name="character"/> cannot learn <paramref name="spell"/> (class list, castability, or level gate); null otherwise.</summary>
+    public static string? LearnProblem(RuleSet rules, Character character, Definition spell)
+    {
+        if (CharacterRules.SpellProblem(rules, character, spell) is string ruleProblem)
+        {
+            return ruleProblem;
+        }
+
+        if (RequiredLevel(rules, character.ClassLevels(), spell) is int required && character.Level < required)
+        {
+            return $"{character.Name} must be at least level {required} to learn {spell.Name}.";
+        }
+
+        return null;
+    }
+
     /// <summary>Returns a clear refusal message when <paramref name="creature"/> is below <paramref name="spell"/>'s level gate; null otherwise.</summary>
     public static string? LevelProblem(RuleSet rules, string casterName, Creature creature, Definition spell) =>
         LevelProblem(rules, casterName, creature.Level ?? 0, creature.ClassLevels, spell);

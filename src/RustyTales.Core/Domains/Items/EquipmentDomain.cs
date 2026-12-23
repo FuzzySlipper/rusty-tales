@@ -388,10 +388,9 @@ public sealed class EquipmentDomain : ITalesDomain
                 for (int i = 0; i < character.Equipment.Count; i++)
                 {
                     ItemCopy copy = character.Equipment.CopyAt(i);
-                    if (TryApplyState(copy, out ItemCopy updated))
+                    if (TryApplyStateTree(copy, character.Name, out ItemCopy updated))
                     {
                         character.Equipment.SetCopy(i, updated);
-                        campaign.FactSink.Add(new ItemStateFact(character.Name, updated.DisplayName, stateKey, newValue));
                         changedAny = true;
                     }
                 }
@@ -401,10 +400,9 @@ public sealed class EquipmentDomain : ITalesDomain
             {
                 for (int i = 0; i < character.Pack.CopyCells.Count; i++)
                 {
-                    if (character.Pack.CopyAt(i) is ItemCopy copy && TryApplyState(copy, out ItemCopy updated))
+                    if (character.Pack.CopyAt(i) is ItemCopy copy && TryApplyStateTree(copy, character.Name, out ItemCopy updated))
                     {
                         character.Pack.Put(i, updated);
-                        campaign.FactSink.Add(new ItemStateFact(character.Name, updated.DisplayName, stateKey, newValue));
                         changedAny = true;
                     }
                 }
@@ -415,10 +413,9 @@ public sealed class EquipmentDomain : ITalesDomain
         {
             for (int i = 0; i < campaign.Campaign.Inventory.CopyCells.Count; i++)
             {
-                if (campaign.Campaign.Inventory.CopyAt(i) is ItemCopy copy && TryApplyState(copy, out ItemCopy updated))
+                if (campaign.Campaign.Inventory.CopyAt(i) is ItemCopy copy && TryApplyStateTree(copy, "The party", out ItemCopy updated))
                 {
                     campaign.Campaign.Inventory.Put(i, updated);
-                    campaign.FactSink.Add(new ItemStateFact("The party", updated.DisplayName, stateKey, newValue));
                     changedAny = true;
                 }
             }
@@ -427,6 +424,48 @@ public sealed class EquipmentDomain : ITalesDomain
         if (changedAny)
         {
             campaign.Campaign.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+        }
+
+        bool TryApplyStateTree(ItemCopy copy, string holderName, out ItemCopy updated)
+        {
+            ItemCopy current = copy;
+            bool changed = false;
+            if (TryApplyState(current, out ItemCopy selfUpdated))
+            {
+                current = selfUpdated;
+                campaign.FactSink.Add(new ItemStateFact(holderName, current.DisplayName, stateKey, newValue));
+                changed = true;
+            }
+
+            if (current.Contents.Count > 0)
+            {
+                ItemCopy?[]? nextContents = null;
+                for (int c = 0; c < current.Contents.Count; c++)
+                {
+                    if (current.Contents[c] is ItemCopy child && TryApplyStateTree(child, holderName, out ItemCopy childUpdated))
+                    {
+                        if (nextContents is null)
+                        {
+                            nextContents = new ItemCopy?[current.Contents.Count];
+                            for (int j = 0; j < current.Contents.Count; j++)
+                            {
+                                nextContents[j] = current.Contents[j];
+                            }
+                        }
+
+                        nextContents[c] = childUpdated;
+                        changed = true;
+                    }
+                }
+
+                if (nextContents is not null)
+                {
+                    current = current.WithContents(nextContents);
+                }
+            }
+
+            updated = current;
+            return changed;
         }
 
         bool TryApplyState(ItemCopy copy, out ItemCopy updated)

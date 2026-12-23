@@ -719,9 +719,9 @@ public static class OperationTypes
             new("id", new TextKind(), false, "Named edge or door ID in the area (alternative to at + facing)."),
             new("at", new ListKind(new IntegerKind(), 2), false, "Cell [x, y] of the edge to rewrite (required with facing when id is omitted)."),
             new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Edge direction from [x, y] (required with at when id is omitted)."),
-            new("edge", new EnumKind(["open", "wall", "door", "secret", "locked", "illusion"]), false, "New edge state (required unless toggle is true)."),
+            new("edge", new EnumKind(Campaigns.EdgeNames.Names), false, "New edge state (\"open\", \"wall\", \"door\", \"secret\", \"illusory\", \"one_way_north\", \"one_way_south\", \"one_way_east\", \"one_way_west\"; required unless toggle is true)."),
             new("toggle", new BooleanKind(), false, "If true, toggles the edge between open and closed_edge (default wall)."),
-            new("closed_edge", new EnumKind(["wall", "door", "secret", "locked", "illusion"]), false, "Closed edge kind used when toggle is true (default wall)."),
+            new("closed_edge", new EnumKind(Campaigns.EdgeNames.Names), false, "Closed edge kind used when toggle is true (default wall)."),
         ],
         """{ "op": "set_wall", "at": [2, 3], "facing": "east", "edge": "open" }""");
 

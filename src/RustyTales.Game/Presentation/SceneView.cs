@@ -152,6 +152,12 @@ internal sealed class SceneView : IDisposable
     /// <summary>How many shared custom projectile mesh appearances are cached in tactical presentation (for tests, #12147).</summary>
     internal int TacticalShotMeshCacheCount => _tactical.ShotMeshCacheCount;
 
+    /// <summary>Exposes whether the active edge-wall / tilemap area renderer built double-sided walls (for tests, #12123).</summary>
+    internal bool LastAreaWallDoubleSided =>
+        (_areaRenderer as EdgeWallAreaRenderer)?.LastWallDoubleSided
+        ?? (_areaRenderer as TilemapAreaRenderer)?.LastWallDoubleSided
+        ?? false;
+
     /// <summary>Default party projectile bolt appearance (for tests, #12147).</summary>
     internal Appearance PartyProjectileAppearance => _partyProjectileAppearance;
 
