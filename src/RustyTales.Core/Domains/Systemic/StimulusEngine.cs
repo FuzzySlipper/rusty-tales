@@ -1894,7 +1894,7 @@ public static class StimulusEngine
                 && actualExp.ValueKind == JsonValueKind.True;
         }
 
-        string slotId = SlotOfItem(rules, item);
+        string slotId = ItemPlaceResolver.SlotOfItem(rules, item);
         foreach (Definition slot in rules.OfType(DefinitionTypes.Slot))
         {
             if (string.Equals(slot.Id, slotId, StringComparison.OrdinalIgnoreCase)
@@ -2059,6 +2059,20 @@ public static class StimulusEngine
         string? sourcePlace,
         string targetPlace,
         bool defaultAllow,
+        long nowMs) =>
+        AskTransmit(runner, new CampaignContext(runner, dice, facts), stimulus, rawAmount, direction, boundaryPlace, boundaryKind, sourcePlace, targetPlace, defaultAllow, nowMs);
+
+    private static bool AskTransmit(
+        CampaignRunner runner,
+        CampaignContext context,
+        Definition stimulus,
+        decimal rawAmount,
+        string direction,
+        string boundaryPlace,
+        string boundaryKind,
+        string? sourcePlace,
+        string targetPlace,
+        bool defaultAllow,
         long nowMs)
     {
         if (!runner.Rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
@@ -2068,7 +2082,7 @@ public static class StimulusEngine
 
         SystemicTransmitAnswer? answer = runner.Rules.Domains.Ask(
             SystemicHooks.SystemicTransmit,
-            new CampaignContext(runner, dice, facts),
+            context,
             new SystemicTransmitQuery(
                 stimulus.QualifiedId,
                 rawAmount,
@@ -2080,179 +2094,6 @@ public static class StimulusEngine
                 defaultAllow,
                 nowMs));
         return answer?.Allow ?? defaultAllow;
-    }
-
-    internal static int FindWornEquipIndex(RuleSet rules, Character member, string slotId, int slotPosition)
-    {
-        int seen = 0;
-        for (int i = 0; i < member.Equipment.Count; i++)
-        {
-            ItemCopy copy = member.Equipment.CopyAt(i);
-            string? slot = SlotOfItem(rules, copy.Item);
-            if (string.Equals(slot, slotId, StringComparison.Ordinal))
-            {
-                if (seen == slotPosition)
-                {
-                    return i;
-                }
-
-                seen++;
-            }
-        }
-
-        return -1;
-    }
-
-    internal static string SlotOfItem(RuleSet rules, Definition item)
-    {
-        if (item.Json.TryGetProperty("slot", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String)
-        {
-            return sEl.GetString()!;
-        }
-
-        string kind = item.Json.TryGetProperty("kind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString()! : "gear";
-        foreach (Definition slot in rules.OfType(DefinitionTypes.Slot))
-        {
-            if ((slot.Json.TryGetProperty("kinds", out JsonElement kinds) && kinds.ValueKind == JsonValueKind.Array
-                    && kinds.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), kind, StringComparison.OrdinalIgnoreCase)))
-                || (slot.Json.TryGetProperty("accepts", out JsonElement acc) && acc.ValueKind == JsonValueKind.Array
-                    && acc.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.Equals(e.GetString(), kind, StringComparison.OrdinalIgnoreCase))))
-            {
-                return slot.Id;
-            }
-        }
-
-        return kind;
-    }
-
-    internal static ItemCopy? FollowContainerPath(ItemCopy root, IReadOnlyList<int> path)
-    {
-        ItemCopy current = root;
-        for (int i = 0; i < path.Count; i++)
-        {
-            int idx = path[i];
-            if (idx < 0 || idx >= current.Contents.Count || current.Contents[idx] is not ItemCopy next)
-            {
-                return null;
-            }
-
-            current = next;
-        }
-
-        return current;
-    }
-
-    internal static ItemCopy ReplaceAtContainerPath(ItemCopy root, IReadOnlyList<int> path, Func<ItemCopy, ItemCopy> transform)
-    {
-        if (path.Count == 0)
-        {
-            return transform(root);
-        }
-
-        return ReplaceAtDepth(root, path, 0, transform);
-    }
-
-    private static ItemCopy ReplaceAtDepth(ItemCopy current, IReadOnlyList<int> path, int depth, Func<ItemCopy, ItemCopy> transform)
-    {
-        int idx = path[depth];
-        ItemCopy child = current.Contents[idx]!;
-        ItemCopy updatedChild = depth == path.Count - 1
-            ? transform(child)
-            : ReplaceAtDepth(child, path, depth + 1, transform);
-        return current.PutInContainer(idx, updatedChild);
-    }
-
-    internal static bool WriteFloorCopy(CampaignState state, EntityPlace place, Func<ItemCopy, ItemCopy> updateLeaf)
-    {
-        if (place.AreaId is null)
-        {
-            return false;
-        }
-
-        int seen = 0;
-        int globalIndex = -1;
-        for (int i = 0; i < state.Features.FloorItems.Count; i++)
-        {
-            FloorItem fi = state.Features.FloorItems[i];
-            if (fi.Area.QualifiedId == place.AreaId && fi.X == place.X && fi.Y == place.Y)
-            {
-                if (seen == place.Index)
-                {
-                    globalIndex = i;
-                    break;
-                }
-
-                seen++;
-            }
-        }
-
-        if (globalIndex < 0)
-        {
-            return false;
-        }
-
-        FloorItem cur = state.Features.FloorItems[globalIndex];
-        ItemCopy replaced = ReplaceAtContainerPath(cur.Copy, place.ContainerPath, updateLeaf);
-        if (cur.Count > 1)
-        {
-            // Keep the addressed index in place for the mutated copy and append the untouched
-            // remaining sibling so pre-existing cell indices on the same tile remain valid.
-            state.Features.FloorItems[globalIndex] = new FloorItem
-            {
-                Area = cur.Area,
-                X = cur.X,
-                Y = cur.Y,
-                WorldX = cur.WorldX,
-                WorldY = cur.WorldY,
-                WorldZ = cur.WorldZ,
-                Copy = replaced,
-                Count = 1,
-            };
-            state.Features.FloorItems.Add(new FloorItem
-            {
-                Area = cur.Area,
-                X = cur.X,
-                Y = cur.Y,
-                WorldX = cur.WorldX,
-                WorldY = cur.WorldY,
-                WorldZ = cur.WorldZ,
-                Copy = cur.Copy,
-                Count = cur.Count - 1,
-            });
-            state.Domains.Find(SystemicDomain.Section)?.ClockIndex.MarkDirty();
-        }
-        else
-        {
-            state.Features.FloorItems[globalIndex] = new FloorItem
-            {
-                Area = cur.Area,
-                X = cur.X,
-                Y = cur.Y,
-                WorldX = cur.WorldX,
-                WorldY = cur.WorldY,
-                WorldZ = cur.WorldZ,
-                Copy = replaced,
-                Count = 1,
-            };
-        }
-
-        return true;
-    }
-
-    internal static EntityPlace ChildItemPlace(EntityPlace parent, int childSlot)
-    {
-        int[] nextPath = [.. parent.ContainerPath, childSlot];
-        return parent.Kind switch
-        {
-            EntityPlaceKind.WornItem => EntityPlace.WornItem(parent.CharacterId!, parent.Slot!, parent.SlotPosition, nextPath),
-            EntityPlaceKind.PackItem when parent.IsStash => EntityPlace.StashItem(parent.PartyId!, parent.Index, nextPath),
-            EntityPlaceKind.PackItem => EntityPlace.PackItem(parent.CharacterId!, parent.Index, nextPath),
-            EntityPlaceKind.VaultItem => EntityPlace.VaultItem(parent.Index, nextPath),
-            EntityPlaceKind.ObjectItem => EntityPlace.ObjectItem(parent.AreaId!, parent.TargetId!, parent.Index, nextPath),
-            EntityPlaceKind.FloorItem => EntityPlace.FloorItem(parent.AreaId!, parent.X, parent.Y, parent.Index, nextPath),
-            EntityPlaceKind.DroppedPickup => EntityPlace.DroppedPickup(parent.AreaId!, parent.TargetId!, nextPath),
-            _ => parent,
-        };
     }
 
     internal static EntityPlace? ParentContainerPlace(EntityPlace child)
@@ -2523,7 +2364,7 @@ public static class StimulusEngine
         long nowMs)
     {
         bool defaultAllow = ContainerAllowsBoundary(runner.Rules, parentHolder, stimulus);
-        bool allowed = AskTransmitReadOnly(
+        bool allowed = AskTransmit(
             runner,
             readCtx,
             stimulus,
@@ -2568,7 +2409,7 @@ public static class StimulusEngine
             : !sealedFlag && exposedContents;
 
         bool allowed = stimulus is not null
-            ? AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", containerHolder.Place.Key, containerHolder.Kind, sourcePlaceKey, targetPlaceKey, defaultAllow, nowMs)
+            ? AskTransmit(runner, readCtx, stimulus, rawAmount, "contents", containerHolder.Place.Key, containerHolder.Kind, sourcePlaceKey, targetPlaceKey, defaultAllow, nowMs)
             : defaultAllow;
 
         if (allowed)
@@ -2811,7 +2652,7 @@ public static class StimulusEngine
                     ? placements[eqIdx]?.Slot
                     : null;
                 bool defaultAllow = IsWornItemExposed(rules, worn.Copy.Item, actualSlot);
-                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, sourcePlace?.Key, worn.Place.Key, defaultAllow, nowMs);
+                bool allowed = AskTransmit(runner, readCtx, stimulus, rawAmount, "worn", holder.Place.Key, holder.Kind, sourcePlace?.Key, worn.Place.Key, defaultAllow, nowMs);
                 string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "shielded");
                 string rsn = allowed
                     ? (defaultAllow ? $"worn {worn.Copy.DisplayName} is exposed" : $"allowed by systemic.transmit hook")
@@ -2826,7 +2667,7 @@ public static class StimulusEngine
             bool defaultAllow = ContainerAllowsExternalContents(rules, holder, stimulus);
             foreach (string childKey in rules.Domains.EnumerateTargetChildren(readCtx, holder.Place.Key))
             {
-                bool allowed = AskTransmitReadOnly(runner, readCtx, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, sourcePlace?.Key, childKey, defaultAllow, nowMs);
+                bool allowed = AskTransmit(runner, readCtx, stimulus, rawAmount, "contents", holder.Place.Key, holder.Kind, sourcePlace?.Key, childKey, defaultAllow, nowMs);
                 string st = allowed ? "transmitted" : (defaultAllow ? "hook_denied" : "sealed");
                 string rsn = allowed
                     ? (defaultAllow ? $"{holder.Name} transmits {stimulus.Id} to {childKey}" : "allowed by systemic.transmit hook")
@@ -3008,39 +2849,5 @@ public static class StimulusEngine
             transformTo,
             effects,
             []);
-    }
-
-    private static bool AskTransmitReadOnly(
-        CampaignRunner runner,
-        CampaignContext readCtx,
-        Definition stimulus,
-        decimal rawAmount,
-        string direction,
-        string boundaryPlace,
-        string boundaryKind,
-        string? sourcePlace,
-        string targetPlace,
-        bool defaultAllow,
-        long nowMs)
-    {
-        if (!runner.Rules.Domains.HookPoints.Contains(SystemicHooks.SystemicTransmit))
-        {
-            return defaultAllow;
-        }
-
-        SystemicTransmitAnswer? answer = runner.Rules.Domains.Ask(
-            SystemicHooks.SystemicTransmit,
-            readCtx,
-            new SystemicTransmitQuery(
-                stimulus.QualifiedId,
-                rawAmount,
-                direction,
-                boundaryPlace,
-                boundaryKind,
-                sourcePlace,
-                targetPlace,
-                defaultAllow,
-                nowMs));
-        return answer?.Allow is bool decided ? decided : defaultAllow;
     }
 }

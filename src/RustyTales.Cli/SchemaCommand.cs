@@ -1403,13 +1403,37 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Map ? "map" : field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, map = field.Map, nullable = field.Nullable, description = field.Description };
+    private static object ScriptFieldJson(ScriptField field) => new
+    {
+        name = field.Name,
+        type = field.Schema is ScriptSchemaType schema
+            ? schema.ToTypeScript()
+            : field.CharacterHandle
+                ? "CharacterHandle"
+                : field.Map ? "map" : field.Record?.Name ?? ScriptValues.TypeName(field.Type),
+        of = field.Of,
+        record = field.Record is not null,
+        list = field.List,
+        map = field.Map,
+        nullable = field.Nullable,
+        description = field.Description,
+    };
 
     private static string CallSignature(string signature, ICharacterDirectory characters) =>
         signature.Replace("DEFINITION", $"Ids[\"{characters.DefinitionType}\"]", StringComparison.Ordinal);
 
     private static string ScriptTypeText(ScriptField field)
     {
+        if (field.Schema is ScriptSchemaType schema)
+        {
+            return schema.ToTypeScript();
+        }
+
+        if (field.CharacterHandle)
+        {
+            return $"CharacterHandle{(field.List ? "[]" : "")}{(field.Nullable ? " | null" : "")}";
+        }
+
         string type = field.Record is ScriptRecord record ? record.Name : field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
         type = field.Map ? $"Record<string, {type}>" : type;
         return $"{type}{(field.List ? "[]" : "")}{(field.Nullable ? " | null" : "")}";

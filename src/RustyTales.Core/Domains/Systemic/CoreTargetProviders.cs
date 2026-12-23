@@ -86,13 +86,87 @@ internal static class CoreTargetHelpers
         return (wx, wy, wz, radius, height);
     }
 
+    public static WorldTarget? WrapItemPlace(
+        DomainContext context,
+        EntityPlace parsed,
+        string? areaId = null,
+        int? x = null,
+        int? y = null,
+        double? worldX = null,
+        double? worldY = null,
+        double? worldZ = null,
+        (double HalfX, double HalfY, double Height)? extents = null,
+        string? nameOverride = null,
+        string? kindOverride = null,
+        string? displayTokenOverride = null,
+        string? localIdOverride = null,
+        IReadOnlyList<string>? aliases = null)
+    {
+        CampaignRunner runner = CampaignContext.Of(context).Runner;
+        ResolvedItemPlace? resolvedPlace = ItemPlaceResolver.TryResolve(runner, parsed, readOnly: context.DiceOrNull is null);
+        if (resolvedPlace is null)
+        {
+            return null;
+        }
+
+        ItemCopy leaf = resolvedPlace.Copy;
+        ResolvedEntity resolved = new()
+        {
+            Place = parsed,
+            Name = nameOverride ?? leaf.DisplayName,
+            Kind = kindOverride ?? "item",
+            DisplayToken = displayTokenOverride ?? leaf.DisplayName,
+            DefinitionId = leaf.Item.QualifiedId,
+            LocalId = localIdOverride ?? leaf.Item.Id,
+            Definition = leaf.Item,
+            ItemCopy = leaf,
+            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
+            Conditions = leaf.CopyConditionSet(),
+            AreaId = areaId,
+            X = x,
+            Y = y,
+            WorldX = worldX,
+            WorldY = worldY,
+            WorldZ = worldZ,
+            CommitConditions = updated =>
+            {
+                if (resolvedPlace.Read() is ItemCopy current)
+                {
+                    resolvedPlace.Replace(current.WithConditions(updated));
+                }
+            },
+            UpdateItemCopy = updater =>
+            {
+                if (resolvedPlace.Read() is not ItemCopy current)
+                {
+                    return false;
+                }
+
+                resolvedPlace.Replace(updater(current));
+                return true;
+            },
+            TransformInto = targetId =>
+            {
+                if (runner.Rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
+                    || resolvedPlace.Read() is null)
+                {
+                    return false;
+                }
+
+                resolvedPlace.Replace(ItemCopy.Default(nextItem));
+                return true;
+            },
+        };
+        return WrapResolved(resolved, aliases: aliases, extents: extents);
+    }
+
     public static IEnumerable<string> EnumerateNestedItemPlaces(EntityPlace parent, ItemCopy copy)
     {
         for (int i = 0; i < copy.Contents.Count; i++)
         {
             if (copy.Contents[i] is not null)
             {
-                yield return StimulusEngine.ChildItemPlace(parent, i).Key;
+                yield return ItemPlaceResolver.ChildPlaceOf(parent, [.. parent.ContainerPath, i]).Key;
             }
         }
     }
@@ -331,84 +405,17 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        CampaignRunner runner = CampaignContext.Of(context).Runner;
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        if (parsed.CharacterId is not string characterId || state.Characters.AllCharacters.Find(characterId) is not Character member)
+        CampaignContext campaign = CampaignContext.Of(context);
+        Character? member = parsed.CharacterId is string characterId
+            ? campaign.Campaign.Characters.AllCharacters.Find(characterId)
+            : null;
+        if (member is null)
         {
             return null;
         }
 
-        int equipIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
-        if (equipIdx < 0)
-        {
-            return null;
-        }
-
-        ItemCopy root = member.Equipment.CopyAt(equipIdx);
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(root, parsed.ContainerPath);
-        if (leaf is null)
-        {
-            return null;
-        }
-
-        Whereabouts? at = CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = leaf.DisplayName,
-            Kind = "item",
-            DisplayToken = leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-            Conditions = leaf.CopyConditionSet(),
-            AreaId = at?.Area,
-            X = at?.CellX,
-            Y = at?.CellY,
-            WorldX = at?.X,
-            WorldY = at?.Y,
-            WorldZ = at?.Z,
-            CommitConditions = updated =>
-            {
-                int curIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
-                if (curIdx >= 0)
-                {
-                    ItemCopy currentRoot = member.Equipment.CopyAt(curIdx);
-                    ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                    member.Equipment.SetCopy(curIdx, replaced);
-                }
-            },
-            UpdateItemCopy = updater =>
-            {
-                int curIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
-                if (curIdx < 0)
-                {
-                    return false;
-                }
-
-                ItemCopy currentRoot = member.Equipment.CopyAt(curIdx);
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, updater);
-                member.Equipment.SetCopy(curIdx, replaced);
-                return true;
-            },
-            TransformInto = targetId =>
-            {
-                int curIdx = StimulusEngine.FindWornEquipIndex(rules, member, parsed.Slot!, parsed.SlotPosition);
-                if (curIdx < 0 || rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                {
-                    return false;
-                }
-
-                ItemCopy currentRoot = member.Equipment.CopyAt(curIdx);
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                member.Equipment.SetCopy(curIdx, replaced);
-                return true;
-            },
-        };
-        return CoreTargetHelpers.WrapResolved(resolved);
+        Whereabouts? at = CoreTargetHelpers.CarriedAt(campaign, member);
+        return CoreTargetHelpers.WrapItemPlace(context, parsed, at?.Area, at?.CellX, at?.CellY, at?.X, at?.Y, at?.Z);
     }
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId) => [];
@@ -444,7 +451,7 @@ internal sealed class WornItemTargetProvider : IWorldTargetProvider
             for (int e = 0; e < member.Equipment.Count; e++)
             {
                 ItemCopy copy = member.Equipment.CopyAt(e);
-                string slot = StimulusEngine.SlotOfItem(rules, copy.Item);
+                string slot = ItemPlaceResolver.SlotOfItem(rules, copy.Item);
                 int pos = slotCounts.GetValueOrDefault(slot);
                 slotCounts[slot] = pos + 1;
                 foreach (string key in CoreTargetHelpers.EnumerateItemTreeConditionPlaces(copy, path => EntityPlace.WornItem(member.Id, slot, pos, path)))
@@ -470,75 +477,13 @@ internal sealed class PackItemTargetProvider : IWorldTargetProvider
             return null;
         }
 
-        CampaignRunner runner = CampaignContext.Of(context).Runner;
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        Character? member = parsed.CharacterId is string id ? state.Characters.AllCharacters.Find(id) : null;
-        Pack? pack = parsed.IsStash
-            ? runner.Parties.StashOf(parsed.PartyId)
-            : member?.Pack;
-        if (pack is null || pack.CopyAt(parsed.Index) is not ItemCopy root)
-        {
-            return null;
-        }
-
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(root, parsed.ContainerPath);
-        if (leaf is null)
-        {
-            return null;
-        }
-
-        Whereabouts? at = parsed.IsStash ? runner.Parties.At(runner.Parties.Find(parsed.PartyId!)!) : CoreTargetHelpers.CarriedAt(CampaignContext.Of(context), member);
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = leaf.DisplayName,
-            Kind = "item",
-            DisplayToken = leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-            Conditions = leaf.CopyConditionSet(),
-            AreaId = at?.Area,
-            X = at?.CellX,
-            Y = at?.CellY,
-            WorldX = at?.X,
-            WorldY = at?.Y,
-            WorldZ = at?.Z,
-            CommitConditions = updated =>
-            {
-                if (pack.CopyAt(parsed.Index) is ItemCopy currentRoot)
-                {
-                    ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                    pack.Put(parsed.Index, replaced);
-                }
-            },
-            UpdateItemCopy = updater =>
-            {
-                if (pack.CopyAt(parsed.Index) is not ItemCopy currentRoot)
-                {
-                    return false;
-                }
-
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, updater);
-                pack.Put(parsed.Index, replaced);
-                return true;
-            },
-            TransformInto = targetId =>
-            {
-                if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem || pack.CopyAt(parsed.Index) is not ItemCopy currentRoot)
-                {
-                    return false;
-                }
-
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                pack.Put(parsed.Index, replaced);
-                return true;
-            },
-        };
-        return CoreTargetHelpers.WrapResolved(resolved);
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignRunner runner = campaign.Runner;
+        Character? member = parsed.CharacterId is string id ? runner.State.Characters.AllCharacters.Find(id) : null;
+        Whereabouts? at = parsed.IsStash
+            ? (runner.Parties.Find(parsed.PartyId!) is CharacterParty party ? runner.Parties.At(party) : null)
+            : CoreTargetHelpers.CarriedAt(campaign, member);
+        return CoreTargetHelpers.WrapItemPlace(context, parsed, at?.Area, at?.CellX, at?.CellY, at?.X, at?.Y, at?.Z);
     }
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId) => [];
@@ -607,76 +552,10 @@ internal sealed class VaultItemTargetProvider : IWorldTargetProvider
 
     public IReadOnlyList<string> Prefixes => ["vault"];
 
-    public WorldTarget? Resolve(DomainContext context, string place)
-    {
-        if (!EntityPlace.TryParse(place, out EntityPlace? parsed) || parsed?.Kind != EntityPlaceKind.VaultItem)
-        {
-            return null;
-        }
-
-        CampaignRunner runner = CampaignContext.Of(context).Runner;
-        CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        VaultState? vault = state.Domains.Find(VaultDomain.Section);
-        if (vault is null || parsed.Index < 0 || parsed.Index >= vault.Stored.CopyCells.Count
-            || vault.Stored.CopyAt(parsed.Index) is not ItemCopy root)
-        {
-            return null;
-        }
-
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(root, parsed.ContainerPath);
-        if (leaf is null)
-        {
-            return null;
-        }
-
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = leaf.DisplayName,
-            Kind = "item",
-            DisplayToken = leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-            Conditions = leaf.CopyConditionSet(),
-            CommitConditions = updated =>
-            {
-                if (parsed.Index < vault.Stored.CopyCells.Count && vault.Stored.CopyAt(parsed.Index) is ItemCopy currentRoot)
-                {
-                    ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                    vault.Stored.Put(parsed.Index, replaced);
-                }
-            },
-            UpdateItemCopy = updater =>
-            {
-                if (parsed.Index >= vault.Stored.CopyCells.Count || vault.Stored.CopyAt(parsed.Index) is not ItemCopy currentRoot)
-                {
-                    return false;
-                }
-
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, updater);
-                vault.Stored.Put(parsed.Index, replaced);
-                return true;
-            },
-            TransformInto = targetId =>
-            {
-                if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
-                    || parsed.Index >= vault.Stored.CopyCells.Count
-                    || vault.Stored.CopyAt(parsed.Index) is not ItemCopy currentRoot)
-                {
-                    return false;
-                }
-
-                ItemCopy replaced = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                vault.Stored.Put(parsed.Index, replaced);
-                return true;
-            },
-        };
-        return CoreTargetHelpers.WrapResolved(resolved);
-    }
+    public WorldTarget? Resolve(DomainContext context, string place) =>
+        EntityPlace.TryParse(place, out EntityPlace? parsed) && parsed?.Kind == EntityPlaceKind.VaultItem
+            ? CoreTargetHelpers.WrapItemPlace(context, parsed)
+            : null;
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId) => [];
 
@@ -937,18 +816,8 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 return null;
             }
 
-            bool readOnly = context.DiceOrNull is null;
-            WorldObjectState objState = readOnly
-                ? StimulusEngine.PeekObjectState(state, area, parsed.TargetId, objJson, rules)
-                : StimulusEngine.GetOrCreateObjectState(state, area, parsed.TargetId, objJson, rules);
-            if (objState.Removed || objState.Contents is null || parsed.Index < 0 || parsed.Index >= objState.Contents.Count)
-            {
-                return null;
-            }
-
-            ItemCopy root = objState.Contents[parsed.Index];
-            ItemCopy? leaf = StimulusEngine.FollowContainerPath(root, parsed.ContainerPath);
-            if (leaf is null)
+            WorldObjectState objState = StimulusEngine.PeekObjectState(state, area, parsed.TargetId, objJson, rules);
+            if (objState.Removed)
             {
                 return null;
             }
@@ -968,57 +837,7 @@ internal sealed class AreaObjectTargetProvider : IWorldTargetProvider
                 oy = (int)Math.Floor(ry);
             }
 
-            ResolvedEntity resolved = new()
-            {
-                Place = parsed,
-                Name = leaf.DisplayName,
-                Kind = "item",
-                DisplayToken = leaf.DisplayName,
-                DefinitionId = leaf.Item.QualifiedId,
-                LocalId = leaf.Item.Id,
-                Definition = leaf.Item,
-                ItemCopy = leaf,
-                Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-                Conditions = leaf.CopyConditionSet(),
-                AreaId = area.QualifiedId,
-                X = ox,
-                Y = oy,
-                WorldX = itemWx,
-                WorldY = itemWy,
-                WorldZ = itemWz,
-                CommitConditions = updated =>
-                {
-                    if (objState.Contents is not null && parsed.Index >= 0 && parsed.Index < objState.Contents.Count)
-                    {
-                        ItemCopy currentRoot = objState.Contents[parsed.Index];
-                        objState.Contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                    }
-                },
-                UpdateItemCopy = updater =>
-                {
-                    if (objState.Contents is null || parsed.Index < 0 || parsed.Index >= objState.Contents.Count)
-                    {
-                        return false;
-                    }
-
-                    ItemCopy currentRoot = objState.Contents[parsed.Index];
-                    objState.Contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, updater);
-                    return true;
-                },
-                TransformInto = targetId =>
-                {
-                    if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem
-                        || objState.Contents is null || parsed.Index < 0 || parsed.Index >= objState.Contents.Count)
-                    {
-                        return false;
-                    }
-
-                    ItemCopy currentRoot = objState.Contents[parsed.Index];
-                    objState.Contents[parsed.Index] = StimulusEngine.ReplaceAtContainerPath(currentRoot, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                    return true;
-                },
-            };
-            return CoreTargetHelpers.WrapResolved(resolved);
+            return CoreTargetHelpers.WrapItemPlace(context, parsed, area.QualifiedId, ox, oy, itemWx, itemWy, itemWz);
         }
 
         return null;
@@ -1154,26 +973,24 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
 
         CampaignRunner runner = CampaignContext.Of(context).Runner;
         CampaignState state = runner.State;
-        RuleSet rules = runner.Rules;
-        List<int> matchingIndices = [];
+        FloorItem? stack = null;
+        int seen = 0;
         for (int i = 0; i < state.Features.FloorItems.Count; i++)
         {
             FloorItem fi = state.Features.FloorItems[i];
             if (fi.Area.QualifiedId == parsed.AreaId && fi.X == parsed.X && fi.Y == parsed.Y)
             {
-                matchingIndices.Add(i);
+                if (seen == parsed.Index)
+                {
+                    stack = fi;
+                    break;
+                }
+
+                seen++;
             }
         }
 
-        if (parsed.Index < 0 || parsed.Index >= matchingIndices.Count)
-        {
-            return null;
-        }
-
-        int globalIndex = matchingIndices[parsed.Index];
-        FloorItem stack = state.Features.FloorItems[globalIndex];
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(stack.Copy, parsed.ContainerPath);
-        if (leaf is null)
+        if (stack is null)
         {
             return null;
         }
@@ -1190,40 +1007,7 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
             floorExtents = (0.35, 0.35, 0.35);
         }
 
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = leaf.DisplayName,
-            Kind = "item",
-            DisplayToken = leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = SystemicDefinitions.ReadTags(leaf.Item.Json),
-            Conditions = leaf.CopyConditionSet(),
-            AreaId = parsed.AreaId,
-            X = parsed.X,
-            Y = parsed.Y,
-            WorldX = floorWx,
-            WorldY = floorWy,
-            WorldZ = floorWz,
-            CommitConditions = updated =>
-            {
-                StimulusEngine.WriteFloorCopy(state, parsed, leafCopy => leafCopy.WithConditions(updated));
-            },
-            UpdateItemCopy = updater => StimulusEngine.WriteFloorCopy(state, parsed, updater),
-            TransformInto = targetId =>
-            {
-                if (rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                {
-                    return false;
-                }
-
-                return StimulusEngine.WriteFloorCopy(state, parsed, _ => ItemCopy.Default(nextItem));
-            },
-        };
-        return CoreTargetHelpers.WrapResolved(resolved, extents: floorExtents);
+        return CoreTargetHelpers.WrapItemPlace(context, parsed, parsed.AreaId, parsed.X, parsed.Y, floorWx, floorWy, floorWz, floorExtents);
     }
 
     public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)

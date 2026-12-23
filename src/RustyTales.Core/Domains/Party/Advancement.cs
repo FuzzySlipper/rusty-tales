@@ -383,7 +383,7 @@ public sealed class Advancement(CampaignRunner runner)
             }
         }
 
-        string? json = Rules.Domains.Ask(
+        JsonElement? shares = Rules.Domains.Ask(
             RustyTales.Sdk.RpgHooks.ProgressionXpDistribute,
             new CampaignContext(runner, dice, facts),
             new RustyTales.Sdk.ProgressionXpDistributeQuery(
@@ -395,71 +395,57 @@ public sealed class Advancement(CampaignRunner runner)
                 nonSurvivors.Count,
                 members,
                 survivors,
-                nonSurvivors))?.SharesJson;
-        if (string.IsNullOrWhiteSpace(json))
+                nonSurvivors))?.Shares;
+        if (shares is not JsonElement root)
         {
             return null;
         }
 
-        JsonDocument doc;
-        try
+        List<decimal> result = Enumerable.Repeat(0m, earners.Count).ToList();
+        if (root.ValueKind == JsonValueKind.Array)
         {
-            doc = JsonDocument.Parse(json);
-        }
-        catch (JsonException)
-        {
-            facts.Add(new TextFact("Warning: progression.xp_distribute returned invalid JSON; falling back to default XP split."));
-            return null;
-        }
-
-        using (doc)
-        {
-            List<decimal> result = Enumerable.Repeat(0m, earners.Count).ToList();
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            int idx = 0;
+            foreach (JsonElement item in root.EnumerateArray())
             {
-                int idx = 0;
-                foreach (JsonElement item in doc.RootElement.EnumerateArray())
+                if (idx >= result.Count)
                 {
-                    if (idx >= result.Count)
-                    {
-                        break;
-                    }
-
-                    if (item.ValueKind == JsonValueKind.Number && item.TryGetDecimal(out decimal val))
-                    {
-                        result[idx] = Math.Max(0m, val);
-                    }
-
-                    idx++;
+                    break;
                 }
 
-                return result;
-            }
-
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+                if (item.ValueKind == JsonValueKind.Number && item.TryGetDecimal(out decimal val))
                 {
-                    if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal val))
-                    {
-                        continue;
-                    }
-
-                    int member = earners.Select(character => character.Id).ToList().IndexOf(prop.Name);
-                    if (member < 0)
-                    {
-                        facts.Add(new TextFact($"Warning: progression.xp_distribute gave experience to '{prop.Name}', but {ScriptMembers.Unknown([.. earners], prop.Name, "active party member")}"));
-                        continue;
-                    }
-
-                    result[member] = Math.Max(0m, val);
+                    result[idx] = Math.Max(0m, val);
                 }
 
-                return result;
+                idx++;
             }
 
-            return null;
+            return result;
         }
+
+        if (root.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in root.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal val))
+                {
+                    continue;
+                }
+
+                int member = earners.Select(character => character.Id).ToList().IndexOf(prop.Name);
+                if (member < 0)
+                {
+                    facts.Add(new TextFact($"Warning: progression.xp_distribute gave experience to '{prop.Name}', but {ScriptMembers.Unknown([.. earners], prop.Name, "active party member")}"));
+                    continue;
+                }
+
+                result[member] = Math.Max(0m, val);
+            }
+
+            return result;
+        }
+
+        return null;
     }
 
     /// <summary>Whether <paramref name="who"/> has progression, so experience is any use to them.</summary>
@@ -699,66 +685,32 @@ public sealed class Advancement(CampaignRunner runner)
             return CharacterRules.LevelHp.Failed;
         }
 
-        string? raw = answer?.Payload;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (answer?.Payload is not JsonElement payload)
         {
             return null;
         }
 
-        string trimmed = raw.Trim();
-        if (decimal.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal plainKept))
+        if (payload.ValueKind == JsonValueKind.Number && payload.TryGetDecimal(out decimal numKept))
         {
-            return new CharacterRules.LevelHp(plainKept);
+            return new CharacterRules.LevelHp(numKept);
         }
 
-        try
+        if (payload.ValueKind == JsonValueKind.Object)
         {
-            using JsonDocument doc = JsonDocument.Parse(trimmed);
-            if (doc.RootElement.ValueKind == JsonValueKind.Number && doc.RootElement.TryGetDecimal(out decimal numKept))
+            if (payload.TryGetProperty("kept", out JsonElement keptEl) && keptEl.ValueKind == JsonValueKind.Number && keptEl.TryGetDecimal(out decimal k))
             {
-                return new CharacterRules.LevelHp(numKept);
+                return new CharacterRules.LevelHp(k);
             }
 
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            if (payload.TryGetProperty("hp_gain", out JsonElement gainEl) && gainEl.ValueKind == JsonValueKind.Number && gainEl.TryGetDecimal(out decimal g))
             {
-                if (doc.RootElement.TryGetProperty("bonus", out _) || doc.RootElement.TryGetProperty("hp_bonus", out _))
-                {
-                    facts.Add(new TextFact("Warning: advancement.level_hp does not accept 'bonus'/'hp_bonus' (dynamic class hp_bonus applies separately via Evaluator.LevelBonus); return only { kept } or { hp_gain }; falling back to default class HP expression."));
-                    return null;
-                }
-
-                if (doc.RootElement.TryGetProperty("kept", out JsonElement keptEl))
-                {
-                    if (keptEl.ValueKind != JsonValueKind.Number || !keptEl.TryGetDecimal(out decimal k))
-                    {
-                        facts.Add(new TextFact("Warning: advancement.level_hp 'kept' must be a finite number; falling back to default class HP expression."));
-                        return null;
-                    }
-
-                    return new CharacterRules.LevelHp(k);
-                }
-
-                if (doc.RootElement.TryGetProperty("hp_gain", out JsonElement gainEl))
-                {
-                    if (gainEl.ValueKind != JsonValueKind.Number || !gainEl.TryGetDecimal(out decimal g))
-                    {
-                        facts.Add(new TextFact("Warning: advancement.level_hp 'hp_gain' must be a finite number; falling back to default class HP expression."));
-                        return null;
-                    }
-
-                    return new CharacterRules.LevelHp(g);
-                }
-
-                facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
-                return null;
+                return new CharacterRules.LevelHp(g);
             }
-        }
-        catch (JsonException)
-        {
-            // Fall through to warning below.
+
+            facts.Add(new TextFact("Warning: advancement.level_hp object must specify numeric 'kept' or 'hp_gain'; falling back to default class HP expression."));
+            return null;
         }
 
-        facts.Add(new TextFact("Warning: advancement.level_hp returned invalid JSON; expected a number or { kept | hp_gain }; falling back to default class HP expression."));
         return null;
     }
 
@@ -1370,7 +1322,7 @@ public sealed class Advancement(CampaignRunner runner)
         const int maxAutoSteps = 32;
         for (int iteration = 0; iteration < maxAutoSteps; iteration++)
         {
-            string choicesJson = SerializeChoices(choices);
+            JsonElement choicesElement = SerializeChoices(choices);
             bool claimed = Rules.Domains.TryAsk(
                 Sdk.RpgHooks.AdvancementStep,
                 new CampaignContext(runner, dice, facts),
@@ -1383,7 +1335,7 @@ public sealed class Advancement(CampaignRunner runner)
                     target.Trained,
                     step,
                     selected,
-                    choicesJson),
+                    choicesElement),
                 out Sdk.AdvancementStepAnswer? answer);
 
             if (claimed && answer is null)
@@ -1396,21 +1348,15 @@ public sealed class Advancement(CampaignRunner runner)
                 return;
             }
 
-            string? raw = answer?.ResponseJson;
-            if (string.IsNullOrWhiteSpace(raw))
+            if (answer?.Response is not JsonElement root)
             {
                 FinishTarget(remaining, null, dice, facts);
                 return;
             }
 
-            JsonDocument doc;
-            try
+            if (root.TryGetProperty("error", out JsonElement errorEl) && errorEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errorEl.GetString()))
             {
-                doc = JsonDocument.Parse(raw);
-            }
-            catch (JsonException)
-            {
-                facts.Add(new RefusedFact("advancement.step returned invalid JSON."));
+                facts.Add(new RefusedFact(errorEl.GetString()!));
                 if (previousPending is not null)
                 {
                     Pending = previousPending;
@@ -1419,120 +1365,94 @@ public sealed class Advancement(CampaignRunner runner)
                 return;
             }
 
-            using (doc)
+            bool done = root.TryGetProperty("done", out JsonElement doneEl) && doneEl.ValueKind == JsonValueKind.True;
+            string? message = root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(msgEl.GetString())
+                ? msgEl.GetString()
+                : null;
+            if (done || !root.TryGetProperty("options", out JsonElement optionsEl))
             {
-                JsonElement root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    facts.Add(new RefusedFact("advancement.step must return a JSON object."));
-                    if (previousPending is not null)
-                    {
-                        Pending = previousPending;
-                    }
-
-                    return;
-                }
-
-                if (root.TryGetProperty("error", out JsonElement errorEl) && errorEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errorEl.GetString()))
-                {
-                    facts.Add(new RefusedFact(errorEl.GetString()!));
-                    if (previousPending is not null)
-                    {
-                        Pending = previousPending;
-                    }
-
-                    return;
-                }
-
-                bool done = root.TryGetProperty("done", out JsonElement doneEl) && doneEl.ValueKind == JsonValueKind.True;
-                string? message = root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(msgEl.GetString())
-                    ? msgEl.GetString()
-                    : null;
-                if (done || !root.TryGetProperty("options", out JsonElement optionsEl))
-                {
-                    FinishTarget(remaining, message, dice, facts);
-                    return;
-                }
-
-                string nextStep = root.TryGetProperty("step", out JsonElement stepEl) && stepEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(stepEl.GetString())
-                    ? stepEl.GetString()!.Trim()
-                    : "choice";
-                string prompt = root.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(promptEl.GetString())
-                    ? promptEl.GetString()!
-                    : $"Choose an advancement option for {character.Name}:";
-                bool allowCancel = root.TryGetProperty("allow_cancel", out JsonElement cancelEl) && cancelEl.ValueKind == JsonValueKind.True;
-
-                List<PendingAdvancementOption> parsedOptions = [];
-                if (optionsEl.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (JsonElement optEl in optionsEl.EnumerateArray())
-                    {
-                        if (optEl.ValueKind == JsonValueKind.String && optEl.GetString() is string text && !string.IsNullOrWhiteSpace(text))
-                        {
-                            parsedOptions.Add(new PendingAdvancementOption(text, text));
-                        }
-                        else if (optEl.ValueKind == JsonValueKind.Object)
-                        {
-                            string? id = optEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
-                            string? label = optEl.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String ? labelEl.GetString() : id;
-                            string? desc = optEl.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String ? descEl.GetString() : null;
-                            if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(label))
-                            {
-                                parsedOptions.Add(new PendingAdvancementOption(id!, label!, desc));
-                            }
-                        }
-                    }
-                }
-
-                if (parsedOptions.Count == 0)
-                {
-                    FinishTarget(remaining, message, dice, facts);
-                    return;
-                }
-
-                if (message is not null)
-                {
-                    facts.Add(new TextFact(message));
-                }
-
-                if (preSuppliedChoices is not null && preSuppliedChoices.TryGetValue(nextStep, out string? givenValue))
-                {
-                    PendingAdvancementOption? matched = MatchOption(parsedOptions, givenValue, out int matchedNumber);
-                    if (matched is not null)
-                    {
-                        facts.Add(new ChoseFact(matchedNumber, matched.Label));
-                        choices[nextStep] = matched.Id;
-                        step = nextStep;
-                        selected = matched.Id;
-                        previousPending = null;
-                        continue;
-                    }
-
-                    facts.Add(new RefusedFact($"'{givenValue}' is not a valid option for advancement step '{nextStep}'. Valid options: {string.Join(", ", parsedOptions.Select(o => o.Id))}."));
-                }
-
-                PendingAdvancementState waiting = new()
-                {
-                    CharacterId = target.CharacterId,
-                    ClassId = target.ClassId,
-                    Level = target.Level,
-                    ClassLevel = target.ClassLevel,
-                    Trained = target.Trained,
-                    Step = nextStep,
-                    Prompt = prompt,
-                    AllowCancel = allowCancel,
-                };
-                waiting.Options.AddRange(parsedOptions);
-                foreach ((string k, string v) in choices)
-                {
-                    waiting.Choices[k] = v;
-                }
-
-                waiting.Remaining.AddRange(remaining);
-                Pending = waiting;
-                facts.Add(CurrentMenu()!);
+                FinishTarget(remaining, message, dice, facts);
                 return;
             }
+
+            string nextStep = root.TryGetProperty("step", out JsonElement stepEl) && stepEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(stepEl.GetString())
+                ? stepEl.GetString()!.Trim()
+                : "choice";
+            string prompt = root.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                ? promptEl.GetString()!
+                : $"Choose an advancement option for {character.Name}:";
+            bool allowCancel = root.TryGetProperty("allow_cancel", out JsonElement cancelEl) && cancelEl.ValueKind == JsonValueKind.True;
+
+            List<PendingAdvancementOption> parsedOptions = [];
+            if (optionsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement optEl in optionsEl.EnumerateArray())
+                {
+                    if (optEl.ValueKind == JsonValueKind.String && optEl.GetString() is string text && !string.IsNullOrWhiteSpace(text))
+                    {
+                        parsedOptions.Add(new PendingAdvancementOption(text, text));
+                    }
+                    else if (optEl.ValueKind == JsonValueKind.Object)
+                    {
+                        string? id = optEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                        string? label = optEl.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String ? labelEl.GetString() : id;
+                        string? desc = optEl.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String ? descEl.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(label))
+                        {
+                            parsedOptions.Add(new PendingAdvancementOption(id!, label!, desc));
+                        }
+                    }
+                }
+            }
+
+            if (parsedOptions.Count == 0)
+            {
+                FinishTarget(remaining, message, dice, facts);
+                return;
+            }
+
+            if (message is not null)
+            {
+                facts.Add(new TextFact(message));
+            }
+
+            if (preSuppliedChoices is not null && preSuppliedChoices.TryGetValue(nextStep, out string? givenValue))
+            {
+                PendingAdvancementOption? matched = MatchOption(parsedOptions, givenValue, out int matchedNumber);
+                if (matched is not null)
+                {
+                    facts.Add(new ChoseFact(matchedNumber, matched.Label));
+                    choices[nextStep] = matched.Id;
+                    step = nextStep;
+                    selected = matched.Id;
+                    previousPending = null;
+                    continue;
+                }
+
+                facts.Add(new RefusedFact($"'{givenValue}' is not a valid option for advancement step '{nextStep}'. Valid options: {string.Join(", ", parsedOptions.Select(o => o.Id))}."));
+            }
+
+            PendingAdvancementState waiting = new()
+            {
+                CharacterId = target.CharacterId,
+                ClassId = target.ClassId,
+                Level = target.Level,
+                ClassLevel = target.ClassLevel,
+                Trained = target.Trained,
+                Step = nextStep,
+                Prompt = prompt,
+                AllowCancel = allowCancel,
+            };
+            waiting.Options.AddRange(parsedOptions);
+            foreach ((string k, string v) in choices)
+            {
+                waiting.Choices[k] = v;
+            }
+
+            waiting.Remaining.AddRange(remaining);
+            Pending = waiting;
+            facts.Add(CurrentMenu()!);
+            return;
         }
 
         facts.Add(new RefusedFact("advancement.step exceeded the maximum number of chained steps."));
@@ -1576,7 +1496,7 @@ public sealed class Advancement(CampaignRunner runner)
         return null;
     }
 
-    private static string SerializeChoices(IReadOnlyDictionary<string, string> choices)
+    private static JsonElement SerializeChoices(IReadOnlyDictionary<string, string> choices)
     {
         using MemoryStream buffer = new();
         using (Utf8JsonWriter writer = new(buffer))
@@ -1590,6 +1510,7 @@ public sealed class Advancement(CampaignRunner runner)
             writer.WriteEndObject();
         }
 
-        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
+        using JsonDocument doc = JsonDocument.Parse(buffer.ToArray());
+        return doc.RootElement.Clone();
     }
 }

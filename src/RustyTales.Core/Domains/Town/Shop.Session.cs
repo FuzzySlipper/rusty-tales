@@ -132,7 +132,7 @@ internal sealed record ShopTransactionDecision(
     decimal? SellRate = null,
     bool HasGreeting = false,
     string? Greeting = null,
-    IReadOnlyDictionary<string, Value>? DataUpdates = null,
+    IReadOnlyDictionary<string, Value?>? DataUpdates = null,
     bool? Succeeded = null,
     bool CloseShop = false,
     string? Message = null);
@@ -239,56 +239,47 @@ public sealed partial class Shop
             State.Party.Count,
             partyIds,
             partyNames,
-            SerializeSessionJson(session));
+            SerializeSession(session),
+            session.CharacterId);
 
         CampaignContext context = new(runner, dice, facts);
         // A hook that failed changes nothing: the shop keeps the stock it has.
         if (!Rules.Domains.TryAsk(RpgHooks.ShopStock, context, query, out ShopStockAnswer? answer)
-            || string.IsNullOrWhiteSpace(answer?.StockJson))
+            || answer?.Payload is not JsonElement payload)
         {
             return;
         }
 
-        ApplyShopStockPayload(shop, session, answer.StockJson!, facts);
+        ApplyShopStockPayload(shop, session, payload);
     }
 
-    private void ApplyShopStockPayload(Definition shop, ShopSession session, string rawJson, List<PlayFact> facts)
+    private void ApplyShopStockPayload(Definition shop, ShopSession session, JsonElement root)
     {
-        try
+        if (root.ValueKind == JsonValueKind.Array)
         {
-            using JsonDocument doc = JsonDocument.Parse(rawJson);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.Array)
-            {
-                ReplaceDynamicStock(shop, session, root);
-                return;
-            }
-
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                facts.Add(new RefusedFact("shop.stock returned an invalid JSON payload; expected an array or object."));
-                return;
-            }
-
-            if (root.TryGetProperty("stock", out JsonElement stockEl))
-            {
-                if (stockEl.ValueKind == JsonValueKind.Array)
-                {
-                    ReplaceDynamicStock(shop, session, stockEl);
-                }
-                else if (stockEl.ValueKind == JsonValueKind.Null)
-                {
-                    session.HasDynamicStock = false;
-                    session.DynamicStock.Clear();
-                }
-            }
-
-            ApplySessionPatch(session, root);
+            ReplaceDynamicStock(shop, session, root);
+            return;
         }
-        catch (JsonException ex)
+
+        if (root.ValueKind != JsonValueKind.Object)
         {
-            facts.Add(new RefusedFact($"shop.stock returned invalid JSON: {ex.Message}"));
+            return;
         }
+
+        if (root.TryGetProperty("stock", out JsonElement stockEl))
+        {
+            if (stockEl.ValueKind == JsonValueKind.Array)
+            {
+                ReplaceDynamicStock(shop, session, stockEl);
+            }
+            else if (stockEl.ValueKind == JsonValueKind.Null)
+            {
+                session.HasDynamicStock = false;
+                session.DynamicStock.Clear();
+            }
+        }
+
+        ApplySessionPatch(session, root);
     }
 
     private void ReplaceDynamicStock(Definition shop, ShopSession session, JsonElement stockArray)
@@ -505,30 +496,29 @@ public sealed partial class Shop
         }
     }
 
-    internal static string SerializeSessionJson(ShopSession? session)
+    internal static JsonElement SerializeSession(ShopSession? session)
     {
-        if (session is null)
-        {
-            return "{}";
-        }
-
         JsonObject dataObj = [];
-        foreach ((string k, Value v) in session.Data.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        if (session is not null)
         {
-            dataObj[k] = ToJsonNode(v);
+            foreach ((string k, Value v) in session.Data.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                dataObj[k] = ToJsonNode(v);
+            }
         }
 
         JsonObject root = new()
         {
-            ["shop"] = session.ShopId,
-            ["dynamic_stock"] = session.HasDynamicStock,
-            ["cash"] = session.Cash,
-            ["markup"] = session.Markup,
-            ["sell_rate"] = session.SellRate,
-            ["greeting"] = session.Greeting,
+            ["shop"] = session?.ShopId ?? "",
+            ["dynamic_stock"] = session?.HasDynamicStock ?? false,
+            ["cash"] = session?.Cash,
+            ["markup"] = session?.Markup,
+            ["sell_rate"] = session?.SellRate,
+            ["greeting"] = session?.Greeting,
             ["data"] = dataObj,
         };
-        return root.ToJsonString();
+        using JsonDocument doc = JsonDocument.Parse(root.ToJsonString());
+        return doc.RootElement.Clone();
     }
 
     private static JsonNode ToJsonNode(Value v) => v.Type switch
@@ -697,7 +687,8 @@ public sealed partial class Shop
             session.Markup ?? 1m,
             EffectiveSellRate(shop, session),
             target,
-            SerializeSessionJson(session));
+            SerializeSession(session),
+            session.CharacterId);
 
         CampaignContext context = new(runner, dice, facts);
         bool claimed = Rules.Domains.TryAsk(RpgHooks.ShopTransaction, context, query, out ShopTransactionAnswer? answer);
@@ -711,13 +702,13 @@ public sealed partial class Shop
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(answer.DecisionJson))
+        if (answer.Decision is not JsonElement payload)
         {
             return true;
         }
 
-        decision = ReadDecision(answer.DecisionJson, facts);
-        if (decision is null || !KnowsPayee(decision.Payer, "payer", facts) || !KnowsPayee(decision.Recipient, "recipient", facts))
+        decision = ReadDecision(payload);
+        if (!KnowsPayee(decision.Payer, "payer", facts) || !KnowsPayee(decision.Recipient, "recipient", facts))
         {
             return false;
         }
@@ -767,71 +758,59 @@ public sealed partial class Shop
         }
     }
 
-    /// <summary>Reads a shop.transaction answer, or null (refused in <paramref name="facts"/>) when it isn't a JSON object.</summary>
-    private static ShopTransactionDecision? ReadDecision(string json, List<PlayFact> facts)
+    /// <summary>Reads a schema-validated shop.transaction answer object.</summary>
+    private static ShopTransactionDecision ReadDecision(JsonElement root)
     {
-        try
+        Dictionary<string, Value?>? dataUpdates = null;
+        if (root.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)
         {
-            using JsonDocument doc = JsonDocument.Parse(json);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            dataUpdates = new Dictionary<string, Value?>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in dataEl.EnumerateObject())
             {
-                facts.Add(new RefusedFact("shop.transaction returned an invalid JSON payload; expected an object."));
-                return null;
-            }
-
-            Dictionary<string, Value>? dataUpdates = null;
-            if (root.TryGetProperty("data", out JsonElement dataEl) && dataEl.ValueKind == JsonValueKind.Object)
-            {
-                dataUpdates = new Dictionary<string, Value>(StringComparer.Ordinal);
-                foreach (JsonProperty prop in dataEl.EnumerateObject())
+                if (prop.Value.ValueKind == JsonValueKind.Null)
                 {
-                    if (TryReadScalarValue(prop.Value, out Value val))
-                    {
-                        dataUpdates[prop.Name] = val;
-                    }
+                    dataUpdates[prop.Name] = null;
+                }
+                else if (TryReadScalarValue(prop.Value, out Value val))
+                {
+                    dataUpdates[prop.Name] = val;
                 }
             }
-
-            bool hasCash = root.TryGetProperty("merchant_cash", out JsonElement cashEl);
-            decimal? cashVal = hasCash && cashEl.ValueKind == JsonValueKind.Number && cashEl.TryGetDecimal(out decimal c) && c >= 0m ? c : null;
-
-            bool hasMarkup = root.TryGetProperty("markup", out JsonElement markupEl);
-            decimal? markupVal = hasMarkup && markupEl.ValueKind == JsonValueKind.Number && markupEl.TryGetDecimal(out decimal m) && m >= 0m ? m : null;
-
-            bool hasSellRate = root.TryGetProperty("sell_rate", out JsonElement sellEl);
-            decimal? sellVal = hasSellRate && sellEl.ValueKind == JsonValueKind.Number && sellEl.TryGetDecimal(out decimal sr) && sr >= 0m ? sr : null;
-
-            bool hasGreeting = root.TryGetProperty("greeting", out JsonElement greetEl);
-            string? greetingVal = hasGreeting && greetEl.ValueKind == JsonValueKind.String ? greetEl.GetString() : null;
-
-            return new ShopTransactionDecision(
-                Handled: root.TryGetProperty("handled", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True,
-                Allow: root.TryGetProperty("allow", out JsonElement aEl) && (aEl.ValueKind == JsonValueKind.True || aEl.ValueKind == JsonValueKind.False) ? aEl.GetBoolean() : null,
-                Reason: root.TryGetProperty("reason", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null,
-                Payer: ReadText(root, "payer"),
-                Recipient: ReadText(root, "recipient"),
-                UnitPrice: root.TryGetProperty("unit_price", out JsonElement upEl) && upEl.ValueKind == JsonValueKind.Number && upEl.TryGetDecimal(out decimal up) && up >= 0m ? up : null,
-                TotalPrice: root.TryGetProperty("total_price", out JsonElement tpEl) && tpEl.ValueKind == JsonValueKind.Number && tpEl.TryGetDecimal(out decimal tp) && tp >= 0m ? tp : null,
-                Currency: root.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.String ? curEl.GetString() : null,
-                HasMerchantCash: hasCash,
-                MerchantCash: cashVal,
-                HasMarkup: hasMarkup,
-                Markup: markupVal,
-                HasSellRate: hasSellRate,
-                SellRate: sellVal,
-                HasGreeting: hasGreeting,
-                Greeting: greetingVal,
-                DataUpdates: dataUpdates,
-                Succeeded: root.TryGetProperty("succeeded", out JsonElement sucEl) && (sucEl.ValueKind == JsonValueKind.True || sucEl.ValueKind == JsonValueKind.False) ? sucEl.GetBoolean() : null,
-                CloseShop: root.TryGetProperty("close_shop", out JsonElement closeEl) && closeEl.ValueKind == JsonValueKind.True,
-                Message: root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String ? msgEl.GetString() : null);
         }
-        catch (JsonException ex)
-        {
-            facts.Add(new RefusedFact($"shop.transaction returned invalid JSON: {ex.Message}"));
-            return null;
-        }
+
+        bool hasCash = root.TryGetProperty("merchant_cash", out JsonElement cashEl);
+        decimal? cashVal = hasCash && cashEl.ValueKind == JsonValueKind.Number && cashEl.TryGetDecimal(out decimal c) && c >= 0m ? c : null;
+
+        bool hasMarkup = root.TryGetProperty("markup", out JsonElement markupEl);
+        decimal? markupVal = hasMarkup && markupEl.ValueKind == JsonValueKind.Number && markupEl.TryGetDecimal(out decimal m) && m >= 0m ? m : null;
+
+        bool hasSellRate = root.TryGetProperty("sell_rate", out JsonElement sellEl);
+        decimal? sellVal = hasSellRate && sellEl.ValueKind == JsonValueKind.Number && sellEl.TryGetDecimal(out decimal sr) && sr >= 0m ? sr : null;
+
+        bool hasGreeting = root.TryGetProperty("greeting", out JsonElement greetEl);
+        string? greetingVal = hasGreeting && greetEl.ValueKind == JsonValueKind.String ? greetEl.GetString() : null;
+
+        return new ShopTransactionDecision(
+            Handled: root.TryGetProperty("handled", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.True,
+            Allow: root.TryGetProperty("allow", out JsonElement aEl) && (aEl.ValueKind == JsonValueKind.True || aEl.ValueKind == JsonValueKind.False) ? aEl.GetBoolean() : null,
+            Reason: root.TryGetProperty("reason", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null,
+            Payer: ReadText(root, "payer"),
+            Recipient: ReadText(root, "recipient"),
+            UnitPrice: root.TryGetProperty("unit_price", out JsonElement upEl) && upEl.ValueKind == JsonValueKind.Number && upEl.TryGetDecimal(out decimal up) && up >= 0m ? up : null,
+            TotalPrice: root.TryGetProperty("total_price", out JsonElement tpEl) && tpEl.ValueKind == JsonValueKind.Number && tpEl.TryGetDecimal(out decimal tp) && tp >= 0m ? tp : null,
+            Currency: root.TryGetProperty("currency", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.String ? curEl.GetString() : null,
+            HasMerchantCash: hasCash,
+            MerchantCash: cashVal,
+            HasMarkup: hasMarkup,
+            Markup: markupVal,
+            HasSellRate: hasSellRate,
+            SellRate: sellVal,
+            HasGreeting: hasGreeting,
+            Greeting: greetingVal,
+            DataUpdates: dataUpdates,
+            Succeeded: root.TryGetProperty("succeeded", out JsonElement sucEl) && (sucEl.ValueKind == JsonValueKind.True || sucEl.ValueKind == JsonValueKind.False) ? sucEl.GetBoolean() : null,
+            CloseShop: root.TryGetProperty("close_shop", out JsonElement closeEl) && closeEl.ValueKind == JsonValueKind.True,
+            Message: root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String ? msgEl.GetString() : null);
     }
 
     private static string? ReadText(JsonElement obj, string prop) =>
@@ -861,9 +840,16 @@ public sealed partial class Shop
 
         if (decision.DataUpdates is not null)
         {
-            foreach ((string k, Value v) in decision.DataUpdates)
+            foreach ((string k, Value? v) in decision.DataUpdates)
             {
-                session.Data[k] = v;
+                if (v is Value value)
+                {
+                    session.Data[k] = value;
+                }
+                else
+                {
+                    session.Data.Remove(k);
+                }
             }
         }
     }

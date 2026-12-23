@@ -583,10 +583,16 @@ public static class ScriptDeclarations
     ];
 
     /// <summary>What a script's handler of <paramref name="point"/> may return, besides undefined.</summary>
-    public static string AnswerType(HookPoint point) =>
-        ScriptValues.TypeName(point.Answer)
-        + (point.AnswerObject is ScriptRecordType shape ? $" | {shape.ToTypeScript(optionalNullableFields: true)}" : "")
-        + (point.AnswerMayBeNull ? " | null" : "");
+    public static string AnswerType(HookPoint point)
+    {
+        if (point.AnswerSchema is ScriptSchemaType schema)
+        {
+            string body = schema.ToTypeScript(optionalNullableFields: true);
+            return point.AnswerMayBeNull && !schema.Nullable ? $"{body} | null" : body;
+        }
+
+        return ScriptValues.TypeName(point.Answer) + (point.AnswerMayBeNull ? " | null" : "");
+    }
 
     private static void AppendCharacterTypes(StringBuilder text, DomainRegistry registry, ModuleManifest module, HashSet<string> types)
     {
@@ -848,6 +854,17 @@ public static class ScriptDeclarations
 
     private static string FieldType(ScriptField field, HashSet<string> types)
     {
+        if (field.Schema is ScriptSchemaType schema)
+        {
+            return schema.ToTypeScript();
+        }
+
+        if (field.CharacterHandle)
+        {
+            string handle = field.List ? "readonly CharacterHandle[]" : "CharacterHandle";
+            return field.Nullable ? $"{handle} | null" : handle;
+        }
+
         if (field.Map)
         {
             string valueType = field.Scalar

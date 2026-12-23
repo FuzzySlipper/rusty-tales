@@ -282,50 +282,47 @@ public sealed class CharacterCreationTraitsAndRosterTests
             // Creation lifecycle hooks: enforce female-only Valkyrie, publish choice metadata,
             // validate class-specific item picks, apply skill math, and finalize karma/affinity/bitsets!
             hook("creation.step", (q) => {
-                const draft = JSON.parse(q.draft_json) as {
-                    traits: Record<string, string>;
-                    equipment_picks?: string[];
-                };
+                const draft = q.draft;
                 if (q.stage === "traits") {
-                    return JSON.stringify({
+                    return {
                         choices: { trait_hint: "Select gender for class & gear eligibility." },
-                    });
+                    };
                 }
                 if (q.stage === "class" && q.class_id === "cc-rules:valkyrie" && draft.traits["gender"] !== "female") {
-                    return JSON.stringify({
+                    return {
                         choices: { required_gender: "female" },
                         error: "Valkyrie requires gender=female.",
-                    });
+                    };
                 }
                 if (q.stage === "skills" && q.name === "SkillChoiceNeeded") {
-                    return JSON.stringify({
+                    return {
                         choices: { required_skills: ["sword", "polearm"] },
                         error: "Allocate required skills first.",
-                    });
+                    };
                 }
                 if (q.stage === "skills" && q.class_id === "cc-rules:fighter") {
-                    return JSON.stringify({
+                    return {
                         stat_bonuses: { athletics: 1 },
                         choices: { recommended_skill: "sword" },
-                    });
+                    };
                 }
                 if (q.stage === "kits") {
                     const picks = draft.equipment_picks ?? [];
                     if (q.class_id === "cc-rules:fighter" && picks.indexOf("cc-rules:ration") >= 0) {
-                        return JSON.stringify({
+                        return {
                             choices: { kit_ready: false, allowed_picks: ["cc-rules:spear"] },
                             error: "Fighter starting equipment picks cannot choose ration.",
-                        });
+                        };
                     }
-                    return JSON.stringify({
+                    return {
                         choices: { kit_ready: true, received_picks: picks },
-                    });
+                    };
                 }
                 return null;
             });
 
-            hook("creation.finalize", (q) => {
-                return JSON.stringify({
+            hook("creation.finalize", () => {
+                return {
                     tags: ["origin_created"],
                     maps: {
                         karma: { default: 10 },
@@ -334,7 +331,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     bitsets: {
                         origin_flags: [2, 7],
                     },
-                });
+                };
             });
 
             // Declared 432-byte legacy binary character importer!
@@ -365,10 +362,10 @@ public sealed class CharacterCreationTraitsAndRosterTests
             hook("character.import", (q) => {
                 // R12007-9: Verify both CLI and live campaign imports pass the exact baseline ruleset ID ("cc-rules").
                 if (q.ruleset !== "cc-rules") {
-                    return JSON.stringify({ error: `Unexpected ruleset '${q.ruleset}'; expected 'cc-rules'.` });
+                    return { error: `Unexpected ruleset '${q.ruleset}'; expected 'cc-rules'.` };
                 }
                 if (q.format === "legacy-bad-flag") {
-                    return JSON.stringify({
+                    return {
                         character: {
                             format: 1,
                             name: "BadFlag",
@@ -388,10 +385,10 @@ public sealed class CharacterCreationTraitsAndRosterTests
                         story_flags: {
                             nonexistent_flag: true,
                         },
-                    });
+                    };
                 }
                 if (q.format === "legacy-wrapped-flag" || q.format === "legacy-wrapped-bad-flag") {
-                    return JSON.stringify({
+                    return {
                         character: {
                             format: 1,
                             name: q.format === "legacy-wrapped-flag" ? "WrappedOk" : "WrappedBad",
@@ -411,7 +408,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                                 ? { imported_veteran: true }
                                 : { nonexistent_flag: true },
                         },
-                    });
+                    };
                 }
                 if (q.format !== "legacy-432" || q.byte_length !== 432) {
                     return null;
@@ -438,7 +435,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                 if ((spellMask & 1) !== 0) spells.push("cc-rules:heal");
                 if ((spellMask & 2) !== 0) spells.push("cc-rules:bless");
 
-                return JSON.stringify({
+                return {
                     character: {
                         format: 1,
                         name,
@@ -467,7 +464,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                         legacy_flags: [4],
                     },
                     log: [`Decoded 432-byte legacy record for ${name} (${gender}).`],
-                });
+                };
             });
 
             command("roster-create", (words) => {
@@ -1714,74 +1711,66 @@ public sealed class CharacterCreationTraitsAndRosterTests
             hook("creation.step", {
                 when: (q) => q.stage === "class" || q.stage === "skills",
                 run: (q) => {
-                    const draft = JSON.parse(q.draft_json) as {
-                        context?: Record<string, unknown>;
-                        stage_choices?: Record<string, unknown>;
-                        bitsets?: Record<string, number[]>;
-                    };
+                    const draft = q.draft;
                     if (q.stage === "class") {
                         if (q.name === "EarlyRoller") {
                             const ageDays = roll(1000) - 1 + 6570;
-                            return JSON.stringify({
+                            return {
                                 choices: { rolled_early: true },
                                 context: { age_days: ageDays, transient: "drop-me" },
-                                maps: { raw: { ignored_bool: true, early_valid: 42 } },
-                                bitsets: { marks: [3, "not-a-number", 9] },
-                            });
+                                maps: { raw: { early_valid: 42 } },
+                                bitsets: { marks: [3, 9] },
+                            };
                         }
                         // Second character must see a clean empty context & stage_choices.
-                        return JSON.stringify({
+                        return {
                             context: {
-                                saw_prior_age: draft.context && "age_days" in draft.context ? 1 : 0,
-                                saw_prior_choice: draft.stage_choices && "class" in draft.stage_choices ? 1 : 0,
+                                saw_prior_age: "age_days" in draft.context ? 1 : 0,
+                                saw_prior_choice: "class" in draft.stage_choices ? 1 : 0,
                             },
-                        });
+                        };
                     }
                     if (q.stage === "skills") {
-                        const ctx = draft.context ?? {};
-                        const hasMarks = Array.isArray(draft.bitsets?.marks) && draft.bitsets!.marks.indexOf(3) >= 0;
-                        return JSON.stringify({
+                        const ctx = draft.context;
+                        const hasMarks = Array.isArray(draft.bitsets.marks) && draft.bitsets.marks.indexOf(3) >= 0;
+                        return {
                             context: {
                                 transient: null,
                                 saw_age_in_skills: typeof ctx["age_days"] === "number" ? 1 : 0,
-                                saw_choice_in_skills: draft.stage_choices && "class" in draft.stage_choices ? 1 : 0,
+                                saw_choice_in_skills: "class" in draft.stage_choices ? 1 : 0,
                                 saw_marks_in_skills: hasMarks ? 1 : 0,
                             },
-                        });
+                        };
                     }
-                    return "{}";
+                    return {};
                 },
             });
 
             hook("creation.finalize", (q) => {
-                if (q.name === "FalseMaps") {
-                    return JSON.stringify({
-                        maps: false,
-                        bitsets: false,
-                        tags: ["kept_despite_false_maps"],
-                    });
+                if (q.name === "NullMaps") {
+                    return {
+                        maps: null,
+                        bitsets: null,
+                        tags: ["kept_despite_null_maps"],
+                    };
                 }
-                const summary = JSON.parse(q.character_json) as {
-                    context?: Record<string, unknown>;
-                    stage_choices?: Record<string, unknown>;
-                    bitsets?: Record<string, number[]>;
-                };
-                const ctx = summary.context ?? {};
+                const summary = q.character;
+                const ctx = summary.context;
                 const rawMap: Record<string, number> = {
                     has_transient: "transient" in ctx ? 1 : 0,
                     saw_age_in_skills: typeof ctx["saw_age_in_skills"] === "number" ? (ctx["saw_age_in_skills"] as number) : 0,
                     saw_choice_in_skills: typeof ctx["saw_choice_in_skills"] === "number" ? (ctx["saw_choice_in_skills"] as number) : 0,
                     saw_marks_in_skills: typeof ctx["saw_marks_in_skills"] === "number" ? (ctx["saw_marks_in_skills"] as number) : 0,
-                    saw_class_choice_in_finalize: summary.stage_choices && "class" in summary.stage_choices ? 1 : 0,
+                    saw_class_choice_in_finalize: "class" in summary.stage_choices ? 1 : 0,
                     saw_prior_age: typeof ctx["saw_prior_age"] === "number" ? (ctx["saw_prior_age"] as number) : 0,
                     saw_prior_choice: typeof ctx["saw_prior_choice"] === "number" ? (ctx["saw_prior_choice"] as number) : 0,
                 };
                 if (typeof ctx["age_days"] === "number") {
                     rawMap["age_days"] = ctx["age_days"] as number;
                 }
-                return JSON.stringify({
+                return {
                     maps: { raw: rawMap },
-                });
+                };
             });
             """);
 
@@ -1848,16 +1837,16 @@ public sealed class CharacterCreationTraitsAndRosterTests
         Assert.Equal(expectedAgeDays, reloaded.Maps["raw"]["age_days"]);
         Assert.Equal([3, 9], reloaded.Bitsets["marks"].ToArray());
 
-        // Finalize hooks returning `maps: false` / `bitsets: false` (e.g. `cond && obj`) still succeed:
-        Character falseMaps = CharacterRules.Create(
+        // Finalize hooks returning `maps: null` / `bitsets: null` succeed cleanly:
+        Character nullMaps = CharacterRules.Create(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("FalseMaps", "adventurer", null),
+            new CreationRequest("NullMaps", "adventurer", null),
             new DiceRoller(DeterministicRandom.Shared, 999UL, "ctx-order"),
             probs)!;
         Assert.Empty(probs);
-        Assert.NotNull(falseMaps);
-        Assert.Contains("kept_despite_false_maps", falseMaps.Tags);
+        Assert.NotNull(nullMaps);
+        Assert.Contains("kept_despite_null_maps", nullMaps.Tags);
     }
 
     [Fact]
@@ -1928,22 +1917,17 @@ public sealed class CharacterCreationTraitsAndRosterTests
         File.WriteAllText(Path.Combine(rulesDir, "scripts", "pool_finalize.ts"), """
             hook("creation.finalize", (q) => {
                 if (q.name === "BadTrack") {
-                    return JSON.stringify({
+                    return {
                         tracks: { nonexistent_track: { current: 5, max: 5 } },
-                    });
+                    };
                 }
-                const summary = JSON.parse(q.character_json) as {
-                    attributes: Record<string, number>;
-                    spells: string[];
-                    pools: Record<string, { current: number; max: number }>;
-                    tracks: Record<string, { current: number; max: number }>;
-                };
+                const summary = q.character;
                 const pie = summary.attributes["pie"] ?? 0;
                 const knowsSpark = summary.spells.indexOf("pool-rules:spark") >= 0;
                 const fireMax = knowsSpark ? Math.floor(2 * (pie / 6) + 1) : 0;
                 const earthBefore = summary.pools["earth"]?.max ?? 0;
                 const staminaBefore = summary.tracks["stamina"]?.max ?? 0;
-                return JSON.stringify({
+                return {
                     pools: {
                         fire: { current: fireMax, max: fireMax },
                         water: { current: 3, max: 7 },
@@ -1957,7 +1941,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     maps: {
                         observed: { earth_before: earthBefore, stamina_before: staminaBefore },
                     },
-                });
+                };
             });
             """);
 
@@ -2214,13 +2198,11 @@ public sealed class CharacterCreationTraitsAndRosterTests
             hook("creation.finalize", {
                 when: () => true,
                 run: (q) => {
-                    const summary = JSON.parse(q.character_json) as {
-                        tracks: Record<string, { current: number | null; max: number | null; base_max: number | null }>;
-                    };
+                    const summary = q.character;
                     const karma = roll(100);
-                    return JSON.stringify({
+                    return {
                         attributes: { vit: 4 },
-                        equipment: ["stamina_amulet", null, false],
+                        equipment: ["stamina_amulet"],
                         tracks: {
                             hp: { current: 12, max: 12 },
                             magic: { current: 3, max: 3 },
@@ -2235,7 +2217,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                                 karma: karma,
                             },
                         },
-                    });
+                    };
                 },
             });
             """);
@@ -2411,33 +2393,30 @@ public sealed class CharacterCreationTraitsAndRosterTests
         File.WriteAllText(Path.Combine(rulesDir, "scripts", "kit_levels.ts"), """
             hook("creation.step", (q) => {
                 if (q.stage === "kits" && q.name === "KitScout") {
-                    return JSON.stringify({
+                    return {
                         pack: [{ item: "elixir", level: 6, charges: 2, identified: true }],
-                    });
+                    };
                 }
                 return null;
             });
 
             hook("creation.finalize", (q) => {
                 if (q.name === "OverStack") {
-                    return JSON.stringify({
+                    return {
                         pack: [{ item: "arrows", count: 12 }],
-                    });
+                    };
                 }
                 if (q.name === "ZeroStack") {
-                    return JSON.stringify({
+                    return {
                         pack: [{ item: "arrows", count: 0 }],
-                    });
+                    };
                 }
-                const summary = JSON.parse(q.character_json) as {
-                    pack_items?: Array<{ item: string; level: number | null; charges: number | null; identified: boolean }>;
-                    equipment_items?: Array<{ item: string; level: number | null }>;
-                };
-                const seenPackLevels = (summary.pack_items ?? [])
+                const summary = q.character;
+                const seenPackLevels = summary.pack_items
                     .filter(it => it.item === "kit-level-rules:elixir")
-                    .map(it => it.level ?? 0);
-                const bladeLevel = (summary.equipment_items ?? []).find(it => it.item === "kit-level-rules:blade")?.level ?? 0;
-                return JSON.stringify({
+                    .map(it => it.level);
+                const bladeLevel = summary.equipment_items.find(it => it.item === "kit-level-rules:blade")?.level ?? 0;
+                return {
                     pack: [
                         { item: "elixir", level: 7, charges: 3, identified: true },
                     ],
@@ -2447,7 +2426,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                             elixir_sum: seenPackLevels.reduce((a, b) => a + b, 0),
                         },
                     },
-                });
+                };
             });
             """);
 

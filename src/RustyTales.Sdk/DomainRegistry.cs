@@ -445,11 +445,16 @@ public sealed class DomainRegistry
         return TryAsk(point, context, query, out TAnswer? answer) ? answer : null;
     }
 
+    /// <summary>Whether any native domain or loaded script listens to <paramref name="point"/>.</summary>
+    public bool HasEventListeners(EventPoint point, Scripts.ScriptSet? scripts = null) =>
+        EventHandlers.Any(handler => handler.Point == point) || (scripts?.Listens(point) == true);
+
     /// <summary>
-    /// Whether a loaded module's script or a C# hook answers <paramref name="point"/>:
+    /// Whether any native domain or loaded script answers <paramref name="point"/>:
     /// a domain that keeps its own rule in code may skip building the query when nothing would read it.
     /// </summary>
-    public bool Answered(HookPoint point, ScriptSet? scripts) => scripts?.Answers(point) == true || Hooks.Any(hook => hook.Point == point);
+    public bool HasHookHandlers(HookPoint point, Scripts.ScriptSet? scripts = null) =>
+        (scripts?.Answers(point) == true) || Hooks.Any(hook => hook.Point == point);
 
     /// <summary>
     /// Raises <paramref name="point"/>: every C# handler registered for it, in
@@ -457,14 +462,6 @@ public sealed class DomainRegistry
     /// order. A failing script reports <c>script_failed</c> and applies nothing;
     /// the others still run.
     /// </summary>
-    /// <summary>Whether any native domain or loaded script listens to <paramref name="point"/>.</summary>
-    public bool HasEventListeners(EventPoint point, Scripts.ScriptSet? scripts = null) =>
-        EventHandlers.Any(handler => handler.Point == point) || (scripts?.Listens(point) == true);
-
-    /// <summary>Whether any native domain or loaded script answers <paramref name="point"/>.</summary>
-    public bool HasHookHandlers(HookPoint point, Scripts.ScriptSet? scripts = null) =>
-        Hooks.Any(hook => hook.Point == point) || (scripts?.Answers(point) == true);
-
     public void Raise<TEvent>(EventPoint<TEvent> point, DomainContext context, TEvent raised)
         where TEvent : notnull
     {
@@ -519,7 +516,7 @@ public sealed class DomainRegistry
     /// script <c>command(...)</c> with their verb. Sets <paramref name="costsTime"/> to
     /// <see langword="false"/> for pure inspection/meta commands and non-mutating script commands.
     /// </summary>
-    public bool TryRun(IReadOnlyList<string> words, DomainContext context, out bool costsTime)
+    public bool TryRun(IReadOnlyList<string> words, DomainContext context, out bool costsTime, Func<CommandGate, string, bool>? gateAdmitsVerb = null)
     {
         costsTime = false;
         if (words.Count == 0)
@@ -551,7 +548,9 @@ public sealed class DomainRegistry
         }
 
         CommandGate? openGate = Gates.FirstOrDefault(gate => gate.Open(context.State) is not null);
-        if ((openGate is null || openGate.Verbs.Contains(verb))
+        bool gateAdmits = openGate is null
+            || (gateAdmitsVerb is not null ? gateAdmitsVerb(openGate, verb) : openGate.Verbs.Contains(verb));
+        if (gateAdmits
             && context.Scripts is ScriptSet formScripts
             && formScripts.TryRunCommandForm(words, openGate?.Kind, context, out bool formCostsTime))
         {

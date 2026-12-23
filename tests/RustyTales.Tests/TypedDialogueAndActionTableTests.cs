@@ -200,7 +200,7 @@ public sealed class TypedDialogueAndActionTableTests
 
             hook("dialogue.input", (q, state) => {
                 set("turns_seen", Number(state.turns_seen) + 1);
-                const sess = JSON.parse(q.session_json) as { data: Record<string, string | number | boolean> };
+                const sess = q.session;
                 const input = q.normalized_input;
 
                 // Resolve aliases ("artifact" -> "relic") and pronouns ("it" / "tell me about it" -> last mentioned subject).
@@ -213,7 +213,7 @@ public sealed class TypedDialogueAndActionTableTests
 
                 if (canonical === "relic") {
                     const already = String(sess.data["last_topic"] ?? "") === "relic";
-                    return JSON.stringify({
+                    return {
                         lines: already
                             ? ["Vex: As I said, the Astral Key lies beneath the vault.", "Vex: Bring a Guild Token to bargain for the map."]
                             : ["Vex: Ah, the Astral Key! A rare artifact indeed.", "Vex: Ask about 'it' again if thou needest reminders."],
@@ -222,54 +222,54 @@ public sealed class TypedDialogueAndActionTableTests
                         attitude_delta: already ? 0 : 1,
                         session: { last_topic: "relic", pronoun_it: "relic", stage: already ? "reminded" : "introduced" },
                         persistent: { asked_relic: true },
-                    });
+                    };
                 }
 
                 if (input === "services") {
-                    return JSON.stringify({
+                    return {
                         text: "Vex opens his ledger.",
                         session: { visited_menu: true },
                         next: "td-camp:broker_scene__service_menu",
-                    });
+                    };
                 }
 
                 if (input === "riddle") {
-                    return JSON.stringify({
+                    return {
                         text: "Vex leans in.",
                         next: "td-camp:broker_scene__riddle_prompt",
-                    });
+                    };
                 }
 
                 if (input === "trial") {
-                    return JSON.stringify({
+                    return {
                         text: "Vex tests the party.",
                         next: "td-camp:broker_scene__strength_check",
-                    });
+                    };
                 }
 
                 if (input === "toll") {
-                    return JSON.stringify({
+                    return {
                         text: "Vex holds out a palm.",
                         next: "td-camp:toll_pay",
-                    });
+                    };
                 }
 
                 if (input === "cleartopics") {
-                    return JSON.stringify({
+                    return {
                         text: "Vex hides all hints.",
                         topics: [],
-                    });
+                    };
                 }
 
                 if (input === "summary") {
-                    return JSON.stringify({
+                    return {
                         text: `Vex: Still thinking of ${String(sess.data["pronoun_it"] ?? "nothing")} (visited_menu=${String(sess.data["visited_menu"] ?? false)}, fac=${q.speaker_faction}, turn=${q.turn}).`,
-                    });
+                    };
                 }
 
-                return JSON.stringify({
+                return {
                     text: `Vex shrugs at '${q.raw_input}'.`,
-                });
+                };
             });
             """);
 
@@ -567,26 +567,26 @@ public sealed class TypedDialogueAndActionTableTests
             hook("dialogue.input", (q) => {
                 if (q.normalized_input === "invoke") {
                     op({ op: "run_action_table", table: "at-camp:npc_records", start_label: "entry", state_json: JSON.stringify({ temp_tag: "from_chat" }) });
-                    return JSON.stringify({ text: "Table executed inside conversation." });
+                    return { text: "Table executed inside conversation." };
                 }
                 if (q.normalized_input === "invoke-menu") {
                     op({ op: "run_action_table", table: "at-camp:npc_records", subtable: "open_menu_sub", start_label: "open_menu" });
-                    return JSON.stringify({ session: { opened_from_table: true } });
+                    return { session: { opened_from_table: true } };
                 }
                 if (q.normalized_input === "invoke-reopen-ask") {
                     op({ op: "run_action_table", table: "at-camp:npc_records", subtable: "reopen_same_ask_sub", start_label: "reopen" });
-                    return JSON.stringify({ text: "Reopened same ask." });
+                    return { text: "Reopened same ask." };
                 }
                 if (q.normalized_input === "check-session") {
-                    const sess = JSON.parse(q.session_json) as { data: Record<string, string | number | boolean> };
-                    return JSON.stringify({ text: `SESSION:${String(sess.data["opened_from_table"] ?? false)}:turn=${q.turn}` });
+                    const sess = q.session;
+                    return { text: `SESSION:${String(sess.data["opened_from_table"] ?? false)}:turn=${q.turn}` };
                 }
                 return null;
             });
 
             hook("action_table.opcode", (q, state) => {
-                const args = JSON.parse(q.args_json) as (string | number | boolean)[];
-                const rt = JSON.parse(q.state_json) as Record<string, string | number | boolean>;
+                const args = q.args;
+                const rt = q.state;
                 const append = (tok: string) => {
                     const prev = String(state.trace);
                     set("trace", prev.length > 0 ? `${prev}>${tok}` : tok);
@@ -595,44 +595,44 @@ public sealed class TypedDialogueAndActionTableTests
                 if (q.opcode_number === 10) {
                     const msg = String(args[0] ?? "");
                     append(`${msg}@d${q.depth}`);
-                    return JSON.stringify({ text: `MSG:${msg}` });
+                    return { text: `MSG:${msg}` };
                 }
 
                 if (q.opcode_number === 20) {
                     op({ op: "set_variable", variable: "at-camp:quest_done", value: args[1] === true });
                     append("flag");
-                    return JSON.stringify({ state: { ran_flag: true } });
+                    return { state: { ran_flag: true } };
                 }
 
                 if (q.opcode_number === 21) {
-                    op({ op: "bit_set", scope: "campaign", bitset: String(args[0]), index: Number(args[1]), value: args[2] === true });
+                    op({ op: "bit_set", scope: "campaign", bitset: String(args[0]), index: Number(args[1] as number), value: args[2] === true });
                     append("bit");
-                    return JSON.stringify({});
+                    return {};
                 }
 
                 if (q.opcode_number === 30) {
                     op({ op: "apply", do: { op: "give_item", item: String(args[0]) as Ids["item"] } });
                     op({ op: "apply", do: { op: "give_currency", currency: "at-rules:gp", amount: String(args[1]) } });
                     append("loot");
-                    return JSON.stringify({});
+                    return {};
                 }
 
                 if (q.opcode_number === 35) {
                     append("dyn_call");
-                    return JSON.stringify({
+                    return {
                         call_subtable: String(args[0]),
                         call_label: "dyn_start",
                         state: { redirected: true },
-                    });
+                    };
                 }
 
                 if (q.opcode_number === 40) {
                     append(`finish:${String(rt["temp_tag"] ?? "")}:${String(rt["redirected"] ?? false)}`);
-                    return JSON.stringify({ text: "Finished table." });
+                    return { text: "Finished table." };
                 }
 
                 if (q.opcode_number === 50) {
-                    return JSON.stringify({ event: String(args[0] ?? "") });
+                    return { event: String(args[0] ?? "") };
                 }
 
                 return null;
@@ -907,29 +907,29 @@ public sealed class TypedDialogueAndActionTableTests
 
             hook("action_table.opcode", (q) => {
                 if (q.opcode_number === 100) {
-                    return JSON.stringify({ next_index: 99 });
+                    return { next_index: 99 };
                 }
                 if (q.opcode_number === 102) {
-                    return JSON.stringify({ next_index: 1.5 });
+                    return { next_index: 1.5 };
                 }
                 if (q.opcode_number === 103) {
-                    return JSON.stringify({ next_index: "1" });
+                    return { next_index: "1" as unknown as number };
                 }
                 if (q.opcode_number === 101) {
                     set("rewarded", true);
-                    return JSON.stringify({ text: "REWARD_SHOULD_NOT_RUN" });
+                    return { text: "REWARD_SHOULD_NOT_RUN" };
                 }
                 if (q.opcode_number === 200) {
-                    return JSON.stringify({ event: "guard-camp:run_cycle" });
+                    return { event: "guard-camp:run_cycle" };
                 }
                 if (q.opcode_number === 300) {
-                    return JSON.stringify({ text: "OUTER_1", event: "guard-camp:run_inner_budget" });
+                    return { text: "OUTER_1", event: "guard-camp:run_inner_budget" };
                 }
                 if (q.opcode_number === 301) {
-                    return JSON.stringify({ text: "OUTER_2" });
+                    return { text: "OUTER_2" };
                 }
                 if (q.opcode_number === 302) {
-                    return JSON.stringify({ text: "INNER_1" });
+                    return { text: "INNER_1" };
                 }
                 return null;
             });
@@ -956,14 +956,22 @@ public sealed class TypedDialogueAndActionTableTests
         string flags = string.Join(" ", badJumpRunner.Execute("view guard-camp:flags", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.Contains("rewarded=false", flags, StringComparison.Ordinal);
 
-        // R12008-8: Malformed dynamic jumps (1.5 float and "1" string) diagnose refusal cleanly without throwing or falling through!
-        foreach (string cmd in new[] { "go-bad-float", "go-bad-str" })
+        // R12008-8: Malformed dynamic jumps (1.5 float -> RefusedFact integer check; "1" string -> uniform ScriptFailedFact schema error) abort cleanly without throwing or falling through!
+        foreach ((string cmd, bool expectSchemaFailure) in new[] { ("go-bad-float", false), ("go-bad-str", true) })
         {
             CampaignState malState = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
             CampaignRunner malRunner = new(rules, malState);
             malRunner.Begin(DeterministicRandom.Shared);
             List<PlayFact> malFacts = malRunner.Execute(cmd, DeterministicRandom.Shared);
-            Assert.Contains(malFacts.OfType<RefusedFact>(), r => r.Reason.Contains("must be an integer", StringComparison.Ordinal));
+            if (expectSchemaFailure)
+            {
+                Assert.Contains(malFacts, f => f.Kind == "script_failed");
+            }
+            else
+            {
+                Assert.Contains(malFacts.OfType<RefusedFact>(), r => r.Reason.Contains("must be an integer", StringComparison.Ordinal));
+            }
+
             Assert.DoesNotContain(malFacts.OfType<TextFact>(), t => t.Text.Contains("REWARD_SHOULD_NOT_RUN", StringComparison.Ordinal));
             Assert.DoesNotContain(malFacts.OfType<TextFact>(), t => t.Text.Contains("COMPLETION_EVENT_RAN", StringComparison.Ordinal));
             string malFlags = string.Join(" ", malRunner.Execute("view guard-camp:flags", DeterministicRandom.Shared).Select(f => f.Describe()));

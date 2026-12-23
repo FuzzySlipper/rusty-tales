@@ -132,7 +132,15 @@ public sealed class ShopDynamicCommerceTests
             });
 
             hook("shop.stock", (q) => {
-                const stock: Record<string, unknown>[] = [
+                const stock: Array<{
+                    item: string;
+                    count?: number;
+                    remaining?: number;
+                    price?: number;
+                    charges?: number;
+                    state?: Record<string, string | number | boolean>;
+                    offer?: string;
+                }> = [
                     {
                         item: "sh-rules:arrow",
                         count: 20,
@@ -155,14 +163,14 @@ public sealed class ShopDynamicCommerceTests
                         offer: "sh-camp:bazaar:sun_relic",
                     });
                 }
-                return JSON.stringify({
+                return {
                     greeting: `Welcome at hour ${q.hour}!`,
                     cash: 45,
                     markup: 1.25,
                     sell_rate: 0.6,
                     stock,
                     data: { open_hour: q.hour },
-                });
+                };
             });
 
             hook("shop.transaction", {
@@ -173,40 +181,40 @@ public sealed class ShopDynamicCommerceTests
                         || (q.action === "buy" && q.item === "sh-rules:wand")),
                 run: (q, state) => {
                     if (q.action === "buy" && q.item === "sh-rules:wand") {
-                        if (character(q.member_id).progression.class_id === "sh-rules:fighter") {
-                            return JSON.stringify({
+                        if (q.member?.progression.class_id === "sh-rules:fighter") {
+                            return {
                                 allow: false,
                                 reason: "Only mages may purchase guild wands.",
-                            });
+                            };
                         }
-                        return JSON.stringify({ allow: true });
+                        return { allow: true };
                     }
 
                     if (q.action === "negotiate") {
                         const r = roll(20);
-                        return JSON.stringify({
+                        return {
                             allow: true,
                             markup: 0.75,
                             sell_rate: 0.75,
                             data: { haggled: true, roll: r },
                             message: `Merchant agrees to a discount (rolled ${r}).`,
-                        });
+                        };
                     }
 
                     if (q.action === "give") {
                         set("gifts_received", Number(state.gifts_received) + 1);
-                        return JSON.stringify({
+                        return {
                             allow: true,
                             message: "The merchant accepts your trinket gratefully.",
-                        });
+                        };
                     }
 
                     const r = roll(10);
                     set("pilfer_rolls", Number(state.pilfer_rolls) + 1);
-                    return JSON.stringify({
+                    return {
                         succeeded: r >= 1,
-                        message: `${q.member_name} deftly lifts the item (rolled ${r}).`,
-                    });
+                        message: `${q.member?.name ?? ""} deftly lifts the item (rolled ${r}).`,
+                    };
                 },
             });
             """);
@@ -419,17 +427,17 @@ public sealed class ShopDynamicCommerceTests
                 if (q.shop !== "bt-camp:dyn_shop") {
                     return null;
                 }
-                return JSON.stringify({
+                return {
                     cash: 50,
                     stock: [
                         { item: "bt-rules:gem", remaining: 1, offer: "dyn:one" },
                         { item: "bt-rules:gem", remaining: 5, offer: "dyn:many" },
                     ],
-                });
+                };
             });
             hook("shop.transaction", {
                 when: (q) => q.action === "buy",
-                run: () => JSON.stringify({ total_price: 30, merchant_cash: 80 }),
+                run: () => ({ total_price: 30, merchant_cash: 80 }),
             });
             """);
         using (StringWriter sw = new())
@@ -542,7 +550,7 @@ public sealed class ShopDynamicCommerceTests
         File.WriteAllText(Path.Combine(campDir, "scripts", "rj.ts"), """
             command("open-shop", () => { op({ op: "run_event", event: "rj-camp:shop" }); });
             project("pilfer_runs", (state) => `runs=${state.pilfer_runs}`);
-            hook("shop.stock", () => JSON.stringify({
+            hook("shop.stock", () => ({
                 cash: 40,
                 stock: [
                     { item: "rj-rules:gem", remaining: 1, offer: "rj:gem" },
@@ -553,11 +561,11 @@ public sealed class ShopDynamicCommerceTests
                 when: (q) => q.action === "buy" || q.action === "pilfer",
                 run: (q, state) => {
                     if (q.action === "buy") {
-                        return JSON.stringify({ merchant_cash: 140 });
+                        return { merchant_cash: 140 };
                     }
                     set("pilfer_runs", Number(state.pilfer_runs) + 1);
                     const r = roll(10);
-                    return JSON.stringify({ succeeded: r >= 1, message: "Stole!" });
+                    return { succeeded: r >= 1, message: "Stole!" };
                 },
             });
             """);
@@ -679,7 +687,7 @@ public sealed class ShopDynamicCommerceTests
                 const s = shop_session();
                 return s ? `speaker=${s.speaker_id}|faction=${s.speaker_faction}|att=${s.attitude}` : "none";
             });
-            hook("shop.stock", (q) => JSON.stringify({
+            hook("shop.stock", (q) => ({
                 greeting: `StockFor:${q.speaker_id || "standalone"}:${q.speaker_faction || "none"}`,
             }));
             """);
@@ -863,14 +871,14 @@ public sealed class ShopDynamicCommerceTests
         Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
         File.WriteAllText(Path.Combine(campDir, "scripts", "rs.ts"), """
             command("open-shop", () => { op({ op: "run_event", event: "rs-camp:shop" }); });
-            hook("shop.stock", () => JSON.stringify({ cash: 10 }));
+            hook("shop.stock", () => ({ cash: 10 }));
             hook("shop.transaction", {
                 when: (q) => q.action === "sell",
                 run: (q) => {
                     if (q.item === "rs-rules:bauble") {
-                        return JSON.stringify({ total_price: 5 });
+                        return { total_price: 5 };
                     }
-                    return JSON.stringify({ allow: true, total_price: 5 });
+                    return { allow: true, total_price: 5 };
                 },
             });
             """);
@@ -975,18 +983,18 @@ public sealed class ShopDynamicCommerceTests
                     const n = Number(state.stock_calls) + 1;
                     set("stock_calls", n);
                     const r = roll(10);
-                    return JSON.stringify({
+                    return {
                         greeting: `Rolled ${r}`,
                         cash: 45,
                         markup: 1.25,
                         stock: [ { item: "sv-rules:gem", remaining: 2, offer: "sv:gem" } ],
                         data: { tag: `call_${n}_roll_${r}` },
-                    });
+                    };
                 },
             });
             hook("shop.transaction", {
                 when: (q) => q.action === "negotiate",
-                run: () => JSON.stringify({ allow: true, markup: 0.75 }),
+                run: () => ({ allow: true, markup: 0.75 }),
             });
             """);
         using (StringWriter sw = new())
@@ -1098,13 +1106,13 @@ public sealed class ShopDynamicCommerceTests
             command("open-auth", () => { op({ op: "run_event", event: "pu-camp:auth_shop" }); });
             hook("shop.stock", (q) => {
                 if (q.shop === "pu-camp:dyn_shop") {
-                    return JSON.stringify({ cash: 40, stock: [ { item: "pu-rules:gem", remaining: 1, offer: "pu:gem" } ] });
+                    return { cash: 40, stock: [ { item: "pu-rules:gem", remaining: 1, offer: "pu:gem" } ] };
                 }
-                return JSON.stringify({ cash: 40 });
+                return { cash: 40 };
             });
             hook("shop.transaction", {
                 when: (q) => q.action === "buy",
-                run: (q) => JSON.stringify({ unit_price: 10, merchant_cash: q.merchant_cash + 10 * q.quantity }),
+                run: (q) => ({ unit_price: 10, merchant_cash: q.merchant_cash + 10 * q.quantity }),
             });
             """);
         using (StringWriter sw = new())

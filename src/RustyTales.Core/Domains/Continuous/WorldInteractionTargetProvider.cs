@@ -70,7 +70,7 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             DroppedPickup? pickup = state.DroppedPickups.FirstOrDefault(p =>
                 string.Equals(p.AreaId, parsed.AreaId, StringComparison.Ordinal)
                 && string.Equals(p.Id, parsed.TargetId, StringComparison.Ordinal));
-            return pickup is null ? null : BuildPickupTarget(runner, state, pickup, parsed);
+            return pickup is null ? null : BuildPickupTarget(context, pickup, parsed);
         }
 
         return null;
@@ -137,7 +137,7 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
         foreach (DroppedPickup pickup in state.DroppedPickups)
         {
             if (string.Equals(pickup.AreaId, area.QualifiedId, StringComparison.Ordinal)
-                && BuildPickupTarget(runner, state, pickup, EntityPlace.DroppedPickup(pickup.AreaId, pickup.Id)) is WorldTarget pickupTarget)
+                && BuildPickupTarget(context, pickup, EntityPlace.DroppedPickup(pickup.AreaId, pickup.Id)) is WorldTarget pickupTarget)
             {
                 yield return pickupTarget;
             }
@@ -565,17 +565,15 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
         }
     }
 
-    private static WorldTarget? BuildPickupTarget(CampaignRunner runner, WorldInteractionState state, DroppedPickup pickup, EntityPlace parsed)
+    private static WorldTarget? BuildPickupTarget(DomainContext context, DroppedPickup pickup, EntityPlace parsed)
     {
-        ItemCopy? leaf = StimulusEngine.FollowContainerPath(pickup.Copy, parsed.ContainerPath);
+        ItemCopy? leaf = ItemPlaceResolver.FollowPath(pickup.Copy, parsed.ContainerPath);
         if (leaf is null)
         {
             return null;
         }
 
-        RuleSet rules = runner.Rules;
         bool isRoot = parsed.ContainerPath.Count == 0;
-        HashSet<string> tags = SystemicDefinitions.ReadTags(leaf.Item.Json);
         int cellX = (int)Math.Floor(pickup.X);
         int cellY = (int)Math.Floor(pickup.Y);
         List<string> aliases = [];
@@ -592,61 +590,21 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             }
         }
 
-        DroppedPickup? FindLive() => state.DroppedPickups.FirstOrDefault(p =>
-            string.Equals(p.AreaId, pickup.AreaId, StringComparison.Ordinal)
-            && string.Equals(p.Id, pickup.Id, StringComparison.Ordinal));
-
-        ResolvedEntity resolved = new()
-        {
-            Place = parsed,
-            Name = isRoot ? pickup.Name : leaf.DisplayName,
-            Kind = isRoot ? "pickup" : "item",
-            DisplayToken = isRoot ? pickup.Id : leaf.DisplayName,
-            DefinitionId = leaf.Item.QualifiedId,
-            LocalId = isRoot ? pickup.Id : leaf.Item.Id,
-            Definition = leaf.Item,
-            ItemCopy = leaf,
-            Tags = tags,
-            Conditions = leaf.CopyConditionSet(),
-            AreaId = pickup.AreaId,
-            X = cellX,
-            Y = cellY,
-            WorldX = pickup.X,
-            WorldY = pickup.Y,
-            WorldZ = pickup.Z,
-            CommitConditions = updated =>
-            {
-                if (FindLive() is DroppedPickup live)
-                {
-                    live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, leafCopy => leafCopy.WithConditions(updated));
-                }
-            },
-            UpdateItemCopy = updater =>
-            {
-                if (FindLive() is not DroppedPickup live)
-                {
-                    return false;
-                }
-
-                live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, updater);
-                return true;
-            },
-            TransformInto = targetId =>
-            {
-                if (FindLive() is not DroppedPickup live || rules.Find(DefinitionTypes.Item, targetId, out _) is not Definition nextItem)
-                {
-                    return false;
-                }
-
-                live.Copy = StimulusEngine.ReplaceAtContainerPath(live.Copy, parsed.ContainerPath, _ => ItemCopy.Default(nextItem));
-                return true;
-            },
-        };
-
-        return CoreTargetHelpers.WrapResolved(
-            resolved,
-            aliases: aliases,
-            extents: (0.35, 0.35, 0.35));
+        return CoreTargetHelpers.WrapItemPlace(
+            context,
+            parsed,
+            areaId: pickup.AreaId,
+            x: cellX,
+            y: cellY,
+            worldX: pickup.X,
+            worldY: pickup.Y,
+            worldZ: pickup.Z,
+            extents: (0.35, 0.35, 0.35),
+            nameOverride: isRoot ? pickup.Name : null,
+            kindOverride: isRoot ? "pickup" : null,
+            displayTokenOverride: isRoot ? pickup.Id : null,
+            localIdOverride: isRoot ? pickup.Id : null,
+            aliases: aliases);
     }
 
     private static HashSet<string> CollectBoundDoors(Definition area)

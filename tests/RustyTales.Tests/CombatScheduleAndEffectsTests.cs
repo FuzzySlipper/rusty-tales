@@ -433,18 +433,11 @@ public sealed class CombatScheduleAndEffectsTests
                 if (q.side !== 0) {
                     return null;
                 }
-                const cands = JSON.parse(q.candidates_json) as Array<{
-                    id: string;
-                    action_id: string;
-                    name: string;
-                    item_charges: number | null;
-                    is_move: boolean;
-                    targets: Array<{ id: string; distance: number }>;
-                }>;
+                const cands = q.candidates;
                 const shot = cands.find(c => c.action_id === "la-rules:long_shot");
                 const moveCand = cands.find(c => c.is_move);
                 const orders = combat_orders();
-                const hero = orders.find(o => o.actor === q.actor_id);
+                const hero = orders.find(o => o.actor === q.actor.id);
                 const dist = shot && shot.targets.length > 0 ? shot.targets[0]!.distance : -1;
                 const charges = hero ? (hero.item_charges["la-rules:charged_bow"] ?? -1) : -1;
                 const hp = hero ? (hero.tracks["hp"] ?? -1) : -1;
@@ -459,11 +452,11 @@ public sealed class CombatScheduleAndEffectsTests
                     && x === 0
                     && moveCand !== undefined;
                 if (!allLiveMatch) {
-                    // Fail loudly if any live candidates_json / combat_orders field is wrong by denying Long Shot instead.
-                    return JSON.stringify({ deny: ["la-rules:long_shot"] });
+                    // Fail loudly if any live candidates / combat_orders field is wrong by denying Long Shot instead.
+                    return { deny: ["la-rules:long_shot"] };
                 }
                 // Deny pure move actions!
-                return JSON.stringify({ deny: ["la-rules:stride"] });
+                return { deny: ["la-rules:stride"] };
             });
             """);
 
@@ -687,8 +680,8 @@ public sealed class CombatScheduleAndEffectsTests
                     if (target) {
                         op({
                             op: "resist_save",
-                            actor: q.actor_id,
-                            target,
+                            actor: q.actor.id,
+                            target: target.id,
                             effect: "frost",
                             threshold: 10,
                             roll: 90,
@@ -946,7 +939,7 @@ public sealed class CombatScheduleAndEffectsTests
                 if (h1) {
                     op({ op: "schedule_slot", actor: h1.actor, tick: 20, slot: 0 });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             on("combat.effect_tick", (e) => {
@@ -1129,7 +1122,7 @@ public sealed class CombatScheduleAndEffectsTests
                 if (h1) {
                     op({ op: "schedule_slot", actor: h1.actor, tick: 20, slot: 0 });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             on("combat.effect_tick", (e) => {
@@ -1345,7 +1338,7 @@ public sealed class CombatScheduleAndEffectsTests
                     op({ op: "schedule_slot", actor: "", tick: 60, tag: "hasten_hero" });
                     op({ op: "schedule_slot", actor: hero.actor, tick: 40, slot: 0, tag: "hero_turn" });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             on("combat.tick", (e) => {
@@ -1450,7 +1443,7 @@ public sealed class CombatScheduleAndEffectsTests
             });
 
             hook("combat.legal_actions", () => {
-                return JSON.stringify({ deny: ["ds-rules:spark"] });
+                return { deny: ["ds-rules:spark"] };
             });
             """);
 
@@ -1556,7 +1549,7 @@ public sealed class CombatScheduleAndEffectsTests
                     op({ op: "schedule_slot", actor: hero.actor, tick: 80, slot: 0 });
                     op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 1 });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             on("combat.effect_tick", (e) => {
@@ -1759,7 +1752,7 @@ public sealed class CombatScheduleAndEffectsTests
                 if (slime) {
                     op({ op: "schedule_slot", actor: slime.actor, tick: 40, slot: 0 });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             on("combat.tick", (e) => {
@@ -2182,7 +2175,7 @@ public sealed class CombatScheduleAndEffectsTests
                     if (hero) {
                         op({ op: "schedule_slot", actor: hero.actor, tick: 90, slot: 0 });
                     }
-                    return "ok";
+                    return "scheduled";
                 }
                 const orders = combat_orders();
                 const hero = orders.find(o => o.side === 0);
@@ -2199,7 +2192,7 @@ public sealed class CombatScheduleAndEffectsTests
                     // Slot 4 @ tick 20: manual pause so we can inspect Round 1 results!
                     op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 4 });
                 }
-                return "ok";
+                return "scheduled";
             });
             """);
 
@@ -2639,7 +2632,7 @@ public sealed class CombatScheduleAndEffectsTests
 
             hook("combat.legal_actions", (q) => {
                 if (q.row > 1) {
-                    return JSON.stringify({ deny: ["sched-rules:melee_strike"] });
+                    return { deny: ["sched-rules:melee_strike"] };
                 }
                 return null;
             });
@@ -2650,8 +2643,8 @@ public sealed class CombatScheduleAndEffectsTests
                     || (q.phase === "execute" && q.tag === "parry_counter"),
                 run: (q) => {
                     if (q.phase === "commit" && q.action_id === "sched-rules:parry_stance") {
-                        op({ op: "set_combat_order", actor: q.actor_id, order: "parry", stance: "parrying" });
-                        op({ op: "schedule_slot", actor: q.actor_id, tick: 30, slot: 2, order: "counter", tag: "parry_counter", priority: 5 });
+                        op({ op: "set_combat_order", actor: q.actor.id, order: "parry", stance: "parrying" });
+                        op({ op: "schedule_slot", actor: q.actor.id, tick: 30, slot: 2, order: "counter", tag: "parry_counter", priority: 5 });
                         return true as const;
                     }
                     appendLog(`counter:t${q.tick}`);
@@ -3007,7 +3000,7 @@ public sealed class CombatScheduleAndEffectsTests
                     op({ op: "schedule_slot", actor: hero.actor, tick: 60, slot: 1 });
                     op({ op: "schedule_slot", actor: hero.actor, tick: 20, slot: 2 });
                 }
-                return "ok";
+                return "scheduled";
             });
 
             // R12004-21: Queue cast_spell from combat.tick (will fail via ScriptRefusedException because Hero has 0 MP / no active decision),

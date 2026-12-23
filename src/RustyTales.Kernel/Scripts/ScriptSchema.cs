@@ -138,7 +138,10 @@ public sealed record ScriptMapType(ScriptSchemaType Value, bool Nullable = false
 
     public override string ToTypeScript(bool optionalNullableFields = false)
     {
-        string map = $"Readonly<Record<string, {Value.ToTypeScript(optionalNullableFields)}>>";
+        string valueType = Value.ToTypeScript(optionalNullableFields);
+        string map = optionalNullableFields
+            ? $"Readonly<Record<string, {valueType} | undefined>>"
+            : $"Readonly<Record<string, {valueType}>>";
         return Nullable ? $"{map} | null" : map;
     }
 
@@ -156,7 +159,7 @@ public sealed record ScriptMapType(ScriptSchemaType Value, bool Nullable = false
     }
 }
 
-public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, bool Nullable = false) : ScriptSchemaType(Nullable)
+public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, bool Nullable = false, bool Open = false) : ScriptSchemaType(Nullable)
 {
     public static ScriptRecordType Empty { get; } = new([]);
 
@@ -166,17 +169,19 @@ public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, b
     public override string Describe()
     {
         string body = Fields.Count == 0
-            ? "{}"
-            : "{ " + string.Join(", ", Fields.Select(field => $"{field.Name}: {field.Type.Describe()}")) + " }";
+            ? (Open ? "{ ... }" : "{}")
+            : "{ " + string.Join(", ", Fields.Select(field => $"{field.Name}: {field.Type.Describe()}")) + (Open ? ", ..." : "") + " }";
         return Nullable ? $"{body}?" : body;
     }
 
     public override string ToTypeScript(bool optionalNullableFields = false)
     {
         string body = Fields.Count == 0
-            ? "Record<string, never>"
+            ? (Open ? "{ readonly [key: string]: ScriptJsonValue | undefined; }" : "Record<string, never>")
             : "{ " + string.Concat(Fields.Select(field =>
-                $"readonly {field.Name}{(optionalNullableFields && field.Type.Nullable ? "?" : "")}: {field.Type.ToTypeScript(optionalNullableFields)}; ")) + "}";
+                $"readonly {field.Name}{(optionalNullableFields && field.Type.Nullable ? "?" : "")}: {field.Type.ToTypeScript(optionalNullableFields)}; "))
+              + (Open ? "readonly [key: string]: ScriptJsonValue | undefined; " : "")
+              + "}";
         return Nullable ? $"{body} | null" : body;
     }
 
@@ -191,6 +196,65 @@ public sealed record ScriptRecordType(IReadOnlyList<ScriptRecordField> Fields, b
         }
 
         writer.WriteEndObject();
+        if (Open)
+        {
+            writer.WriteBoolean("open", true);
+        }
+
+        if (Nullable)
+        {
+            writer.WriteBoolean("nullable", true);
+        }
+
+        writer.WriteEndObject();
+    }
+}
+
+/// <summary>Any deterministic JSON-compatible script value (scalar, null, array, or plain object).</summary>
+public sealed record ScriptAnyJsonType(bool Nullable = false) : ScriptSchemaType(Nullable)
+{
+    public static ScriptAnyJsonType Any { get; } = new(Nullable: false);
+
+    public static ScriptAnyJsonType Optional { get; } = new(Nullable: true);
+
+    public override string Describe() => Nullable ? "json?" : "json";
+
+    public override string ToTypeScript(bool optionalNullableFields = false) => "ScriptJsonValue";
+
+    public override void WriteSchemaJson(Utf8JsonWriter writer) => writer.WriteStringValue(Describe());
+}
+
+/// <summary>A value matching one of several schema shapes (for example a string shorthand or a structured record, or a list or map).</summary>
+public sealed record ScriptUnionType(IReadOnlyList<ScriptSchemaType> Options, bool Nullable = false) : ScriptSchemaType(Nullable)
+{
+    /// <summary>Any scalar value: number, boolean, or string.</summary>
+    public static ScriptUnionType Scalar { get; } = new([ScriptPrimitiveType.Number, ScriptPrimitiveType.Boolean, ScriptPrimitiveType.String]);
+
+    /// <summary>Any scalar value or null (used in patch maps where null clears a key).</summary>
+    public static ScriptUnionType NullableScalar { get; } = new([ScriptPrimitiveType.Number, ScriptPrimitiveType.Boolean, ScriptPrimitiveType.String], Nullable: true);
+
+    public override string Describe()
+    {
+        string body = string.Join(" | ", Options.Select(option => option.Describe()));
+        return Nullable ? $"({body}) | null" : body;
+    }
+
+    public override string ToTypeScript(bool optionalNullableFields = false)
+    {
+        string body = string.Join(" | ", Options.Select(option => option.ToTypeScript(optionalNullableFields)));
+        return Nullable ? $"{body} | null" : body;
+    }
+
+    public override void WriteSchemaJson(Utf8JsonWriter writer)
+    {
+        writer.WriteStartObject();
+        writer.WriteStartArray("union");
+        foreach (ScriptSchemaType option in Options)
+        {
+            option.WriteSchemaJson(writer);
+        }
+
+        writer.WriteEndArray();
         if (Nullable)
         {
             writer.WriteBoolean("nullable", true);
@@ -429,15 +493,18 @@ public static class ScriptSchema
     /// Converts and validates a Jint <see cref="JsValue"/> against <paramref name="type"/>
     /// into a deterministic cloned <see cref="JsonElement"/>. Throws <see cref="ScriptValueException"/>
     /// on any type mismatch, non-finite number, cycle, or depth/node bound violation.
+    /// When <paramref name="omitUndefined"/> is true, omitted (<c>undefined</c>) nullable fields on
+    /// records are left out of the resulting JSON instead of written as <c>null</c>, preserving the
+    /// difference between "leave unchanged" and an explicit <c>null</c> patch.
     /// </summary>
-    public static JsonElement FromScript(JsValue value, ScriptSchemaType type, string path)
+    public static JsonElement FromScript(JsValue value, ScriptSchemaType type, string path, bool omitUndefined = false)
     {
         HashSet<ObjectInstance> visiting = new(ReferenceEqualityComparer.Instance);
         int nodes = 0;
         using MemoryStream buffer = new();
         using (Utf8JsonWriter writer = new(buffer, JsonWriterOptions))
         {
-            WriteValidatedScript(writer, value, type, path, visiting, depth: 0, ref nodes);
+            WriteValidatedScript(writer, value, type, path, visiting, depth: 0, ref nodes, omitUndefined);
         }
 
         using JsonDocument doc = JsonDocument.Parse(buffer.ToArray());
@@ -829,6 +896,8 @@ public static class ScriptSchema
         ScriptMapType map => map with { Nullable = true },
         ScriptRecordType record => record with { Nullable = true },
         ScriptTaggedType tagged => tagged with { Nullable = true },
+        ScriptAnyJsonType any => any with { Nullable = true },
+        ScriptUnionType union => union with { Nullable = true },
         _ => throw new InvalidOperationException($"Unknown script schema type {type.GetType().Name}."),
     };
 
@@ -1116,6 +1185,15 @@ public static class ScriptSchema
                 WriteValidatedJson(writer, value, variant, path, depth, ref nodes, error);
                 return;
 
+            case ScriptAnyJsonType:
+                nodes--;
+                WriteUntypedJson(writer, value, path, depth, ref nodes, error);
+                return;
+
+            case ScriptUnionType unionType:
+                WriteValidatedUnionJson(writer, value, unionType, path, depth, ref nodes, error);
+                return;
+
             case ScriptRecordType recordType:
                 if (value.ValueKind != JsonValueKind.Object)
                 {
@@ -1134,36 +1212,53 @@ public static class ScriptSchema
                 }
 
                 HashSet<string> allowed = recordType.Fields.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
-                foreach (JsonProperty property in value.EnumerateObject())
+                if (!recordType.Open)
                 {
-                    if (!allowed.Contains(property.Name))
+                    foreach (JsonProperty property in value.EnumerateObject())
                     {
-                        string known = recordType.Fields.Count == 0 ? "(none)" : string.Join(", ", recordType.Fields.Select(f => f.Name));
-                        error($"{path}.{property.Name}", $"'{property.Name}' is not a field of {recordType.Describe()}. Fields: {known}.");
+                        if (!allowed.Contains(property.Name))
+                        {
+                            string known = recordType.Fields.Count == 0 ? "(none)" : string.Join(", ", recordType.Fields.Select(f => f.Name));
+                            error($"{path}.{property.Name}", $"'{property.Name}' is not a field of {recordType.Describe()}. Fields: {known}.");
+                        }
                     }
                 }
 
                 writer.WriteStartObject();
                 foreach (ScriptRecordField field in recordType.Fields)
                 {
-                    writer.WritePropertyName(field.Name);
                     if (value.TryGetProperty(field.Name, out JsonElement fieldValue))
                     {
+                        writer.WritePropertyName(field.Name);
                         WriteValidatedJson(writer, fieldValue, field.Type, $"{path}.{field.Name}", depth + 1, ref nodes, error);
                     }
                     else if (field.Type.Nullable)
                     {
-                        if (++nodes > MaxNodes)
+                        if (!recordType.Open)
                         {
-                            error($"{path}.{field.Name}", $"Value exceeds the structured script limit ({MaxNodes} values).");
-                        }
+                            writer.WritePropertyName(field.Name);
+                            if (++nodes > MaxNodes)
+                            {
+                                error($"{path}.{field.Name}", $"Value exceeds the structured script limit ({MaxNodes} values).");
+                            }
 
-                        writer.WriteNullValue();
+                            writer.WriteNullValue();
+                        }
                     }
                     else
                     {
+                        writer.WritePropertyName(field.Name);
                         error($"{path}.{field.Name}", $"Missing required field \"{field.Name}\" ({field.Type.Describe()}).");
                         writer.WriteNullValue();
+                    }
+                }
+
+                if (recordType.Open)
+                {
+                    foreach (JsonProperty extra in value.EnumerateObject().Where(p => !allowed.Contains(p.Name)).OrderBy(p => p.Name, StringComparer.Ordinal))
+                    {
+                        writer.WritePropertyName(extra.Name);
+                        WriteUntypedJson(writer, extra.Value, $"{path}.{extra.Name}", depth + 1, ref nodes, error);
                     }
                 }
 
@@ -1248,7 +1343,7 @@ public static class ScriptSchema
         }
     }
 
-    private static void WriteValidatedScript(Utf8JsonWriter writer, JsValue value, ScriptSchemaType type, string path, HashSet<ObjectInstance> visiting, int depth, ref int nodes)
+    private static void WriteValidatedScript(Utf8JsonWriter writer, JsValue value, ScriptSchemaType type, string path, HashSet<ObjectInstance> visiting, int depth, ref int nodes, bool omitUndefined = false)
     {
         if (++nodes > MaxNodes)
         {
@@ -1257,7 +1352,7 @@ public static class ScriptSchema
 
         if (value.IsNull() || value.IsUndefined())
         {
-            if (type.Nullable)
+            if (type.Nullable || type is ScriptAnyJsonType)
             {
                 writer.WriteNullValue();
                 return;
@@ -1268,6 +1363,15 @@ public static class ScriptSchema
 
         switch (type)
         {
+            case ScriptAnyJsonType:
+                nodes--;
+                WriteUntypedScript(writer, value, path, visiting, depth, ref nodes);
+                return;
+
+            case ScriptUnionType unionType:
+                WriteValidatedUnionScript(writer, value, unionType, path, visiting, depth, ref nodes, omitUndefined);
+                return;
+
             case ScriptPrimitiveType { Kind: ScriptPrimitive.Number }:
                 if (!value.IsNumber())
                 {
@@ -1334,7 +1438,7 @@ public static class ScriptSchema
                     for (uint index = 0; index < length; index++)
                     {
                         JsValue item = array.Get(index.ToString(CultureInfo.InvariantCulture));
-                        WriteValidatedScript(writer, item, listType.Item, $"{path}[{index}]", visiting, depth + 1, ref nodes);
+                        WriteValidatedScript(writer, item, listType.Item, $"{path}[{index}]", visiting, depth + 1, ref nodes, omitUndefined);
                     }
 
                     writer.WriteEndArray();
@@ -1385,7 +1489,7 @@ public static class ScriptSchema
                         }
 
                         writer.WritePropertyName(key);
-                        WriteValidatedScript(writer, entry, mapType.Value, $"{path}.{key}", visiting, depth + 1, ref nodes);
+                        WriteValidatedScript(writer, entry, mapType.Value, $"{path}.{key}", visiting, depth + 1, ref nodes, omitUndefined);
                     }
 
                     writer.WriteEndObject();
@@ -1411,7 +1515,7 @@ public static class ScriptSchema
                 }
 
                 nodes--;
-                WriteValidatedScript(writer, value, variant, path, visiting, depth, ref nodes);
+                WriteValidatedScript(writer, value, variant, path, visiting, depth, ref nodes, omitUndefined);
                 return;
 
             case ScriptRecordType recordType:
@@ -1434,6 +1538,7 @@ public static class ScriptSchema
                 try
                 {
                     HashSet<string> allowed = recordType.Fields.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+                    List<string> extraKeys = [];
                     foreach (JsValue key in recObj.GetOwnPropertyKeys(Types.String))
                     {
                         if (!recObj.GetOwnProperty(key).Enumerable)
@@ -1445,26 +1550,36 @@ public static class ScriptSchema
                         JsValue prop = recObj.Get(name);
                         if (!prop.IsUndefined() && !allowed.Contains(name))
                         {
-                            string known = recordType.Fields.Count == 0 ? "(none)" : string.Join(", ", recordType.Fields.Select(f => f.Name));
-                            throw new ScriptValueException($"{path}.{name} is not a field of {recordType.Describe()}; fields: {known}");
+                            if (recordType.Open)
+                            {
+                                extraKeys.Add(name);
+                            }
+                            else
+                            {
+                                string known = recordType.Fields.Count == 0 ? "(none)" : string.Join(", ", recordType.Fields.Select(f => f.Name));
+                                throw new ScriptValueException($"{path}.{name} is not a field of {recordType.Describe()}; fields: {known}");
+                            }
                         }
                     }
 
                     writer.WriteStartObject();
                     foreach (ScriptRecordField field in recordType.Fields)
                     {
-                        writer.WritePropertyName(field.Name);
                         JsValue prop = recObj.HasOwnProperty(field.Name) ? recObj.Get(field.Name) : JsValue.Undefined;
                         if (prop.IsUndefined())
                         {
                             if (field.Type.Nullable)
                             {
-                                if (++nodes > MaxNodes)
+                                if (!omitUndefined && !recordType.Open)
                                 {
-                                    throw new ScriptValueException($"{path}.{field.Name} exceeds the structured script limit ({MaxNodes} values)");
-                                }
+                                    writer.WritePropertyName(field.Name);
+                                    if (++nodes > MaxNodes)
+                                    {
+                                        throw new ScriptValueException($"{path}.{field.Name} exceeds the structured script limit ({MaxNodes} values)");
+                                    }
 
-                                writer.WriteNullValue();
+                                    writer.WriteNullValue();
+                                }
                             }
                             else
                             {
@@ -1473,7 +1588,18 @@ public static class ScriptSchema
                         }
                         else
                         {
-                            WriteValidatedScript(writer, prop, field.Type, $"{path}.{field.Name}", visiting, depth + 1, ref nodes);
+                            writer.WritePropertyName(field.Name);
+                            WriteValidatedScript(writer, prop, field.Type, $"{path}.{field.Name}", visiting, depth + 1, ref nodes, omitUndefined);
+                        }
+                    }
+
+                    if (extraKeys.Count > 0)
+                    {
+                        extraKeys.Sort(StringComparer.Ordinal);
+                        foreach (string extra in extraKeys)
+                        {
+                            writer.WritePropertyName(extra);
+                            WriteUntypedScript(writer, recObj.Get(extra), $"{path}.{extra}", visiting, depth + 1, ref nodes);
                         }
                     }
 
@@ -1486,6 +1612,125 @@ public static class ScriptSchema
 
                 return;
         }
+    }
+
+    private static bool MatchesScriptKind(JsValue value, ScriptSchemaType schema) => schema switch
+    {
+        ScriptAnyJsonType => true,
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Number } => value.IsNumber(),
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Boolean } => value.IsBoolean(),
+        ScriptPrimitiveType { Kind: ScriptPrimitive.String } or ScriptEnumType => value.IsString(),
+        ScriptListType => value.IsArray(),
+        ScriptMapType or ScriptRecordType or ScriptTaggedType => IsPlainObject(value),
+        ScriptUnionType nested => nested.Options.Any(option => MatchesScriptKind(value, option)),
+        _ => false,
+    };
+
+    private static bool MatchesJsonKind(JsonElement value, ScriptSchemaType schema) => schema switch
+    {
+        ScriptAnyJsonType => true,
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Number } => value.ValueKind == JsonValueKind.Number,
+        ScriptPrimitiveType { Kind: ScriptPrimitive.Boolean } => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
+        ScriptPrimitiveType { Kind: ScriptPrimitive.String } or ScriptEnumType => value.ValueKind == JsonValueKind.String,
+        ScriptListType => value.ValueKind == JsonValueKind.Array,
+        ScriptMapType or ScriptRecordType or ScriptTaggedType => value.ValueKind == JsonValueKind.Object,
+        ScriptUnionType nested => nested.Options.Any(option => MatchesJsonKind(value, option)),
+        _ => false,
+    };
+
+    private static void WriteValidatedUnionScript(Utf8JsonWriter writer, JsValue value, ScriptUnionType unionType, string path, HashSet<ObjectInstance> visiting, int depth, ref int nodes, bool omitUndefined)
+    {
+        List<ScriptSchemaType> matching = unionType.Options.Where(option => MatchesScriptKind(value, option)).ToList();
+        if (matching.Count == 0)
+        {
+            throw new ScriptValueException($"{path} must be {unionType.Describe()}, but the script gave {DescribeScript(value)}");
+        }
+
+        if (matching.Count == 1)
+        {
+            nodes--;
+            WriteValidatedScript(writer, value, matching[0], path, visiting, depth, ref nodes, omitUndefined);
+            return;
+        }
+
+        ScriptValueException? firstError = null;
+        foreach (ScriptSchemaType candidate in matching)
+        {
+            int trialNodes = nodes - 1;
+            using MemoryStream trialBuffer = new();
+            try
+            {
+                using (Utf8JsonWriter trialWriter = new(trialBuffer, JsonWriterOptions))
+                {
+                    WriteValidatedScript(trialWriter, value, candidate, path, visiting, depth, ref trialNodes, omitUndefined);
+                }
+
+                nodes = trialNodes;
+                using JsonDocument doc = JsonDocument.Parse(trialBuffer.ToArray());
+                doc.RootElement.WriteTo(writer);
+                return;
+            }
+            catch (ScriptValueException ex)
+            {
+                firstError ??= ex;
+            }
+        }
+
+        throw firstError ?? new ScriptValueException($"{path} must be {unionType.Describe()}, but the script gave {DescribeScript(value)}");
+    }
+
+    private static void WriteValidatedUnionJson(Utf8JsonWriter writer, JsonElement value, ScriptUnionType unionType, string path, int depth, ref int nodes, Action<string, string> error)
+    {
+        List<ScriptSchemaType> matching = unionType.Options.Where(option => MatchesJsonKind(value, option)).ToList();
+        if (matching.Count == 0)
+        {
+            error(path, $"Expected {unionType.Describe()}, but this is {DescribeJson(value)}.");
+            writer.WriteNullValue();
+            return;
+        }
+
+        if (matching.Count == 1)
+        {
+            nodes--;
+            WriteValidatedJson(writer, value, matching[0], path, depth, ref nodes, error);
+            return;
+        }
+
+        List<(string At, string Message)>? firstErrors = null;
+        foreach (ScriptSchemaType candidate in matching)
+        {
+            int trialNodes = nodes - 1;
+            List<(string At, string Message)> trialErrors = [];
+            using MemoryStream trialBuffer = new();
+            using (Utf8JsonWriter trialWriter = new(trialBuffer, JsonWriterOptions))
+            {
+                WriteValidatedJson(trialWriter, value, candidate, path, depth, ref trialNodes, (at, msg) => trialErrors.Add((at, msg)));
+            }
+
+            if (trialErrors.Count == 0)
+            {
+                nodes = trialNodes;
+                using JsonDocument doc = JsonDocument.Parse(trialBuffer.ToArray());
+                doc.RootElement.WriteTo(writer);
+                return;
+            }
+
+            firstErrors ??= trialErrors;
+        }
+
+        if (firstErrors is not null)
+        {
+            foreach ((string at, string msg) in firstErrors)
+            {
+                error(at, msg);
+            }
+        }
+        else
+        {
+            error(path, $"Expected {unionType.Describe()}, but this is {DescribeJson(value)}.");
+        }
+
+        writer.WriteNullValue();
     }
 
     private static bool TryReadRoundedNumber(JsonElement value, out decimal rounded)

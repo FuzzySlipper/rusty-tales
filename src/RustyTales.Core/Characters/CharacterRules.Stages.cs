@@ -1133,7 +1133,7 @@ public static partial class CharacterRules
             name,
             race?.QualifiedId ?? "",
             characterClass?.QualifiedId ?? "",
-            draft.ToJsonString());
+            ToJsonElement(draft));
 
         bool claimed = rules.Domains.TryAsk(RpgHooks.CreationStep, hookContext, query, out CreationStepAnswer? answer);
         if (!claimed)
@@ -1147,91 +1147,69 @@ public static partial class CharacterRules
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(answer.ResponseJson))
+        if (answer.Response is not JsonElement root)
         {
             return true;
         }
 
-        try
+        // R12007-1: Capture hook-published `choices` BEFORE checking `error`, so callers receive
+        // choice metadata even when the hook refuses pending an item/option selection.
+        JsonNode? parsedChoices = root.TryGetProperty("choices", out JsonElement choicesEl) && choicesEl.ValueKind != JsonValueKind.Null
+            ? JsonNode.Parse(choicesEl.GetRawText())
+            : null;
+        if (parsedChoices is not null)
         {
-            using JsonDocument doc = JsonDocument.Parse(answer.ResponseJson!);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') must return a JSON object."));
-                return false;
-            }
-
-            // R12007-1: Capture hook-published `choices` BEFORE checking `error`, so callers receive
-            // choice metadata even when the hook refuses pending an item/option selection.
-            JsonNode? parsedChoices = root.TryGetProperty("choices", out JsonElement choicesEl) && choicesEl.ValueKind != JsonValueKind.Null
-                ? JsonNode.Parse(choicesEl.GetRawText())
-                : null;
-            if (parsedChoices is not null)
-            {
-                hookState.StageChoices[stage] = parsedChoices;
-            }
-
-            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
-            {
-                problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
-                return false;
-            }
-
-            if (root.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind != JsonValueKind.Null)
-            {
-                if (ctxEl.ValueKind != JsonValueKind.Object)
-                {
-                    problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') 'context' must be a JSON object."));
-                    return false;
-                }
-
-                foreach (JsonProperty prop in ctxEl.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.Null)
-                    {
-                        hookState.Context.Remove(prop.Name);
-                    }
-                    else
-                    {
-                        hookState.Context[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
-                    }
-                }
-            }
-
-            Dictionary<string, SortedDictionary<string, decimal>> targetMaps =
-                hookState.FlushedToCharacter && character is not null ? character.Maps : hookState.PendingMaps;
-            Dictionary<string, SortedSet<int>> targetBitsets =
-                hookState.FlushedToCharacter && character is not null ? character.Bitsets : hookState.PendingBitsets;
-
-            if (!MergeMapsProperty(root, targetMaps, "character.creation-hook", $"creation.step ('{stage}')", problems)
-                || !MergeBitsetsProperty(root, targetBitsets, "character.creation-hook", $"creation.step ('{stage}')", problems))
-            {
-                return false;
-            }
-
-            directive = new CreationStepDirective(
-                Attributes: ReadDecMap(root, "attributes"),
-                Traits: ReadStringMap(root, "traits"),
-                BonusBudget: root.TryGetProperty("bonus_budget", out JsonElement bbEl) && bbEl.ValueKind == JsonValueKind.Number && bbEl.TryGetDecimal(out decimal bb) ? bb : null,
-                BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.ValueKind == JsonValueKind.Number && bcEl.TryGetInt32(out int bc) ? bc : null,
-                AutoSpend: ReadDecMap(root, "auto_spend"),
-                PoolBudgets: ReadDecMap(root, "pool_budgets"),
-                StatBonuses: ReadDecMap(root, "stat_bonuses"),
-                RankedSkills: ReadIntMap(root, "ranked_skills"),
-                Choices: parsedChoices,
-                Equipment: ReadItemGrantList(root, "equipment", "character.creation-hook", $"creation.step ('{stage}')", problems),
-                Pack: ReadItemGrantList(root, "pack", "character.creation-hook", $"creation.step ('{stage}')", problems),
-                Spells: ReadStringList(root, "spells"),
-                Portrait: root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null);
-
-            return problems.Count == 0;
+            hookState.StageChoices[stage] = parsedChoices;
         }
-        catch (JsonException ex)
+
+        if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
         {
-            problems.Add(new ModuleDiagnostic("character.creation-hook", $"creation.step ('{stage}') returned invalid JSON: {ex.Message}"));
+            problems.Add(new ModuleDiagnostic("character.creation-hook", errEl.GetString()!));
             return false;
         }
+
+        if (root.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in ctxEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Null)
+                {
+                    hookState.Context.Remove(prop.Name);
+                }
+                else
+                {
+                    hookState.Context[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                }
+            }
+        }
+
+        Dictionary<string, SortedDictionary<string, decimal>> targetMaps =
+            hookState.FlushedToCharacter && character is not null ? character.Maps : hookState.PendingMaps;
+        Dictionary<string, SortedSet<int>> targetBitsets =
+            hookState.FlushedToCharacter && character is not null ? character.Bitsets : hookState.PendingBitsets;
+
+        if (!MergeMapsProperty(root, targetMaps, "character.creation-hook", $"creation.step ('{stage}')", problems)
+            || !MergeBitsetsProperty(root, targetBitsets, "character.creation-hook", $"creation.step ('{stage}')", problems))
+        {
+            return false;
+        }
+
+        directive = new CreationStepDirective(
+            Attributes: ReadDecMap(root, "attributes"),
+            Traits: ReadStringMap(root, "traits"),
+            BonusBudget: root.TryGetProperty("bonus_budget", out JsonElement bbEl) && bbEl.ValueKind == JsonValueKind.Number && bbEl.TryGetDecimal(out decimal bb) ? bb : null,
+            BonusCap: root.TryGetProperty("bonus_cap", out JsonElement bcEl) && bcEl.ValueKind == JsonValueKind.Number && bcEl.TryGetInt32(out int bc) ? bc : null,
+            AutoSpend: ReadDecMap(root, "auto_spend"),
+            PoolBudgets: ReadDecMap(root, "pool_budgets"),
+            StatBonuses: ReadDecMap(root, "stat_bonuses"),
+            RankedSkills: ReadIntMap(root, "ranked_skills"),
+            Choices: parsedChoices,
+            Equipment: ReadItemGrantList(root, "equipment", "character.creation-hook", $"creation.step ('{stage}')", problems),
+            Pack: ReadItemGrantList(root, "pack", "character.creation-hook", $"creation.step ('{stage}')", problems),
+            Spells: ReadStringList(root, "spells"),
+            Portrait: root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null);
+
+        return problems.Count == 0;
     }
 
     private static void FlushPendingMapsAndBitsets(CreationHookState hookState, Character character)
@@ -1312,7 +1290,7 @@ public static partial class CharacterRules
             character.Name,
             character.Race?.QualifiedId ?? "",
             character.Class?.QualifiedId ?? "",
-            summary.ToJsonString());
+            ToJsonElement(summary));
 
         bool claimed = rules.Domains.TryAsk(RpgHooks.CreationFinalize, hookContext, query, out CreationFinalizeAnswer? answer);
         if (!claimed)
@@ -1326,130 +1304,120 @@ public static partial class CharacterRules
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(answer.ResponseJson))
+        if (answer.Response is not JsonElement root)
         {
             return true;
         }
 
-        try
+        if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
         {
-            using JsonDocument doc = JsonDocument.Parse(answer.ResponseJson!);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                problems.Add(new ModuleDiagnostic("character.creation-finalize", "creation.finalize must return a JSON object."));
-                return false;
-            }
-
-            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
-            {
-                problems.Add(new ModuleDiagnostic("character.creation-finalize", errEl.GetString()!));
-                return false;
-            }
-
-            if (ReadDecMap(root, "attributes") is Dictionary<string, decimal> attrOverrides)
-            {
-                foreach ((string k, decimal v) in attrOverrides)
-                {
-                    if (character.Attributes.ContainsKey(k))
-                    {
-                        character.Attributes[k] = v;
-                    }
-                }
-            }
-
-            if (ReadDecMap(root, "stat_bonuses") is Dictionary<string, decimal> bonusOverrides)
-            {
-                foreach ((string k, decimal v) in bonusOverrides)
-                {
-                    if (!rules.Stats.ContainsKey(k))
-                    {
-                        problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize referenced unknown stat '{k}'."));
-                        return false;
-                    }
-
-                    character.StatBonuses[k] = v;
-                }
-            }
-
-            if (ReadStringMap(root, "traits") is Dictionary<string, string> traitOverrides)
-            {
-                foreach ((string k, string v) in traitOverrides)
-                {
-                    character.Traits[k] = v;
-                }
-            }
-
-            if (ReadStringList(root, "tags") is List<string> tagList)
-            {
-                foreach (string tag in tagList)
-                {
-                    character.Tags.Add(tag);
-                }
-            }
-
-            if (ReadDecMap(root, "balances") is Dictionary<string, decimal> balOverrides)
-            {
-                foreach ((string k, decimal v) in balOverrides)
-                {
-                    character.Balances[k] = v;
-                }
-            }
-
-            // Order of application:
-            // 1. Maps/bitsets, equipment, pack, and portrait first so any newly equipped item modifiers
-            //    are live when computing effective track maxima (R12018-6).
-            // 2. Pools and tracks before spells so spells validated against newly seeded tracks/pools succeed (R12018-3).
-            if (!MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
-                || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
-            {
-                return false;
-            }
-
-            List<CreationItemGrant>? finalizeEquip = ReadItemGrantList(root, "equipment", "character.creation-finalize", "creation.finalize", problems);
-            List<CreationItemGrant>? finalizePack = ReadItemGrantList(root, "pack", "character.creation-finalize", "creation.finalize", problems);
-            if (problems.Count > 0)
-            {
-                return false;
-            }
-
-            ApplyItemAndSpellAdditions(
-                rules,
-                creation.Module,
-                character,
-                finalizeEquip,
-                finalizePack,
-                spells: null,
-                root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
-                problems);
-            if (problems.Count > 0)
-            {
-                return false;
-            }
-
-            if (!ApplyFinalizePools(root, character, problems)
-                || !ApplyFinalizeTracks(rules, root, character, problems))
-            {
-                return false;
-            }
-
-            ApplyItemAndSpellAdditions(
-                rules,
-                creation.Module,
-                character,
-                equipment: null,
-                pack: null,
-                ReadStringList(root, "spells"),
-                portrait: null,
-                problems);
-
-            return problems.Count == 0;
-        }
-        catch (JsonException ex)
-        {
-            problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize returned invalid JSON: {ex.Message}"));
+            problems.Add(new ModuleDiagnostic("character.creation-finalize", errEl.GetString()!));
             return false;
         }
+
+        if (ReadDecMap(root, "attributes") is Dictionary<string, decimal> attrOverrides)
+        {
+            foreach ((string k, decimal v) in attrOverrides)
+            {
+                if (character.Attributes.ContainsKey(k))
+                {
+                    character.Attributes[k] = v;
+                }
+            }
+        }
+
+        if (ReadDecMap(root, "stat_bonuses") is Dictionary<string, decimal> bonusOverrides)
+        {
+            foreach ((string k, decimal v) in bonusOverrides)
+            {
+                if (!rules.Stats.ContainsKey(k))
+                {
+                    problems.Add(new ModuleDiagnostic("character.creation-finalize", $"creation.finalize referenced unknown stat '{k}'."));
+                    return false;
+                }
+
+                character.StatBonuses[k] = v;
+            }
+        }
+
+        if (ReadStringMap(root, "traits") is Dictionary<string, string> traitOverrides)
+        {
+            foreach ((string k, string v) in traitOverrides)
+            {
+                character.Traits[k] = v;
+            }
+        }
+
+        if (ReadStringList(root, "tags") is List<string> tagList)
+        {
+            foreach (string tag in tagList)
+            {
+                character.Tags.Add(tag);
+            }
+        }
+
+        if (ReadDecMap(root, "balances") is Dictionary<string, decimal> balOverrides)
+        {
+            foreach ((string k, decimal v) in balOverrides)
+            {
+                character.Balances[k] = v;
+            }
+        }
+
+        // Order of application:
+        // 1. Maps/bitsets, equipment, pack, and portrait first so any newly equipped item modifiers
+        //    are live when computing effective track maxima (R12018-6).
+        // 2. Pools and tracks before spells so spells validated against newly seeded tracks/pools succeed (R12018-3).
+        if (!MergeMapsProperty(root, character.Maps, "character.creation-finalize", "creation.finalize", problems)
+            || !MergeBitsetsProperty(root, character.Bitsets, "character.creation-finalize", "creation.finalize", problems))
+        {
+            return false;
+        }
+
+        List<CreationItemGrant>? finalizeEquip = ReadItemGrantList(root, "equipment", "character.creation-finalize", "creation.finalize", problems);
+        List<CreationItemGrant>? finalizePack = ReadItemGrantList(root, "pack", "character.creation-finalize", "creation.finalize", problems);
+        if (problems.Count > 0)
+        {
+            return false;
+        }
+
+        ApplyItemAndSpellAdditions(
+            rules,
+            creation.Module,
+            character,
+            finalizeEquip,
+            finalizePack,
+            spells: null,
+            root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
+            problems);
+        if (problems.Count > 0)
+        {
+            return false;
+        }
+
+        if (!ApplyFinalizePools(root, character, problems)
+            || !ApplyFinalizeTracks(rules, root, character, problems))
+        {
+            return false;
+        }
+
+        ApplyItemAndSpellAdditions(
+            rules,
+            creation.Module,
+            character,
+            equipment: null,
+            pack: null,
+            ReadStringList(root, "spells"),
+            portrait: null,
+            problems);
+
+        return problems.Count == 0;
+    }
+
+    private static JsonElement ToJsonElement(JsonNode node)
+    {
+        using JsonDocument doc = JsonDocument.Parse(node.ToJsonString());
+        return doc.RootElement.Clone();
     }
 
     private static void ApplyStepAttributeAndTraitOverrides(

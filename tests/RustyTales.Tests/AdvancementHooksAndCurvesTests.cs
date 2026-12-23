@@ -368,7 +368,7 @@ public sealed class AdvancementHooksAndCurvesTests
             });
             """);
 
-        // Replace xp_distribute hook in adv.ts to test fractional shares, malformed JSON fallback, and combat source:
+        // Replace xp_distribute hook in adv.ts to test fractional shares, wrong-shaped answer fallback, and combat source:
         string tsPath = Path.Combine(campDir, "scripts", "adv.ts");
         string ts = File.ReadAllText(tsPath);
         ts = ts.Replace(
@@ -376,10 +376,10 @@ public sealed class AdvancementHooksAndCurvesTests
             """
             hook("progression.xp_distribute", (q) => {
               if (q.source === "malformed") {
-                return "{not valid json";
+                return "not-an-array-or-map" as unknown as number[];
               }
               if (q.source === "fractional") {
-                return JSON.stringify([12.5, 12.5, 0]);
+                return [12.5, 12.5, 0];
               }
               if (q.source !== "combat") {
                 return null;
@@ -816,18 +816,18 @@ public sealed class AdvancementHooksAndCurvesTests
         File.WriteAllText(Path.Combine(camp, "scripts", "adv.ts"), """
         hook("progression.xp_distribute", (q) => {
           if (q.survivor_count <= 0) {
-            return JSON.stringify(q.members.map(() => 0));
+            return q.members.map(() => 0);
           }
           const base = Math.floor(q.amount / q.survivor_count);
           const bonus = q.non_survivor_count * 50;
           const out: Record<string, number> = {};
-          for (const id of q.survivors) {
-            out[id] = base + bonus;
+          for (const m of q.survivors) {
+            out[m.id] = base + bonus;
           }
-          for (const id of q.non_survivors) {
-            out[id] = 0;
+          for (const m of q.non_survivors) {
+            out[m.id] = 0;
           }
-          return JSON.stringify(out);
+          return out;
         });
 
         on("advancement.level_up", (e, s) => {
@@ -1088,10 +1088,10 @@ public sealed class AdvancementHooksAndCurvesTests
           when: () => true,
           run: (q, s) => {
             const hpDie = roll(8);
-            const vit = Number(expr("self.vit", q.character_id));
+            const vit = Number(expr("self.vit", q.character.id));
             const kept = hpDie + (vit - 10);
             set("trace", `${s.trace}|hp_hook:${q.level}:die=${hpDie}:vit=${vit}:kept=${kept}`);
-            return JSON.stringify({ kept });
+            return { kept };
           }
         });
 
@@ -1307,7 +1307,7 @@ public sealed class AdvancementHooksAndCurvesTests
 
         hook("advancement.level_hp", {
           when: () => true,
-          run: () => JSON.stringify({ kept: 4 }),
+          run: () => ({ kept: 4 }),
         });
 
         on("advancement.level_up", (e) => {

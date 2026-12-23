@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -56,6 +57,8 @@ public sealed partial class ScriptSet
 
 
     private int _viewDepth;
+
+    private static readonly ConditionalWeakTable<Engine, CharacterHandles> EngineHandles = [];
 
     private readonly Dictionary<string, (string Module, ScriptBehavior Behavior)> _behaviors;
 
@@ -121,670 +124,9 @@ public sealed partial class ScriptSet
     public (string Module, ScriptBehavior Behavior)? FindBehavior(string qualifiedId) =>
         _behaviors.TryGetValue(qualifiedId, out (string Module, ScriptBehavior Behavior) found) ? found : null;
 
-    /// <summary>The behaviors <paramref name="modules"/> declare, by qualified ID.</summary>
-    public static Dictionary<string, (string Module, ScriptBehavior Behavior)> BehaviorCatalog(IEnumerable<ModuleManifest> modules)
-    {
-        Dictionary<string, (string Module, ScriptBehavior Behavior)> catalog = new(StringComparer.Ordinal);
-        foreach (ModuleManifest manifest in modules)
-        {
-            foreach (ScriptBehavior behavior in manifest.Scripts?.BehaviorsOrEmpty ?? [])
-            {
-                catalog[$"{manifest.Id}:{behavior.Name}"] = (manifest.Id, behavior);
-            }
-        }
-
-        return catalog;
-    }
-
     /// <summary>The loaded scripted module with ID <paramref name="moduleId"/>, or null.</summary>
     public ModuleScriptsLoaded? FindModule(string moduleId) =>
         _byId.TryGetValue(moduleId, out ModuleScriptsLoaded? module) ? module : null;
-
-    /// <summary>
-    /// Loads the compiled JavaScript of every module with <c>scripts</c>, runs
-    /// each once to learn the hooks, events, timers, commands and exports it
-    /// handles, and checks them against the registered surface and declared
-    /// module contracts. Problems name the module and file.
-    /// </summary>
-    /// <param name="hostVerbs">The host's own command verbs, which a script command may not take.</param>
-    /// <param name="talesVersion">Optional Rusty Tales version override for compatibility checks; defaults to <see cref="TalesVersion.Current"/>.</param>
-    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems, IReadOnlySet<string>? hostVerbs = null, ModuleVersion? talesVersion = null)
-    {
-        ModuleVersion runningTales = talesVersion ?? TalesVersion.Current;
-        Dictionary<string, ModuleManifest> manifestsById = modules.ToDictionary(manifest => manifest.Id, manifest => manifest, StringComparer.Ordinal);
-        Dictionary<string, HashSet<string>> transitiveRequires = ComputeTransitiveRequires(modules);
-        List<ModuleScriptsLoaded> loaded = [];
-        Dictionary<string, List<ModuleScriptsLoaded>> hookCandidates = new(StringComparer.Ordinal);
-        Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> extensionCandidates = [];
-        Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> formCandidates = [];
-        List<ScriptCommandFormInfo> formCatalog = [];
-        Dictionary<string, CommandGate> gatesById = registry.Gates.ToDictionary(g => g.Kind, g => g, StringComparer.Ordinal);
-        Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
-        foreach (ModuleManifest manifest in modules)
-        {
-            if (manifest.Scripts is not ModuleScripts declared)
-            {
-                continue;
-            }
-
-            int before = problems.Count;
-            if (manifest.Source.Contains(ModuleScripts.CompiledMetadataPath))
-            {
-                string metaText = Encoding.UTF8.GetString(manifest.Source.Read(ModuleScripts.CompiledMetadataPath));
-                if (!ModuleScripts.TryReadCompiledTalesVersion(metaText, out ModuleVersion compiledFor))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.compiled-meta",
-                        $"{ModuleScripts.CompiledMetadataPath} is malformed. Run `tales module validate {manifest.Source.Location}` to recompile the module's scripts.",
-                        manifest.Id,
-                        manifest.Source.PathOf(ModuleScripts.CompiledMetadataPath),
-                        "$.tales"));
-                }
-                else if (!TalesVersion.IsSupported(compiledFor, runningTales))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.tales-version",
-                        $"Module '{manifest.Id}' has scripts compiled for Rusty Tales {compiledFor} or newer, but this build is Rusty Tales {runningTales}. Upgrade Rusty Tales to {compiledFor} ({TalesVersion.ReleaseTagFor(compiledFor)}) or newer.",
-                        manifest.Id,
-                        manifest.Source.PathOf(ModuleScripts.CompiledMetadataPath),
-                        "$.tales"));
-                }
-            }
-
-            List<ScriptFile> files = [];
-            foreach (string source in declared.Files)
-            {
-                string compiled = ModuleScripts.CompiledPath(source);
-                if (!manifest.Source.Contains(source) && !manifest.Source.Contains(compiled))
-                {
-                    problems.Add(new ModuleDiagnostic("script.missing", $"The script {source} listed in \"scripts.files\" isn't in the module.", manifest.Id, manifest.ManifestPath, "$.scripts.files"));
-                }
-                else if (!manifest.Source.Contains(compiled))
-                {
-                    problems.Add(new ModuleDiagnostic("script.not-compiled", $"{source} has no compiled {compiled}. Run `tales module validate {manifest.Source.Location}` to typecheck and compile the module's scripts (it needs Node.js); a packed module carries them already.", manifest.Id, manifest.Source.PathOf(source)));
-                }
-                else if (manifest.Source is DirectoryModuleSource
-                    && manifest.Source.Contains(source)
-                    && File.GetLastWriteTimeUtc(manifest.Source.PathOf(source)) > File.GetLastWriteTimeUtc(manifest.Source.PathOf(compiled)))
-                {
-                    problems.Add(new ModuleDiagnostic("script.stale", $"{source} is newer than its compiled {compiled}. Run `tales module validate {manifest.Source.Location}` to compile the module's scripts again.", manifest.Id, manifest.Source.PathOf(source)));
-                }
-                else
-                {
-                    files.Add(new ScriptFile(compiled, Encoding.UTF8.GetString(manifest.Source.Read(compiled))));
-                }
-            }
-
-            ScriptProgram? program = problems.Count == before ? ScriptProgram.Prepare(manifest.Id, manifest.Source.Location, files, problems) : null;
-            if (program is null)
-            {
-                continue;
-            }
-
-            HashSet<string> visibleModules = new(StringComparer.Ordinal) { manifest.Id };
-            foreach (ModuleRequirement requirement in manifest.Requires)
-            {
-                visibleModules.Add(requirement.Id);
-            }
-
-            ModuleScriptsLoaded module = new(manifest.Id, program, declared, visibleModules);
-            Engine engine = ScriptProgram.Open();
-            Handlers handlers = Handlers.Install(engine);
-            InstallRefusing(engine, registry);
-            try
-            {
-                program.Run(engine);
-            }
-            catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
-            {
-                problems.Add(new ModuleDiagnostic("script.load", $"Running the module's scripts failed: {reason}.", manifest.Id, manifest.Source.Location));
-                continue;
-            }
-
-            foreach ((string hook, HookRegistration registration) in handlers.Hooks)
-            {
-                if (registry.HookPoints.All(registered => registered.Name != hook))
-                {
-                    problems.Add(new ModuleDiagnostic("script.unknown-hook", $"The scripts answer hook \"{hook}\", which no registered domain has. Hooks: {Names(registry.HookPoints.Select(h => h.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
-                }
-                else
-                {
-                    module.Hooks.Add(hook);
-                    if (registration.When is not null)
-                    {
-                        module.TwoPhaseHooks.Add(hook);
-                    }
-
-                    if (!hookCandidates.TryGetValue(hook, out List<ModuleScriptsLoaded>? owners))
-                    {
-                        owners = [];
-                        hookCandidates[hook] = owners;
-                    }
-
-                    owners.Add(module);
-                }
-            }
-
-            foreach (((string extVerb, string? extOwner), _) in handlers.CommandExtensions)
-            {
-                if (!registry.ExtensibleOwnersByVerb.TryGetValue(extVerb, out IReadOnlySet<string>? validOwners))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-not-extensible",
-                        $"extendCommand(\"{extVerb}\", ...) targets \"{extVerb}\", which is not an extensible built-in domain command. Extensible verbs: {Names(registry.ExtensibleVerbs.Order(StringComparer.Ordinal))}.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-                else if (extOwner is null && validOwners.Count > 1)
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-extend-owner-required",
-                        $"extendCommand(\"{extVerb}\", ...) is ambiguous because multiple domains own \"{extVerb}\" ({Names(validOwners.Order(StringComparer.Ordinal))}); pass {{ owner: \"<domain>\", ... }} to select which owner to extend.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-                else if (extOwner is not null && !validOwners.Contains(extOwner))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-extend-owner",
-                        $"extendCommand(\"{extVerb}\", {{ owner: \"{extOwner}\", ... }}) names owner \"{extOwner}\", which does not own an extensible \"{extVerb}\" command. Valid owners for \"{extVerb}\": {Names(validOwners.Order(StringComparer.Ordinal))}.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-                else
-                {
-                    module.CommandExtensions.Add(extVerb);
-                    IEnumerable<string> targetOwners = extOwner is not null ? [extOwner] : validOwners;
-                    foreach (string concreteOwner in targetOwners)
-                    {
-                        (string, string) key = (extVerb, concreteOwner);
-                        if (!extensionCandidates.TryGetValue(key, out List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>? entries))
-                        {
-                            entries = [];
-                            extensionCandidates[key] = entries;
-                        }
-
-                        // If the same module registered both a specific owner and a wildcard, prefer the specific owner for that concrete owner.
-                        int existingIdx = entries.FindIndex(e => ReferenceEquals(e.Module, module));
-                        if (existingIdx >= 0)
-                        {
-                            if (extOwner is not null)
-                            {
-                                entries[existingIdx] = (module, extOwner);
-                            }
-                        }
-                        else
-                        {
-                            entries.Add((module, extOwner));
-                        }
-                    }
-                }
-            }
-
-            for (int formIdx = 0; formIdx < handlers.CommandForms.Count; formIdx++)
-            {
-                CommandFormRegistration form = handlers.CommandForms[formIdx];
-                if (!registry.ExtensibleVerbs.Contains(form.Verb))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-not-extensible",
-                        $"addCommandForm(\"{form.Verb}\", ...) targets \"{form.Verb}\", which is not an extensible built-in domain command. Extensible verbs: {Names(registry.ExtensibleVerbs.Order(StringComparer.Ordinal))}.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                    continue;
-                }
-
-                List<string> targetGates = [];
-                if (form.Gate is null)
-                {
-                    targetGates.Add("");
-                }
-                else if (form.Gate == "any")
-                {
-                    targetGates.Add("");
-                    foreach (CommandGate gate in registry.Gates)
-                    {
-                        if (gate.Verbs.Contains(form.Verb))
-                        {
-                            targetGates.Add(gate.Kind);
-                        }
-                    }
-                }
-                else if (!gatesById.TryGetValue(form.Gate, out CommandGate? gateDef))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-form-gate",
-                        $"addCommandForm(\"{form.Verb}\", {{ gate: \"{form.Gate}\", ... }}) names unknown gate \"{form.Gate}\". Valid gates: {Names(gatesById.Keys.Order(StringComparer.Ordinal))} (or \"any\").",
-                        manifest.Id,
-                        manifest.Source.Location));
-                    continue;
-                }
-                else if (!gateDef.Verbs.Contains(form.Verb))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.command-form-gate",
-                        $"addCommandForm(\"{form.Verb}\", {{ gate: \"{form.Gate}\", ... }}) targets gate \"{form.Gate}\", which does not admit verb \"{form.Verb}\". Gate verbs: {Names(gateDef.Verbs.Order(StringComparer.Ordinal))}.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                    continue;
-                }
-                else
-                {
-                    targetGates.Add(form.Gate);
-                }
-
-                ScriptCommandFormInfo info = new(manifest.Id, form.Verb, form.Syntax, form.Description, form.Gate);
-                module.CommandForms.Add(info);
-                formCatalog.Add(info);
-                foreach (string gateKey in targetGates)
-                {
-                    (string, string) key = (form.Verb, gateKey);
-                    if (!formCandidates.TryGetValue(key, out List<(ModuleScriptsLoaded Module, int FormIndex)>? entries))
-                    {
-                        entries = [];
-                        formCandidates[key] = entries;
-                    }
-
-                    entries.Add((module, formIdx));
-                }
-            }
-
-            foreach (string scriptEvent in handlers.Events.Keys)
-            {
-                int colon = scriptEvent.IndexOf(':', StringComparison.Ordinal);
-                if (colon > 0)
-                {
-                    string targetModule = scriptEvent[..colon];
-                    string eventName = scriptEvent[(colon + 1)..];
-                    bool isDeclaredModule = manifestsById.TryGetValue(targetModule, out ModuleManifest? targetManifest);
-                    if (isDeclaredModule && visibleModules.Contains(targetModule))
-                    {
-                        ModuleScriptExports targetExports = targetManifest!.Scripts?.ExportsOrEmpty ?? ModuleScriptExports.Empty;
-                        if (targetExports.Events.Any(ev => ev.Name == eventName))
-                        {
-                            module.ExportedEvents.Add(scriptEvent);
-                        }
-                        else
-                        {
-                            problems.Add(new ModuleDiagnostic(
-                                "script.unknown-event",
-                                $"The scripts handle exported event \"{scriptEvent}\", which module '{targetModule}' does not declare under scripts.exports.events. Declared events: {Names(targetExports.Events.Select(ev => ev.Name))}.",
-                                manifest.Id,
-                                manifest.Source.Location));
-                        }
-                    }
-                    else if (targetModule == "signal")
-                    {
-                        problems.Add(new ModuleDiagnostic(
-                            "script.signal-removed",
-                            $"on(\"{scriptEvent}\", ...) listens for a signal, and signals are gone. Declare the event in the sending module's scripts.exports.events, send it with emitEvent(), and listen with on(\"<module>:<event>\", ...); see docs/migrations/signals-to-events.md.",
-                            manifest.Id,
-                            manifest.Source.Location));
-                    }
-                    else
-                    {
-                        problems.Add(new ModuleDiagnostic(
-                            "script.event-visibility",
-                            $"on(\"{scriptEvent}\", ...) subscribes to module '{targetModule}', which '{manifest.Id}' does not directly require. Add '{targetModule}' to requires in module.json.",
-                            manifest.Id,
-                            manifest.Source.Location));
-                    }
-                }
-                else if (registry.EventPoints.All(registered => registered.Name != scriptEvent))
-                {
-                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (or \"<module>:<event>\" for exported module events; `tales schema scripts`).", manifest.Id, manifest.Source.Location));
-                }
-                else
-                {
-                    module.Events.Add(scriptEvent);
-                }
-            }
-
-            ModuleScriptExports declaredExports = declared.ExportsOrEmpty;
-            HashSet<string> declaredQueries = declaredExports.Queries.Select(q => q.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (ScriptExportQuery query in declaredExports.Queries)
-            {
-                if (!handlers.ExportedQueries.ContainsKey(query.Name))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.missing-export",
-                        $"Module '{manifest.Id}' declares exported query \"{query.Name}\" in module.json, but its scripts never register it with exportQuery(\"{query.Name}\", ...).",
-                        manifest.Id,
-                        manifest.ManifestPath,
-                        $"$.scripts.exports.queries.{query.Name}"));
-                }
-                else
-                {
-                    module.ExportedQueries.Add(query.Name);
-                }
-            }
-
-            foreach (string registeredQuery in handlers.ExportedQueries.Keys)
-            {
-                if (!declaredQueries.Contains(registeredQuery))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.undeclared-export",
-                        $"The scripts register exportQuery(\"{registeredQuery}\", ...), which is not declared under scripts.exports.queries in module.json.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-            }
-
-            HashSet<string> declaredActions = declaredExports.Actions.Select(a => a.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (ScriptExportAction action in declaredExports.Actions)
-            {
-                if (!handlers.ExportedActions.ContainsKey(action.Name))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.missing-export",
-                        $"Module '{manifest.Id}' declares exported action \"{action.Name}\" in module.json, but its scripts never register it with exportAction(\"{action.Name}\", ...).",
-                        manifest.Id,
-                        manifest.ManifestPath,
-                        $"$.scripts.exports.actions.{action.Name}"));
-                }
-                else
-                {
-                    module.ExportedActions.Add(action.Name);
-                }
-            }
-
-            foreach (string registeredAction in handlers.ExportedActions.Keys)
-            {
-                if (!declaredActions.Contains(registeredAction))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.undeclared-export",
-                        $"The scripts register exportAction(\"{registeredAction}\", ...), which is not declared under scripts.exports.actions in module.json.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-            }
-
-            module.Timers.UnionWith(handlers.Timers.Keys);
-
-            foreach (ScriptBehavior behavior in declared.BehaviorsOrEmpty)
-            {
-                if (!handlers.Behaviors.TryGetValue(behavior.Name, out BehaviorRegistration? registration))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.missing-behavior",
-                        $"Module '{manifest.Id}' declares behavior \"{behavior.Name}\" in module.json, but its scripts never implement it with behavior(\"{behavior.Name}\", {{ start?, verb?, timers? }}).",
-                        manifest.Id,
-                        manifest.ManifestPath,
-                        $"$.scripts.behaviors.{behavior.Name}"));
-                }
-                else if (registration.Start is not null && !behavior.Owners.Contains(ScriptBehavior.CharacterOwner))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.behavior-start",
-                        $"Behavior \"{behavior.Name}\" has a start handler, which runs when a character is created with it, but its owners are {Names(behavior.Owners)}. Add \"{ScriptBehavior.CharacterOwner}\" to its owners, or remove start.",
-                        manifest.Id,
-                        manifest.ManifestPath,
-                        $"$.scripts.behaviors.{behavior.Name}.owners"));
-                }
-                else
-                {
-                    module.Behaviors[behavior.Name] = new LoadedBehavior(
-                        $"{manifest.Id}:{behavior.Name}",
-                        behavior,
-                        registration.Start is not null,
-                        registration.Verb is not null,
-                        registration.Timers.Keys.ToHashSet(StringComparer.Ordinal));
-                }
-            }
-
-            foreach (string registeredBehavior in handlers.Behaviors.Keys)
-            {
-                if (declared.BehaviorsOrEmpty.All(behavior => behavior.Name != registeredBehavior))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.undeclared-behavior",
-                        $"The scripts implement behavior(\"{registeredBehavior}\", ...), which is not declared under scripts.behaviors in module.json. Declare it there with its config and state: {ScriptBehavior.FormatDescription}.",
-                        manifest.Id,
-                        manifest.Source.Location));
-                }
-            }
-
-            CheckSimulations(manifest, declared, handlers, registry, problems);
-
-            HashSet<string> readableSlices = registry.Slices
-                .Select(slice => slice.Key)
-                .Where(key => key is not ("panels" or "views"))
-                .ToHashSet(StringComparer.Ordinal);
-            foreach ((string viewName, IReadOnlyList<string> reads) in handlers.ViewReads)
-            {
-                if (!ModuleScripts.IsFieldName(viewName))
-                {
-                    problems.Add(new ModuleDiagnostic(
-                        "script.view-name",
-                        $"project(\"{viewName}\", ...) needs a view name of lowercase letters, digits and underscores, starting with a letter, such as \"camp_shop\".",
-                        manifest.Id,
-                        manifest.Source.Location));
-                    continue;
-                }
-
-                bool readsValid = true;
-                List<string> dedupedReads = [];
-                HashSet<string> seenReads = new(StringComparer.Ordinal);
-                foreach (string sliceKey in reads)
-                {
-                    if (!readableSlices.Contains(sliceKey))
-                    {
-                        problems.Add(new ModuleDiagnostic(
-                            "script.view-read",
-                            $"project(\"{viewName}\", {{ reads: [\"{sliceKey}\"] }}) names '{sliceKey}', which is not a registered readable domain projection slice (Game-only projection fields and \"panels\"/\"views\" cannot be declared in reads). Registered slices: {Names(readableSlices.Order(StringComparer.Ordinal))}.",
-                            manifest.Id,
-                            manifest.Source.Location));
-                        readsValid = false;
-                    }
-                    else if (seenReads.Add(sliceKey))
-                    {
-                        dedupedReads.Add(sliceKey);
-                    }
-                }
-
-                if (readsValid)
-                {
-                    module.Views[viewName] = dedupedReads;
-                    module.ViewOrder.Add(viewName);
-                }
-            }
-
-            foreach (string verb in handlers.Commands.Keys)
-            {
-                string? taken = !IsVerb(verb) ? null
-                    : registry.Commands.Any(command => command.Verb == verb) ? "a registered domain's command"
-                    : hostVerbs?.Contains(verb) == true ? "one of the game's own commands"
-                    : commandOwners.TryGetValue(verb, out string? owner) ? $"{owner}'s script command"
-                    : null;
-                if (!IsVerb(verb))
-                {
-                    problems.Add(new ModuleDiagnostic("script.command-verb", $"command(\"{verb}\", ...) needs a verb of lowercase letters, digits and hyphens, starting with a letter, such as \"brew\".", manifest.Id, manifest.Source.Location));
-                }
-                else if (taken is not null)
-                {
-                    problems.Add(new ModuleDiagnostic("script.command-taken", $"The scripts register command \"{verb}\", which is {taken} already. Give it another verb.", manifest.Id, manifest.Source.Location));
-                }
-                else
-                {
-                    commandOwners[verb] = manifest.Id;
-                    module.Commands.Add(verb);
-                    if (handlers.HiddenCommands.Contains(verb))
-                    {
-                        module.HiddenCommands.Add(verb);
-                    }
-
-                    if (handlers.ZeroCostCommands.Contains(verb))
-                    {
-                        module.ZeroCostCommands.Add(verb);
-                    }
-
-                    if (handlers.CommandHelp.TryGetValue(verb, out ScriptCommandInfo? help))
-                    {
-                        module.CommandHelp[verb] = help;
-                    }
-                }
-            }
-
-            loaded.Add(module);
-        }
-
-        Dictionary<string, List<ModuleScriptsLoaded>> hookChains = new(StringComparer.Ordinal);
-        foreach ((string hook, List<ModuleScriptsLoaded> owners) in hookCandidates)
-        {
-            if (TryOrderByRequires(owners, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
-            {
-                hookChains[hook] = ordered;
-            }
-            else if (unrelated is (string first, string second))
-            {
-                ModuleManifest conflicting = manifestsById[second];
-                problems.Add(new ModuleDiagnostic(
-                    "script.hook-twice",
-                    $"Hook \"{hook}\" is answered by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first), or use an instance-scoped behavior.",
-                    conflicting.Id,
-                    conflicting.Source.Location));
-            }
-        }
-
-        Dictionary<(string Verb, string Owner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)>> commandExtensions = [];
-        HashSet<(string Verb, string First, string Second)> reportedExtConflicts = [];
-        foreach (((string verb, string concreteOwner), List<(ModuleScriptsLoaded Module, string? RegisteredOwner)> entries) in extensionCandidates)
-        {
-            List<ModuleScriptsLoaded> distinctModules = entries.Select(e => e.Module).ToList();
-            if (TryOrderByRequires(distinctModules, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
-            {
-                Dictionary<string, string?> regByMod = entries.ToDictionary(e => e.Module.Id, e => e.RegisteredOwner, StringComparer.Ordinal);
-                commandExtensions[(verb, concreteOwner)] = ordered.Select(m => (m, regByMod[m.Id])).ToList();
-            }
-            else if (unrelated is (string first, string second) && reportedExtConflicts.Add((verb, first, second)))
-            {
-                ModuleManifest conflicting = manifestsById[second];
-                problems.Add(new ModuleDiagnostic(
-                    "script.command-extend-conflict",
-                    $"Built-in verb \"{verb}\" (owner \"{concreteOwner}\") is extended by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first), or scope each extension to a distinct owner.",
-                    conflicting.Id,
-                    conflicting.Source.Location));
-            }
-        }
-
-        Dictionary<(string Verb, string GateKey), List<(ModuleScriptsLoaded Module, int FormIndex)>> commandForms = [];
-        HashSet<(string Verb, string First, string Second)> reportedFormConflicts = [];
-        foreach (((string verb, string gateKey), List<(ModuleScriptsLoaded Module, int FormIndex)> entries) in formCandidates)
-        {
-            List<ModuleScriptsLoaded> distinctModules = entries.Select(e => e.Module).DistinctBy(m => m.Id, StringComparer.Ordinal).ToList();
-            if (TryOrderByRequires(distinctModules, transitiveRequires, out List<ModuleScriptsLoaded> ordered, out (string First, string Second)? unrelated))
-            {
-                List<(ModuleScriptsLoaded Module, int FormIndex)> orderedEntries = [];
-                foreach (ModuleScriptsLoaded mod in ordered)
-                {
-                    foreach ((ModuleScriptsLoaded entryMod, int formIndex) in entries)
-                    {
-                        if (ReferenceEquals(entryMod, mod))
-                        {
-                            orderedEntries.Add((entryMod, formIndex));
-                        }
-                    }
-                }
-
-                commandForms[(verb, gateKey)] = orderedEntries;
-            }
-            else if (unrelated is (string first, string second) && reportedFormConflicts.Add((verb, first, second)))
-            {
-                ModuleManifest conflicting = manifestsById[second];
-                problems.Add(new ModuleDiagnostic(
-                    "script.command-form-conflict",
-                    $"Built-in verb \"{verb}\" has command forms added by both '{first}' and '{second}', which have no requires relationship to order them. Have one require the other (dependent runs first).",
-                    conflicting.Id,
-                    conflicting.Source.Location));
-            }
-        }
-
-        return new ScriptSet(loaded, hookChains, commandExtensions, commandForms, formCatalog, registry, BehaviorCatalog(modules));
-    }
-
-    private static Dictionary<string, HashSet<string>> ComputeTransitiveRequires(IReadOnlyList<ModuleManifest> modules)
-    {
-        Dictionary<string, IReadOnlyList<string>> direct = modules.ToDictionary(
-            manifest => manifest.Id,
-            manifest => (IReadOnlyList<string>)manifest.Requires.Select(req => req.Id).ToList(),
-            StringComparer.Ordinal);
-
-        Dictionary<string, HashSet<string>> closure = new(StringComparer.Ordinal);
-        foreach (ModuleManifest manifest in modules)
-        {
-            HashSet<string> visited = new(StringComparer.Ordinal);
-            Queue<string> queue = new();
-            if (direct.TryGetValue(manifest.Id, out IReadOnlyList<string>? immediate))
-            {
-                foreach (string dep in immediate)
-                {
-                    if (visited.Add(dep))
-                    {
-                        queue.Enqueue(dep);
-                    }
-                }
-            }
-
-            while (queue.Count > 0)
-            {
-                string current = queue.Dequeue();
-                if (direct.TryGetValue(current, out IReadOnlyList<string>? nextDeps))
-                {
-                    foreach (string dep in nextDeps)
-                    {
-                        if (visited.Add(dep))
-                        {
-                            queue.Enqueue(dep);
-                        }
-                    }
-                }
-            }
-
-            closure[manifest.Id] = visited;
-        }
-
-        return closure;
-    }
-
-    private static bool TryOrderByRequires(
-        List<ModuleScriptsLoaded> owners,
-        Dictionary<string, HashSet<string>> transitiveRequires,
-        out List<ModuleScriptsLoaded> ordered,
-        out (string First, string Second)? unrelated)
-    {
-        for (int i = 0; i < owners.Count; i++)
-        {
-            for (int j = i + 1; j < owners.Count; j++)
-            {
-                string a = owners[i].Id;
-                string b = owners[j].Id;
-                bool aRequiresB = transitiveRequires.TryGetValue(a, out HashSet<string>? aDeps) && aDeps.Contains(b);
-                bool bRequiresA = transitiveRequires.TryGetValue(b, out HashSet<string>? bDeps) && bDeps.Contains(a);
-                if (!aRequiresB && !bRequiresA)
-                {
-                    ordered = [];
-                    unrelated = (a, b);
-                    return false;
-                }
-            }
-        }
-
-        ordered = [.. owners];
-        ordered.Sort((left, right) =>
-        {
-            if (left.Id == right.Id)
-            {
-                return 0;
-            }
-
-            bool leftRequiresRight = transitiveRequires.TryGetValue(left.Id, out HashSet<string>? leftDeps) && leftDeps.Contains(right.Id);
-            return leftRequiresRight ? -1 : 1;
-        });
-        unrelated = null;
-        return true;
-    }
 
     /// <summary>
     /// Asks the modules answering <paramref name="point"/> in dependent-first <c>requires</c>
@@ -841,7 +183,7 @@ public sealed partial class ScriptSet
             Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name].Run, (engine, handler, state) =>
             {
                 JsValue result = engine.Call(handler, JsValue.Undefined, [Fields(engine, queryFields), state]);
-                bool isBlankPass = point.NullPasses && point.Answer == ExprType.Text
+                bool isBlankPass = point.NullPasses && AllowsPlainString(point)
                     && result.IsString() && string.IsNullOrWhiteSpace(result.AsString());
                 bool isPass = result.IsUndefined()
                     || (result.IsNull() && point.NullPasses)
@@ -859,9 +201,17 @@ public sealed partial class ScriptSet
                 }
 
                 string said = $"hook {point.Name}'s answer";
-                produced = point.AnswerObject is ScriptRecordType shape && result.IsObject()
-                    ? point.AnswerFromScript(ScriptSchema.FromScript(result, shape, said))
-                    : point.AnswerFromScript(result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, said));
+                if (point.AnswerSchema is ScriptSchemaType schema)
+                {
+                    produced = result.IsNull() && point.AnswerMayBeNull
+                        ? point.AnswerFromScript((JsonElement?)null)
+                        : point.AnswerFromScript((JsonElement?)ScriptSchema.FromScript(result, schema, said, omitUndefined: true));
+                }
+                else
+                {
+                    produced = point.AnswerFromScript(result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, said));
+                }
+
                 answered = true;
                 return true;
             }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null, noDiceReason: noDiceReason);
@@ -884,6 +234,122 @@ public sealed partial class ScriptSet
         return false;
     }
 
+    private static bool AllowsPlainString(HookPoint point) =>
+        point.AnswerSchema is null
+            ? point.Answer == ExprType.Text
+            : SchemaAllowsPlainString(point.AnswerSchema);
+
+    private static bool SchemaAllowsPlainString(ScriptSchemaType schema) => schema switch
+    {
+        ScriptPrimitiveType { Kind: ScriptPrimitive.String } => true,
+        ScriptUnionType union => union.Options.Any(SchemaAllowsPlainString),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Shared two-phase read-only <c>decide</c> / effectful <c>run</c> dispatch used by
+    /// <c>extendCommand</c>, <c>addCommandForm</c>, and attached behavior <c>verb</c> handlers.
+    /// </summary>
+    private bool TryRunDecideThenRun<TEntry>(
+        DomainContext context,
+        IEnumerable<TEntry> chain,
+        Func<TEntry, ModuleScriptsLoaded?> moduleOf,
+        Func<TEntry, string> decideCallName,
+        Func<TEntry, string> runCallName,
+        Func<TEntry, string> readOnlyReason,
+        Func<TEntry, string> decisionLabel,
+        string apiName,
+        Func<TEntry, string> runErrorPrefix,
+        Func<TEntry, Handlers, JsValue> decideHandlerOf,
+        Func<TEntry, Handlers, JsValue> runHandlerOf,
+        Func<TEntry, Engine, JsValue, JsValue[]> decideArgsOf,
+        Func<TEntry, Engine, JsValue, JsValue[]> runArgsOf,
+        out bool costsTime,
+        Func<TEntry, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>?>? prepareDecide = null,
+        Func<TEntry, Action<Engine, List<Func<bool>>, DomainContext, DomainContext>?>? prepareRun = null,
+        Action<TEntry>? beforeRun = null,
+        Action<TEntry>? afterRun = null)
+    {
+        costsTime = false;
+        foreach (TEntry entry in chain)
+        {
+            if (moduleOf(entry) is not ModuleScriptsLoaded module)
+            {
+                continue;
+            }
+
+            string decisionKind = "pass";
+            string? refuseReason = null;
+            Call(
+                context,
+                module,
+                decideCallName(entry),
+                handlers => decideHandlerOf(entry, handlers),
+                (engine, decideFn, state) =>
+                {
+                    JsValue raw = engine.Call(decideFn, JsValue.Undefined, decideArgsOf(entry, engine, state));
+                    (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, decisionLabel(entry), apiName);
+                    return false;
+                },
+                readOnly: readOnlyReason(entry),
+                prepare: prepareDecide?.Invoke(entry));
+
+            if (decisionKind == "pass")
+            {
+                continue;
+            }
+
+            if (decisionKind == "refuse")
+            {
+                context.Emit(new RefusedFact(refuseReason!));
+                costsTime = false;
+                return true;
+            }
+
+            beforeRun?.Invoke(entry);
+            string? runRefusal = null;
+            bool mutated = Call(
+                context,
+                module,
+                runCallName(entry),
+                handlers => runHandlerOf(entry, handlers),
+                (engine, runFn, state) =>
+                {
+                    JsValue result = engine.Call(runFn, JsValue.Undefined, runArgsOf(entry, engine, state));
+                    if (!result.IsUndefined() && !result.IsNull())
+                    {
+                        runRefusal = result.IsString()
+                            ? result.AsString()
+                            : throw new ScriptValueException($"{runErrorPrefix(entry)} returns nothing, or a text refusing it, but gave {result}");
+                    }
+
+                    return runRefusal is null;
+                },
+                prepare: prepareRun?.Invoke(entry));
+            afterRun?.Invoke(entry);
+            if (runRefusal is not null)
+            {
+                context.Emit(new RefusedFact(runRefusal));
+                costsTime = false;
+            }
+            else
+            {
+                costsTime = mutated;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static JsArray FrozenWords(Engine engine, IReadOnlyList<string> words)
+    {
+        JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+        Freeze(engine, said);
+        return said;
+    }
+
     /// <summary>
     /// Runs any two-phase script verb extensions registered via <c>extendCommand(verb, { owner?, decide, run })</c>
     /// matching <paramref name="matchedOwner"/> in dependent-first <c>requires</c> order. Phase 1 (<c>decide</c>)
@@ -900,61 +366,21 @@ public sealed partial class ScriptSet
             return false;
         }
 
-        foreach ((ModuleScriptsLoaded module, string? registeredOwner) in chain)
-        {
-            (string, string?) handlerKey = (verb, registeredOwner);
-            string decisionKind = "pass";
-            string? refuseReason = null;
-            Call(context, module, $"extendCommand {verb} (decide)", handlers => handlers.CommandExtensions[handlerKey].Decide, (engine, decideFn, state) =>
-            {
-                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
-                Freeze(engine, said);
-                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state, new JsString(matchedOwner)]);
-                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb, "extendCommand");
-                return false;
-            }, readOnly: $"extendCommand(\"{verb}\") decide phase is read-only");
-
-            if (decisionKind == "pass")
-            {
-                continue;
-            }
-
-            if (decisionKind == "refuse")
-            {
-                context.Emit(new RefusedFact(refuseReason!));
-                costsTime = false;
-                return true;
-            }
-
-            string? runRefusal = null;
-            bool mutated = Call(context, module, $"extendCommand {verb} (run)", handlers => handlers.CommandExtensions[handlerKey].Run, (engine, runFn, state) =>
-            {
-                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
-                Freeze(engine, said);
-                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state, new JsString(matchedOwner)]);
-                if (!result.IsUndefined() && !result.IsNull())
-                {
-                    runRefusal = result.IsString()
-                        ? result.AsString()
-                        : throw new ScriptValueException($"extendCommand(\"{verb}\") run handler returns nothing, or a text refusing it, but gave {result}");
-                }
-
-                return runRefusal is null;
-            });
-            if (runRefusal is not null)
-            {
-                context.Emit(new RefusedFact(runRefusal));
-                costsTime = false;
-            }
-            else
-            {
-                costsTime = mutated;
-            }
-
-            return true;
-        }
-
-        return false;
+        return TryRunDecideThenRun(
+            context,
+            chain,
+            entry => entry.Module,
+            _ => $"extendCommand {verb} (decide)",
+            _ => $"extendCommand {verb} (run)",
+            _ => $"extendCommand(\"{verb}\") decide phase is read-only",
+            _ => verb,
+            "extendCommand",
+            _ => $"extendCommand(\"{verb}\") run handler",
+            (entry, handlers) => handlers.CommandExtensions[(verb, entry.RegisteredOwner)].Decide,
+            (entry, handlers) => handlers.CommandExtensions[(verb, entry.RegisteredOwner)].Run,
+            (_, engine, state) => [FrozenWords(engine, words), state, new JsString(matchedOwner)],
+            (_, engine, state) => [FrozenWords(engine, words), state, new JsString(matchedOwner)],
+            out costsTime);
     }
 
     /// <summary>
@@ -974,62 +400,22 @@ public sealed partial class ScriptSet
             return false;
         }
 
-        foreach ((ModuleScriptsLoaded module, int formIndex) in chain)
-        {
-            string decisionKind = "pass";
-            string? refuseReason = null;
-            Call(context, module, $"addCommandForm {verb} (decide)", handlers => handlers.CommandForms[formIndex].Decide, (engine, decideFn, state) =>
-            {
-                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
-                Freeze(engine, said);
-                JsValue gateArg = activeGateId is null ? JsValue.Null : new JsString(activeGateId);
-                JsValue raw = engine.Call(decideFn, JsValue.Undefined, [said, state, gateArg]);
-                (decisionKind, refuseReason) = ParseCommandExtensionDecision(raw, verb, "addCommandForm");
-                return false;
-            }, readOnly: $"addCommandForm(\"{verb}\") decide phase is read-only");
-
-            if (decisionKind == "pass")
-            {
-                continue;
-            }
-
-            if (decisionKind == "refuse")
-            {
-                context.Emit(new RefusedFact(refuseReason!));
-                costsTime = false;
-                return true;
-            }
-
-            string? runRefusal = null;
-            bool mutated = Call(context, module, $"addCommandForm {verb} (run)", handlers => handlers.CommandForms[formIndex].Run, (engine, runFn, state) =>
-            {
-                JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
-                Freeze(engine, said);
-                JsValue gateArg = activeGateId is null ? JsValue.Null : new JsString(activeGateId);
-                JsValue result = engine.Call(runFn, JsValue.Undefined, [said, state, gateArg]);
-                if (!result.IsUndefined() && !result.IsNull())
-                {
-                    runRefusal = result.IsString()
-                        ? result.AsString()
-                        : throw new ScriptValueException($"addCommandForm(\"{verb}\") run handler returns nothing, or a text refusing it, but gave {result}");
-                }
-
-                return runRefusal is null;
-            });
-            if (runRefusal is not null)
-            {
-                context.Emit(new RefusedFact(runRefusal));
-                costsTime = false;
-            }
-            else
-            {
-                costsTime = mutated;
-            }
-
-            return true;
-        }
-
-        return false;
+        JsValue GateArg() => activeGateId is null ? JsValue.Null : new JsString(activeGateId);
+        return TryRunDecideThenRun(
+            context,
+            chain,
+            entry => entry.Module,
+            _ => $"addCommandForm {verb} (decide)",
+            _ => $"addCommandForm {verb} (run)",
+            _ => $"addCommandForm(\"{verb}\") decide phase is read-only",
+            _ => verb,
+            "addCommandForm",
+            _ => $"addCommandForm(\"{verb}\") run handler",
+            (entry, handlers) => handlers.CommandForms[entry.FormIndex].Decide,
+            (entry, handlers) => handlers.CommandForms[entry.FormIndex].Run,
+            (_, engine, state) => [FrozenWords(engine, words), state, GateArg()],
+            (_, engine, state) => [FrozenWords(engine, words), state, GateArg()],
+            out costsTime);
     }
 
     private static (string Kind, string? Reason) ParseCommandExtensionDecision(JsValue raw, string verb, string apiName = "extendCommand")
@@ -1145,8 +531,6 @@ public sealed partial class ScriptSet
 
         return true;
     }
-
-    private static bool IsVerb(string verb) => verb.Length > 0 && verb[0] is >= 'a' and <= 'z' && verb.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
 
     /// <summary>Whether a loaded module's script answers <paramref name="point"/>.</summary>
     public bool Answers(HookPoint point) => _modules.Any(module => module.Hooks.Contains(point.Name));
@@ -1312,8 +696,7 @@ public sealed partial class ScriptSet
             List<(string EventKey, JsonElement Payload)> noEvents = [];
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, queryContext, targetModule, noEffects, noEvents, onExternalRead);
-            InstallReadOnlyRefusals(engine, $"exported query {qualifiedName} is read-only");
+            InstallCall(engine, HostInstallPolicy.ReadOnly($"exported query {qualifiedName} is read-only"), queryContext, targetModule, noEffects, noEvents, onExternalRead);
             targetModule.Program.Run(engine);
             JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, queryContext, targetModule)]);
             return ScriptSchema.FromScript(result, decl.Returns, $"query {qualifiedName}'s return value");
@@ -1422,6 +805,7 @@ public sealed partial class ScriptSet
             Handlers handlers = Handlers.Install(engine);
             InstallCall(
                 engine,
+                HostInstallPolicy.ProjectView(viewName),
                 viewContext,
                 module,
                 noEffects,
@@ -1434,8 +818,6 @@ public sealed partial class ScriptSet
                         queried.Add(target);
                     }
                 });
-            InstallReadOnlyRefusals(engine, $"project(\"{viewName}\") view is read-only");
-            InstallRefusing(engine, ["slice"], _ => $"slice() can't run inside project(\"{viewName}\"): declare needed domain slices in project(\"{viewName}\", {{ reads: [...] }}, (state, reads) => ...) instead");
             module.Program.Run(engine);
 
             JsObject readsObj = new(engine);
@@ -1700,20 +1082,14 @@ public sealed partial class ScriptSet
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, callContext, module, effects, postCommitEvents, readContext: readContext, commitContext: commitContext);
-            if (readOnly is not null)
-            {
-                InstallReadOnlyRefusals(engine, readOnly);
-            }
-            else if (zeroCostReason is not null)
-            {
-                InstallZeroCostRefusals(engine, zeroCostReason);
-            }
-            else if (noDiceReason is not null)
-            {
-                InstallRefusing(engine, ["roll"], _ => $"roll() can't run here: {noDiceReason}");
-            }
-
+            HostInstallPolicy policy = readOnly is not null
+                ? HostInstallPolicy.ReadOnly(readOnly)
+                : zeroCostReason is not null
+                    ? HostInstallPolicy.ZeroCost(zeroCostReason)
+                    : noDiceReason is not null
+                        ? HostInstallPolicy.NoDice(noDiceReason)
+                        : HostInstallPolicy.Full;
+            InstallCall(engine, policy, callContext, module, effects, postCommitEvents, readContext: readContext, commitContext: commitContext);
             module.Program.Run(engine);
             prepare?.Invoke(engine, effects, callContext, commitContext);
             commit = invoke(engine, handlerOf(handlers), State(engine, callContext, module));
@@ -1751,18 +1127,9 @@ public sealed partial class ScriptSet
         return mutated;
     }
 
-    private static void InstallReadOnlyRefusals(Engine engine, string reason)
-    {
-        InstallRefusing(engine, ["set", "after", "cancel_timer", "say", "op", "send", "emitEvent", "action", "roll", .. CharacterHandles.EffectNames], name => $"{name}() can't run here: {reason}, which may only read its state and input");
-    }
-
-    private static void InstallZeroCostRefusals(Engine engine, string reason)
-    {
-        InstallRefusing(engine, ["after", "cancel_timer", "op", "send", "emitEvent", "action", "roll"], name => $"{name}() can't run here: {reason}, which may only read state/slices/queries, set() its own script state, and say()");
-    }
-
     private void InstallCall(
         Engine engine,
+        HostInstallPolicy policy,
         DomainContext context,
         ModuleScriptsLoaded module,
         List<Func<bool>> effects,
@@ -1772,28 +1139,48 @@ public sealed partial class ScriptSet
         DomainContext? commitContext = null,
         Action<ModuleScriptsLoaded>? onQuery = null)
     {
-        DomainContext projectionContext = readContext ?? context;
-        DomainContext effectContext = commitContext ?? context;
-        ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
-        Function(engine, "set", 2, args =>
+        InstallHost(engine, policy, _registry, this, context, module, effects, postCommitEvents, onExternalRead, readContext, commitContext, onQuery);
+    }
+
+    private static void InstallHost(
+        Engine engine,
+        HostInstallPolicy policy,
+        DomainRegistry registry,
+        ScriptSet? owner,
+        DomainContext? context,
+        ModuleScriptsLoaded? module,
+        List<Func<bool>>? effects,
+        List<(string EventKey, JsonElement Payload)>? postCommitEvents,
+        Action? onExternalRead = null,
+        DomainContext? readContext = null,
+        DomainContext? commitContext = null,
+        Action<ModuleScriptsLoaded>? onQuery = null)
+    {
+        ScriptHostInstaller host = new(engine, policy);
+        DomainContext? projectionContext = readContext ?? context;
+        DomainContext? effectContext = commitContext ?? context;
+        ModuleScriptState? state = context is not null && module is not null
+            ? context.State.Get(ScriptsSection.Instance).Of(module.Id)
+            : null;
+        host.Install("set", 2, ScriptFuncKind.StateWrite, args =>
         {
             string field = Text(args, 0, "set's field");
-            ScriptStateField? declared = module.Declared.State.FirstOrDefault(entry => entry.Name == field);
+            ScriptStateField? declared = module!.Declared.State.FirstOrDefault(entry => entry.Name == field);
             if (declared is null)
             {
                 throw new ScriptValueException($"set(\"{field}\", ...) names no state field of {module.Id}; its fields are {Names(module.Declared.State.Select(entry => entry.Name))}");
             }
 
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"state field {field}");
-            effects.Add(() =>
+            effects!.Add(() =>
             {
-                state.Fields[field] = normalized;
-                effectContext.Emit(new ScriptStateFact(module.Id, field, normalized));
+                state!.Fields[field] = normalized;
+                effectContext!.Emit(new ScriptStateFact(module.Id, field, normalized));
                 return true;
             });
             return JsValue.Undefined;
         });
-        Function(engine, "after", 2, args =>
+        host.Install("after", 2, ScriptFuncKind.WorldEffect, args =>
         {
             double ms = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : -1;
             string name = Text(args, 1, "after's timer");
@@ -1802,28 +1189,28 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException($"after(ms, \"{name}\") takes a whole number of milliseconds, 1 or more, but the script gave {Arg(args, 0)}");
             }
 
-            if (!module.Timers.Contains(name))
+            if (!module!.Timers.Contains(name))
             {
                 throw new ScriptValueException($"after(ms, \"{name}\") names no timer of {module.Id}; its timers are {Names(module.Timers.Order(StringComparer.Ordinal))}");
             }
 
             (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "after", name);
 
-            long at = context.NowMs + (long)ms;
-            effects.Add(() =>
+            long at = context!.NowMs + (long)ms;
+            effects!.Add(() =>
             {
                 if (tag is not null)
                 {
-                    state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                    state!.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 }
 
-                state.Timers.Add(new ScriptTimer(at, name, tag, payload));
-                effectContext.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
+                state!.Timers.Add(new ScriptTimer(at, name, tag, payload));
+                effectContext!.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
                 return true;
             });
             return JsValue.Undefined;
         });
-        Function(engine, "cancel_timer", 1, args =>
+        host.Install("cancel_timer", 1, ScriptFuncKind.WorldEffect, args =>
         {
             string tag = Text(args, 0, "cancel_timer's tag");
             if (string.IsNullOrWhiteSpace(tag))
@@ -1831,12 +1218,12 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }
 
-            effects.Add(() =>
+            effects!.Add(() =>
             {
-                int removed = state.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                int removed = state!.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 if (removed > 0)
                 {
-                    effectContext.Emit(new ScriptTimerCancelledFact(module.Id, tag, removed));
+                    effectContext!.Emit(new ScriptTimerCancelledFact(module!.Id, tag, removed));
                     return true;
                 }
 
@@ -1844,27 +1231,27 @@ public sealed partial class ScriptSet
             });
             return JsValue.Undefined;
         });
-        Function(engine, "say", 1, args =>
+        host.Install("say", 1, ScriptFuncKind.Output, args =>
         {
             string text = Text(args, 0, "say's text");
-            effects.Add(() =>
+            effects!.Add(() =>
             {
-                effectContext.Emit(new ScriptSaidFact(module.Id, text));
+                effectContext!.Emit(new ScriptSaidFact(module!.Id, text));
                 return false;
             });
             return JsValue.Undefined;
         });
-        Function(engine, "op", 1, args =>
+        host.Install("op", 1, ScriptFuncKind.WorldEffect, args =>
         {
-            (ScriptOperation registered, JsonElement fields) = Operation(Arg(args, 0));
-            effects.Add(() => effectContext.TryDeferScriptOperation?.Invoke(module.Id, registered.Shape.Name, fields) == true
-                || ApplyOperation(effectContext, module.Id, registered, fields) is null);
+            (ScriptOperation registered, JsonElement fields) = owner!.Operation(Arg(args, 0));
+            effects!.Add(() => effectContext!.TryDeferScriptOperation?.Invoke(module!.Id, registered.Shape.Name, fields) == true
+                || ApplyOperation(effectContext!, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
-        });
-        Function(engine, "emitEvent", 1, args =>
+        }, allowInWake: false);
+        host.Install("emitEvent", 1, ScriptFuncKind.WorldEffect, args =>
         {
             string name = Text(args, 0, "emitEvent's event name");
-            ScriptExportEvent? decl = module.Declared.ExportsOrEmpty.Events.FirstOrDefault(ev => ev.Name == name);
+            ScriptExportEvent? decl = module!.Declared.ExportsOrEmpty.Events.FirstOrDefault(ev => ev.Name == name);
             if (decl is null)
             {
                 throw new ScriptValueException($"emitEvent(\"{name}\", ...) names no exported event declared by '{module.Id}'; events: {Names(module.Declared.ExportsOrEmpty.Events.Select(ev => ev.Name))}");
@@ -1872,13 +1259,13 @@ public sealed partial class ScriptSet
 
             JsValue rawPayload = Arg(args, 1);
             JsonElement normalized = NormalizeOptionalSchemaArg(engine, rawPayload, decl.Payload, $"emitEvent(\"{name}\") payload");
-            postCommitEvents.Add(($"{module.Id}:{name}", normalized));
+            postCommitEvents!.Add(($"{module.Id}:{name}", normalized));
             return JsValue.Undefined;
         });
-        Function(engine, "query", 1, args =>
+        host.Install("query", 1, ScriptFuncKind.Read, args =>
         {
             string qualified = Text(args, 0, "query's name");
-            (ModuleScriptsLoaded targetModule, string queryName) = ResolveExportTarget(module, qualified, "query");
+            (ModuleScriptsLoaded targetModule, string queryName) = owner!.ResolveExportTarget(module!, qualified, "query");
 
             // A view (onQuery) keys its cache on the queried module's state; anywhere else that reads
             // for a view, such as a query inside a query, makes the view uncacheable.
@@ -1898,18 +1285,18 @@ public sealed partial class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"query(\"{qualified}\") args");
-            JsonElement result = RunExportedQuery(projectionContext, targetModule, decl, qualified, normalizedArgs, onExternalRead);
+            JsonElement result = owner.RunExportedQuery(projectionContext!, targetModule, decl, qualified, normalizedArgs, onExternalRead);
             return ScriptSchema.ToScript(engine, result);
         });
-        Function(engine, "action", 1, args =>
+        host.Install("action", 1, ScriptFuncKind.WorldEffect, args =>
         {
-            (ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualified) = ExportedAction(module, Arg(args, 0));
+            (ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualified) = owner!.ExportedAction(module!, Arg(args, 0));
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
-            effects.Add(() => RunExportedAction(effectContext, module.Id, targetModule, decl, qualified, normalizedArgs));
+            effects!.Add(() => owner.RunExportedAction(effectContext!, module!.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
-        });
-        InstallGroups(engine, context, module, effects, effectContext, onExternalRead);
-        Function(engine, "def", 2, args =>
+        }, allowInWake: false);
+        InstallGroups(host, owner, context, module, effects, effectContext, onExternalRead);
+        host.Install("def", 2, ScriptFuncKind.Read, args =>
         {
             string type = Text(args, 0, "def's type");
             if (string.Equals(type, "area", StringComparison.Ordinal))
@@ -1925,15 +1312,15 @@ public sealed partial class ScriptSet
             }
 
             string targetMod = id[..colon];
-            if (!module.VisibleModules.Contains(targetMod))
+            if (!module!.VisibleModules.Contains(targetMod))
             {
                 throw new ScriptValueException($"def(\"{type}\", \"{id}\") refers to module '{targetMod}', which '{module.Id}' does not directly require");
             }
 
-            IDefinition? found = context.Definitions.Find(type, id);
+            IDefinition? found = context!.Definitions.Find(type, id);
             return found is null ? JsValue.Null : DefinitionToScript(engine, context.Definitions, found);
         });
-        Function(engine, "defs", 1, args =>
+        host.Install("defs", 1, ScriptFuncKind.Read, args =>
         {
             string type = Text(args, 0, "defs's type");
             if (string.Equals(type, "area", StringComparison.Ordinal))
@@ -1941,15 +1328,15 @@ public sealed partial class ScriptSet
                 onExternalRead?.Invoke();
             }
 
-            JsValue[] items = context.Definitions.OfType(type)
-                .Where(definition => module.VisibleModules.Contains(definition.Module))
+            JsValue[] items = context!.Definitions.OfType(type)
+                .Where(definition => module!.VisibleModules.Contains(definition.Module))
                 .Select(definition => DefinitionToScript(engine, context.Definitions, definition))
                 .ToArray();
             JsArray list = new(engine, items);
             Freeze(engine, list);
             return list;
         });
-        Function(engine, "roll", 1, args =>
+        host.Install("roll", 1, ScriptFuncKind.Dice, args =>
         {
             double sides = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : 0;
             if (sides < 1 || sides != Math.Floor(sides) || sides > int.MaxValue)
@@ -1957,60 +1344,68 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException($"roll(sides) takes a whole number of sides, 1 or more, but the script gave {Arg(args, 0)}");
             }
 
-            if (context.DiceOrNull is null)
+            if (context!.DiceOrNull is null)
             {
                 throw new ScriptValueException("roll() can't run here: no dice are available in a read-only or zero-cost context");
             }
 
             return JsNumber.Create(context.DiceOrNull.Roll(1, (int)sides));
         });
-        Function(engine, "read", 1, args =>
+        host.Install("read", 1, ScriptFuncKind.Read, args =>
         {
             onExternalRead?.Invoke();
             string path = Text(args, 0, "read's path");
             int dot = path.IndexOf('.', StringComparison.Ordinal);
-            ScriptRoot? root = dot > 0 ? _registry.ScriptRoots.FirstOrDefault(candidate => candidate.Name == path[..dot]) : null;
-            Value? value = root?.Read(context, path[(dot + 1)..]);
+            ScriptRoot? root = dot > 0 ? registry.ScriptRoots.FirstOrDefault(candidate => candidate.Name == path[..dot]) : null;
+            Value? value = root?.Read(context!, path[(dot + 1)..]);
             return value is Value found
                 ? ScriptValues.ToScript(found)
-                : throw new ScriptValueException($"read(\"{path}\") names nothing; roots: {Names(_registry.ScriptRoots.Select(candidate => candidate.Name + ".*"))}");
+                : throw new ScriptValueException($"read(\"{path}\") names nothing; roots: {Names(registry.ScriptRoots.Select(candidate => candidate.Name + ".*"))}");
         });
-        Function(engine, "slice", 1, args =>
+        host.Install("slice", 1, ScriptFuncKind.Read, args =>
         {
             onExternalRead?.Invoke();
             string key = Text(args, 0, "slice's key");
-            if (_viewDepth > 0 && string.Equals(key, "views", StringComparison.Ordinal))
+            if (owner!._viewDepth > 0 && string.Equals(key, "views", StringComparison.Ordinal))
             {
                 throw new ScriptValueException("slice(\"views\") cannot run inside a project() view or a query called by one");
             }
 
-            ProjectionSlice? registered = _registry.Slices.FirstOrDefault(candidate => candidate.Key == key);
+            ProjectionSlice? registered = registry.Slices.FirstOrDefault(candidate => candidate.Key == key);
             if (registered is null)
             {
-                throw new ScriptValueException($"slice(\"{key}\") names no registered projection slice; slices: {Names(_registry.Slices.Select(candidate => candidate.Key))}");
+                throw new ScriptValueException($"slice(\"{key}\") names no registered projection slice; slices: {Names(registry.Slices.Select(candidate => candidate.Key))}");
             }
 
-            return JsonNodeToScript(engine, registered.Project(projectionContext));
-        });
-        CharacterHandles.Install(engine, context, effectContext, module, _registry, effects, onExternalRead);
-        foreach (ScriptFunction function in _registry.ScriptFunctions)
+            return JsonNodeToScript(engine, registered.Project(projectionContext!));
+        }, allowInView: false);
+        CharacterHandles? installedHandles = CharacterHandles.Install(host, context, effectContext, module, registry, effects, onExternalRead);
+        if (installedHandles is not null)
         {
-            Function(engine, function.Name, function.Parameters.Count, args =>
-            {
-                List<Value> values = [];
-                for (int index = 0; index < function.Parameters.Count; index++)
-                {
-                    values.Add(ScriptValues.FromScript(Arg(args, index), function.Parameters[index], $"{function.Name}'s argument {index + 1}"));
-                }
-
-                return ScriptValues.ToScript(function.Call(values));
-            });
+            EngineHandles.AddOrUpdate(engine, installedHandles);
         }
 
-        foreach (ScriptQuery query in _registry.ScriptQueries)
+        if (!policy.IsLoadOnly)
+        {
+            foreach (ScriptFunction function in registry.ScriptFunctions)
+            {
+                Function(engine, function.Name, function.Parameters.Count, args =>
+                {
+                    List<Value> values = [];
+                    for (int index = 0; index < function.Parameters.Count; index++)
+                    {
+                        values.Add(ScriptValues.FromScript(Arg(args, index), function.Parameters[index], $"{function.Name}'s argument {index + 1}"));
+                    }
+
+                    return ScriptValues.ToScript(function.Call(values));
+                });
+            }
+        }
+
+        foreach (ScriptQuery query in registry.ScriptQueries)
         {
             int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
-            Function(engine, query.Name, requiredCount, args =>
+            host.Install(query.Name, requiredCount, ScriptFuncKind.Read, args =>
             {
                 onExternalRead?.Invoke();
                 List<Value> values = [];
@@ -2038,17 +1433,17 @@ public sealed partial class ScriptSet
                     }
                 }
 
-                return ToScript(engine, query.Call(context, values));
+                return ToScript(engine, query.Call(context!, values));
             });
         }
 
-        foreach (IGrouping<string, ScriptNamespaceQuery> group in _registry.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
+        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry.ScriptNamespaceQueries.GroupBy(query => query.Namespace))
         {
-            JsObject space = new(engine);
+            JsObject? space = group.Key.Length == 0 ? null : new JsObject(engine);
             foreach (ScriptNamespaceQuery query in group)
             {
                 int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
-                ClrFunction function = new(engine, query.Name, (_, args) =>
+                host.InstallNamespaceQuery(query, space, requiredCount, args =>
                 {
                     onExternalRead?.Invoke();
                     List<JsonElement> values = [];
@@ -2065,26 +1460,20 @@ public sealed partial class ScriptSet
                         values.Add(ScriptSchema.FromScript(raw, parameter.Type, $"{query.QualifiedName}'s argument {parameter.Name}"));
                     }
 
-                    return ToScript(engine, query.Call(context, values));
-                }, requiredCount);
-                if (group.Key.Length == 0)
-                {
-                    engine.SetValue(query.Name, function);
-                }
-                else
-                {
-                    space.Set(query.Name, function);
-                }
+                    return ToScript(engine, query.Call(context!, values));
+                });
             }
 
-            if (group.Key.Length == 0)
+            if (space is not null)
             {
-                continue;
-            }
+                if (!policy.IsLoadOnly)
+                {
+                    space.PreventExtensions();
+                    Freeze(engine, space);
+                }
 
-            space.PreventExtensions();
-            Freeze(engine, space);
-            engine.SetValue(group.Key, space);
+                engine.SetValue(group.Key, space);
+            }
         }
     }
 
@@ -2359,69 +1748,54 @@ public sealed partial class ScriptSet
         }
 
         string verb = query.FirstOrDefault(field => field.Name == "verb").Value.One is Value verbValue && verbValue.Type == ExprType.Text ? verbValue.Text : "";
+        List<(BehaviorAttachment Attachment, LoadedBehavior Behavior, ModuleScriptsLoaded Module)> chain = [];
         foreach (BehaviorAttachment attachment in view.Attachments)
         {
-            if (LoadedBehaviorOf(attachment.Behavior, out ModuleScriptsLoaded? module) is not LoadedBehavior behavior || !behavior.HasVerb || module is null)
+            if (LoadedBehaviorOf(attachment.Behavior, out ModuleScriptsLoaded? module) is LoadedBehavior behavior && behavior.HasVerb && module is not null)
             {
-                continue;
+                chain.Add((attachment, behavior, module));
             }
-
-            string localName = behavior.Declared.Name;
-            string decision = "pass";
-            string? refuseReason = null;
-            ObjectInstance? decideSelf = null;
-            Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (decide {verb})", handlers => handlers.Behaviors[localName].Verb!.Decide, (engine, decide, _) =>
-            {
-                JsValue raw = engine.Call(decide, JsValue.Undefined, [Fields(engine, query), decideSelf!]);
-                (decision, refuseReason) = ParseCommandExtensionDecision(raw, $"behavior {behavior.QualifiedId} verb");
-                return false;
-            }, readOnly: $"behavior {behavior.QualifiedId}'s verb decide phase is read-only", prepare: (engine, effects, readContext, effectContext) =>
-                decideSelf = Self(engine, readContext, effectContext, effects, behavior, ownerKey, view, attachment, $"behavior {behavior.QualifiedId}'s verb decide phase is read-only"));
-            if (decision == "pass")
-            {
-                continue;
-            }
-
-            if (decision == "refuse")
-            {
-                context.Emit(new RefusedFact(refuseReason!));
-                return true;
-            }
-
-            // The run phase binds its effects to the instance (made now when the owner has none yet; dropped
-            // again below if the handler left it empty, so a verb that sets nothing keeps nothing).
-            ScriptState all = context.State.Get(ScriptsSection.Instance);
-            bool fresh = all.FindInstance(ownerKey, behavior.QualifiedId) is null;
-            BehaviorInstanceState instance = all.InstanceOf(ownerKey, behavior.QualifiedId);
-            string? refusal = null;
-            ObjectInstance? runSelf = null;
-            Call(context, module, $"behavior {behavior.QualifiedId} on {ownerKey} (run {verb})", handlers => handlers.Behaviors[localName].Verb!.Run, (engine, run, _) =>
-            {
-                JsValue result = engine.Call(run, JsValue.Undefined, [Fields(engine, query), runSelf!]);
-                if (!result.IsUndefined() && !result.IsNull())
-                {
-                    refusal = result.IsString()
-                        ? result.AsString()
-                        : throw new ScriptValueException($"behavior {behavior.QualifiedId}'s verb run handler returns nothing, or a text refusing it, but gave {result}");
-                }
-
-                return refusal is null;
-            }, prepare: (engine, effects, readContext, effectContext) =>
-                runSelf = Self(engine, readContext, effectContext, effects, behavior, ownerKey, view, attachment, null));
-            if (fresh && instance.Fields.Count == 0 && instance.Timers.Count == 0)
-            {
-                all.RemoveInstance(instance);
-            }
-
-            if (refusal is not null)
-            {
-                context.Emit(new RefusedFact(refusal));
-            }
-
-            return true;
         }
 
-        return false;
+        ObjectInstance? decideSelf = null;
+        ObjectInstance? runSelf = null;
+        ScriptState? activeAll = null;
+        bool activeFresh = false;
+        BehaviorInstanceState? activeInstance = null;
+        return TryRunDecideThenRun(
+            context,
+            chain,
+            entry => entry.Module,
+            entry => $"behavior {entry.Behavior.QualifiedId} on {ownerKey} (decide {verb})",
+            entry => $"behavior {entry.Behavior.QualifiedId} on {ownerKey} (run {verb})",
+            entry => $"behavior {entry.Behavior.QualifiedId}'s verb decide phase is read-only",
+            entry => $"behavior {entry.Behavior.QualifiedId} verb",
+            "extendCommand",
+            entry => $"behavior {entry.Behavior.QualifiedId}'s verb run handler",
+            (entry, handlers) => handlers.Behaviors[entry.Behavior.Declared.Name].Verb!.Decide,
+            (entry, handlers) => handlers.Behaviors[entry.Behavior.Declared.Name].Verb!.Run,
+            (_, engine, _) => [Fields(engine, query), decideSelf!],
+            (_, engine, _) => [Fields(engine, query), runSelf!],
+            out _,
+            prepareDecide: entry => (engine, effects, readContext, effectContext) =>
+                decideSelf = Self(engine, readContext, effectContext, effects, entry.Behavior, ownerKey, view, entry.Attachment, $"behavior {entry.Behavior.QualifiedId}'s verb decide phase is read-only"),
+            prepareRun: entry => (engine, effects, readContext, effectContext) =>
+                runSelf = Self(engine, readContext, effectContext, effects, entry.Behavior, ownerKey, view, entry.Attachment, null),
+            beforeRun: entry =>
+            {
+                // The run phase binds its effects to the instance (made now when the owner has none yet; dropped
+                // again below if the handler left it empty, so a verb that sets nothing keeps nothing).
+                activeAll = context.State.Get(ScriptsSection.Instance);
+                activeFresh = activeAll.FindInstance(ownerKey, entry.Behavior.QualifiedId) is null;
+                activeInstance = activeAll.InstanceOf(ownerKey, entry.Behavior.QualifiedId);
+            },
+            afterRun: _ =>
+            {
+                if (activeFresh && activeInstance is not null && activeInstance.Fields.Count == 0 && activeInstance.Timers.Count == 0)
+                {
+                    activeAll!.RemoveInstance(activeInstance);
+                }
+            });
     }
 
     private (ModuleScriptsLoaded Target, string Member) ResolveExportTarget(ModuleScriptsLoaded caller, string qualified, string verb)
@@ -2643,38 +2017,6 @@ public sealed partial class ScriptSet
         }
     }
 
-    /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
-    private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
-    {
-        IEnumerable<string> names = ["set", "after", "cancel_timer", "say", "op", "emitEvent", "query", "action", "def", "defs", "roll", "read", "slice", "send", "group_state", "group_value", "group_status", "group_people"];
-        if (registry is not null)
-        {
-            names = names.Concat(registry.ScriptQueries.Select(query => query.Name)).Concat(registry.Characters is null ? [] : CharacterHandles.Names)
-                .Concat(registry.ScriptNamespaceQueries.Where(query => query.Namespace.Length == 0).Select(query => query.Name));
-        }
-
-        InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level");
-        foreach (IGrouping<string, ScriptNamespaceQuery> group in registry?.ScriptNamespaceQueries.Where(query => query.Namespace.Length > 0).GroupBy(query => query.Namespace) ?? [])
-        {
-            JsObject space = new(engine);
-            foreach (ScriptNamespaceQuery query in group)
-            {
-                space.Set(query.Name, new ClrFunction(engine, query.Name, (_, _) =>
-                    throw new ScriptValueException($"{query.QualifiedName}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level"), 0));
-            }
-
-            engine.SetValue(group.Key, space);
-        }
-    }
-
-    private static void InstallRefusing(Engine engine, IEnumerable<string> names, Func<string, string> reason)
-    {
-        foreach (string name in names)
-        {
-            Function(engine, name, 0, _ => throw new ScriptValueException(reason(name)));
-        }
-    }
-
     private static JsValue State(Engine engine, DomainContext context, ModuleScriptsLoaded module)
     {
         JsObject state = new(engine);
@@ -2774,6 +2116,30 @@ public sealed partial class ScriptSet
 
     internal static JsValue ToScript(Engine engine, ScriptArg value)
     {
+        if (value.JsonValue is JsonElement json)
+        {
+            return ScriptSchema.ToScript(engine, json);
+        }
+
+        if (value.CharacterId is string characterId)
+        {
+            return EngineHandles.TryGetValue(engine, out CharacterHandles? handles)
+                ? handles.HandleOrNull(characterId)
+                : JsValue.Null;
+        }
+
+        if (value.CharacterIds is IReadOnlyList<string> characterIds)
+        {
+            if (EngineHandles.TryGetValue(engine, out CharacterHandles? handles))
+            {
+                return handles.Handles(characterIds);
+            }
+
+            JsArray empty = new(engine, []);
+            Freeze(engine, empty);
+            return empty;
+        }
+
         if (value.RecordFields is IReadOnlyList<(string Name, ScriptArg Value)> record)
         {
             return Fields(engine, record);
@@ -3365,3 +2731,97 @@ public sealed record ScriptCommandInfo(string? Usage, string? Description);
 
 /// <summary>Metadata for a module-added command syntax form registered via <c>addCommandForm</c>.</summary>
 public sealed record ScriptCommandFormInfo(string ModuleId, string Verb, string Syntax, string Description, string? Gate);
+
+/// <summary>Capability category tagged on each host function where it is installed, replacing hand-kept refusal lists.</summary>
+internal enum ScriptFuncKind
+{
+    Read,
+    Output,
+    StateWrite,
+    WorldEffect,
+    Dice,
+}
+
+/// <summary>Access policy governing which tagged host functions run or refuse in one Jint engine.</summary>
+internal sealed class HostInstallPolicy
+{
+    private enum ModeKind
+    {
+        Full,
+        LoadOnly,
+        ReadOnly,
+        ProjectView,
+        ZeroCost,
+        NoDice,
+        Wake,
+    }
+
+    private readonly ModeKind _mode;
+    private readonly string? _reason;
+
+    private HostInstallPolicy(ModeKind mode, string? reason = null)
+    {
+        _mode = mode;
+        _reason = reason;
+    }
+
+    public static HostInstallPolicy Full { get; } = new(ModeKind.Full);
+
+    public static HostInstallPolicy LoadOnly { get; } = new(ModeKind.LoadOnly);
+
+    public static HostInstallPolicy Wake { get; } = new(ModeKind.Wake);
+
+    public static HostInstallPolicy ReadOnly(string reason) => new(ModeKind.ReadOnly, reason);
+
+    public static HostInstallPolicy ProjectView(string viewName) => new(ModeKind.ProjectView, viewName);
+
+    public static HostInstallPolicy ZeroCost(string reason) => new(ModeKind.ZeroCost, reason);
+
+    public static HostInstallPolicy NoDice(string reason) => new(ModeKind.NoDice, reason);
+
+    public bool IsLoadOnly => _mode == ModeKind.LoadOnly;
+
+    public string? RefusalFor(string name, ScriptFuncKind kind, bool allowInView, bool allowInWake) => _mode switch
+    {
+        ModeKind.LoadOnly => $"{name}() runs only inside a hook, event, timer, command, query or action handler, not at a script's top level",
+        ModeKind.ReadOnly when kind != ScriptFuncKind.Read => $"{name}() can't run here: {_reason}, which may only read its state and input",
+        ModeKind.ProjectView when !allowInView => $"{name}() can't run inside project(\"{_reason}\"): declare needed domain slices in project(\"{_reason}\", {{ reads: [...] }}, (state, reads) => ...) instead",
+        ModeKind.ProjectView when kind != ScriptFuncKind.Read => $"{name}() can't run here: project(\"{_reason}\") view is read-only, which may only read its state and input",
+        ModeKind.ZeroCost when kind is ScriptFuncKind.WorldEffect or ScriptFuncKind.Dice => $"{name}() can't run here: {_reason}, which may only read state/slices/queries, set() its own script state, and say()",
+        ModeKind.NoDice when kind == ScriptFuncKind.Dice => $"{name}() can't run here: {_reason}",
+        ModeKind.Wake when !allowInWake => $"{name}() can't run in a wake: ask with group.request(name, ...), whose answer comes in group.replies",
+        _ => null,
+    };
+}
+
+/// <summary>Installs host functions tagged with their <see cref="ScriptFuncKind"/> under a single <see cref="HostInstallPolicy"/>.</summary>
+internal sealed class ScriptHostInstaller(Engine engine, HostInstallPolicy policy)
+{
+    public Engine Engine { get; } = engine;
+
+    public void Install(string name, int length, ScriptFuncKind kind, Func<JsValue[], JsValue> body, bool allowInView = true, bool allowInWake = true)
+    {
+        if (policy.RefusalFor(name, kind, allowInView, allowInWake) is string refusal)
+        {
+            ScriptSet.Function(Engine, name, 0, _ => throw new ScriptValueException(refusal));
+            return;
+        }
+
+        ScriptSet.Function(Engine, name, length, body);
+    }
+
+    public void InstallNamespaceQuery(ScriptNamespaceQuery query, JsObject? space, int requiredCount, Func<JsValue[], JsValue> body)
+    {
+        ClrFunction fn = policy.RefusalFor(query.QualifiedName, ScriptFuncKind.Read, allowInView: true, allowInWake: true) is string refusal
+            ? new ClrFunction(Engine, query.Name, (_, _) => throw new ScriptValueException(refusal), 0)
+            : new ClrFunction(Engine, query.Name, (_, args) => body(args), requiredCount);
+        if (space is null)
+        {
+            Engine.SetValue(query.Name, fn);
+        }
+        else
+        {
+            space.Set(query.Name, fn);
+        }
+    }
+}

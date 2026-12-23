@@ -1025,7 +1025,7 @@ public sealed class CombatBehaviorController
         where TQuery : notnull
         where TAnswer : class
     {
-        if (!_rules.Domains.Answered(point, _rules.Scripts))
+        if (!_rules.Domains.HasHookHandlers(point, _rules.Scripts))
         {
             return null;
         }

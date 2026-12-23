@@ -898,16 +898,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         {
             foreach (CombatTriggerVariable change in triggerVars)
             {
-                if (change.AreaScoped)
-                {
-                    State.ValuesFor(State.Area)[change.VariableId] = change.Value;
-                }
-                else
-                {
-                    State.Variables[change.VariableId] = change.Value;
-                }
-
-                facts.Add(new VariableFact(change.VariableId, change.Value));
+                runner.SetVariable(change.VariableId, change.AreaScoped, change.Value, facts);
             }
         }
 

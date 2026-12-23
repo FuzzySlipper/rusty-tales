@@ -250,17 +250,7 @@ public sealed class FeaturesDomain : ITalesDomain
                 string valuePath = $"$.set.{prop.Name}";
                 Definition variable = campaign.Rules.Reference(rewrite, valuePath);
                 Kernel.Expressions.Value value = campaign.Runner.Evaluate(rewrite, valuePath, context.Dice);
-                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
-                if (areaScoped)
-                {
-                    campaign.Campaign.ValuesFor(area)[variable.Id] = value;
-                }
-                else
-                {
-                    campaign.Campaign.Variables[variable.Id] = value;
-                }
-
-                campaign.FactSink.Add(new VariableFact(variable.Id, value));
+                campaign.Runner.SetVariable(variable, value, campaign.FactSink, area);
             }
         }
 

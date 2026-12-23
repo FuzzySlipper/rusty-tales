@@ -38,19 +38,11 @@ public static class FormationHooks
         "tactics.screen",
         "Who a blow at a group standing in a formation strikes. The blow is a line from where it comes from (from) to the group's centre and on through the board, in the board's local coordinates; it passes positions that are empty or whose holder can't be struck. path lists the positions the line crosses, in order, then the rest, nearest the line first. The data rule takes the first holder on the path who can be struck. An answer that isn't a strikeable holder on the path is ignored; null: the blow strikes nobody.",
         [
-            new("formation", ExprType.Text, "The formation (module:id).", "formation"),
-            new("body", ExprType.Text, "The body standing in it, or \"\" for a board outside a tactical area."),
-            ScriptField.RecordOf("from", Point, "Where the blow comes from, in the board's local coordinates (one per position)."),
-            ScriptField.RecordOf("from_world", Point, "Where the blow comes from in the world, in cells."),
-            ScriptField.RecordOf("path", Step, "The positions the cast reaches, in order.", list: true),
-        ],
-        query =>
-        [
-            ("formation", ScriptArg.Of(query.Formation)),
-            ("body", ScriptArg.Of(query.Body ?? "")),
-            ("from", Arg(query.From)),
-            ("from_world", Arg(query.FromWorld)),
-            ("path", ScriptArg.Records(query.Path.Select(step => (IReadOnlyList<(string, ScriptArg)>)
+            HookField<ScreenQuery>.Text("formation", "The formation (module:id).", q => q.Formation, "formation"),
+            HookField<ScreenQuery>.Text("body", "The body standing in it, or \"\" for a board outside a tactical area.", q => q.Body ?? ""),
+            HookField<ScreenQuery>.Record("from", Point, "Where the blow comes from, in the board's local coordinates (one per position).", q => Arg(q.From)),
+            HookField<ScreenQuery>.Record("from_world", Point, "Where the blow comes from in the world, in cells.", q => Arg(q.FromWorld)),
+            HookField<ScreenQuery>.Record("path", Step, "The positions the cast reaches, in order.", q => ScriptArg.Records(q.Path.Select(step => (IReadOnlyList<(string, ScriptArg)>)
             [
                 ("at", Arg(step.At)),
                 ("world", Arg(step.World)),
@@ -59,7 +51,7 @@ public static class FormationHooks
                 ("strikeable", ScriptArg.Of(step.Strikeable)),
                 ("on_line", ScriptArg.Of(step.OnLine)),
                 ("roles", ScriptArg.List(step.Roles)),
-            ]))),
+            ])), list: true),
         ],
         ExprType.Text,
         answer => new ScreenAnswer(answer?.Text),

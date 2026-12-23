@@ -17,12 +17,6 @@ namespace RustyTales.Sdk.Scripts;
 /// </summary>
 internal sealed class CharacterHandles
 {
-    /// <summary>The calls this installs, which can't run at a script's top level.</summary>
-    public static readonly IReadOnlyList<string> Names = ["character", "character_exists", "characters", "party", "parties", "party_exists", "party_id", "character_id", "set_character_data", "remove_character_data"];
-
-    /// <summary>The ones that change state.</summary>
-    public static readonly IReadOnlyList<string> EffectNames = ["set_character_data", "remove_character_data"];
-
     private readonly Engine _engine;
     private readonly DomainContext _context;
     private readonly DomainContext _effectContext;
@@ -59,98 +53,104 @@ internal sealed class CharacterHandles
 
     private ModuleScriptState ModuleState => _context.State.Get(ScriptsSection.Instance).Of(_module.Id);
 
-    public static void Install(
-        Engine engine,
-        DomainContext context,
-        DomainContext effectContext,
-        ModuleScriptsLoaded module,
+    public static CharacterHandles? Install(
+        ScriptHostInstaller host,
+        DomainContext? context,
+        DomainContext? effectContext,
+        ModuleScriptsLoaded? module,
         DomainRegistry registry,
-        List<Func<bool>> effects,
+        List<Func<bool>>? effects,
         Action? onExternalRead)
     {
-        if (registry.Characters is ICharacterDirectory directory)
+        if (registry.Characters is not ICharacterDirectory directory)
         {
-            new CharacterHandles(engine, context, effectContext, module, registry, directory, effects, onExternalRead).Install();
+            return null;
         }
+
+        CharacterHandles? instance = context is not null && effectContext is not null && module is not null && effects is not null
+            ? new CharacterHandles(host.Engine, context, effectContext, module, registry, directory, effects, onExternalRead)
+            : null;
+        InstallTagged(host, instance);
+        return instance;
     }
 
-    private void Install()
+    private static void InstallTagged(ScriptHostInstaller host, CharacterHandles? self)
     {
-        ScriptSet.Function(_engine, "character", 1, args =>
+        host.Install("character", 1, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return Handle(ScriptSet.Text(args, 0, "character's ID"));
+            self!._onExternalRead?.Invoke();
+            return self.Handle(ScriptSet.Text(args, 0, "character's ID"));
         });
-        ScriptSet.Function(_engine, "character_exists", 1, args =>
+        host.Install("character_exists", 1, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return _directory.Exists(_context, ScriptSet.Text(args, 0, "character_exists's ID")) ? JsBoolean.True : JsBoolean.False;
+            self!._onExternalRead?.Invoke();
+            return self._directory.Exists(self._context, ScriptSet.Text(args, 0, "character_exists's ID")) ? JsBoolean.True : JsBoolean.False;
         });
-        ScriptSet.Function(_engine, "characters", 0, args =>
+        host.Install("characters", 0, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return Handles(Matching(ScriptSet.Arg(args, 0)));
+            self!._onExternalRead?.Invoke();
+            return self.Handles(self.Matching(ScriptSet.Arg(args, 0)));
         });
-        ScriptSet.Function(_engine, "party", 0, args =>
+        host.Install("party", 0, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
+            self!._onExternalRead?.Invoke();
             string? id = ScriptSet.Arg(args, 0).IsUndefined() ? null : ScriptSet.Text(args, 0, "party's ID");
-            return Party(_directory.Party(_context, id)
+            return self.Party(self._directory.Party(self._context, id)
                 ?? throw new ScriptValueException($"party(\"{id}\"): no party has that ID; it was never made, or has ended. party_exists(id) checks first"));
         });
-        ScriptSet.Function(_engine, "party_exists", 1, args =>
+        host.Install("party_exists", 1, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return _directory.Party(_context, ScriptSet.Text(args, 0, "party_exists's ID")) is null ? JsBoolean.False : JsBoolean.True;
+            self!._onExternalRead?.Invoke();
+            return self._directory.Party(self._context, ScriptSet.Text(args, 0, "party_exists's ID")) is null ? JsBoolean.False : JsBoolean.True;
         });
-        ScriptSet.Function(_engine, "parties", 0, _ =>
+        host.Install("parties", 0, ScriptFuncKind.Read, _ =>
         {
-            _onExternalRead?.Invoke();
-            JsArray list = new(_engine, _directory.PartyIds(_context).Select(id => (JsValue)Party(_directory.Party(_context, id)!)).ToArray());
-            ScriptSet.Freeze(_engine, list);
+            self!._onExternalRead?.Invoke();
+            JsArray list = new(self._engine, self._directory.PartyIds(self._context).Select(id => (JsValue)self.Party(self._directory.Party(self._context, id)!)).ToArray());
+            ScriptSet.Freeze(self._engine, list);
             return list;
         });
-        ScriptSet.Function(_engine, "party_id", 1, args =>
+        host.Install("party_id", 1, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return new JsString(_directory.KeyedPartyId(
-                _context,
-                _module.Id,
+            self!._onExternalRead?.Invoke();
+            return new JsString(self._directory.KeyedPartyId(
+                self._context,
+                self._module.Id,
                 ScriptSet.Text(args, 0, "party_id's key"),
                 ScriptSet.Arg(args, 1).IsUndefined() ? null : ScriptSet.Text(args, 1, "party_id's definition")));
         });
-        ScriptSet.Function(_engine, "character_id", 2, args =>
+        host.Install("character_id", 2, ScriptFuncKind.Read, args =>
         {
-            _onExternalRead?.Invoke();
-            return new JsString(_directory.KeyedId(
-                _context,
-                _module.Id,
+            self!._onExternalRead?.Invoke();
+            return new JsString(self._directory.KeyedId(
+                self._context,
+                self._module.Id,
                 ScriptSet.Text(args, 0, "character_id's definition"),
                 ScriptSet.Text(args, 1, "character_id's key")));
         });
-        ScriptSet.Function(_engine, "set_character_data", 2, args =>
+        host.Install("set_character_data", 2, ScriptFuncKind.WorldEffect, args =>
         {
             string id = ScriptSet.Text(args, 0, "set_character_data's character ID");
-            ScriptStateField declared = Declared(ScriptSet.Text(args, 1, "set_character_data's name"), "set_character_data");
+            ScriptStateField declared = self!.Declared(ScriptSet.Text(args, 1, "set_character_data's name"), "set_character_data");
             JsValue given = ScriptSet.Arg(args, 2);
             JsonElement value = given.IsUndefined()
                 ? declared.Default
                 : ScriptSchema.FromScript(given, declared.Type, $"set_character_data(\"{id}\", \"{declared.Name}\") value");
-            _effects.Add(() => SetData(id, declared.Name, value));
+            self._effects.Add(() => self.SetData(id, declared.Name, value));
             return JsValue.Undefined;
         });
-        ScriptSet.Function(_engine, "remove_character_data", 2, args =>
+        host.Install("remove_character_data", 2, ScriptFuncKind.WorldEffect, args =>
         {
             string id = ScriptSet.Text(args, 0, "remove_character_data's character ID");
-            ScriptStateField declared = Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
-            _effects.Add(() =>
+            ScriptStateField declared = self!.Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
+            self._effects.Add(() =>
             {
-                if (!ModuleState.RemoveCharacterData(declared.Name, id))
+                if (!self.ModuleState.RemoveCharacterData(declared.Name, id))
                 {
                     return false;
                 }
 
-                _effectContext.Emit(new ScriptCharacterDataFact(_module.Id, id, declared.Name, null));
+                self._effectContext.Emit(new ScriptCharacterDataFact(self._module.Id, id, declared.Name, null));
                 return true;
             });
             return JsValue.Undefined;
@@ -193,7 +193,7 @@ internal sealed class CharacterHandles
             ? $"{call}: {_module.Id} declares no character data, so \"{name}\" isn't one; declare it in module.json under scripts.character_data"
             : $"{call}: {_module.Id} declares no character data \"{name}\"; it declares {ScriptSet.Names(DeclaredData.Select(entry => entry.Name))}");
 
-    private JsArray Handles(IEnumerable<string> ids)
+    internal JsArray Handles(IEnumerable<string> ids)
     {
         JsArray list = new(_engine, ids.Select(id => (JsValue)Handle(id)).ToArray());
         ScriptSet.Freeze(_engine, list);
@@ -266,7 +266,7 @@ internal sealed class CharacterHandles
     }
 
     /// <summary>The handle of <paramref name="id"/>, the same object each time within one call, so handles compare with <c>===</c>.</summary>
-    private JsObject Handle(string id)
+    internal JsObject Handle(string id)
     {
         if (!_handles.TryGetValue(id, out JsObject? handle))
         {
@@ -276,6 +276,10 @@ internal sealed class CharacterHandles
 
         return handle;
     }
+
+    /// <summary>The handle of <paramref name="id"/> when a character with that ID exists, or <c>null</c> otherwise.</summary>
+    internal JsValue HandleOrNull(string? id) =>
+        !string.IsNullOrEmpty(id) && _directory.Exists(_context, id) ? Handle(id) : JsValue.Null;
 
     private JsObject WithId(string id, JsObject shape)
     {

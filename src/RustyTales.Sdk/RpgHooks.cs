@@ -24,27 +24,386 @@ public static class RpgHooks
         ],
         raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind)), ("x", ScriptArg.Of(raised.X)), ("y", ScriptArg.Of(raised.Y))]);
 
+    private static ScriptSchemaType NullableString { get; } = ScriptPrimitiveType.String with { Nullable = true };
+    private static ScriptSchemaType NullableNumber { get; } = ScriptPrimitiveType.Number with { Nullable = true };
+    private static ScriptSchemaType NullableBoolean { get; } = ScriptPrimitiveType.Boolean with { Nullable = true };
+
+    private static ScriptSchemaType PartyDefeatAnswerSchema { get; } = new ScriptUnionType(
+    [
+        ScriptPrimitiveType.String,
+        new ScriptRecordType(
+        [
+            new("to", ScriptPrimitiveType.String),
+            new("tracks", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("pass_ms", NullableNumber),
+        ]),
+    ]);
+
+    private static ScriptRecordType ShopSessionSchema { get; } = new(
+    [
+        new("shop", ScriptPrimitiveType.String),
+        new("dynamic_stock", ScriptPrimitiveType.Boolean),
+        new("cash", NullableNumber),
+        new("markup", NullableNumber),
+        new("sell_rate", NullableNumber),
+        new("greeting", NullableString),
+        new("data", new ScriptMapType(ScriptUnionType.Scalar)),
+    ]);
+
+    private static ScriptRecordType ShopStockRowSchema { get; } = new(
+    [
+        new("item", ScriptPrimitiveType.String),
+        new("count", NullableNumber),
+        new("remaining", NullableNumber),
+        new("price", NullableNumber),
+        new("currency", NullableString),
+        new("charges", NullableNumber),
+        new("identified", NullableBoolean),
+        new("cursed", NullableBoolean),
+        new("owner", NullableString),
+        new("display_name", NullableString),
+        new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+        new("offer", NullableString),
+    ]);
+
+    private static ScriptSchemaType ShopStockAnswerSchema { get; } = new ScriptUnionType(
+    [
+        new ScriptListType(ShopStockRowSchema),
+        new ScriptRecordType(
+        [
+            new("stock", new ScriptListType(ShopStockRowSchema, Nullable: true)),
+            new("cash", NullableNumber),
+            new("merchant_cash", NullableNumber),
+            new("markup", NullableNumber),
+            new("sell_rate", NullableNumber),
+            new("greeting", NullableString),
+            new("data", new ScriptMapType(ScriptUnionType.NullableScalar, Nullable: true)),
+        ]),
+    ]);
+
+    private static ScriptRecordType ShopTransactionAnswerSchema { get; } = new(
+    [
+        new("handled", NullableBoolean),
+        new("allow", NullableBoolean),
+        new("reason", NullableString),
+        new("payer", NullableString),
+        new("recipient", NullableString),
+        new("unit_price", NullableNumber),
+        new("total_price", NullableNumber),
+        new("currency", NullableString),
+        new("merchant_cash", NullableNumber),
+        new("markup", NullableNumber),
+        new("sell_rate", NullableNumber),
+        new("greeting", NullableString),
+        new("data", new ScriptMapType(ScriptUnionType.NullableScalar, Nullable: true)),
+        new("succeeded", NullableBoolean),
+        new("close_shop", NullableBoolean),
+        new("message", NullableString),
+    ]);
+
+    private static ScriptSchemaType XpDistributeAnswerSchema { get; } = new ScriptUnionType(
+    [
+        new ScriptListType(ScriptPrimitiveType.Number),
+        new ScriptMapType(ScriptPrimitiveType.Number),
+    ]);
+
+    private static ScriptSchemaType AdvancementLevelHpAnswerSchema { get; } = new ScriptUnionType(
+    [
+        ScriptPrimitiveType.Number,
+        new ScriptRecordType(
+        [
+            new("kept", NullableNumber),
+            new("hp_gain", NullableNumber),
+        ]),
+    ]);
+
+    private static ScriptRecordType AdvancementStepAnswerSchema { get; } = new(
+    [
+        new("step", NullableString),
+        new("prompt", NullableString),
+        new("options", new ScriptListType(new ScriptUnionType(
+        [
+            ScriptPrimitiveType.String,
+            new ScriptRecordType(
+            [
+                new("id", ScriptPrimitiveType.String),
+                new("label", NullableString),
+                new("description", NullableString),
+            ]),
+        ]), Nullable: true)),
+        new("allow_cancel", NullableBoolean),
+        new("error", NullableString),
+        new("done", NullableBoolean),
+        new("message", NullableString),
+    ]);
+
+    private static ScriptRecordType DialogueSessionSchema { get; } = new(
+    [
+        new("turn", ScriptPrimitiveType.Number),
+        new("speaker", NullableString),
+        new("prompt", NullableString),
+        new("topics", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("data", new ScriptMapType(ScriptUnionType.Scalar)),
+    ]);
+
+    private static ScriptRecordType DialoguePersistentSchema { get; } = new(
+    [
+        new("attitude", ScriptPrimitiveType.Number),
+        new("meetings", ScriptPrimitiveType.Number),
+        new("asked_topics", new ScriptListType(ScriptPrimitiveType.String)),
+        new("once_topics", new ScriptListType(ScriptPrimitiveType.String)),
+        new("data", new ScriptMapType(ScriptUnionType.Scalar)),
+    ]);
+
+    private static ScriptRecordType DialogueInputAnswerSchema { get; } = new(
+    [
+        new("handled", NullableBoolean),
+        new("text", NullableString),
+        new("lines", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("speaker", NullableString),
+        new("prompt", NullableString),
+        new("topics", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("unlocks", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("attitude_delta", NullableNumber),
+        new("session", new ScriptMapType(ScriptUnionType.NullableScalar, Nullable: true)),
+        new("persistent", new ScriptMapType(ScriptUnionType.NullableScalar, Nullable: true)),
+        new("clear_session", NullableBoolean),
+        new("exit", NullableBoolean),
+        new("next", NullableString),
+    ]);
+
+    private static ScriptRecordType ActionTableOpcodeAnswerSchema { get; } = new(
+    [
+        new("handled", NullableBoolean),
+        new("text", NullableString),
+        new("lines", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("state", new ScriptMapType(ScriptUnionType.NullableScalar, Nullable: true)),
+        new("next_index", NullableNumber),
+        new("next_label", NullableString),
+        new("call_table", NullableString),
+        new("call_subtable", NullableString),
+        new("call_index", NullableNumber),
+        new("call_label", NullableString),
+        new("return", NullableBoolean),
+        new("stop", NullableBoolean),
+        new("event", NullableString),
+    ]);
+
+    private static ScriptRecordType CreationItemSummarySchema { get; } = new(
+    [
+        new("item", ScriptPrimitiveType.String),
+        new("level", ScriptPrimitiveType.Number),
+        new("charges", NullableNumber),
+        new("count", ScriptPrimitiveType.Number),
+        new("identified", ScriptPrimitiveType.Boolean),
+        new("cursed", ScriptPrimitiveType.Boolean),
+        new("state", new ScriptMapType(ScriptUnionType.Scalar)),
+    ]);
+
+    private static ScriptSchemaType CreationItemGrantSchema { get; } = new ScriptUnionType(
+    [
+        ScriptPrimitiveType.String,
+        new ScriptRecordType(
+        [
+            new("item", ScriptPrimitiveType.String),
+            new("level", NullableNumber),
+            new("charges", NullableNumber),
+            new("count", NullableNumber),
+            new("identified", NullableBoolean),
+            new("cursed", NullableBoolean),
+            new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+        ]),
+    ]);
+
+    private static ScriptRecordType CreationDraftSchema { get; } = new(
+    [
+        new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
+        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("bonus_budget", NullableNumber),
+        new("bonus_cap", NullableNumber),
+        new("bonus_allocations", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("pool_budgets", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("pool_allocations", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
+        new("spell_picks", new ScriptListType(ScriptPrimitiveType.String)),
+        new("equipment_picks", new ScriptListType(ScriptPrimitiveType.String)),
+        new("equipment", new ScriptListType(ScriptPrimitiveType.String)),
+        new("pack", new ScriptListType(ScriptPrimitiveType.String)),
+        new("equipment_items", new ScriptListType(CreationItemSummarySchema)),
+        new("pack_items", new ScriptListType(CreationItemSummarySchema)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
+        new("portrait", NullableString),
+        new("context", new ScriptMapType(ScriptAnyJsonType.Optional)),
+        new("stage_choices", new ScriptMapType(ScriptAnyJsonType.Optional)),
+        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
+        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number))),
+    ]);
+
+    private static ScriptRecordType CreationStepAnswerSchema { get; } = new(
+    [
+        new("error", NullableString),
+        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
+        new("bonus_budget", NullableNumber),
+        new("bonus_cap", NullableNumber),
+        new("auto_spend", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("pool_budgets", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("ranked_skills", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("choices", ScriptAnyJsonType.Optional),
+        new("context", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
+        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("equipment", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
+        new("pack", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("portrait", NullableString),
+    ]);
+
+    private static ScriptRecordType CreationCharacterSchema { get; } = new(
+    [
+        new("name", ScriptPrimitiveType.String),
+        new("race", NullableString),
+        new("class_id", NullableString),
+        new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
+        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("ranked_skills", new ScriptMapType(new ScriptRecordType([new("level", ScriptPrimitiveType.Number), new("tier", ScriptPrimitiveType.Number)]))),
+        new("tracks", new ScriptMapType(new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("base_max", NullableNumber)]))),
+        new("pools", new ScriptMapType(new ScriptRecordType([new("current", ScriptPrimitiveType.Number), new("max", ScriptPrimitiveType.Number)]))),
+        new("balances", new ScriptMapType(ScriptPrimitiveType.Number)),
+        new("tags", new ScriptListType(ScriptPrimitiveType.String)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
+        new("equipment", new ScriptListType(ScriptPrimitiveType.String)),
+        new("pack", new ScriptListType(ScriptPrimitiveType.String)),
+        new("equipment_items", new ScriptListType(CreationItemSummarySchema)),
+        new("pack_items", new ScriptListType(CreationItemSummarySchema)),
+        new("portrait", NullableString),
+        new("context", new ScriptMapType(ScriptAnyJsonType.Any)),
+        new("stage_choices", new ScriptMapType(ScriptAnyJsonType.Any)),
+        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
+        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number))),
+    ]);
+
+    private static ScriptRecordType CreationFinalizeAnswerSchema { get; } = new(
+    [
+        new("error", NullableString),
+        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
+        new("tags", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("balances", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("equipment", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
+        new("pack", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
+        new("portrait", NullableString),
+        new("pools", new ScriptMapType(new ScriptUnionType(
+        [
+            ScriptPrimitiveType.Number,
+            new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("clamp", NullableBoolean)]),
+        ]), Nullable: true)),
+        new("tracks", new ScriptMapType(new ScriptUnionType(
+        [
+            ScriptPrimitiveType.Number,
+            new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("base_max", NullableNumber)]),
+        ]), Nullable: true)),
+        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+    ]);
+
+    private static ScriptRecordType CharacterImportAnswerSchema { get; } = new(
+    [
+        new("character", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
+        new("story_flags", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("error", NullableString),
+    ], Open: true);
+
+    private static ScriptRecordType CombatScheduleSlotSchema { get; } = new(
+    [
+        new("actor", NullableString),
+        new("actor_id", NullableString),
+        new("tick", ScriptPrimitiveType.Number),
+        new("slot", NullableNumber),
+        new("slot_index", NullableNumber),
+        new("order", NullableString),
+        new("action", NullableString),
+        new("action_id", NullableString),
+        new("targets", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("tag", NullableString),
+        new("priority", NullableNumber),
+    ]);
+
+    private static ScriptSchemaType CombatScheduleAnswerSchema { get; } = new ScriptUnionType(
+    [
+        new ScriptEnumType(["scheduled"]),
+        new ScriptListType(CombatScheduleSlotSchema),
+        new ScriptRecordType([new("slots", new ScriptListType(CombatScheduleSlotSchema))]),
+    ]);
+
+    private static ScriptListType CombatCandidatesSchema { get; } = new(new ScriptRecordType(
+    [
+        new("id", ScriptPrimitiveType.String),
+        new("action_id", ScriptPrimitiveType.String),
+        new("name", ScriptPrimitiveType.String),
+        new("range", NullableNumber),
+        new("item_id", NullableString),
+        new("item_charges", NullableNumber),
+        new("spell_id", NullableString),
+        new("is_move", ScriptPrimitiveType.Boolean),
+        new("targets", new ScriptListType(new ScriptRecordType(
+        [
+            new("id", ScriptPrimitiveType.String),
+            new("distance", ScriptPrimitiveType.Number),
+            new("row", ScriptPrimitiveType.Number),
+        ]))),
+    ]));
+
+    private static ScriptSchemaType CombatLegalActionsAnswerSchema { get; } = new ScriptUnionType(
+    [
+        new ScriptListType(ScriptPrimitiveType.String),
+        new ScriptRecordType(
+        [
+            new("allow", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("deny", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        ]),
+    ]);
+
+    private static ScriptSchemaType WanderingSelectAnswerSchema { get; } = new ScriptUnionType(
+    [
+        ScriptPrimitiveType.String,
+        new ScriptRecordType(
+        [
+            new("name", NullableString),
+            new("combat", NullableString),
+            new("event", NullableString),
+            new("encounter", NullableString),
+            new("groups", new ScriptListType(new ScriptRecordType(
+            [
+                new("character", ScriptPrimitiveType.String),
+                new("count", new ScriptUnionType([ScriptPrimitiveType.Number, ScriptPrimitiveType.String])),
+                new("row", NullableNumber),
+                new("group", NullableNumber),
+                new("level", NullableNumber),
+                new("identified", NullableBoolean),
+            ]), Nullable: true)),
+        ]),
+    ]);
+
     /// <summary>Asked before the campaign's wipe policy runs when the whole party falls; answering "area/entry" restores the party there instead, and an object also says what that costs.</summary>
     public static HookPoint<PartyDefeatQuery, PartyDefeatAnswer> PartyDefeat { get; } = new(
         "party.defeat",
         "Asked when the whole party is defeated, before the campaign's wipe policy or game-over runs. Return \"<area>/<entry>\" (for example \"module:hub/bay\") to bring everyone back there with full tracks and no conditions, or null/undefined to follow the campaign's normal wipe policy. Return an object to say what defeat costs: to is the area and entry; tracks how much each track recovers, by track ID (one not listed keeps what it has, {} recovers nothing, left out fills every track); conditions the IDs of those that end ([] ends none, left out ends every one they fell with); pass_ms the game time that goes by before they arrive, during which they are on no map and what they still have ages, ends and hurts as usual. Operations the handler asks for happen first, so all of it is settled when area.entered is raised. If nobody could stand afterwards, the defeat stands.",
         [
-            new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
-            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+            HookField<PartyDefeatQuery>.Text("area", "The area the party fell in (module:id).", q => q.Area, "area"),
+            HookField<PartyDefeatQuery>.Number("now_ms", "The game time, in milliseconds.", q => q.NowMs),
         ],
-        query => [("area", ScriptArg.Of(query.Area)), ("now_ms", ScriptArg.Of(query.NowMs))],
-        ExprType.Text,
-        answer => new PartyDefeatAnswer(answer?.Text, Whole: true),
+        PartyDefeatAnswerSchema,
+        PartyDefeatAnswer.Read,
         answerMayBeNull: true,
-        nullPasses: true,
-        answerObject: new ScriptRecordType(
-        [
-            new("to", ScriptPrimitiveType.String),
-            new("tracks", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-            new("pass_ms", new ScriptPrimitiveType(ScriptPrimitive.Number, Nullable: true)),
-        ]),
-        answerFromObject: PartyDefeatAnswer.Read);
+        nullPasses: true);
 
     /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
     public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
@@ -204,8 +563,7 @@ public static class RpgHooks
     public static HookPoint<CombatGuardQuery, CombatGuardAnswer> CombatGuard { get; } = new(
         "combat.guard",
         "Whether an automatic combatant's behavior rule applies now; without an answer, the rule's own when guard decides (true without one).",
-        RuleQuery(new ScriptField("guard", ExprType.Boolean, "The rule's own when guard (true without one).")),
-        query => RuleQueryForScript(query.Rule, ("guard", Value.Of(query.Own))),
+        [.. RuleFields<CombatGuardQuery>(q => q.Rule), HookField<CombatGuardQuery>.Boolean("guard", "The rule's own when guard (true without one).", q => q.Own)],
         ExprType.Boolean,
         answer => new CombatGuardAnswer(answer!.Value.Boolean),
         readOnly: true);
@@ -214,8 +572,7 @@ public static class RpgHooks
     public static HookPoint<CombatRankQuery, CombatRankAnswer> CombatRank { get; } = new(
         "combat.rank",
         "The rank of an automatic combatant's applicable behavior rule (the highest-ranked acts); without an answer, the rule's priority, else its score, else 0.",
-        RuleQuery(new ScriptField("rank", ExprType.Number, "The rule's own rank: its priority, else its score, else 0.")),
-        query => RuleQueryForScript(query.Rule, ("rank", Value.Of(query.Own))),
+        [.. RuleFields<CombatRankQuery>(q => q.Rule), HookField<CombatRankQuery>.Number("rank", "The rule's own rank: its priority, else its score, else 0.", q => q.Own)],
         ExprType.Number,
         answer => new CombatRankAnswer(answer!.Value.Number),
         readOnly: true);
@@ -263,19 +620,10 @@ public static class RpgHooks
         "shop.theft",
         "Asked when a party member attempts `steal <n> [member]` in a shop that enables theft. Return true if the theft succeeds, false if caught, or null/undefined to fall back to the shop's declared theft.check.",
         [
-            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("member_id", ExprType.Text, "The acting party member's character ID."),
-            new("member_name", ExprType.Text, "Its name, to show."),
-            new("item", ExprType.Text, "The target item (module:id).", "item"),
-            new("cost", ExprType.Number, "The target item's listed cost."),
-        ],
-        query =>
-        [
-            ("shop", ScriptArg.Of(query.Shop)),
-            ("member_id", ScriptArg.Of(query.MemberId)),
-            ("member_name", ScriptArg.Of(query.MemberName)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("cost", ScriptArg.Of(query.Cost)),
+            HookField<ShopTheftQuery>.Text("shop", "The shop event (module:id).", q => q.Shop, "event"),
+            HookField<ShopTheftQuery>.Character("member", "The acting party member.", q => q.MemberId),
+            HookField<ShopTheftQuery>.Text("item", "The target item (module:id).", q => q.Item, "item"),
+            HookField<ShopTheftQuery>.Number("cost", "The target item's listed cost.", q => q.Cost),
         ],
         ExprType.Boolean,
         answer => new ShopTheftAnswer(answer?.Boolean),
@@ -309,19 +657,11 @@ public static class RpgHooks
         "shop.price_multiplier",
         "Asked when computing a shop's buy or sell price for an item (read-only). Return a nonnegative multiplier (for example 0.85 for a 15% buy discount or 1.2 for a 20% sell bonus), or null/undefined to leave the base price unchanged.",
         [
-            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("action", ExprType.Text, "Price direction: \"buy\" (party buying from shop) or \"sell\" (party selling to shop)."),
-            new("item", ExprType.Text, "The item being priced (module:id).", "item"),
-            new("base_price", ExprType.Number, "The base price before the multiplier."),
-            new("currency", ExprType.Text, "The currency (module:id).", "currency"),
-        ],
-        query =>
-        [
-            ("shop", ScriptArg.Of(query.Shop)),
-            ("action", ScriptArg.Of(query.Action)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("base_price", ScriptArg.Of(query.BasePrice)),
-            ("currency", ScriptArg.Of(query.Currency)),
+            HookField<ShopPriceMultiplierQuery>.Text("shop", "The shop event (module:id).", q => q.Shop, "event"),
+            HookField<ShopPriceMultiplierQuery>.Text("action", "Price direction: \"buy\" (party buying from shop) or \"sell\" (party selling to shop).", q => q.Action),
+            HookField<ShopPriceMultiplierQuery>.Text("item", "The item being priced (module:id).", q => q.Item, "item"),
+            HookField<ShopPriceMultiplierQuery>.Number("base_price", "The base price before the multiplier.", q => q.BasePrice),
+            HookField<ShopPriceMultiplierQuery>.Text("currency", "The currency (module:id).", q => q.Currency, "currency"),
         ],
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
@@ -332,114 +672,67 @@ public static class RpgHooks
     /// <summary>Asked when a shop opens (or refreshes) to dynamically generate per-interaction stock, merchant cash, markup, and offer state.</summary>
     public static HookPoint<ShopStockQuery, ShopStockAnswer> ShopStock { get; } = new(
         "shop.stock",
-        "Asked when a shop opens (or refreshes via set_shop_session). Return a JSON array of stock rows ([{ item, count?, remaining?, price?, currency?, charges?, identified?, cursed?, owner?, display_name?, state?, offer? }]) or a JSON object ({ stock?, cash?, markup?, sell_rate?, greeting?, data? }) to populate the transient per-interaction shop session, or null/undefined to use the shop's authored items list.",
+        "Asked when a shop opens (or refreshes via set_shop_session). Return an array of stock rows ([{ item, count?, remaining?, price?, currency?, charges?, identified?, cursed?, owner?, display_name?, state?, offer? }]) or a session object ({ stock?, cash?, markup?, sell_rate?, greeting?, data? }) to populate the transient per-interaction shop session, or null/undefined to use the shop's authored items list.",
         [
-            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("speaker_id", ExprType.Text, "ID of the character who speaks, or \"\"."),
-            new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
-            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
-            new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
-            new("area", ExprType.Text, "Current area (module:id).", "area"),
-            new("x", ExprType.Number, "Current party grid X coordinate."),
-            new("y", ExprType.Number, "Current party grid Y coordinate."),
-            new("elapsed_days", ExprType.Number, "Elapsed campaign days."),
-            new("hour", ExprType.Number, "Current calendar hour of day."),
-            new("is_daylight", ExprType.Boolean, "True during daylight hours."),
-            new("year", ExprType.Number, "Current calendar year."),
-            new("month", ExprType.Number, "Current calendar month."),
-            new("day", ExprType.Number, "Current calendar day of month."),
-            new("party_count", ExprType.Number, "Number of active party members."),
-            new("party_ids", ExprType.Text, "Stable character IDs of active party members in party order.", List: true),
-            new("party_names", ExprType.Text, "Display names of active party members in party order.", List: true),
-            new("session_json", ExprType.Text, "Serialized JSON of any existing transient shop session, or \"{}\" on initial open."),
+            HookField<ShopStockQuery>.Text("shop", "The shop event (module:id).", q => q.Shop, "event"),
+            HookField<ShopStockQuery>.Character("speaker", "The active speaker character, or null when unnamed or not a character.", q => q.SpeakerCharacterId ?? q.SpeakerId, nullable: true),
+            HookField<ShopStockQuery>.Text("speaker_id", "ID of the character or authored speaker who speaks, or \"\".", q => q.SpeakerId),
+            HookField<ShopStockQuery>.Text("speaker_name", "Active speaker display name, or \"\".", q => q.SpeakerName),
+            HookField<ShopStockQuery>.Text("speaker_faction", "Active speaker faction, or \"\".", q => q.SpeakerFaction),
+            HookField<ShopStockQuery>.Text("speaker_party", "ID of the party the speaker is in, or \"\".", q => q.SpeakerPartyId),
+            HookField<ShopStockQuery>.Number("attitude", "Active speaker's dialogue attitude (0 when none).", q => q.Attitude),
+            HookField<ShopStockQuery>.Text("area", "Current area (module:id).", q => q.Area, "area"),
+            HookField<ShopStockQuery>.Number("x", "Current party grid X coordinate.", q => q.X),
+            HookField<ShopStockQuery>.Number("y", "Current party grid Y coordinate.", q => q.Y),
+            HookField<ShopStockQuery>.Number("elapsed_days", "Elapsed campaign days.", q => q.ElapsedDays),
+            HookField<ShopStockQuery>.Number("hour", "Current calendar hour of day.", q => q.Hour),
+            HookField<ShopStockQuery>.Boolean("is_daylight", "True during daylight hours.", q => q.IsDaylight),
+            HookField<ShopStockQuery>.Number("year", "Current calendar year.", q => q.Year),
+            HookField<ShopStockQuery>.Number("month", "Current calendar month.", q => q.Month),
+            HookField<ShopStockQuery>.Number("day", "Current calendar day of month.", q => q.Day),
+            HookField<ShopStockQuery>.Number("party_count", "Number of active party members.", q => q.PartyCount),
+            HookField<ShopStockQuery>.Characters("party", "Active party members in party order.", q => q.PartyIds),
+            HookField<ShopStockQuery>.TextList("party_names", "Display names of active party members in party order.", q => q.PartyNames),
+            HookField<ShopStockQuery>.Schema("session", ShopSessionSchema, "Current transient shop session.", q => q.Session),
         ],
-        query =>
-        [
-            ("shop", ScriptArg.Of(query.Shop)),
-            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
-            ("speaker_name", ScriptArg.Of(query.SpeakerName)),
-            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
-            ("attitude", ScriptArg.Of(query.Attitude)),
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("elapsed_days", ScriptArg.Of(query.ElapsedDays)),
-            ("hour", ScriptArg.Of(query.Hour)),
-            ("is_daylight", ScriptArg.Of(query.IsDaylight)),
-            ("year", ScriptArg.Of(query.Year)),
-            ("month", ScriptArg.Of(query.Month)),
-            ("day", ScriptArg.Of(query.Day)),
-            ("party_count", ScriptArg.Of(query.PartyCount)),
-            ("party_ids", ScriptArg.List(query.PartyIds)),
-            ("party_names", ScriptArg.List(query.PartyNames)),
-            ("session_json", ScriptArg.Of(query.SessionJson)),
-        ],
-        ExprType.Text,
-        answer => new ShopStockAnswer(answer?.Text),
+        ShopStockAnswerSchema,
+        answer => new ShopStockAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
     /// <summary>Asked around shop transactions (buy, sell, give, pool, negotiate, pilfer, repair, uncurse, or custom shop_service actions).</summary>
     public static HookPoint<ShopTransactionQuery, ShopTransactionAnswer> ShopTransaction { get; } = new(
         "shop.transaction",
-        "Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, repair, uncurse, or custom shop_service actions). Return a JSON object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement.",
+        "Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, repair, uncurse, or custom shop_service actions). Return a decision object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement.",
         [
-            new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("action", ExprType.Text, "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", \"repair\", \"uncurse\", or a custom shop_service action."),
-            new("member_id", ExprType.Text, "Acting member's stable character ID, or \"\"."),
-            new("member_name", ExprType.Text, "Acting member's display name, or \"\"."),
-            new("payer", ExprType.Text, "Requested payer mode: \"member\" or \"party\"."),
-            new("item", ExprType.Text, "Qualified ID of the item involved, or \"\"."),
-            new("place", ExprType.Text, "Opaque EntityPlace key of the carried item for sell/give, or \"\"."),
-            new("offer", ExprType.Text, "Opaque stock offer handle for buy/pilfer, or \"\"."),
-            new("quantity", ExprType.Number, "Requested copy count (>= 1)."),
-            new("item_count", ExprType.Number, "Stack/bundle count carried on the item copy or dynamic offer (>= 1)."),
-            new("base_price", ExprType.Number, "Base item price scaled by item_count before markup/multipliers."),
-            new("unit_price", ExprType.Number, "Computed unit price before this hook."),
-            new("total_price", ExprType.Number, "Computed total price (unit_price * quantity) before this hook."),
-            new("currency", ExprType.Text, "Qualified ID of the currency, or \"\"."),
-            new("remaining", ExprType.Number, "Remaining stock count, or -1 when unlimited or not applicable."),
-            new("speaker_id", ExprType.Text, "Active speaker ID, or \"\"."),
-            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
-            new("attitude", ExprType.Number, "Active speaker's dialogue attitude (0 when none)."),
-            new("merchant_cash", ExprType.Number, "Current transient merchant cash or authored buying balance, or -1 when unlimited."),
-            new("markup", ExprType.Number, "Current transient merchant buy markup multiplier (default 1)."),
-            new("sell_rate", ExprType.Number, "Current effective merchant sell fraction."),
-            new("target", ExprType.Text, "Optional target/argument text for negotiate or custom services."),
-            new("session_json", ExprType.Text, "Serialized JSON of the transient per-interaction shop session."),
+            HookField<ShopTransactionQuery>.Text("shop", "The shop event (module:id).", q => q.Shop, "event"),
+            HookField<ShopTransactionQuery>.Text("action", "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", \"repair\", \"uncurse\", or a custom shop_service action.", q => q.Action),
+            HookField<ShopTransactionQuery>.Character("member", "Acting party member, or null when the action applies to the whole party.", q => q.MemberId, nullable: true),
+            HookField<ShopTransactionQuery>.Text("member_name", "Acting member's display name, or \"\".", q => q.MemberName),
+            HookField<ShopTransactionQuery>.Text("payer", "Requested payer mode: \"member\" or \"party\".", q => q.Payer),
+            HookField<ShopTransactionQuery>.Text("item", "Qualified ID of the item involved, or \"\".", q => q.Item),
+            HookField<ShopTransactionQuery>.Text("place", "Opaque EntityPlace key of the carried item for sell/give, or \"\".", q => q.Place),
+            HookField<ShopTransactionQuery>.Text("offer", "Opaque stock offer handle for buy/pilfer, or \"\".", q => q.Offer),
+            HookField<ShopTransactionQuery>.Number("quantity", "Requested copy count (>= 1).", q => q.Quantity),
+            HookField<ShopTransactionQuery>.Number("item_count", "Stack/bundle count carried on the item copy or dynamic offer (>= 1).", q => q.ItemCount),
+            HookField<ShopTransactionQuery>.Number("base_price", "Base item price scaled by item_count before markup/multipliers.", q => q.BasePrice),
+            HookField<ShopTransactionQuery>.Number("unit_price", "Computed unit price before this hook.", q => q.UnitPrice),
+            HookField<ShopTransactionQuery>.Number("total_price", "Computed total price (unit_price * quantity) before this hook.", q => q.TotalPrice),
+            HookField<ShopTransactionQuery>.Text("currency", "Qualified ID of the currency, or \"\".", q => q.Currency),
+            HookField<ShopTransactionQuery>.Number("remaining", "Remaining stock count, or -1 when unlimited or not applicable.", q => q.Remaining),
+            HookField<ShopTransactionQuery>.Character("speaker", "The active speaker character, or null when unnamed or not a character.", q => q.SpeakerCharacterId ?? q.SpeakerId, nullable: true),
+            HookField<ShopTransactionQuery>.Text("speaker_id", "Active speaker ID, or \"\".", q => q.SpeakerId),
+            HookField<ShopTransactionQuery>.Text("speaker_faction", "Active speaker faction, or \"\".", q => q.SpeakerFaction),
+            HookField<ShopTransactionQuery>.Text("speaker_party", "ID of the party the speaker is in, or \"\".", q => q.SpeakerPartyId),
+            HookField<ShopTransactionQuery>.Number("attitude", "Active speaker's dialogue attitude (0 when none).", q => q.Attitude),
+            HookField<ShopTransactionQuery>.Number("merchant_cash", "Current transient merchant cash or authored buying balance, or -1 when unlimited.", q => q.MerchantCash),
+            HookField<ShopTransactionQuery>.Number("markup", "Current transient merchant buy markup multiplier (default 1).", q => q.Markup),
+            HookField<ShopTransactionQuery>.Number("sell_rate", "Current effective merchant sell fraction.", q => q.SellRate),
+            HookField<ShopTransactionQuery>.Text("target", "Optional target/argument text for negotiate or custom services.", q => q.Target),
+            HookField<ShopTransactionQuery>.Schema("session", ShopSessionSchema, "Current transient per-interaction shop session.", q => q.Session),
         ],
-        query =>
-        [
-            ("shop", ScriptArg.Of(query.Shop)),
-            ("action", ScriptArg.Of(query.Action)),
-            ("member_id", ScriptArg.Of(query.MemberId)),
-            ("member_name", ScriptArg.Of(query.MemberName)),
-            ("payer", ScriptArg.Of(query.Payer)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("place", ScriptArg.Of(query.Place)),
-            ("offer", ScriptArg.Of(query.Offer)),
-            ("quantity", ScriptArg.Of(query.Quantity)),
-            ("item_count", ScriptArg.Of(query.ItemCount)),
-            ("base_price", ScriptArg.Of(query.BasePrice)),
-            ("unit_price", ScriptArg.Of(query.UnitPrice)),
-            ("total_price", ScriptArg.Of(query.TotalPrice)),
-            ("currency", ScriptArg.Of(query.Currency)),
-            ("remaining", ScriptArg.Of(query.Remaining)),
-            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
-            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
-            ("attitude", ScriptArg.Of(query.Attitude)),
-            ("merchant_cash", ScriptArg.Of(query.MerchantCash)),
-            ("markup", ScriptArg.Of(query.Markup)),
-            ("sell_rate", ScriptArg.Of(query.SellRate)),
-            ("target", ScriptArg.Of(query.Target)),
-            ("session_json", ScriptArg.Of(query.SessionJson)),
-        ],
-        ExprType.Text,
-        answer => new ShopTransactionAnswer(answer?.Text),
+        ShopTransactionAnswerSchema,
+        answer => new ShopTransactionAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -448,15 +741,9 @@ public static class RpgHooks
         "loot.currency_multiplier",
         "Asked when currency is awarded from treasure, loot tables, corpses, pickups, or tactical spoils (read-only). Return a nonnegative multiplier (for example 1.2 for a +20% banker bonus), or null/undefined to leave the amount unchanged.",
         [
-            new("source", ExprType.Text, "Origin of the currency award: \"treasure\", \"loot_table\", \"corpse\", \"pickup\", or \"tactics\"."),
-            new("currency", ExprType.Text, "The currency (module:id).", "currency"),
-            new("amount", ExprType.Number, "The base currency amount before the multiplier."),
-        ],
-        query =>
-        [
-            ("source", ScriptArg.Of(query.Source)),
-            ("currency", ScriptArg.Of(query.Currency)),
-            ("amount", ScriptArg.Of(query.Amount)),
+            HookField<LootCurrencyMultiplierQuery>.Text("source", "Origin of the currency award: \"treasure\", \"loot_table\", \"corpse\", \"pickup\", or \"tactics\".", q => q.Source),
+            HookField<LootCurrencyMultiplierQuery>.Text("currency", "The currency (module:id).", q => q.Currency, "currency"),
+            HookField<LootCurrencyMultiplierQuery>.Number("amount", "The base currency amount before the multiplier.", q => q.Amount),
         ],
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
@@ -469,15 +756,9 @@ public static class RpgHooks
         "progression.xp_multiplier",
         "Asked before experience is split and awarded to the party (read-only). Return a nonnegative multiplier (for example 1.15 for a +15% instructor bonus), or null/undefined to leave the XP award unchanged.",
         [
-            new("source", ExprType.Text, "Origin of the XP award (for example \"experience\" or \"combat\")."),
-            new("amount", ExprType.Number, "The base XP amount before the multiplier."),
-            new("each", ExprType.Boolean, "True when each eligible member receives the full amount rather than splitting it."),
-        ],
-        query =>
-        [
-            ("source", ScriptArg.Of(query.Source)),
-            ("amount", ScriptArg.Of(query.Amount)),
-            ("each", ScriptArg.Of(query.Each)),
+            HookField<ProgressionXpMultiplierQuery>.Text("source", "Origin of the XP award (for example \"experience\" or \"combat\").", q => q.Source),
+            HookField<ProgressionXpMultiplierQuery>.Number("amount", "The base XP amount before the multiplier.", q => q.Amount),
+            HookField<ProgressionXpMultiplierQuery>.Boolean("each", "True when each eligible member receives the full amount rather than splitting it.", q => q.Each),
         ],
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
@@ -485,35 +766,23 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked when distributing an experience award across party members; return JSON per-member XP shares or null for default experience_to splitting.</summary>
+    /// <summary>Asked when distributing an experience award across party members; return per-member XP shares or null for default experience_to splitting.</summary>
     public static HookPoint<ProgressionXpDistributeQuery, ProgressionXpDistributeAnswer> ProgressionXpDistribute { get; } = new(
         "progression.xp_distribute",
-        "Asked before an experience award is split among party members (read-only). Return a JSON array of per-member XP numbers in party order (for example \"[450, 450, 0]\") or a JSON object keyed by character ID (for example \"{\\\"aria.1\\\": 450, \\\"borin.2\\\": 450}\"), or null/undefined to use the ruleset's default experience_to splitting.",
+        "Asked before an experience award is split among party members (read-only). Return an array of per-member XP numbers in party order (for example [450, 450, 0]) or an object keyed by character ID (for example { \"aria.1\": 450, \"borin.2\": 450 }), or null/undefined to use the ruleset's default experience_to splitting.",
         [
-            new("source", ExprType.Text, "Origin of the XP award (for example \"experience\" or \"combat\")."),
-            new("amount", ExprType.Number, "Total XP award after xp_multiplier and keyed XP modifiers."),
-            new("each", ExprType.Boolean, "True when the award requested giving the full amount to each eligible member."),
-            new("party_count", ExprType.Number, "Total number of party members."),
-            new("survivor_count", ExprType.Number, "Number of standing/surviving party members."),
-            new("non_survivor_count", ExprType.Number, "Number of fallen/non-surviving party members."),
-            new("members", ExprType.Text, "Stable character IDs of every party member in deterministic party order.", List: true),
-            new("survivors", ExprType.Text, "Stable character IDs of standing/surviving party members in party order.", List: true),
-            new("non_survivors", ExprType.Text, "Stable character IDs of fallen/non-surviving party members in party order.", List: true),
+            HookField<ProgressionXpDistributeQuery>.Text("source", "Origin of the XP award (for example \"experience\" or \"combat\").", q => q.Source),
+            HookField<ProgressionXpDistributeQuery>.Number("amount", "Total XP award after xp_multiplier and keyed XP modifiers.", q => q.Amount),
+            HookField<ProgressionXpDistributeQuery>.Boolean("each", "True when the award requested giving the full amount to each eligible member.", q => q.Each),
+            HookField<ProgressionXpDistributeQuery>.Number("party_count", "Total number of party members.", q => q.PartyCount),
+            HookField<ProgressionXpDistributeQuery>.Number("survivor_count", "Number of standing/surviving party members.", q => q.SurvivorCount),
+            HookField<ProgressionXpDistributeQuery>.Number("non_survivor_count", "Number of fallen/non-surviving party members.", q => q.NonSurvivorCount),
+            HookField<ProgressionXpDistributeQuery>.Characters("members", "Every party member in deterministic party order.", q => q.Members),
+            HookField<ProgressionXpDistributeQuery>.Characters("survivors", "Standing/surviving party members in party order.", q => q.Survivors),
+            HookField<ProgressionXpDistributeQuery>.Characters("non_survivors", "Fallen/non-surviving party members in party order.", q => q.NonSurvivors),
         ],
-        query =>
-        [
-            ("source", ScriptArg.Of(query.Source)),
-            ("amount", ScriptArg.Of(query.Amount)),
-            ("each", ScriptArg.Of(query.Each)),
-            ("party_count", ScriptArg.Of(query.PartyCount)),
-            ("survivor_count", ScriptArg.Of(query.SurvivorCount)),
-            ("non_survivor_count", ScriptArg.Of(query.NonSurvivorCount)),
-            ("members", ScriptArg.List(query.Members)),
-            ("survivors", ScriptArg.List(query.Survivors)),
-            ("non_survivors", ScriptArg.List(query.NonSurvivors)),
-        ],
-        ExprType.Text,
-        answer => new ProgressionXpDistributeAnswer(answer?.Text),
+        XpDistributeAnswerSchema,
+        answer => new ProgressionXpDistributeAnswer(answer),
         readOnly: true,
         answerMayBeNull: true,
         nullPasses: true);
@@ -547,26 +816,17 @@ public static class RpgHooks
     /// <summary>Asked once per earned level immediately after advancement.before_level_up and before evaluating the class level HP expression.</summary>
     public static HookPoint<AdvancementLevelHpQuery, AdvancementLevelHpAnswer> AdvancementLevelHp { get; } = new(
         "advancement.level_hp",
-        "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's stored level HP roll ($.levels[n].hp / $.hp_formula). Return a numeric string (for example String(kept)) or JSON object ({ kept } or { hp_gain }) to supply the stored per-level HP gain (LevelTaken.Gain) without rolling the class HP expression, or return null/undefined to evaluate the class HP expression normally. Any dynamic class hp_bonus / hp_bonus_formula continues to apply separately via Evaluator.LevelBonus. Example: `{ when: () => true, run: () => JSON.stringify({ kept: roll(8) }) }`.",
+        "Asked once per earned level after advancement.before_level_up and immediately before the engine evaluates the class's stored level HP roll ($.levels[n].hp / $.hp_formula). Return a number or an object ({ kept } or { hp_gain }) to supply the stored per-level HP gain (LevelTaken.Gain) without rolling the class HP expression, or return null/undefined to evaluate the class HP expression normally. Any dynamic class hp_bonus / hp_bonus_formula continues to apply separately via Evaluator.LevelBonus. Example: `{ when: () => true, run: () => ({ kept: roll(8) }) }`.",
         [
-            new("character_id", ExprType.Text, "Stable character ID."),
-            new("name", ExprType.Text, "Character display name."),
-            new("class", ExprType.Text, "Qualified ID (module:id) of the class the level is being taken in, or \"\" for classless characters.", "class"),
-            new("level", ExprType.Number, "New total character level being taken."),
-            new("class_level", ExprType.Number, "New level in the advanced class (0 for classless characters)."),
-            new("trained", ExprType.Boolean, "True when raised from a paid training event; false for immediate or free advancement."),
+            HookField<AdvancementLevelHpQuery>.Character("character", "The advancing character.", q => q.CharacterId),
+            HookField<AdvancementLevelHpQuery>.Text("name", "Character display name.", q => q.Name),
+            HookField<AdvancementLevelHpQuery>.Text("class", "Qualified ID (module:id) of the class the level is being taken in, or \"\" for classless characters.", q => q.Class, "class"),
+            HookField<AdvancementLevelHpQuery>.Number("level", "New total character level being taken.", q => q.Level),
+            HookField<AdvancementLevelHpQuery>.Number("class_level", "New level in the advanced class (0 for classless characters).", q => q.ClassLevel),
+            HookField<AdvancementLevelHpQuery>.Boolean("trained", "True when raised from a paid training event; false for immediate or free advancement.", q => q.Trained),
         ],
-        query =>
-        [
-            ("character_id", ScriptArg.Of(query.CharacterId)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("class", ScriptArg.Of(query.Class)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("class_level", ScriptArg.Of(query.ClassLevel)),
-            ("trained", ScriptArg.Of(query.Trained)),
-        ],
-        ExprType.Text,
-        answer => new AdvancementLevelHpAnswer(answer?.Text),
+        AdvancementLevelHpAnswerSchema,
+        answer => new AdvancementLevelHpAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -597,32 +857,19 @@ public static class RpgHooks
     /// <summary>Asked after a character gains a level to drive interactive or pre-supplied advancement choices (such as spell school/spell picks).</summary>
     public static HookPoint<AdvancementStepQuery, AdvancementStepAnswer> AdvancementStep { get; } = new(
         "advancement.step",
-        "Asked after a character gains a level (and again after each player/agent choice) so a ruleset can present validated interactive choices (for example spell school and spell picks) without pausing an event handler. Return a JSON object { step, prompt, options: [{ id, label, description? }], allow_cancel? } to prompt the player/agent (auto-consuming matching --choice <step>=<id> in headless runs), { error } to reject an invalid selection and re-prompt, or { done: true, message? } / null / undefined when finished. Handlers have full dice and write access (roll(), op()).",
+        "Asked after a character gains a level (and again after each player/agent choice) so a ruleset can present validated interactive choices (for example spell school and spell picks) without pausing an event handler. Return { step, prompt, options: [{ id, label, description? }], allow_cancel? } to prompt the player/agent (auto-consuming matching --choice <step>=<id> in headless runs), { error } to reject an invalid selection and re-prompt, or { done: true, message? } / null / undefined when finished. Handlers have full dice and write access (roll(), op()).",
         [
-            new("character_id", ExprType.Text, "Advancing character's stable ID."),
-            new("character_name", ExprType.Text, "Advancing character's display name."),
-            new("class_id", ExprType.Text, "Class in which the level was gained (module:id), or empty for classless rulesets.", "class"),
-            new("level", ExprType.Number, "New total character level."),
-            new("class_level", ExprType.Number, "New level in the gained class (0 for classless rulesets)."),
-            new("trained", ExprType.Boolean, "True when the level was gained via paid training."),
-            new("step", ExprType.Text, "Current step ID being answered (empty on initial entry for this level)."),
-            new("selected", ExprType.Text, "Option ID just chosen for step (empty on initial entry)."),
-            new("choices_json", ExprType.Text, "JSON object mapping previously accepted step IDs to their chosen option IDs for this level."),
+            HookField<AdvancementStepQuery>.Character("character", "The advancing character.", q => q.CharacterId),
+            HookField<AdvancementStepQuery>.Text("class_id", "Class in which the level was gained (module:id), or empty for classless rulesets.", q => q.ClassId, "class"),
+            HookField<AdvancementStepQuery>.Number("level", "New total character level.", q => q.Level),
+            HookField<AdvancementStepQuery>.Number("class_level", "New level in the gained class (0 for classless rulesets).", q => q.ClassLevel),
+            HookField<AdvancementStepQuery>.Boolean("trained", "True when the level was gained via paid training.", q => q.Trained),
+            HookField<AdvancementStepQuery>.Text("step", "Current step ID being answered (empty on initial entry for this level).", q => q.Step),
+            HookField<AdvancementStepQuery>.Text("selected", "Option ID just chosen for step (empty on initial entry).", q => q.Selected),
+            HookField<AdvancementStepQuery>.Schema("choices", new ScriptMapType(ScriptPrimitiveType.String), "Previously accepted step IDs mapped to their chosen option IDs for this level.", q => q.Choices),
         ],
-        query =>
-        [
-            ("character_id", ScriptArg.Of(query.CharacterId)),
-            ("character_name", ScriptArg.Of(query.CharacterName)),
-            ("class_id", ScriptArg.Of(query.ClassId)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("class_level", ScriptArg.Of(query.ClassLevel)),
-            ("trained", ScriptArg.Of(query.Trained)),
-            ("step", ScriptArg.Of(query.Step)),
-            ("selected", ScriptArg.Of(query.Selected)),
-            ("choices_json", ScriptArg.Of(query.ChoicesJson)),
-        ],
-        ExprType.Text,
-        answer => new AdvancementStepAnswer(answer?.Text),
+        AdvancementStepAnswerSchema,
+        answer => new AdvancementStepAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -631,23 +878,13 @@ public static class RpgHooks
         "advancement.class_change_check",
         "Asked before a character changes class via change_class, reclass or a promotion (read-only). Return a non-empty refusal message to block the class change, or null/undefined/\"\" to allow it.",
         [
-            new("character_id", ExprType.Text, "Stable character ID."),
-            new("name", ExprType.Text, "Character display name."),
-            new("from_class", ExprType.Text, "Qualified ID (module:id) of the character's current class.", "class"),
-            new("to_class", ExprType.Text, "Qualified ID (module:id) of the target class.", "class"),
-            new("level", ExprType.Number, "Character's current level before changing class."),
-            new("experience", ExprType.Number, "Character's current experience before changing class."),
-            new("promotion", ExprType.Boolean, "True for a promotion, which keeps level and experience."),
-        ],
-        query =>
-        [
-            ("character_id", ScriptArg.Of(query.CharacterId)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("from_class", ScriptArg.Of(query.FromClass)),
-            ("to_class", ScriptArg.Of(query.ToClass)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("experience", ScriptArg.Of(query.Experience)),
-            ("promotion", ScriptArg.Of(query.Promotion)),
+            HookField<AdvancementClassChangeCheckQuery>.Character("character", "The character changing class.", q => q.CharacterId),
+            HookField<AdvancementClassChangeCheckQuery>.Text("name", "Character display name.", q => q.Name),
+            HookField<AdvancementClassChangeCheckQuery>.Text("from_class", "Qualified ID (module:id) of the character's current class.", q => q.FromClass, "class"),
+            HookField<AdvancementClassChangeCheckQuery>.Text("to_class", "Qualified ID (module:id) of the target class.", q => q.ToClass, "class"),
+            HookField<AdvancementClassChangeCheckQuery>.Number("level", "Character's current level before changing class.", q => q.Level),
+            HookField<AdvancementClassChangeCheckQuery>.Number("experience", "Character's current experience before changing class.", q => q.Experience),
+            HookField<AdvancementClassChangeCheckQuery>.Boolean("promotion", "True for a promotion, which keeps level and experience.", q => q.Promotion),
         ],
         ExprType.Text,
         answer => new AdvancementClassChangeCheckAnswer(answer?.Text),
@@ -758,29 +995,16 @@ public static class RpgHooks
         "area.object_verb",
         "Asked when a player runs a verb (open, use, search, pull, unlock, etc.) on a reachable area object. Return true if the script handled the verb (skipping declarative verb rules/refusal), or false/null/undefined to fall through.",
         [
-            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
-            new("object", ExprType.Text, "The area object's ID."),
-            new("name", ExprType.Text, "The area object's display name."),
-            new("kind", ExprType.Text, "The object's declared kind (empty string when unset)."),
-            new("tags", ExprType.Text, "Tags declared on the object.", List: true),
-            ScriptField.RecordOf("at", FormationHooks.Point, "Object's current grid cell [x, y]."),
-            new("verb", ExprType.Text, "Canonical lowercase verb (open, use, search, look, pull, ...)."),
-            new("item", ExprType.Text, "Optional item token or ID when the command named an item (use <item> on <obj>), or null.", Nullable: true),
-            new("spell", ExprType.Text, "Optional spell token when the command named a spell (cast <spell> at <obj>), or null.", Nullable: true),
-            ScriptField.ScalarMap("state", "Persisted key-value state entries on this object."),
-        ],
-        query =>
-        [
-            ("area", ScriptArg.Of(query.Area)),
-            ("object", ScriptArg.Of(query.Object)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("kind", ScriptArg.Of(query.Kind)),
-            ("tags", ScriptArg.List(query.Tags)),
-            ("at", FormationHooks.Arg(new BoardPoint(query.X, query.Y))),
-            ("verb", ScriptArg.Of(query.Verb)),
-            ("item", query.Item is not null ? ScriptArg.Of(query.Item) : ScriptArg.Null),
-            ("spell", query.Spell is not null ? ScriptArg.Of(query.Spell) : ScriptArg.Null),
-            ("state", ScriptArg.Map(query.State.Select(kv => new KeyValuePair<string, Value>(kv.Key, Value.Of(kv.Value))))),
+            HookField<AreaObjectVerbQuery>.Text("area", "Current area qualified ID (module:id).", q => q.Area, "area"),
+            HookField<AreaObjectVerbQuery>.Text("object", "The area object's ID.", q => q.Object),
+            HookField<AreaObjectVerbQuery>.Text("name", "The area object's display name.", q => q.Name),
+            HookField<AreaObjectVerbQuery>.Text("kind", "The object's declared kind (empty string when unset).", q => q.Kind),
+            HookField<AreaObjectVerbQuery>.TextList("tags", "Tags declared on the object.", q => q.Tags),
+            HookField<AreaObjectVerbQuery>.Record("at", FormationHooks.Point, "Object's current grid cell [x, y].", q => FormationHooks.Arg(new BoardPoint(q.X, q.Y))),
+            HookField<AreaObjectVerbQuery>.Text("verb", "Canonical lowercase verb (open, use, search, look, pull, ...).", q => q.Verb),
+            HookField<AreaObjectVerbQuery>.NullableText("item", "Optional item token or ID when the command named an item (use <item> on <obj>), or null.", q => q.Item),
+            HookField<AreaObjectVerbQuery>.NullableText("spell", "Optional spell token when the command named a spell (cast <spell> at <obj>), or null.", q => q.Spell),
+            HookField<AreaObjectVerbQuery>.ScalarMap("state", "Persisted key-value state entries on this object.", q => q.State.ToDictionary(kv => kv.Key, kv => Value.Of(kv.Value), StringComparer.Ordinal)),
         ],
         ExprType.Boolean,
         answer => new AreaObjectVerbAnswer(answer?.Boolean),
@@ -815,29 +1039,15 @@ public static class RpgHooks
         "spell.field_cast",
         "Asked when a character casts a field-castable spell via `cast`, after costs are paid. Return true to handle the spell effect in TypeScript (skipping default field.text/field.operations), or false/null/undefined to run the spell's authored field block.",
         [
-            new("caster", ExprType.Text, "Name of the party member casting the spell."),
-            new("caster_id", ExprType.Text, "Character ID of the caster."),
-            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
-            new("target", ExprType.Text, "Resolved target label (ally's name, direction, or empty string)."),
-            new("target_id", ExprType.Text, "Character ID of the party member it targets, or \"\"."),
-            new("arg", ExprType.Text, "Raw trailing argument passed to `cast` (empty string when omitted)."),
-            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
-            new("x", ExprType.Number, "Party grid X coordinate."),
-            new("y", ExprType.Number, "Party grid Y coordinate."),
-            new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
-        ],
-        query =>
-        [
-            ("caster", ScriptArg.Of(query.Caster)),
-            ("caster_id", ScriptArg.Of(query.CasterId)),
-            ("spell", ScriptArg.Of(query.Spell)),
-            ("target", ScriptArg.Of(query.Target)),
-            ("target_id", ScriptArg.Of(query.TargetId)),
-            ("arg", ScriptArg.Of(query.Arg)),
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("facing", ScriptArg.Of(query.Facing)),
+            HookField<SpellFieldCastQuery>.Character("caster", "The party member casting the spell.", q => q.CasterId),
+            HookField<SpellFieldCastQuery>.Text("spell", "Spell definition qualified ID (module:id).", q => q.Spell, "spell"),
+            HookField<SpellFieldCastQuery>.Text("target", "Resolved target label (ally's name, direction, or empty string).", q => q.Target),
+            HookField<SpellFieldCastQuery>.Character("target_character", "The targeted party member, or null when not targeting a character.", q => q.TargetId, nullable: true),
+            HookField<SpellFieldCastQuery>.Text("arg", "Raw trailing argument passed to `cast` (empty string when omitted).", q => q.Arg),
+            HookField<SpellFieldCastQuery>.Text("area", "Current area qualified ID (module:id).", q => q.Area, "area"),
+            HookField<SpellFieldCastQuery>.Number("x", "Party grid X coordinate.", q => q.X),
+            HookField<SpellFieldCastQuery>.Number("y", "Party grid Y coordinate.", q => q.Y),
+            HookField<SpellFieldCastQuery>.Text("facing", "Party facing (north, east, south, west).", q => q.Facing),
         ],
         ExprType.Boolean,
         answer => new SpellFieldCastAnswer(answer?.Boolean),
@@ -850,39 +1060,20 @@ public static class RpgHooks
         "spell.cast_context",
         "Asked when a character casts a spell in any out-of-combat context (\"field\", \"character\", \"treasure\", or custom), after power bounds, costs (tracks/pools/reagents), and power.success/backfire rolls resolve. Return true to handle the effect in TypeScript, or false/null/undefined to fall through to spell.field_cast (for context \"field\") and authored field operations.",
         [
-            new("context", ExprType.Text, "Cast context name (\"field\", \"character\", \"treasure\", or custom)."),
-            new("caster", ExprType.Text, "Display name of the casting party member."),
-            new("caster_id", ExprType.Text, "Stable character ID of the casting party member."),
-            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
-            new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
-            new("max_power", ExprType.Number, "Maximum allowed cast power level for this cast (>= 1)."),
-            new("succeeded", ExprType.Boolean, "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired."),
-            new("backfired", ExprType.Boolean, "True if the cast failed and triggered power.backfire."),
-            new("target", ExprType.Text, "Resolved target label (ally's name, direction, or empty string)."),
-            new("target_id", ExprType.Text, "Character ID of the party member it targets, or \"\"."),
-            new("arg", ExprType.Text, "Raw trailing target/argument token (empty string when omitted)."),
-            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
-            new("x", ExprType.Number, "Party grid X coordinate."),
-            new("y", ExprType.Number, "Party grid Y coordinate."),
-            new("facing", ExprType.Text, "Party facing (north, east, south, west)."),
-        ],
-        query =>
-        [
-            ("context", ScriptArg.Of(query.Context)),
-            ("caster", ScriptArg.Of(query.Caster)),
-            ("caster_id", ScriptArg.Of(query.CasterId)),
-            ("spell", ScriptArg.Of(query.Spell)),
-            ("power", ScriptArg.Of(query.Power)),
-            ("max_power", ScriptArg.Of(query.MaxPower)),
-            ("succeeded", ScriptArg.Of(query.Succeeded)),
-            ("backfired", ScriptArg.Of(query.Backfired)),
-            ("target", ScriptArg.Of(query.Target)),
-            ("target_id", ScriptArg.Of(query.TargetId)),
-            ("arg", ScriptArg.Of(query.Arg)),
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("facing", ScriptArg.Of(query.Facing)),
+            HookField<SpellCastContextQuery>.Text("context", "Cast context name (\"field\", \"character\", \"treasure\", or custom).", q => q.Context),
+            HookField<SpellCastContextQuery>.Character("caster", "The casting party member.", q => q.CasterId),
+            HookField<SpellCastContextQuery>.Text("spell", "Spell definition qualified ID (module:id).", q => q.Spell, "spell"),
+            HookField<SpellCastContextQuery>.Number("power", "Effective chosen cast power level (>= 1).", q => q.Power),
+            HookField<SpellCastContextQuery>.Number("max_power", "Maximum allowed cast power level for this cast (>= 1).", q => q.MaxPower),
+            HookField<SpellCastContextQuery>.Boolean("succeeded", "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired.", q => q.Succeeded),
+            HookField<SpellCastContextQuery>.Boolean("backfired", "True if the cast failed and triggered power.backfire.", q => q.Backfired),
+            HookField<SpellCastContextQuery>.Text("target", "Resolved target label (ally's name, direction, or empty string).", q => q.Target),
+            HookField<SpellCastContextQuery>.Character("target_character", "The targeted party member, or null when not targeting a character.", q => q.TargetId, nullable: true),
+            HookField<SpellCastContextQuery>.Text("arg", "Raw trailing target/argument token (empty string when omitted).", q => q.Arg),
+            HookField<SpellCastContextQuery>.Text("area", "Current area qualified ID (module:id).", q => q.Area, "area"),
+            HookField<SpellCastContextQuery>.Number("x", "Party grid X coordinate.", q => q.X),
+            HookField<SpellCastContextQuery>.Number("y", "Party grid Y coordinate.", q => q.Y),
+            HookField<SpellCastContextQuery>.Text("facing", "Party facing (north, east, south, west).", q => q.Facing),
         ],
         ExprType.Boolean,
         answer => new SpellCastContextAnswer(answer?.Boolean),
@@ -895,27 +1086,14 @@ public static class RpgHooks
         "spell.combat_cast",
         "Asked when a combatant casts a spell in turn-based combat after costs and power.success/backfire rolls resolve. Return true to handle the combat spell effect in TypeScript (skipping the authored effect action), or false/null/undefined to run the authored effect action.",
         [
-            new("caster", ExprType.Text, "Display name of the casting combatant."),
-            new("caster_id", ExprType.Text, "Stable combatant or character ID of the caster."),
-            new("spell", ExprType.Text, "Spell definition qualified ID (module:id).", "spell"),
-            new("power", ExprType.Number, "Effective chosen cast power level (>= 1)."),
-            new("max_power", ExprType.Number, "Maximum allowed cast power level for this cast (>= 1)."),
-            new("succeeded", ExprType.Boolean, "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired."),
-            new("backfired", ExprType.Boolean, "True if the cast failed and triggered power.backfire."),
-            new("targets", ExprType.Text, "Target combatant IDs selected for this spell cast.", List: true),
-            new("round", ExprType.Number, "Current combat round."),
-        ],
-        query =>
-        [
-            ("caster", ScriptArg.Of(query.Caster)),
-            ("caster_id", ScriptArg.Of(query.CasterId)),
-            ("spell", ScriptArg.Of(query.Spell)),
-            ("power", ScriptArg.Of(query.Power)),
-            ("max_power", ScriptArg.Of(query.MaxPower)),
-            ("succeeded", ScriptArg.Of(query.Succeeded)),
-            ("backfired", ScriptArg.Of(query.Backfired)),
-            ("targets", ScriptArg.List(query.Targets)),
-            ("round", ScriptArg.Of(query.Round)),
+            HookField<SpellCombatCastQuery>.Character("caster", "The casting combatant.", q => q.CasterId),
+            HookField<SpellCombatCastQuery>.Text("spell", "Spell definition qualified ID (module:id).", q => q.Spell, "spell"),
+            HookField<SpellCombatCastQuery>.Number("power", "Effective chosen cast power level (>= 1).", q => q.Power),
+            HookField<SpellCombatCastQuery>.Number("max_power", "Maximum allowed cast power level for this cast (>= 1).", q => q.MaxPower),
+            HookField<SpellCombatCastQuery>.Boolean("succeeded", "True if cast succeeded (or spell declares no power.success check); false if it fizzled/backfired.", q => q.Succeeded),
+            HookField<SpellCombatCastQuery>.Boolean("backfired", "True if the cast failed and triggered power.backfire.", q => q.Backfired),
+            HookField<SpellCombatCastQuery>.Characters("targets", "Target combatants selected for this spell cast.", q => q.Targets),
+            HookField<SpellCombatCastQuery>.Number("round", "Current combat round.", q => q.Round),
         ],
         ExprType.Boolean,
         answer => new SpellCombatCastAnswer(answer?.Boolean),
@@ -996,27 +1174,15 @@ public static class RpgHooks
         "board.cell_clicked",
         "Optional hook invoked when a player clicks a grid cell in an overhead/isometric viewport (or runs `click x y`). Return true if the script handled the click; return null or false to run default occupant inspect / adjacent step / silent select behavior.",
         [
-            new("area", ExprType.Text, "Area qualified ID (module:id).", "area"),
-            new("x", ExprType.Number, "Clicked logical cell X coordinate."),
-            new("y", ExprType.Number, "Clicked logical cell Y coordinate."),
-            new("party_x", ExprType.Number, "Current party cell X coordinate."),
-            new("party_y", ExprType.Number, "Current party cell Y coordinate."),
-            new("distance", ExprType.Number, "Manhattan distance from the party cell to the clicked cell."),
-            new("object_id", ExprType.Text, "ID of the board object occupying the clicked cell, or empty string."),
-            new("actor_id", ExprType.Text, "ID of whoever stands by themselves in the clicked cell (a character, or a party that travels together), or empty string."),
-            new("passable", ExprType.Boolean, "True when the clicked cell is orthogonally adjacent and passable for stepping."),
-        ],
-        query =>
-        [
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("party_x", ScriptArg.Of(query.PartyX)),
-            ("party_y", ScriptArg.Of(query.PartyY)),
-            ("distance", ScriptArg.Of(query.Distance)),
-            ("object_id", ScriptArg.Of(query.ObjectId)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("passable", ScriptArg.Of(query.Passable)),
+            HookField<BoardCellClickedQuery>.Text("area", "Area qualified ID (module:id).", q => q.Area, "area"),
+            HookField<BoardCellClickedQuery>.Number("x", "Clicked logical cell X coordinate.", q => q.X),
+            HookField<BoardCellClickedQuery>.Number("y", "Clicked logical cell Y coordinate.", q => q.Y),
+            HookField<BoardCellClickedQuery>.Number("party_x", "Current party cell X coordinate.", q => q.PartyX),
+            HookField<BoardCellClickedQuery>.Number("party_y", "Current party cell Y coordinate.", q => q.PartyY),
+            HookField<BoardCellClickedQuery>.Number("distance", "Manhattan distance from the party cell to the clicked cell.", q => q.Distance),
+            HookField<BoardCellClickedQuery>.Text("object_id", "ID of the board object occupying the clicked cell, or empty string.", q => q.ObjectId),
+            HookField<BoardCellClickedQuery>.Text("actor_id", "ID of whoever stands by themselves in the clicked cell (a character, or a party that travels together), or empty string.", q => q.ActorId),
+            HookField<BoardCellClickedQuery>.Boolean("passable", "True when the clicked cell is orthogonally adjacent and passable for stepping.", q => q.Passable),
         ],
         ExprType.Boolean,
         answer => new BoardCellClickedAnswer(answer?.Boolean),
@@ -1071,150 +1237,97 @@ public static class RpgHooks
     /// <summary>Asked when a player submits typed input in an open ask conversation (before static topic matching).</summary>
     public static HookPoint<DialogueInputQuery, DialogueInputAnswer> DialogueInput { get; } = new(
         "dialogue.input",
-        "Asked when a player submits typed input during an open ask/scene conversation (via `ask <text>`, `tell <text>`, or bare typed text when `scripted` / `allow_free_text` is enabled), before static keyword topic matching. Return a JSON object ({ handled?, text?, lines?, speaker?, prompt?, topics?, unlocks?, attitude_delta?, session?, persistent?, clear_session?, exit?, next? }) to handle the turn with full conversation and speaker state access, or null/undefined (or { handled: false }) to fall through to authored topic matching.",
+        "Asked when a player submits typed input during an open ask/scene conversation (via `ask <text>`, `tell <text>`, or bare typed text when `scripted` / `allow_free_text` is enabled), before static keyword topic matching. Return a response object ({ handled?, text?, lines?, speaker?, prompt?, topics?, unlocks?, attitude_delta?, session?, persistent?, clear_session?, exit?, next? }) to handle the turn with full conversation and speaker state access, or null/undefined (or { handled: false }) to fall through to authored topic matching.",
         [
-            new("event_id", ExprType.Text, "The open ask event (module:id).", "event"),
-            new("speaker_id", ExprType.Text, "Resolved speaker ID (the ID of the character who speaks, an authored speaker_id, or a speaker name; \"\" when unnamed)."),
-            new("speaker_name", ExprType.Text, "Active speaker display name, or \"\"."),
-            new("speaker_faction", ExprType.Text, "Active speaker faction, or \"\"."),
-            new("speaker_party", ExprType.Text, "ID of the party the speaker is in, or \"\"."),
-            new("attitude", ExprType.Number, "Current speaker's persisted dialogue attitude (0 when none)."),
-            new("raw_input", ExprType.Text, "Exact player-entered text."),
-            new("normalized_input", ExprType.Text, "Trimmed, punctuation-stripped lowercase text."),
-            new("verb", ExprType.Text, "Dialogue command verb used by the player: \"ask\", \"tell\", or \"\" for bare typed text."),
-            new("turn", ExprType.Number, "1-based turn number in the active conversation session."),
-            new("session_json", ExprType.Text, "Serialized JSON of the active conversation session ({ turn, speaker, prompt, topics, data })."),
-            new("persistent_json", ExprType.Text, "Serialized JSON of the speaker's persisted memory ({ attitude, meetings, asked_topics, once_topics, data })."),
+            HookField<DialogueInputQuery>.Text("event_id", "The open ask event (module:id).", q => q.EventId, "event"),
+            HookField<DialogueInputQuery>.Character("speaker", "The active speaker character, or null when unnamed or not a character.", q => q.SpeakerCharacterId ?? q.SpeakerId, nullable: true),
+            HookField<DialogueInputQuery>.Text("speaker_id", "Resolved speaker ID (the ID of the character who speaks, an authored speaker_id, or a speaker name; \"\" when unnamed).", q => q.SpeakerId),
+            HookField<DialogueInputQuery>.Text("speaker_name", "Active speaker display name, or \"\".", q => q.SpeakerName),
+            HookField<DialogueInputQuery>.Text("speaker_faction", "Active speaker faction, or \"\".", q => q.SpeakerFaction),
+            HookField<DialogueInputQuery>.Text("speaker_party", "ID of the party the speaker is in, or \"\".", q => q.SpeakerPartyId),
+            HookField<DialogueInputQuery>.Number("attitude", "Current speaker's persisted dialogue attitude (0 when none).", q => q.Attitude),
+            HookField<DialogueInputQuery>.Text("raw_input", "Exact player-entered text.", q => q.RawInput),
+            HookField<DialogueInputQuery>.Text("normalized_input", "Trimmed, punctuation-stripped lowercase text.", q => q.NormalizedInput),
+            HookField<DialogueInputQuery>.Text("verb", "Dialogue command verb used by the player: \"ask\", \"tell\", or \"\" for bare typed text.", q => q.Verb),
+            HookField<DialogueInputQuery>.Number("turn", "1-based turn number in the active conversation session.", q => q.Turn),
+            HookField<DialogueInputQuery>.Schema("session", DialogueSessionSchema, "Active conversation session ({ turn, speaker, prompt, topics, data }).", q => q.Session),
+            HookField<DialogueInputQuery>.Schema("persistent", DialoguePersistentSchema, "Speaker's persisted memory ({ attitude, meetings, asked_topics, once_topics, data }).", q => q.Persistent),
         ],
-        query =>
-        [
-            ("event_id", ScriptArg.Of(query.EventId)),
-            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
-            ("speaker_name", ScriptArg.Of(query.SpeakerName)),
-            ("speaker_faction", ScriptArg.Of(query.SpeakerFaction)),
-            ("speaker_party", ScriptArg.Of(query.SpeakerPartyId)),
-            ("attitude", ScriptArg.Of(query.Attitude)),
-            ("raw_input", ScriptArg.Of(query.RawInput)),
-            ("normalized_input", ScriptArg.Of(query.NormalizedInput)),
-            ("verb", ScriptArg.Of(query.Verb)),
-            ("turn", ScriptArg.Of(query.Turn)),
-            ("session_json", ScriptArg.Of(query.SessionJson)),
-            ("persistent_json", ScriptArg.Of(query.PersistentJson)),
-        ],
-        ExprType.Text,
-        answer => new DialogueInputAnswer(answer?.Text),
+        DialogueInputAnswerSchema,
+        answer => new DialogueInputAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
     /// <summary>Asked for each executed entry in a data-driven <c>action_table</c> definition.</summary>
     public static HookPoint<ActionTableOpcodeQuery, ActionTableOpcodeAnswer> ActionTableOpcode { get; } = new(
         "action_table.opcode",
-        "Asked when executing an entry in an `action_table` (from an `action_table` event or the `run_action_table` script operation), after any `when` guard and `chance` random gate succeed. Return a JSON object ({ handled?, text?, lines?, state?, next_index?, next_label?, call_table?, call_subtable?, call_index?, call_label?, return?, stop?, event? }) to execute opcode semantics and drive jumps, nested calls/returns, runtime-only state, or follow-up events, or null/undefined to fall through to the entry's static next/call/return/stop fields.",
+        "Asked when executing an entry in an `action_table` (from an `action_table` event or the `run_action_table` script operation), after any `when` guard and `chance` random gate succeed. Return a response object ({ handled?, text?, lines?, state?, next_index?, next_label?, call_table?, call_subtable?, call_index?, call_label?, return?, stop?, event? }) to execute opcode semantics and drive jumps, nested calls/returns, runtime-only state, or follow-up events, or null/undefined to fall through to the entry's static next/call/return/stop fields.",
         [
-            new("table", ExprType.Text, "Current action_table definition (module:id).", "action_table"),
-            new("subtable", ExprType.Text, "Current named sub-table inside `tables`, or \"\" for the root `entries` list."),
-            new("index", ExprType.Number, "0-based index of the current entry."),
-            new("label", ExprType.Text, "Optional `id` label of the current entry, or \"\"."),
-            new("opcode", ExprType.Text, "Entry opcode as text (for numeric opcodes, its invariant decimal string)."),
-            new("opcode_number", ExprType.Number, "Entry opcode as an integer when numeric, or -1 otherwise."),
-            new("args_json", ExprType.Text, "JSON array string of the entry's `args`."),
-            new("depth", ExprType.Number, "Current nested call stack depth (0 at top-level)."),
-            new("step", ExprType.Number, "1-based step count executed in this run."),
-            new("speaker_id", ExprType.Text, "Speaker context ID for this execution, or \"\"."),
-            new("state_json", ExprType.Text, "JSON object string of runtime-only execution state shared across frames in this run."),
+            HookField<ActionTableOpcodeQuery>.Text("table", "Current action_table definition (module:id).", q => q.Table, "action_table"),
+            HookField<ActionTableOpcodeQuery>.Text("subtable", "Current named sub-table inside `tables`, or \"\" for the root `entries` list.", q => q.Subtable),
+            HookField<ActionTableOpcodeQuery>.Number("index", "0-based index of the current entry.", q => q.Index),
+            HookField<ActionTableOpcodeQuery>.Text("label", "Optional `id` label of the current entry, or \"\".", q => q.Label),
+            HookField<ActionTableOpcodeQuery>.Text("opcode", "Entry opcode as text (for numeric opcodes, its invariant decimal string).", q => q.Opcode),
+            HookField<ActionTableOpcodeQuery>.Number("opcode_number", "Entry opcode as an integer when numeric, or -1 otherwise.", q => q.OpcodeNumber),
+            HookField<ActionTableOpcodeQuery>.Schema("args", new ScriptListType(ScriptAnyJsonType.Any), "The entry's `args` array.", q => q.Args),
+            HookField<ActionTableOpcodeQuery>.Number("depth", "Current nested call stack depth (0 at top-level).", q => q.Depth),
+            HookField<ActionTableOpcodeQuery>.Number("step", "1-based step count executed in this run.", q => q.Step),
+            HookField<ActionTableOpcodeQuery>.Character("speaker", "Speaker character for this execution, or null when unnamed or not a character.", q => q.SpeakerCharacterId ?? q.SpeakerId, nullable: true),
+            HookField<ActionTableOpcodeQuery>.Text("speaker_id", "Speaker context ID for this execution, or \"\".", q => q.SpeakerId),
+            HookField<ActionTableOpcodeQuery>.Schema("state", new ScriptMapType(ScriptUnionType.Scalar), "Runtime-only execution state shared across frames in this run.", q => q.State),
         ],
-        query =>
-        [
-            ("table", ScriptArg.Of(query.Table)),
-            ("subtable", ScriptArg.Of(query.Subtable)),
-            ("index", ScriptArg.Of(query.Index)),
-            ("label", ScriptArg.Of(query.Label)),
-            ("opcode", ScriptArg.Of(query.Opcode)),
-            ("opcode_number", ScriptArg.Of(query.OpcodeNumber)),
-            ("args_json", ScriptArg.Of(query.ArgsJson)),
-            ("depth", ScriptArg.Of(query.Depth)),
-            ("step", ScriptArg.Of(query.Step)),
-            ("speaker_id", ScriptArg.Of(query.SpeakerId)),
-            ("state_json", ScriptArg.Of(query.StateJson)),
-        ],
-        ExprType.Text,
-        answer => new ActionTableOpcodeAnswer(answer?.Text),
+        ActionTableOpcodeAnswerSchema,
+        answer => new ActionTableOpcodeAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
     /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, per-creation context, or UI choice metadata.</summary>
     public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
         "creation.step",
-        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `JSON.parse(q.draft_json)` exposes `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `equipment_items`, `pack_items`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return a JSON object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `context` (`Record<string, unknown>`) shallow-merges across stages (`null` deletes a key) into `draft_json.context` and `character_json.context`, `maps` is `Record<string, Record<string, number>>`, `bitsets` is `Record<string, number[]>`, and `equipment`/`pack`/`spells`/`portrait` grants are applied at stage `\"kits\"` (with `equipment`/`pack` entries accepting item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects for state keys enabled by the item definition); or return null/undefined for default creation rules. Examples: `{ when: q => q.stage === \"class\", run: () => JSON.stringify({ context: { age_days: roll(1000) - 1 + 6570 } }) }`; `{ when: q => q.stage === \"kits\", run: () => JSON.stringify({ pack: [{ item: \"elixir\", level: 5 }] }) }`.",
+        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `q.draft` exposes `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `equipment_items`, `pack_items`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return an override object ({ error?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `context` shallow-merges across stages (`null` deletes a key) into `draft.context` and `character.context`, `maps` is `Record<string, Record<string, number>>`, `bitsets` is `Record<string, number[]>`, and `equipment`/`pack`/`spells`/`portrait` grants are applied at stage `\"kits\"` (with `equipment`/`pack` entries accepting item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects for state keys enabled by the item definition); or return null/undefined for default creation rules. Examples: `{ when: q => q.stage === \"class\", run: () => ({ context: { age_days: roll(1000) - 1 + 6570 } }) }`; `{ when: q => q.stage === \"kits\", run: () => ({ pack: [{ item: \"elixir\", level: 5 }] }) }`.",
         [
-            new("stage", ExprType.Text, "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\"."),
-            new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
-            new("name", ExprType.Text, "Character name."),
-            new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
-            new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
-            new("draft_json", ExprType.Text, "JSON serialization of the live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`)."),
+            HookField<CreationStepQuery>.Text("stage", "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\".", q => q.Stage),
+            HookField<CreationStepQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
+            HookField<CreationStepQuery>.Text("name", "Character name.", q => q.Name),
+            HookField<CreationStepQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
+            HookField<CreationStepQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
+            HookField<CreationStepQuery>.Schema("draft", CreationDraftSchema, "Live character creation draft (traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`).", q => q.Draft),
         ],
-        query =>
-        [
-            ("stage", ScriptArg.Of(query.Stage)),
-            ("creation", ScriptArg.Of(query.Creation)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("race", ScriptArg.Of(query.Race)),
-            ("class_id", ScriptArg.Of(query.ClassId)),
-            ("draft_json", ScriptArg.Of(query.DraftJson)),
-        ],
-        ExprType.Text,
-        answer => new CreationStepAnswer(answer?.Text),
+        CreationStepAnswerSchema,
+        answer => new CreationStepAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
     /// <summary>Asked right before character creation completes to finalize stats, kits, spells, traits, tags, balances, portraits, pools, tracks, maps, or bitsets.</summary>
     public static HookPoint<CreationFinalizeQuery, CreationFinalizeAnswer> CreationFinalize { get; } = new(
         "creation.finalize",
-        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `JSON.parse(q.character_json)` includes `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max, base_max }>` where `max` is the effective play maximum including modifiers and `base_max` is the stored pre-modifier maximum), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `equipment_items`, `pack_items`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a JSON object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `equipment`/`pack` entries accept item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects, `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max?, base_max? }` (`max` sets the effective play maximum accounting for modifiers; `base_max` sets the stored base directly; tracks/pools are applied before validating `spells`), `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => { const c = JSON.parse(q.character_json); return JSON.stringify({ maps: { raw: { age_days: c.context.age_days } }, pools: { fire: { current: 5, max: 5 } } }); }`.",
+        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `q.character` includes `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max, base_max }>` where `max` is the effective play maximum including modifiers and `base_max` is the stored pre-modifier maximum), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `equipment_items`, `pack_items`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a patch object ({ error?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `equipment`/`pack` entries accept item IDs or `{ item, level?, charges?, count?, identified?, cursed?, state? }` objects, `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max?, base_max? }` (`max` sets the effective play maximum accounting for modifiers; `base_max` sets the stored base directly; tracks/pools are applied before validating `spells`), `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => ({ maps: { raw: { age_days: Number(q.character.context.age_days ?? 0) } }, pools: { fire: { current: 5, max: 5 } } })`.",
         [
-            new("creation", ExprType.Text, "The character-creation definition (module:id).", "character-creation"),
-            new("name", ExprType.Text, "Character name."),
-            new("race", ExprType.Text, "Selected race (module:id), or \"\"."),
-            new("class_id", ExprType.Text, "Selected primary class (module:id), or \"\"."),
-            new("character_json", ExprType.Text, "Serialized JSON summary of the completed character, including `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`."),
+            HookField<CreationFinalizeQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
+            HookField<CreationFinalizeQuery>.Text("name", "Character name.", q => q.Name),
+            HookField<CreationFinalizeQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
+            HookField<CreationFinalizeQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
+            HookField<CreationFinalizeQuery>.Schema("character", CreationCharacterSchema, "Summary of the completed character, including `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`.", q => q.Character),
         ],
-        query =>
-        [
-            ("creation", ScriptArg.Of(query.Creation)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("race", ScriptArg.Of(query.Race)),
-            ("class_id", ScriptArg.Of(query.ClassId)),
-            ("character_json", ScriptArg.Of(query.CharacterJson)),
-        ],
-        ExprType.Text,
-        answer => new CreationFinalizeAnswer(answer?.Text),
+        CreationFinalizeAnswerSchema,
+        answer => new CreationFinalizeAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
     /// <summary>Asked when importing a legacy binary or custom-format character file into a target ruleset/campaign.</summary>
     public static HookPoint<CharacterImportLegacyQuery, CharacterImportLegacyAnswer> CharacterImportLegacy { get; } = new(
         "character.import",
-        "Asked by `CharacterImport.ImportLegacy`, `tales character import <file> --format <id>` / `tales character roster import <file> --format <id>` (both default `--seed` to 1 under scope `tales.character` when omitted), and `manage_roster` (`import_legacy`, using campaign dice unless `seed` decimal text is supplied) to decode a legacy binary or external character record into canonical Tales character JSON. Return a JSON object (either a canonical CharacterFile object or `{ character, story_flags?, maps?, bitsets?, log?, error? }`), or null/undefined if this handler does not recognize the format.",
+        "Asked by `CharacterImport.ImportLegacy`, `tales character import <file> --format <id>` / `tales character roster import <file> --format <id>` (both default `--seed` to 1 under scope `tales.character` when omitted), and `manage_roster` (`import_legacy`, using campaign dice unless `seed` decimal text is supplied) to decode a legacy binary or external character record into canonical Tales character data. Return a canonical CharacterFile object or wrapper `{ character, story_flags?, maps?, bitsets?, log?, error? }`, or null/undefined if this handler does not recognize the format.",
         [
-            new("format", ExprType.Text, "Requested legacy format identifier (for example \"w6-432\" or \"auto\")."),
-            new("source", ExprType.Text, "Source file path or label."),
-            new("byte_length", ExprType.Number, "Exact byte length of the raw input record."),
-            new("data_base64", ExprType.Text, "Base64-encoded raw bytes of the legacy character record."),
-            new("ruleset", ExprType.Text, "Target ruleset module ID."),
-            new("campaign", ExprType.Text, "Target campaign qualified ID (module:id), or \"\"."),
+            HookField<CharacterImportLegacyQuery>.Text("format", "Requested legacy format identifier (for example \"w6-432\" or \"auto\").", q => q.Format),
+            HookField<CharacterImportLegacyQuery>.Text("source", "Source file path or label.", q => q.Source),
+            HookField<CharacterImportLegacyQuery>.Number("byte_length", "Exact byte length of the raw input record.", q => q.ByteLength),
+            HookField<CharacterImportLegacyQuery>.Text("data_base64", "Base64-encoded raw bytes of the legacy character record.", q => q.DataBase64),
+            HookField<CharacterImportLegacyQuery>.Text("ruleset", "Target ruleset module ID.", q => q.Ruleset),
+            HookField<CharacterImportLegacyQuery>.Text("campaign", "Target campaign qualified ID (module:id), or \"\".", q => q.Campaign),
         ],
-        query =>
-        [
-            ("format", ScriptArg.Of(query.Format)),
-            ("source", ScriptArg.Of(query.Source)),
-            ("byte_length", ScriptArg.Of(query.ByteLength)),
-            ("data_base64", ScriptArg.Of(query.DataBase64)),
-            ("ruleset", ScriptArg.Of(query.Ruleset)),
-            ("campaign", ScriptArg.Of(query.Campaign)),
-        ],
-        ExprType.Text,
-        answer => new CharacterImportLegacyAnswer(answer?.Text),
+        CharacterImportAnswerSchema,
+        answer => new CharacterImportLegacyAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -1251,11 +1364,7 @@ public static class RpgHooks
         "crafting.recipes",
         "Optional hook invoked by `recipes` when no static ruleset crafting recipes are available, allowing board-puzzle or custom campaigns to supply their own recipe list text (or call say() and return a string).",
         [
-            new("area", ExprType.Text, "Current area qualified ID (module:id).", "area"),
-        ],
-        query =>
-        [
-            ("area", ScriptArg.Of(query.Area)),
+            HookField<RecipesListQuery>.Text("area", "Current area qualified ID (module:id).", q => q.Area, "area"),
         ],
         ExprType.Text,
         answer => new RecipesListAnswer(answer?.Text),
@@ -1266,35 +1375,18 @@ public static class RpgHooks
         "item.use",
         "Asked when a character uses a carried or equipped item copy in any context (\"field\", \"combat\", \"menu\", \"character\", or custom). Return true to handle the item use in TypeScript (skipping default device_spell / use / combat_use), or false/null/undefined to fall through.",
         [
-            new("context", ExprType.Text, "Use context name (\"field\", \"combat\", \"menu\", \"character\", or custom)."),
-            new("actor", ExprType.Text, "Display name of the character using the item."),
-            new("actor_id", ExprType.Text, "Stable character or combatant ID of the user."),
-            new("target", ExprType.Text, "Character ID of the party member it targets, in a fight or out of one. For another target, its combatant ID in a fight, or the target as it was typed; \"\" with no target."),
-            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
-            new("place", ExprType.Text, "Canonical item copy place handle (or combat item key)."),
-            new("charges", ExprType.Number, "Remaining charges on this copy (-1 when untracked)."),
-            new("count", ExprType.Number, "Stack count on this copy (1 when not stackable)."),
-            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
-            new("identified", ExprType.Boolean, "True when this copy is identified."),
-            new("cursed", ExprType.Boolean, "True when this copy is cursed."),
-            new("power", ExprType.Number, "Requested power level (0 when unspecified)."),
-            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
-        ],
-        query =>
-        [
-            ("context", ScriptArg.Of(query.Context)),
-            ("actor", ScriptArg.Of(query.Actor)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("target", ScriptArg.Of(query.Target)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("place", ScriptArg.Of(query.Place)),
-            ("charges", ScriptArg.Of(query.Charges)),
-            ("count", ScriptArg.Of(query.Count)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("identified", ScriptArg.Of(query.Identified)),
-            ("cursed", ScriptArg.Of(query.Cursed)),
-            ("power", ScriptArg.Of(query.Power)),
-            ("state", ScriptArg.Map(query.State)),
+            HookField<ItemUseQuery>.Text("context", "Use context name (\"field\", \"combat\", \"menu\", \"character\", or custom).", q => q.Context),
+            HookField<ItemUseQuery>.Character("actor", "The character using the item.", q => q.ActorId),
+            HookField<ItemUseQuery>.Text("target", "Character ID of the party member it targets, in a fight or out of one. For another target, its combatant ID in a fight, or the target as it was typed; \"\" with no target.", q => q.Target),
+            HookField<ItemUseQuery>.Text("item", "Qualified item definition ID (module:id).", q => q.Item, "item"),
+            HookField<ItemUseQuery>.Text("place", "Canonical item copy place handle (or combat item key).", q => q.Place),
+            HookField<ItemUseQuery>.Number("charges", "Remaining charges on this copy (-1 when untracked).", q => q.Charges),
+            HookField<ItemUseQuery>.Number("count", "Stack count on this copy (1 when not stackable).", q => q.Count),
+            HookField<ItemUseQuery>.Number("level", "Per-copy item level (0 when not declared).", q => q.Level),
+            HookField<ItemUseQuery>.Boolean("identified", "True when this copy is identified.", q => q.Identified),
+            HookField<ItemUseQuery>.Boolean("cursed", "True when this copy is cursed.", q => q.Cursed),
+            HookField<ItemUseQuery>.Number("power", "Requested power level (0 when unspecified).", q => q.Power),
+            HookField<ItemUseQuery>.ScalarMap("state", "All per-copy state values on this item copy.", q => q.State),
         ],
         ExprType.Boolean,
         answer => new ItemUseAnswer(answer?.Boolean),
@@ -1307,33 +1399,17 @@ public static class RpgHooks
         "item.identify",
         "Asked when identifying an item copy in any context (\"field\", \"shop\", \"spell\", \"script\", or custom). Return true if the script handled the attempt (succeeded, failed, or triggered side effects), or false/null/undefined to run the default identify flow.",
         [
-            new("context", ExprType.Text, "Identify context (\"field\", \"shop\", \"spell\", \"script\", or custom)."),
-            new("actor", ExprType.Text, "Display name of the acting party member (or \"\" when none)."),
-            new("actor_id", ExprType.Text, "Stable character ID of the acting party member (or \"\" when none)."),
-            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
-            new("place", ExprType.Text, "Canonical item copy place handle."),
-            new("identified", ExprType.Boolean, "Whether the copy is currently identified."),
-            new("cursed", ExprType.Boolean, "Whether the copy is cursed."),
-            new("charges", ExprType.Number, "Remaining charges (-1 when untracked)."),
-            new("count", ExprType.Number, "Stack count."),
-            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
-            new("cost", ExprType.Number, "Listed service cost (0 for non-shop identify)."),
-            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
-        ],
-        query =>
-        [
-            ("context", ScriptArg.Of(query.Context)),
-            ("actor", ScriptArg.Of(query.Actor)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("place", ScriptArg.Of(query.Place)),
-            ("identified", ScriptArg.Of(query.Identified)),
-            ("cursed", ScriptArg.Of(query.Cursed)),
-            ("charges", ScriptArg.Of(query.Charges)),
-            ("count", ScriptArg.Of(query.Count)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("cost", ScriptArg.Of(query.Cost)),
-            ("state", ScriptArg.Map(query.State)),
+            HookField<ItemIdentifyQuery>.Text("context", "Identify context (\"field\", \"shop\", \"spell\", \"script\", or custom).", q => q.Context),
+            HookField<ItemIdentifyQuery>.Character("actor", "The acting party member, or null when none.", q => q.ActorId, nullable: true),
+            HookField<ItemIdentifyQuery>.Text("item", "Qualified item definition ID (module:id).", q => q.Item, "item"),
+            HookField<ItemIdentifyQuery>.Text("place", "Canonical item copy place handle.", q => q.Place),
+            HookField<ItemIdentifyQuery>.Boolean("identified", "Whether the copy is currently identified.", q => q.Identified),
+            HookField<ItemIdentifyQuery>.Boolean("cursed", "Whether the copy is cursed.", q => q.Cursed),
+            HookField<ItemIdentifyQuery>.Number("charges", "Remaining charges (-1 when untracked).", q => q.Charges),
+            HookField<ItemIdentifyQuery>.Number("count", "Stack count.", q => q.Count),
+            HookField<ItemIdentifyQuery>.Number("level", "Per-copy item level (0 when not declared).", q => q.Level),
+            HookField<ItemIdentifyQuery>.Number("cost", "Listed service cost (0 for non-shop identify).", q => q.Cost),
+            HookField<ItemIdentifyQuery>.ScalarMap("state", "All per-copy state values on this item copy.", q => q.State),
         ],
         ExprType.Boolean,
         answer => new ItemIdentifyAnswer(answer?.Boolean),
@@ -1346,29 +1422,15 @@ public static class RpgHooks
         "item.recharge",
         "Asked when recharging a charged item copy in any context (\"field\", \"shop\", \"spell\", \"script\", or custom). Return true if the script handled the recharge attempt (including failure or destroying the item), or false/null/undefined to run the default recharge.",
         [
-            new("context", ExprType.Text, "Recharge context (\"field\", \"shop\", \"spell\", \"script\", or custom)."),
-            new("actor", ExprType.Text, "Display name of the acting party member."),
-            new("actor_id", ExprType.Text, "Stable character ID of the acting party member."),
-            new("item", ExprType.Text, "Qualified item definition ID (module:id).", "item"),
-            new("place", ExprType.Text, "Canonical item copy place handle."),
-            new("charges", ExprType.Number, "Current charges (-1 when untracked)."),
-            new("max_charges", ExprType.Number, "Maximum charges from max_charges or initial charges (-1 when untracked)."),
-            new("level", ExprType.Number, "Per-copy item level (0 when not declared)."),
-            new("add", ExprType.Number, "Requested charges to add (0 when unspecified / fill to max)."),
-            ScriptField.ScalarMap("state", "All per-copy state values on this item copy."),
-        ],
-        query =>
-        [
-            ("context", ScriptArg.Of(query.Context)),
-            ("actor", ScriptArg.Of(query.Actor)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("item", ScriptArg.Of(query.Item)),
-            ("place", ScriptArg.Of(query.Place)),
-            ("charges", ScriptArg.Of(query.Charges)),
-            ("max_charges", ScriptArg.Of(query.MaxCharges)),
-            ("level", ScriptArg.Of(query.Level)),
-            ("add", ScriptArg.Of(query.Add)),
-            ("state", ScriptArg.Map(query.State)),
+            HookField<ItemRechargeQuery>.Text("context", "Recharge context (\"field\", \"shop\", \"spell\", \"script\", or custom).", q => q.Context),
+            HookField<ItemRechargeQuery>.Character("actor", "The acting party member.", q => q.ActorId),
+            HookField<ItemRechargeQuery>.Text("item", "Qualified item definition ID (module:id).", q => q.Item, "item"),
+            HookField<ItemRechargeQuery>.Text("place", "Canonical item copy place handle.", q => q.Place),
+            HookField<ItemRechargeQuery>.Number("charges", "Current charges (-1 when untracked).", q => q.Charges),
+            HookField<ItemRechargeQuery>.Number("max_charges", "Maximum charges from max_charges or initial charges (-1 when untracked).", q => q.MaxCharges),
+            HookField<ItemRechargeQuery>.Number("level", "Per-copy item level (0 when not declared).", q => q.Level),
+            HookField<ItemRechargeQuery>.Number("add", "Requested charges to add (0 when unspecified / fill to max).", q => q.Add),
+            HookField<ItemRechargeQuery>.ScalarMap("state", "All per-copy state values on this item copy.", q => q.State),
         ],
         ExprType.Boolean,
         answer => new ItemRechargeAnswer(answer?.Boolean),
@@ -1401,26 +1463,17 @@ public static class RpgHooks
     /// <summary>Asked at the start of each round in action_slots combat mode to build or adjust the round's tick schedule.</summary>
     public static HookPoint<CombatScheduleQuery, CombatScheduleAnswer> CombatSchedule { get; } = new(
         "combat.schedule",
-        "Asked at the start of each round when combat.schedule.mode is \"action_slots\" (after combat.round_start). Handlers may call op({ op: \"schedule_slot\", ... }) / op({ op: \"set_combat_order\", ... }) and return \"scheduled\", OR return a JSON array of slot objects [{ actor, tick, slot?, order?, action?, targets?, tag?, priority? }]. Return null/undefined without scheduling slots to fall back to default initiative-mapped slots.",
+        "Asked at the start of each round when combat.schedule.mode is \"action_slots\" (after combat.round_start). Handlers may call op({ op: \"schedule_slot\", ... }) / op({ op: \"set_combat_order\", ... }) and return \"scheduled\", OR return an array of slot objects [{ actor, tick, slot?, order?, action?, targets?, tag?, priority? }] (or { slots: [...] }). Return null/undefined without scheduling slots to fall back to default initiative-mapped slots.",
         [
-            new("round", ExprType.Number, "The 1-based combat round number."),
-            new("combat", ExprType.Text, "The combat definition (module:id).", "combat"),
-            new("ticks_per_round", ExprType.Number, "Configured ticks per round."),
-            new("direction", ExprType.Text, "Timeline progression direction: \"descending\" or \"ascending\"."),
-            new("max_slots", ExprType.Number, "Configured maximum default action slots per combatant per round."),
-            new("actors", ExprType.Text, "Stable IDs of all living (non-defeated, non-escaped) combatants in deterministic order.", List: true),
+            HookField<CombatScheduleQuery>.Number("round", "The 1-based combat round number.", q => q.Round),
+            HookField<CombatScheduleQuery>.Text("combat", "The combat definition (module:id).", q => q.Combat, "combat"),
+            HookField<CombatScheduleQuery>.Number("ticks_per_round", "Configured ticks per round.", q => q.TicksPerRound),
+            HookField<CombatScheduleQuery>.Text("direction", "Timeline progression direction: \"descending\" or \"ascending\".", q => q.Direction),
+            HookField<CombatScheduleQuery>.Number("max_slots", "Configured maximum default action slots per combatant per round.", q => q.MaxSlots),
+            HookField<CombatScheduleQuery>.Characters("actors", "All living (non-defeated, non-escaped) combatants in deterministic order.", q => q.Actors),
         ],
-        query =>
-        [
-            ("round", ScriptArg.Of(query.Round)),
-            ("combat", ScriptArg.Of(query.Combat)),
-            ("ticks_per_round", ScriptArg.Of(query.TicksPerRound)),
-            ("direction", ScriptArg.Of(query.Direction)),
-            ("max_slots", ScriptArg.Of(query.MaxSlots)),
-            ("actors", ScriptArg.List(query.Actors)),
-        ],
-        ExprType.Text,
-        answer => new CombatScheduleAnswer(answer?.Text),
+        CombatScheduleAnswerSchema,
+        answer => new CombatScheduleAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -1451,46 +1504,27 @@ public static class RpgHooks
     /// <summary>Read-only hook asked when computing legal actions for a combatant in combat.</summary>
     public static HookPoint<CombatLegalActionsQuery, CombatLegalActionsAnswer> CombatLegalActions { get; } = new(
         "combat.legal_actions",
-        "Read-only hook asked when evaluating legal actions for a combatant (manual decisions, automatic turns, and action submission). Return a JSON array of permitted choice/action/spell/item IDs, or a JSON object { \"allow\"?: [...], \"deny\"?: [...] }, or null/undefined to keep the default legal actions.",
+        "Read-only hook asked when evaluating legal actions for a combatant (manual decisions, automatic turns, and action submission). Return an array of permitted choice/action/spell/item IDs, or an object { allow?: [...], deny?: [...] }, or null/undefined to keep the default legal actions.",
         [
-            new("round", ExprType.Number, "The 1-based combat round number."),
-            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode)."),
-            new("slot_index", ExprType.Number, "Current 0-based action slot index (-1 in initiative mode)."),
-            new("actor_id", ExprType.Text, "Stable combatant ID."),
-            new("actor_name", ExprType.Text, "Combatant display name."),
-            new("side", ExprType.Number, "Combatant side index (0 = party, 1 = enemies)."),
-            new("group", ExprType.Number, "Combatant group index."),
-            new("row", ExprType.Number, "Combatant formation row (1 = front)."),
-            new("depth", ExprType.Number, "Number of standing allies directly ahead of this combatant."),
-            new("order", ExprType.Text, "Current rule-defined battle order tag for this combatant (empty if unset)."),
-            new("stance", ExprType.Text, "Current rule-defined stance tag for this combatant (empty if unset)."),
-            new("conditions", ExprType.Text, "Qualified IDs of active conditions on this combatant.", List: true),
-            new("equipment", ExprType.Text, "Qualified IDs of equipped items on this combatant.", List: true),
-            new("action_ids", ExprType.Text, "Candidate choice/action/use IDs currently legal before filtering.", List: true),
-            new("action_names", ExprType.Text, "Candidate action display names parallel to action_ids.", List: true),
-            new("candidates_json", ExprType.Text, "JSON array of per-use candidate metadata [{ id, action_id, name, range, item_id, item_charges, spell_id, is_move, targets: [{ id, distance, row }] }] for target-, range-, and resource-dependent rules."),
+            HookField<CombatLegalActionsQuery>.Number("round", "The 1-based combat round number.", q => q.Round),
+            HookField<CombatLegalActionsQuery>.Number("tick", "Current timeline tick (0 in initiative mode).", q => q.Tick),
+            HookField<CombatLegalActionsQuery>.Number("slot_index", "Current 0-based action slot index (-1 in initiative mode).", q => q.SlotIndex),
+            HookField<CombatLegalActionsQuery>.Character("actor", "The acting combatant.", q => q.ActorId),
+            HookField<CombatLegalActionsQuery>.Text("actor_name", "Combatant display name.", q => q.ActorName),
+            HookField<CombatLegalActionsQuery>.Number("side", "Combatant side index (0 = party, 1 = enemies).", q => q.Side),
+            HookField<CombatLegalActionsQuery>.Number("group", "Combatant group index.", q => q.Group),
+            HookField<CombatLegalActionsQuery>.Number("row", "Combatant formation row (1 = front).", q => q.Row),
+            HookField<CombatLegalActionsQuery>.Number("depth", "Number of standing allies directly ahead of this combatant.", q => q.Depth),
+            HookField<CombatLegalActionsQuery>.Text("order", "Current rule-defined battle order tag for this combatant (empty if unset).", q => q.Order),
+            HookField<CombatLegalActionsQuery>.Text("stance", "Current rule-defined stance tag for this combatant (empty if unset).", q => q.Stance),
+            HookField<CombatLegalActionsQuery>.TextList("conditions", "Qualified IDs of active conditions on this combatant.", q => q.Conditions),
+            HookField<CombatLegalActionsQuery>.TextList("equipment", "Qualified IDs of equipped items on this combatant.", q => q.Equipment),
+            HookField<CombatLegalActionsQuery>.TextList("action_ids", "Candidate choice/action/use IDs currently legal before filtering.", q => q.ActionIds),
+            HookField<CombatLegalActionsQuery>.TextList("action_names", "Candidate action display names parallel to action_ids.", q => q.ActionNames),
+            HookField<CombatLegalActionsQuery>.Schema("candidates", CombatCandidatesSchema, "Per-use candidate metadata [{ id, action_id, name, range, item_id, item_charges, spell_id, is_move, targets: [{ id, distance, row }] }] for target-, range-, and resource-dependent rules.", q => q.Candidates),
         ],
-        query =>
-        [
-            ("round", ScriptArg.Of(query.Round)),
-            ("tick", ScriptArg.Of(query.Tick)),
-            ("slot_index", ScriptArg.Of(query.SlotIndex)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("actor_name", ScriptArg.Of(query.ActorName)),
-            ("side", ScriptArg.Of(query.Side)),
-            ("group", ScriptArg.Of(query.Group)),
-            ("row", ScriptArg.Of(query.Row)),
-            ("depth", ScriptArg.Of(query.Depth)),
-            ("order", ScriptArg.Of(query.Order)),
-            ("stance", ScriptArg.Of(query.Stance)),
-            ("conditions", ScriptArg.List(query.Conditions)),
-            ("equipment", ScriptArg.List(query.Equipment)),
-            ("action_ids", ScriptArg.List(query.ActionIds)),
-            ("action_names", ScriptArg.List(query.ActionNames)),
-            ("candidates_json", ScriptArg.Of(query.CandidatesJson)),
-        ],
-        ExprType.Text,
-        answer => new CombatLegalActionsAnswer(answer?.Text),
+        CombatLegalActionsAnswerSchema,
+        answer => new CombatLegalActionsAnswer(answer),
         readOnly: true,
         answerMayBeNull: true,
         nullPasses: true);
@@ -1500,41 +1534,22 @@ public static class RpgHooks
         "combat.order",
         "Asked when a combatant's scheduled slot begins (phase: \"execute\") or when an action is committed (phase: \"commit\"). Return true if the script fully handled the order/slot (for example activating a PARRY stance, scheduling a counterattack slot, or resolving custom effects via apply/schedule_slot/set_combat_order); return false/null to continue with default turn or action resolution.",
         [
-            new("phase", ExprType.Text, "Lifecycle phase: \"execute\" (start of a scheduled slot/turn) or \"commit\" (right before an action executes)."),
-            new("round", ExprType.Number, "The 1-based combat round number."),
-            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode)."),
-            new("slot_id", ExprType.Text, "Current scheduled slot ID (empty in initiative mode)."),
-            new("slot_index", ExprType.Number, "Current 0-based slot index (-1 in initiative mode)."),
-            new("actor_id", ExprType.Text, "Stable combatant ID."),
-            new("actor_name", ExprType.Text, "Combatant display name."),
-            new("side", ExprType.Number, "Combatant side index (0 = party, 1 = enemies)."),
-            new("group", ExprType.Number, "Combatant group index."),
-            new("row", ExprType.Number, "Combatant formation row (1 = front)."),
-            new("order", ExprType.Text, "Rule-defined battle order tag for this slot or combatant."),
-            new("stance", ExprType.Text, "Rule-defined stance tag for this combatant."),
-            new("action_id", ExprType.Text, "Scheduled or chosen action ID (empty if none)."),
-            new("action_name", ExprType.Text, "Chosen action display name (empty if none)."),
-            new("targets", ExprType.Text, "Stable IDs of scheduled or chosen target combatants.", List: true),
-            new("tag", ExprType.Text, "Optional metadata tag carried by the scheduled slot."),
-        ],
-        query =>
-        [
-            ("phase", ScriptArg.Of(query.Phase)),
-            ("round", ScriptArg.Of(query.Round)),
-            ("tick", ScriptArg.Of(query.Tick)),
-            ("slot_id", ScriptArg.Of(query.SlotId)),
-            ("slot_index", ScriptArg.Of(query.SlotIndex)),
-            ("actor_id", ScriptArg.Of(query.ActorId)),
-            ("actor_name", ScriptArg.Of(query.ActorName)),
-            ("side", ScriptArg.Of(query.Side)),
-            ("group", ScriptArg.Of(query.Group)),
-            ("row", ScriptArg.Of(query.Row)),
-            ("order", ScriptArg.Of(query.Order)),
-            ("stance", ScriptArg.Of(query.Stance)),
-            ("action_id", ScriptArg.Of(query.ActionId)),
-            ("action_name", ScriptArg.Of(query.ActionName)),
-            ("targets", ScriptArg.List(query.Targets)),
-            ("tag", ScriptArg.Of(query.Tag)),
+            HookField<CombatOrderQuery>.Text("phase", "Lifecycle phase: \"execute\" (start of a scheduled slot/turn) or \"commit\" (right before an action executes).", q => q.Phase),
+            HookField<CombatOrderQuery>.Number("round", "The 1-based combat round number.", q => q.Round),
+            HookField<CombatOrderQuery>.Number("tick", "Current timeline tick (0 in initiative mode).", q => q.Tick),
+            HookField<CombatOrderQuery>.Text("slot_id", "Current scheduled slot ID (empty in initiative mode).", q => q.SlotId),
+            HookField<CombatOrderQuery>.Number("slot_index", "Current 0-based slot index (-1 in initiative mode).", q => q.SlotIndex),
+            HookField<CombatOrderQuery>.Character("actor", "The acting combatant.", q => q.ActorId),
+            HookField<CombatOrderQuery>.Text("actor_name", "Combatant display name.", q => q.ActorName),
+            HookField<CombatOrderQuery>.Number("side", "Combatant side index (0 = party, 1 = enemies).", q => q.Side),
+            HookField<CombatOrderQuery>.Number("group", "Combatant group index.", q => q.Group),
+            HookField<CombatOrderQuery>.Number("row", "Combatant formation row (1 = front).", q => q.Row),
+            HookField<CombatOrderQuery>.Text("order", "Rule-defined battle order tag for this slot or combatant.", q => q.Order),
+            HookField<CombatOrderQuery>.Text("stance", "Rule-defined stance tag for this combatant.", q => q.Stance),
+            HookField<CombatOrderQuery>.Text("action_id", "Scheduled or chosen action ID (empty if none).", q => q.ActionId),
+            HookField<CombatOrderQuery>.Text("action_name", "Chosen action display name (empty if none).", q => q.ActionName),
+            HookField<CombatOrderQuery>.Characters("targets", "Scheduled or chosen target combatants.", q => q.Targets),
+            HookField<CombatOrderQuery>.Text("tag", "Optional metadata tag carried by the scheduled slot.", q => q.Tag),
         ],
         ExprType.Boolean,
         answer => new CombatOrderAnswer(answer?.Boolean),
@@ -1673,29 +1688,16 @@ public static class RpgHooks
         "rest.tick",
         "Asked on each tick/period of a timed rest (after advancing that tick's time, before wandering/ambush/recovery). Handlers may roll dice, run roaming-party simulation turns (advance_roaming), apply partial recovery/aging, or start dynamic encounters. Return null/\"continue\" to keep resting, \"interrupt\" to abort rest without final restoration, \"complete\" to finish rest early with final restoration, or an event qualified ID (module:id) to interrupt and chain into that event.",
         [
-            new("event", ExprType.Text, "The rest event (module:id).", "event"),
-            new("policy", ExprType.Text, "The resting policy (module:id).", "resting"),
-            new("area", ExprType.Text, "Current area (module:id).", "area"),
-            new("x", ExprType.Number, "Current party X coordinate."),
-            new("y", ExprType.Number, "Current party Y coordinate."),
-            new("period", ExprType.Number, "1-based index of this rest tick/period."),
-            new("periods", ExprType.Number, "Total configured rest ticks/periods."),
-            new("unit", ExprType.Text, "Resting policy unit: \"rounds\", \"minutes\", \"hours\", or \"days\"."),
-            new("elapsed_hours", ExprType.Number, "Cumulative hours elapsed in this rest so far."),
-            new("is_check_tick", ExprType.Boolean, "True when period is a multiple of check_every (the configured periodic check cadence)."),
-        ],
-        query =>
-        [
-            ("event", ScriptArg.Of(query.Event)),
-            ("policy", ScriptArg.Of(query.Policy)),
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("period", ScriptArg.Of(query.Period)),
-            ("periods", ScriptArg.Of(query.Periods)),
-            ("unit", ScriptArg.Of(query.Unit)),
-            ("elapsed_hours", ScriptArg.Of(query.ElapsedHours)),
-            ("is_check_tick", ScriptArg.Of(query.IsCheckTick)),
+            HookField<RestTickQuery>.Text("event", "The rest event (module:id).", q => q.Event, "event"),
+            HookField<RestTickQuery>.Text("policy", "The resting policy (module:id).", q => q.Policy, "resting"),
+            HookField<RestTickQuery>.Text("area", "Current area (module:id).", q => q.Area, "area"),
+            HookField<RestTickQuery>.Number("x", "Current party X coordinate.", q => q.X),
+            HookField<RestTickQuery>.Number("y", "Current party Y coordinate.", q => q.Y),
+            HookField<RestTickQuery>.Number("period", "1-based index of this rest tick/period.", q => q.Period),
+            HookField<RestTickQuery>.Number("periods", "Total configured rest ticks/periods.", q => q.Periods),
+            HookField<RestTickQuery>.Text("unit", "Resting policy unit: \"rounds\", \"minutes\", \"hours\", or \"days\".", q => q.Unit),
+            HookField<RestTickQuery>.Number("elapsed_hours", "Cumulative hours elapsed in this rest so far.", q => q.ElapsedHours),
+            HookField<RestTickQuery>.Boolean("is_check_tick", "True when period is a multiple of check_every (the configured periodic check cadence).", q => q.IsCheckTick),
         ],
         ExprType.Text,
         answer => new RestTickAnswer(answer?.Text),
@@ -1705,38 +1707,23 @@ public static class RpgHooks
     /// <summary>Asked when an area wandering encounter check triggers to select an encounter ID or compose dynamic groups.</summary>
     public static HookPoint<WanderingSelectQuery, WanderingSelectAnswer> WanderingSelectEncounter { get; } = new(
         "wandering.select_encounter",
-        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or a JSON object { name?, combat?, event?, encounter?, groups?: [{ character, count, row?, group? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
+        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or an object { name?, combat?, event?, encounter?, groups?: [{ character, count, row?, group?, level?, identified? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
         [
-            new("area", ExprType.Text, "Current area (module:id).", "area"),
-            new("zone", ExprType.Text, "Current cell zone or continuous surface ID (empty when none)."),
-            new("x", ExprType.Number, "Current party X coordinate."),
-            new("y", ExprType.Number, "Current party Y coordinate."),
-            new("steps", ExprType.Number, "Total exploration steps."),
-            new("turns", ExprType.Number, "Total exploration turns."),
-            new("hour", ExprType.Number, "Current calendar hour of day."),
-            new("is_day", ExprType.Boolean, "True during daylight hours."),
-            new("elapsed_days", ExprType.Number, "Total elapsed campaign days."),
-            new("party_count", ExprType.Number, "Number of active party members."),
-            new("party_avg_level", ExprType.Number, "Average level of active party members."),
-            new("party_max_level", ExprType.Number, "Maximum level among active party members."),
+            HookField<WanderingSelectQuery>.Text("area", "Current area (module:id).", q => q.Area, "area"),
+            HookField<WanderingSelectQuery>.Text("zone", "Current cell zone or continuous surface ID (empty when none).", q => q.Zone),
+            HookField<WanderingSelectQuery>.Number("x", "Current party X coordinate.", q => q.X),
+            HookField<WanderingSelectQuery>.Number("y", "Current party Y coordinate.", q => q.Y),
+            HookField<WanderingSelectQuery>.Number("steps", "Total exploration steps.", q => q.Steps),
+            HookField<WanderingSelectQuery>.Number("turns", "Total exploration turns.", q => q.Turns),
+            HookField<WanderingSelectQuery>.Number("hour", "Current calendar hour of day.", q => q.Hour),
+            HookField<WanderingSelectQuery>.Boolean("is_day", "True during daylight hours.", q => q.IsDay),
+            HookField<WanderingSelectQuery>.Number("elapsed_days", "Total elapsed campaign days.", q => q.ElapsedDays),
+            HookField<WanderingSelectQuery>.Number("party_count", "Number of active party members.", q => q.PartyCount),
+            HookField<WanderingSelectQuery>.Number("party_avg_level", "Average level of active party members.", q => q.PartyAvgLevel),
+            HookField<WanderingSelectQuery>.Number("party_max_level", "Maximum level among active party members.", q => q.PartyMaxLevel),
         ],
-        query =>
-        [
-            ("area", ScriptArg.Of(query.Area)),
-            ("zone", ScriptArg.Of(query.Zone)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("steps", ScriptArg.Of(query.Steps)),
-            ("turns", ScriptArg.Of(query.Turns)),
-            ("hour", ScriptArg.Of(query.Hour)),
-            ("is_day", ScriptArg.Of(query.IsDay)),
-            ("elapsed_days", ScriptArg.Of(query.ElapsedDays)),
-            ("party_count", ScriptArg.Of(query.PartyCount)),
-            ("party_avg_level", ScriptArg.Of(query.PartyAvgLevel)),
-            ("party_max_level", ScriptArg.Of(query.PartyMaxLevel)),
-        ],
-        ExprType.Text,
-        answer => new WanderingSelectAnswer(answer?.Text),
+        WanderingSelectAnswerSchema,
+        answer => new WanderingSelectAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -1745,43 +1732,23 @@ public static class RpgHooks
         "roaming.turn",
         "Asked at each turn of each party that has a route (before default fixed-route stepping): every hour of calendar time, or the campaign's roaming_turn_minutes, and on advance_roaming. A handler may move it on the map (set_position) or in the module's own world (set_party with location), trade its goods (transfer_item, give_currency), or have it meet the player (engage, start_combat with against). Return true if this hook handled the party's turn (skipping default route movement); return false/null to run the default route schedule.",
         [
-            new("party", ExprType.Text, "The party's ID."),
-            new("name", ExprType.Text, "Its name."),
-            new("members", ExprType.Text, "IDs of its members, in order.", List: true),
-            new("leader", ExprType.Text, "ID of the member who leads it now."),
-            new("area", ExprType.Text, "Its area (module:id), or \"\" when it is on no map.", "area"),
-            new("x", ExprType.Number, "Its X coordinate."),
-            new("y", ExprType.Number, "Its Y coordinate."),
-            new("location", ExprType.Text, "Where it is in the module's own idea of the world, or \"\"."),
-            new("target_location", ExprType.Text, "Where it is going in the module's own idea of the world, or \"\"."),
-            new("on_route", ExprType.Boolean, "Whether it follows its route."),
-            new("route_index", ExprType.Number, "The route stop it is at, from 0."),
-            new("wait_remaining", ExprType.Number, "Turns until it leaves that stop."),
-            new("next_stop", ExprType.Number, "The stop it goes to then, or the first after it whose when holds."),
-            new("player_area", ExprType.Text, "Player party's current area (module:id).", "area"),
-            new("player_x", ExprType.Number, "Player party's X coordinate."),
-            new("player_y", ExprType.Number, "Player party's Y coordinate."),
-            new("same_area", ExprType.Boolean, "Whether it is in the player's current area."),
-        ],
-        query =>
-        [
-            ("party", ScriptArg.Of(query.Party)),
-            ("name", ScriptArg.Of(query.Name)),
-            ("members", ScriptArg.List(query.Members)),
-            ("leader", ScriptArg.Of(query.Leader)),
-            ("area", ScriptArg.Of(query.Area)),
-            ("x", ScriptArg.Of(query.X)),
-            ("y", ScriptArg.Of(query.Y)),
-            ("location", ScriptArg.Of(query.Location)),
-            ("target_location", ScriptArg.Of(query.TargetLocation)),
-            ("on_route", ScriptArg.Of(query.OnRoute)),
-            ("route_index", ScriptArg.Of(query.RouteIndex)),
-            ("wait_remaining", ScriptArg.Of(query.WaitRemaining)),
-            ("next_stop", ScriptArg.Of(query.NextStop)),
-            ("player_area", ScriptArg.Of(query.PlayerArea)),
-            ("player_x", ScriptArg.Of(query.PlayerX)),
-            ("player_y", ScriptArg.Of(query.PlayerY)),
-            ("same_area", ScriptArg.Of(query.SameArea)),
+            HookField<RoamingTurnQuery>.Text("party", "The party's ID.", q => q.Party),
+            HookField<RoamingTurnQuery>.Text("name", "Its name.", q => q.Name),
+            HookField<RoamingTurnQuery>.Characters("members", "Its members, in order.", q => q.Members),
+            HookField<RoamingTurnQuery>.Character("leader", "The member who leads it now, or null.", q => q.Leader, nullable: true),
+            HookField<RoamingTurnQuery>.Text("area", "Its area (module:id), or \"\" when it is on no map.", q => q.Area, "area"),
+            HookField<RoamingTurnQuery>.Number("x", "Its X coordinate.", q => q.X),
+            HookField<RoamingTurnQuery>.Number("y", "Its Y coordinate.", q => q.Y),
+            HookField<RoamingTurnQuery>.Text("location", "Where it is in the module's own idea of the world, or \"\".", q => q.Location),
+            HookField<RoamingTurnQuery>.Text("target_location", "Where it is going in the module's own idea of the world, or \"\".", q => q.TargetLocation),
+            HookField<RoamingTurnQuery>.Boolean("on_route", "Whether it follows its route.", q => q.OnRoute),
+            HookField<RoamingTurnQuery>.Number("route_index", "The route stop it is at, from 0.", q => q.RouteIndex),
+            HookField<RoamingTurnQuery>.Number("wait_remaining", "Turns until it leaves that stop.", q => q.WaitRemaining),
+            HookField<RoamingTurnQuery>.Number("next_stop", "The stop it goes to then, or the first after it whose when holds.", q => q.NextStop),
+            HookField<RoamingTurnQuery>.Text("player_area", "Player party's current area (module:id).", q => q.PlayerArea, "area"),
+            HookField<RoamingTurnQuery>.Number("player_x", "Player party's X coordinate.", q => q.PlayerX),
+            HookField<RoamingTurnQuery>.Number("player_y", "Player party's Y coordinate.", q => q.PlayerY),
+            HookField<RoamingTurnQuery>.Boolean("same_area", "Whether it is in the player's current area.", q => q.SameArea),
         ],
         ExprType.Boolean,
         answer => new RoamingTurnAnswer(answer?.Boolean),
@@ -1789,24 +1756,13 @@ public static class RpgHooks
         nullPasses: true,
         falsePasses: true);
 
-    private static IReadOnlyList<ScriptField> RuleQuery(ScriptField own) =>
+    private static List<HookField<T>> RuleFields<T>(Func<T, CombatRuleQuery> rule) =>
     [
-        new("behavior", ExprType.Text, "The combat behavior (module:id).", "combat-behavior"),
-        new("rule", ExprType.Number, "The rule's index in the behavior's rules, from 0."),
-        new("actor", ExprType.Text, "The acting combatant's name."),
-        new("target", ExprType.Text, "The name of the combatant the rule's step would target (empty without one)."),
-        new("round", ExprType.Number, "The combat round."),
-        own,
-    ];
-
-    private static IReadOnlyList<(string Name, ScriptArg Value)> RuleQueryForScript(CombatRuleQuery query, (string Name, ScriptArg Value) own) =>
-    [
-        ("behavior", ScriptArg.Of(query.Behavior)),
-        ("rule", ScriptArg.Of(query.Rule)),
-        ("actor", ScriptArg.Of(query.Actor)),
-        ("target", ScriptArg.Of(query.Target)),
-        ("round", ScriptArg.Of(query.Round)),
-        own,
+        HookField<T>.Text("behavior", "The combat behavior (module:id).", q => rule(q).Behavior, "combat-behavior"),
+        HookField<T>.Number("rule", "The rule's index in the behavior's rules, from 0.", q => rule(q).Rule),
+        HookField<T>.Text("actor", "The acting combatant's name.", q => rule(q).Actor),
+        HookField<T>.Text("target", "The name of the combatant the rule's step would target (empty without one).", q => rule(q).Target),
+        HookField<T>.Number("round", "The combat round.", q => rule(q).Round),
     ];
 }
 
@@ -1853,15 +1809,28 @@ public sealed record CharacterRemovedRaised(string Character, string? Definition
 /// <param name="Whole">Whether every condition ends, those the handler gave them too: what naming only a place means.</param>
 public sealed record PartyDefeatAnswer(string? Restore, IReadOnlyDictionary<string, decimal>? Tracks = null, IReadOnlyList<string>? Conditions = null, long PassMs = 0, bool Whole = false)
 {
-    internal static PartyDefeatAnswer Read(JsonElement answer) => new(
-        answer.GetProperty("to").GetString(),
-        answer.TryGetProperty("tracks", out JsonElement tracks) && tracks.ValueKind == JsonValueKind.Object
-            ? tracks.EnumerateObject().ToDictionary(track => track.Name, track => track.Value.GetDecimal(), StringComparer.Ordinal)
-            : null,
-        answer.TryGetProperty("conditions", out JsonElement conditions) && conditions.ValueKind == JsonValueKind.Array
-            ? [.. conditions.EnumerateArray().Select(condition => condition.GetString()!)]
-            : null,
-        answer.TryGetProperty("pass_ms", out JsonElement pass) && pass.ValueKind == JsonValueKind.Number ? checked((long)pass.GetDecimal()) : 0);
+    internal static PartyDefeatAnswer Read(JsonElement? value)
+    {
+        if (value is not JsonElement answer || answer.ValueKind == JsonValueKind.Null)
+        {
+            return new PartyDefeatAnswer(null, Whole: true);
+        }
+
+        if (answer.ValueKind == JsonValueKind.String)
+        {
+            return new PartyDefeatAnswer(answer.GetString(), Whole: true);
+        }
+
+        return new PartyDefeatAnswer(
+            answer.GetProperty("to").GetString(),
+            answer.TryGetProperty("tracks", out JsonElement tracks) && tracks.ValueKind == JsonValueKind.Object
+                ? tracks.EnumerateObject().ToDictionary(track => track.Name, track => track.Value.GetDecimal(), StringComparer.Ordinal)
+                : null,
+            answer.TryGetProperty("conditions", out JsonElement conditions) && conditions.ValueKind == JsonValueKind.Array
+                ? [.. conditions.EnumerateArray().Select(condition => condition.GetString()!)]
+                : null,
+            answer.TryGetProperty("pass_ms", out JsonElement pass) && pass.ValueKind == JsonValueKind.Number ? checked((long)pass.GetDecimal()) : 0);
+    }
 }
 
 /// <summary>An attack in <paramref name="Area"/> by <paramref name="By"/> (null for a body with no character) made <paramref name="Character"/> hostile to it at <paramref name="NowMs"/>.</summary>
@@ -1928,10 +1897,11 @@ public sealed record ShopStockQuery(
     int PartyCount,
     IReadOnlyList<string> PartyIds,
     IReadOnlyList<string> PartyNames,
-    string SessionJson);
+    JsonElement Session,
+    string? SpeakerCharacterId = null);
 
-/// <summary>Optional JSON stock list or session payload returned by <see cref="RpgHooks.ShopStock"/>.</summary>
-public sealed record ShopStockAnswer(string? StockJson);
+/// <summary>Optional typed stock list or session payload returned by <see cref="RpgHooks.ShopStock"/>.</summary>
+public sealed record ShopStockAnswer(JsonElement? Payload);
 
 /// <summary>Asked around an open-shop transaction or merchant service.</summary>
 public sealed record ShopTransactionQuery(
@@ -1958,10 +1928,11 @@ public sealed record ShopTransactionQuery(
     decimal Markup,
     decimal SellRate,
     string Target,
-    string SessionJson);
+    JsonElement Session,
+    string? SpeakerCharacterId = null);
 
-/// <summary>Optional JSON settlement decision returned by <see cref="RpgHooks.ShopTransaction"/>.</summary>
-public sealed record ShopTransactionAnswer(string? DecisionJson);
+/// <summary>Optional typed settlement decision returned by <see cref="RpgHooks.ShopTransaction"/>.</summary>
+public sealed record ShopTransactionAnswer(JsonElement? Decision);
 
 /// <summary>Asked when scaling currency awarded from loot.</summary>
 public sealed record LootCurrencyMultiplierQuery(string Source, string Currency, decimal Amount);
@@ -1984,8 +1955,8 @@ public sealed record ProgressionXpDistributeQuery(
     IReadOnlyList<string> Survivors,
     IReadOnlyList<string> NonSurvivors);
 
-/// <summary>Optional JSON-encoded per-member XP shares returned by <see cref="RpgHooks.ProgressionXpDistribute"/> (null falls back to experience_to).</summary>
-public sealed record ProgressionXpDistributeAnswer(string? SharesJson);
+/// <summary>Optional schema-validated per-member XP shares returned by <see cref="RpgHooks.ProgressionXpDistribute"/> (null falls back to experience_to).</summary>
+public sealed record ProgressionXpDistributeAnswer(JsonElement? Shares);
 
 /// <summary>Raised once per earned level immediately before the class level HP expression is evaluated.</summary>
 public sealed record AdvancementBeforeLevelUpRaised(
@@ -2007,8 +1978,8 @@ public sealed record AdvancementLevelHpQuery(
     int ClassLevel,
     bool Trained);
 
-/// <summary>Optional numeric string or JSON object ({ kept } or { hp_gain }) returned by <see cref="RpgHooks.AdvancementLevelHp"/> (null falls back to the class HP expression).</summary>
-public sealed record AdvancementLevelHpAnswer(string? Payload);
+/// <summary>Optional number or object ({ kept } or { hp_gain }) returned by <see cref="RpgHooks.AdvancementLevelHp"/> (null falls back to the class HP expression).</summary>
+public sealed record AdvancementLevelHpAnswer(JsonElement? Payload);
 
 /// <summary>Raised once per earned level immediately after that level is applied.</summary>
 public sealed record AdvancementLevelUpRaised(
@@ -2296,8 +2267,8 @@ public sealed record CombatScheduleQuery(
     int MaxSlots,
     IReadOnlyList<string> Actors);
 
-/// <summary>Optional JSON schedule payload or sentinel returned by <see cref="RpgHooks.CombatSchedule"/>.</summary>
-public sealed record CombatScheduleAnswer(string? ScheduleJson);
+/// <summary>Optional typed schedule payload or "scheduled" returned by <see cref="RpgHooks.CombatSchedule"/>.</summary>
+public sealed record CombatScheduleAnswer(JsonElement? Schedule);
 
 /// <summary>Raised when an action_slots combat timeline advances to a new active tick.</summary>
 public sealed record CombatTickRaised(
@@ -2326,10 +2297,10 @@ public sealed record CombatLegalActionsQuery(
     IReadOnlyList<string> Equipment,
     IReadOnlyList<string> ActionIds,
     IReadOnlyList<string> ActionNames,
-    string CandidatesJson = "[]");
+    JsonElement Candidates);
 
-/// <summary>Optional JSON allow/deny filter returned by <see cref="RpgHooks.CombatLegalActions"/>.</summary>
-public sealed record CombatLegalActionsAnswer(string? FilterJson);
+/// <summary>Optional typed allow/deny filter returned by <see cref="RpgHooks.CombatLegalActions"/>.</summary>
+public sealed record CombatLegalActionsAnswer(JsonElement? Filter);
 
 /// <summary>Asked when resolving a scheduled slot or committed battle order/action.</summary>
 public sealed record CombatOrderQuery(
@@ -2415,8 +2386,8 @@ public sealed record WanderingSelectQuery(
     decimal PartyAvgLevel,
     int PartyMaxLevel);
 
-/// <summary>Optional encounter ID, "none", or JSON group composition returned by <see cref="RpgHooks.WanderingSelectEncounter"/>.</summary>
-public sealed record WanderingSelectAnswer(string? Selection);
+/// <summary>Optional encounter ID, "none", or typed group composition returned by <see cref="RpgHooks.WanderingSelectEncounter"/>.</summary>
+public sealed record WanderingSelectAnswer(JsonElement? Selection);
 
 /// <summary>Asked at each turn of a party that has a route.</summary>
 public sealed record RoamingTurnQuery(
@@ -2452,12 +2423,13 @@ public sealed record DialogueInputQuery(
     string RawInput,
     string NormalizedInput,
     int Turn,
-    string SessionJson,
-    string PersistentJson,
-    string Verb = "");
+    JsonElement Session,
+    JsonElement Persistent,
+    string Verb = "",
+    string? SpeakerCharacterId = null);
 
-/// <summary>Optional JSON response returned by <see cref="RpgHooks.DialogueInput"/>.</summary>
-public sealed record DialogueInputAnswer(string? ResponseJson);
+/// <summary>Optional typed response returned by <see cref="RpgHooks.DialogueInput"/>.</summary>
+public sealed record DialogueInputAnswer(JsonElement? Response);
 
 /// <summary>Asked for each executed record in a data-driven <c>action_table</c>.</summary>
 public sealed record ActionTableOpcodeQuery(
@@ -2467,14 +2439,15 @@ public sealed record ActionTableOpcodeQuery(
     string Label,
     string Opcode,
     int OpcodeNumber,
-    string ArgsJson,
+    JsonElement Args,
     int Depth,
     int Step,
     string SpeakerId,
-    string StateJson);
+    JsonElement State,
+    string? SpeakerCharacterId = null);
 
-/// <summary>Optional JSON control/effect directive returned by <see cref="RpgHooks.ActionTableOpcode"/>.</summary>
-public sealed record ActionTableOpcodeAnswer(string? ResponseJson);
+/// <summary>Optional typed control/effect directive returned by <see cref="RpgHooks.ActionTableOpcode"/>.</summary>
+public sealed record ActionTableOpcodeAnswer(JsonElement? Response);
 
 /// <summary>Asked at each stage of character creation.</summary>
 public sealed record CreationStepQuery(
@@ -2483,10 +2456,10 @@ public sealed record CreationStepQuery(
     string Name,
     string Race,
     string ClassId,
-    string DraftJson);
+    JsonElement Draft);
 
-/// <summary>Optional JSON overrides/validation returned by <see cref="RpgHooks.CreationStep"/>.</summary>
-public sealed record CreationStepAnswer(string? ResponseJson);
+/// <summary>Optional typed overrides/validation returned by <see cref="RpgHooks.CreationStep"/>.</summary>
+public sealed record CreationStepAnswer(JsonElement? Response);
 
 /// <summary>Asked at the end of character creation before returning the finalized character.</summary>
 public sealed record CreationFinalizeQuery(
@@ -2494,10 +2467,10 @@ public sealed record CreationFinalizeQuery(
     string Name,
     string Race,
     string ClassId,
-    string CharacterJson);
+    JsonElement Character);
 
-/// <summary>Optional JSON finalization patch returned by <see cref="RpgHooks.CreationFinalize"/>.</summary>
-public sealed record CreationFinalizeAnswer(string? ResponseJson);
+/// <summary>Optional typed finalization patch returned by <see cref="RpgHooks.CreationFinalize"/>.</summary>
+public sealed record CreationFinalizeAnswer(JsonElement? Response);
 
 /// <summary>Asked when importing a legacy binary or external character record.</summary>
 public sealed record CharacterImportLegacyQuery(
@@ -2508,8 +2481,8 @@ public sealed record CharacterImportLegacyQuery(
     string Ruleset,
     string Campaign);
 
-/// <summary>Optional canonical character JSON returned by <see cref="RpgHooks.CharacterImportLegacy"/>.</summary>
-public sealed record CharacterImportLegacyAnswer(string? ResponseJson);
+/// <summary>Optional canonical character object or wrapper returned by <see cref="RpgHooks.CharacterImportLegacy"/>.</summary>
+public sealed record CharacterImportLegacyAnswer(JsonElement? Response);
 
 /// <summary>Asked after a character gains a level to drive interactive or pre-supplied advancement choices.</summary>
 public sealed record AdvancementStepQuery(
@@ -2521,10 +2494,10 @@ public sealed record AdvancementStepQuery(
     bool Trained,
     string Step,
     string Selected,
-    string ChoicesJson);
+    JsonElement Choices);
 
-/// <summary>Optional JSON step prompt, validation error, or completion directive returned by <see cref="RpgHooks.AdvancementStep"/>.</summary>
-public sealed record AdvancementStepAnswer(string? ResponseJson);
+/// <summary>Optional typed step prompt, validation error, or completion directive returned by <see cref="RpgHooks.AdvancementStep"/>.</summary>
+public sealed record AdvancementStepAnswer(JsonElement? Response);
 
 /// <summary>Raised after a combat action commits and finishes resolving.</summary>
 public sealed record CombatActionResolvedRaised(

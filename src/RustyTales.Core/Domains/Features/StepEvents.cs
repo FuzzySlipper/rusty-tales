@@ -156,17 +156,7 @@ public sealed class StepEvents(CampaignRunner runner)
                 string valuePath = $"{path}.set.{prop.Name}";
                 Definition variable = Rules.Reference(area, valuePath);
                 Value value = runner.Evaluate(area, valuePath, dice);
-                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
-                if (areaScoped)
-                {
-                    State.ValuesFor(area)[variable.Id] = value;
-                }
-                else
-                {
-                    State.Variables[variable.Id] = value;
-                }
-
-                facts.Add(new VariableFact(variable.Id, value));
+                runner.SetVariable(variable, value, facts, area);
             }
         }
 

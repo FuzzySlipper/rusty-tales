@@ -1769,80 +1769,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
-        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
-        {
-            facts.Add(new RefusedFact(SpellAccess.RulesetUsesSpellbooks(Rules)
-                ? $"{caster.Name} does not have {spell.Name} in a spellbook."
-                : $"{caster.Name} does not know {spell.Name}."));
-            return false;
-        }
-
-        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
-        {
-            facts.Add(new RefusedFact(levelReason));
-            return false;
-        }
-
-        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
-        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
-        if (needsPreparing && !preparedLeft.Contains(spell))
-        {
-            facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
-            return false;
-        }
-
-        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
-        {
-            facts.Add(new RefusedFact(itemReason!));
-            return false;
-        }
-
-        Creature casterCreature = caster.ToLiveCreature();
-        Evaluator evaluator = new(Rules, dice);
-        List<(Definition Track, decimal Amount)> prices = [];
-        if (spell.Json.TryGetProperty("cost", out JsonElement cost))
-        {
-            foreach (JsonProperty entry in cost.EnumerateObject())
-            {
-                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
-                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
-                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
-                decimal left = evaluator.TrackCurrent(casterCreature, track);
-                if (left < amount)
-                {
-                    facts.Add(new RefusedFact($"{caster.Name} lacks enough {track.Name.ToLowerInvariant()} to cast {spell.Name} ({left} left, needs {amount})."));
-                    return false;
-                }
-
-                prices.Add((track, amount));
-            }
-        }
-
-        List<(Definition Track, decimal Amount, decimal Left)> spent = [];
-        foreach ((Definition track, decimal amount) in prices)
-        {
-            if (amount <= 0)
-            {
-                continue;
-            }
-
-            decimal current = evaluator.TrackCurrent(casterCreature, track);
-            decimal next = current - amount;
-            casterCreature.Track(track.Id).Current = next;
-            spent.Add((track, amount, next));
-        }
-
-        if (needsPreparing)
-        {
-            preparedLeft.Remove(spell);
-            caster.Prepared = preparedLeft;
-        }
-
-        SpellItemCosts.Spend(Rules, State, caster, spell);
-
-        facts.Add(new SpellCastFact(memberNumber, caster.Name, spell, null, targetName, spent));
-        runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
-        return true;
+        return runner.Spells.TrySpendSpell(caster, memberNumber, spell, targetName, checkAntiMagic: false, reason => new RefusedFact(reason), dice, facts);
     }
 
     internal (int MemberNumber, Character Actor) SelectActorForObjectCheck(Definition check, int? requestedMember)
@@ -1894,17 +1821,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 string valuePath = $"{path}.set.{prop.Name}";
                 Definition variable = Rules.Reference(State.Area, valuePath);
                 Value value = runner.Evaluate(State.Area, valuePath, dice);
-                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
-                if (areaScoped)
-                {
-                    State.ValuesFor(State.Area)[variable.Id] = value;
-                }
-                else
-                {
-                    State.Variables[variable.Id] = value;
-                }
-
-                facts.Add(new VariableFact(variable.Id, value));
+                runner.SetVariable(variable, value, facts);
             }
         }
 

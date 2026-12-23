@@ -271,7 +271,7 @@ internal static class ItemPlaceResolver
         place is { Kind: EntityPlaceKind.PackItem or EntityPlaceKind.WornItem, CharacterId: string id }
         && Domains.Tactics.TacticsDomain.Find(runner.State.Domains)?.Lying(runner.State).Any(lying => lying.Who.Id == id) == true;
 
-    public static ResolvedItemPlace? TryResolve(CampaignRunner runner, EntityPlace place)
+    public static ResolvedItemPlace? TryResolve(CampaignRunner runner, EntityPlace place, bool readOnly = false)
     {
         CampaignState state = runner.State;
         bool fallen = IsOnTheFallen(runner, place);
@@ -483,13 +483,53 @@ internal static class ItemPlaceResolver
                     return null;
                 }
 
-                var container = runner.AreaObjects.ContainerOf(area, place.TargetId);
-                if (container is null || place.Index < 0 || place.Index >= container.Value.Contents.Count)
+                List<ItemCopy> contents;
+                string holderLabel;
+                string sourceOwner;
+                string theftPolicy;
+                Definition? onTheft;
+                if (readOnly)
                 {
-                    return null;
+                    if (!Domains.Systemic.StimulusEngine.TryFindAreaObject(area, place.TargetId, out JsonElement objJson))
+                    {
+                        return null;
+                    }
+
+                    WorldObjectState objState = Domains.Systemic.StimulusEngine.PeekObjectState(state, area, place.TargetId, objJson, runner.Rules);
+                    if (objState.Removed || objState.Contents is null || place.Index < 0 || place.Index >= objState.Contents.Count)
+                    {
+                        return null;
+                    }
+
+                    contents = objState.Contents;
+                    holderLabel = objJson.GetProperty("name").GetString()!;
+                    sourceOwner = runner.AreaObjects.OwnerOfObject(area, place.TargetId);
+                    theftPolicy = objJson.TryGetProperty("theft_policy", out JsonElement policyEl) && policyEl.ValueKind == JsonValueKind.String
+                        ? policyEl.GetString()!
+                        : "allow";
+                    onTheft = null;
+                }
+                else
+                {
+                    string objKey = Domains.Systemic.StimulusEngine.ObjectKey(area.QualifiedId, place.TargetId);
+                    if (state.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? existingState) && existingState.Removed)
+                    {
+                        return null;
+                    }
+
+                    var container = runner.AreaObjects.ContainerOf(area, place.TargetId);
+                    if (container is null || place.Index < 0 || place.Index >= container.Value.Contents.Count)
+                    {
+                        return null;
+                    }
+
+                    contents = container.Value.Contents;
+                    holderLabel = container.Value.Label;
+                    sourceOwner = container.Value.Owner;
+                    theftPolicy = container.Value.TheftPolicy;
+                    onTheft = container.Value.OnTheft;
                 }
 
-                List<ItemCopy> contents = container.Value.Contents;
                 int idx = place.Index;
                 ItemCopy rootCopy = contents[idx];
                 return WrapNested(
@@ -521,12 +561,12 @@ internal static class ItemPlaceResolver
                             DirtySystemicClock(runner);
                         }
                     },
-                    holderLabel: container.Value.Label,
+                    holderLabel: holderLabel,
                     sourceKind: "object",
                     sourceId: place.TargetId,
-                    sourceOwner: container.Value.Owner,
-                    theftPolicy: container.Value.TheftPolicy,
-                    onTheft: container.Value.OnTheft,
+                    sourceOwner: sourceOwner,
+                    theftPolicy: theftPolicy,
+                    onTheft: onTheft,
                     displayCell: place.ContainerPath.Count == 0 ? idx + 1 : null,
                     displayMember: null,
                     displaySlot: null);
@@ -854,7 +894,7 @@ internal static class ItemPlaceResolver
             TakeWithUndo: TakeNestedWithUndo);
     }
 
-    private static ItemCopy? FollowPath(ItemCopy root, IReadOnlyList<int> path)
+    public static ItemCopy? FollowPath(ItemCopy root, IReadOnlyList<int> path)
     {
         ItemCopy current = root;
         foreach (int slot in path)
@@ -870,7 +910,7 @@ internal static class ItemPlaceResolver
         return current;
     }
 
-    private static ItemCopy ReplaceAtPath(ItemCopy current, IReadOnlyList<int> path, int depth, ItemCopy? replacement)
+    public static ItemCopy ReplaceAtPath(ItemCopy current, IReadOnlyList<int> path, int depth, ItemCopy? replacement)
     {
         int slot = path[depth];
         if (depth == path.Count - 1)

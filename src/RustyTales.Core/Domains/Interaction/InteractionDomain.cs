@@ -143,7 +143,7 @@ public sealed class InteractionDomain : ITalesDomain
     [
         new("id", new TextKind(), false, "Optional label for jump (`next`/`else_next`) or nested `call` targeting."),
         new("opcode", new ScalarKind(), true, "Opcode identifier (integer opcode number or string opcode name) dispatched to `action_table.opcode`."),
-        new("args", new ListKind(new AnyJsonKind()), false, "Optional ordered argument list passed to `action_table.opcode` as `args_json`."),
+        new("args", new ListKind(new AnyJsonKind()), false, "Optional ordered argument list passed to `action_table.opcode` as `args`."),
         new("when", EventTypes.Guard, false, "Optional campaign expression guard; when false, skips this entry (or jumps to `else_next`)."),
         new("chance", new NumberKind(), false, "Optional deterministic 0–100 percent random gate rolled via the campaign dice stream; when failed, skips this entry (or jumps to `else_next`)."),
         new("next", new ScalarKind(), false, "Optional jump target (0-based integer index or string `id` label) executed after this entry."),

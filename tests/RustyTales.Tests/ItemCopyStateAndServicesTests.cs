@@ -940,7 +940,7 @@ public sealed class ItemCopyStateAndServicesTests
                     // R12010-10: writing charges=0 and count=0 on an uncharged, unstackable tool must be a no-op!
                     op({
                         op: "apply",
-                        creature: q.actor_id,
+                        creature: q.actor.id,
                         operations: [
                             { op: "set_item_state", place: q.place, state: "charges", value: "0" },
                             { op: "set_item_state", place: q.place, state: "count", value: "0" }
@@ -1370,7 +1370,7 @@ public sealed class ItemCopyStateAndServicesTests
                     }
                     const r = roll(6);
                     op({ op: "set_variable", variable: "itm-camp:last_combat_item", value: `${q.context}:${q.item}:pre=${q.charges}:roll=${r}` });
-                    op({ op: "apply", creature: q.actor_id, do: { op: "set_item_state", place: q.place, state: "charges", value: "0" } });
+                    op({ op: "apply", creature: q.actor!.id, do: { op: "set_item_state", place: q.place, state: "charges", value: "0" } });
                     return true as const;
                 },
             });
@@ -1381,7 +1381,7 @@ public sealed class ItemCopyStateAndServicesTests
                     return true;
                 }
                 if (q.context === "field") {
-                    op({ op: "identify_item", member: q.actor_id, place: q.place, force: true });
+                    op({ op: "identify_item", member: q.actor!.id, place: q.place, force: true });
                     say(`identify_ok:level=${q.level}`);
                     return true;
                 }
@@ -1394,11 +1394,11 @@ public sealed class ItemCopyStateAndServicesTests
                     return true;
                 }
                 if (q.context === "shatter") {
-                    op({ op: "recharge_item", member: q.actor_id, place: q.place, destroy: true, force: true });
+                    op({ op: "recharge_item", member: q.actor!.id, place: q.place, destroy: true, force: true });
                     say(`recharge_destroyed:${q.item.split(":")[1]}`);
                     return true;
                 }
-                op({ op: "recharge_item", member: q.actor_id, place: q.place, add: q.add > 0 ? q.add : undefined, force: true });
+                op({ op: "recharge_item", member: q.actor!.id, place: q.place, add: q.add > 0 ? q.add : undefined, force: true });
                 return true;
             });
             """);

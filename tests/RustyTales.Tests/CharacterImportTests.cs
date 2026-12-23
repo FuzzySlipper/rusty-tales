@@ -296,7 +296,7 @@ public sealed class CharacterImportTests
                     const r1 = roll(6);
                     const r2 = roll(6);
                     const r3 = roll(6);
-                    return JSON.stringify({
+                    return {
                         character: {
                             format: 1,
                             ruleset: { id: q.ruleset, version: "0.1.0" },
@@ -309,7 +309,7 @@ public sealed class CharacterImportTests
                             maps: { bane_rolls: { r1: r1, r2: r2, r3: r3 } }
                         },
                         log: [`rolled=${r1},${r2},${r3}`]
-                    });
+                    };
                 }
             });
             command("imp-campaign", () => {

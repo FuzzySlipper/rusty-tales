@@ -129,8 +129,7 @@ public sealed partial class ScriptSet
         {
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, context, module, effects, postCommitEvents, readContext: context.DetachedReadOnly(readFacts));
-            InstallRefusing(engine, ["op", "action"], name => $"{name}() can't run in a wake: ask with group.request(name, ...), whose answer comes in group.replies");
+            InstallCall(engine, HostInstallPolicy.Wake, context, module, effects, postCommitEvents, readContext: context.DetachedReadOnly(readFacts));
             module.Program.Run(engine);
             result = GroupResultOf(
                 declared,
@@ -341,9 +340,17 @@ public sealed partial class ScriptSet
     /// <c>send({ ... })</c>, which is the operation of that name and may also run in a wake, and the reads of
     /// another group. A read converts only the group, or the one field, it is asked for.
     /// </summary>
-    private void InstallGroups(Engine engine, DomainContext context, ModuleScriptsLoaded module, List<Func<bool>> effects, DomainContext effectContext, Action? onExternalRead)
+    private static void InstallGroups(
+        ScriptHostInstaller host,
+        ScriptSet? owner,
+        DomainContext? context,
+        ModuleScriptsLoaded? module,
+        List<Func<bool>>? effects,
+        DomainContext? effectContext,
+        Action? onExternalRead)
     {
-        Function(engine, "send", 1, args =>
+        Engine engine = host.Engine;
+        host.Install("send", 1, ScriptFuncKind.WorldEffect, args =>
         {
             if (!Arg(args, 0).IsObject() || Arg(args, 0).IsArray())
             {
@@ -358,17 +365,17 @@ public sealed partial class ScriptSet
             }
 
             operation.Set("op", JsString.Create("send"));
-            (ScriptOperation registered, JsonElement fields) = Operation(operation);
-            effects.Add(() => ApplyOperation(effectContext, module.Id, registered, fields) is null);
+            (ScriptOperation registered, JsonElement fields) = owner!.Operation(operation);
+            effects!.Add(() => ApplyOperation(effectContext!, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
         });
-        Function(engine, "group_state", 2, args =>
+        host.Install("group_state", 2, ScriptFuncKind.Read, args =>
             Group(args, "group_state") is GroupState group ? ScriptSchema.ToScript(engine, group.State) : JsValue.Null);
-        Function(engine, "group_value", 3, args =>
+        host.Install("group_value", 3, ScriptFuncKind.Read, args =>
         {
             GroupState? group = Group(args, "group_value");
             string field = Text(args, 2, "group_value's field");
-            Simulation simulation = SimulationFor(module.Id, Text(args, 0, "group_value's simulation"));
+            Simulation simulation = owner!.SimulationFor(module!.Id, Text(args, 0, "group_value's simulation"));
             if (simulation.State.Fields.All(declared => declared.Name != field))
             {
                 throw new ScriptValueException($"group_value(..., \"{field}\") names no field of {simulation.Id}'s state; its fields are {Names(simulation.State.Fields.Select(declared => declared.Name))}");
@@ -376,15 +383,15 @@ public sealed partial class ScriptSet
 
             return group is not null && group.State.TryGetProperty(field, out JsonElement value) ? ScriptSchema.ToScript(engine, value) : JsValue.Null;
         });
-        Function(engine, "group_status", 2, args =>
+        host.Install("group_status", 2, ScriptFuncKind.Read, args =>
             Group(args, "group_status") is GroupState group
                 ? FrozenRecord(engine,
-                    ("now", JsNumber.Create(context.CalendarMs)),
+                    ("now", JsNumber.Create(context!.CalendarMs)),
                     ("settled", JsNumber.Create(group.SettledMs)),
                     ("next", group.NextMs is long next ? JsNumber.Create(next) : JsValue.Null),
                     ("running", group.SetAside ? JsBoolean.False : JsBoolean.True))
                 : JsValue.Null);
-        Function(engine, "group_people", 2, args =>
+        host.Install("group_people", 2, ScriptFuncKind.Read, args =>
             Group(args, "group_people") is GroupState group
                 ? FrozenRecord(engine,
                     ("characters", Texts(engine, group.Directs.Where(claim => !claim.Value.Party).Select(claim => claim.Key))),
@@ -394,8 +401,8 @@ public sealed partial class ScriptSet
         GroupState? Group(JsValue[] args, string call)
         {
             onExternalRead?.Invoke();
-            Simulation simulation = SimulationFor(module.Id, Text(args, 0, $"{call}'s simulation"));
-            return context.State.Get(SimulationsSection.Instance).Find(simulation.Id, Text(args, 1, $"{call}'s group"));
+            Simulation simulation = owner!.SimulationFor(module!.Id, Text(args, 0, $"{call}'s simulation"));
+            return context!.State.Get(SimulationsSection.Instance).Find(simulation.Id, Text(args, 1, $"{call}'s group"));
         }
     }
 }

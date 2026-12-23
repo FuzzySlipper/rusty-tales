@@ -720,7 +720,7 @@ public sealed class VariableSpellPowerAndPoolsTests
           run: (q) => {
             const extra = roll(4);
             const dmg = q.power * 3 + extra;
-            op({ op: "apply", creature: q.targets[0], do: { op: "damage", track: "mag2-rules:hp", amount: String(dmg) } });
+            op({ op: "apply", creature: q.targets[0]!.id, do: { op: "damage", track: "mag2-rules:hp", amount: String(dmg) } });
             op({ op: "set_pool", member: "mag2-camp.vera", pool: "fire", current: 20, max: 20 });
             say(`curse_hit=${dmg}|p=${q.power}|r=${extra}`);
             return true as const;
@@ -1145,9 +1145,9 @@ public sealed class VariableSpellPowerAndPoolsTests
           run: (q) => {
             if (q.succeeded) {
               // R12003-9: Rebate +1 fire against the live combat pool (10 - 4 + 1 = 7, NOT 11!):
-              op({ op: "set_pool", member: q.caster_id, pool: "fire", delta_current: 1 });
-              op({ op: "apply", creature: q.targets[0], do: { op: "damage", track: "mag3-rules:hp", amount: "40" } });
-              const cur = pool_get(q.caster_id, "fire");
+              op({ op: "set_pool", member: q.caster.id, pool: "fire", delta_current: 1 });
+              op({ op: "apply", creature: q.targets[0]!.id, do: { op: "damage", track: "mag3-rules:hp", amount: "40" } });
+              const cur = pool_get(q.caster.id, "fire");
               say(`rebate_after=${cur ? cur.current : -1}`);
             } else {
               say(`hook_saw_backfire=${q.backfired}`);

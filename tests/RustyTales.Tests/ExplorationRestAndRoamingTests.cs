@@ -738,11 +738,11 @@ public sealed class ExplorationRestAndRoamingTests
                     if (diff >= 2) {
                         groups.push({ character: "wld-rules:shaman", count: 1, group: 1, row: 2, level: q.party_max_level + 6 });
                     }
-                    return JSON.stringify({
+                    return {
                         name: "Zone Ambush",
                         combat: "wld-rules:standard",
                         groups
-                    });
+                    };
                 }
                 return "none";
             });

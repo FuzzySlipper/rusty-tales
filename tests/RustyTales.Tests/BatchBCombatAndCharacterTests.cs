@@ -892,33 +892,33 @@ public sealed class BatchBCombatAndCharacterTests
         hook("advancement.step", {
           when: () => true,
           run: (q) => {
-            const choices = JSON.parse(q.choices_json) as Record<string, string>;
+            const choices = q.choices;
             if (q.step === "school" && q.selected === "forbidden") {
-              return JSON.stringify({ error: "Forbidden school is sealed." });
+              return { error: "Forbidden school is sealed." };
             }
             if (!choices.school) {
-              return JSON.stringify({
+              return {
                 step: "school",
-                prompt: `Choose a spell school for ${q.character_name} (L${q.level}):`,
+                prompt: `Choose a spell school for ${q.character.name} (L${q.level}):`,
                 options: [
                   { id: "fire", label: "Fire Magic" },
                   { id: "water", label: "Water Magic" },
                   { id: "forbidden", label: "Forbidden Arts" }
                 ]
-              });
+              };
             }
             if (!choices.spell) {
               const opts = choices.school === "fire"
                 ? [{ id: "bb-adv-rules:fireball", label: "Fireball" }]
                 : [{ id: "bb-adv-rules:frost_ray", label: "Frost Ray" }];
-              return JSON.stringify({
+              return {
                 step: "spell",
                 prompt: `Choose a ${choices.school} spell:`,
                 options: opts
-              });
+              };
             }
-            op({ op: "learn_spell", member: q.character_id, spell: choices.spell as "bb-adv-rules:fireball" | "bb-adv-rules:frost_ray" });
-            return JSON.stringify({ done: true, message: `${q.character_name} mastered ${choices.spell}!` });
+            op({ op: "learn_spell", member: q.character.id, spell: choices.spell as "bb-adv-rules:fireball" | "bb-adv-rules:frost_ray" });
+            return { done: true, message: `${q.character.name} mastered ${choices.spell}!` };
           }
         });
 
@@ -1419,7 +1419,7 @@ public sealed class BatchBCombatAndCharacterTests
           when: (q) => q.action === "repair" || q.action === "uncurse",
           run: (q, s) => {
             set("tx_log", s.tx_log ? `${s.tx_log},${q.action}:${q.item}` : `${q.action}:${q.item}`);
-            return JSON.stringify({ total_price: q.total_price });
+            return { total_price: q.total_price };
           }
         });
 

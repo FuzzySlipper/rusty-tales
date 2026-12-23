@@ -9,6 +9,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
@@ -59,7 +60,8 @@ public sealed partial class Asking
             nextTurn,
             SerializeDialogueSession(session),
             SerializeSpeakerMemory(speakerMem),
-            verb);
+            verb,
+            Ask.ActiveCharacterId);
 
         CampaignContext context = new(runner, dice, facts);
         bool claimed = Rules.Domains.TryAsk(RpgHooks.DialogueInput, context, query, out DialogueInputAnswer? answer);
@@ -75,209 +77,193 @@ public sealed partial class Asking
             return true;
         }
 
-        if (string.IsNullOrWhiteSpace(answer.ResponseJson))
+        if (answer.Response is not JsonElement root)
         {
             return false;
         }
 
-        try
+        if (root.TryGetProperty("handled", out JsonElement handledEl) && handledEl.ValueKind == JsonValueKind.False)
         {
-            using JsonDocument doc = JsonDocument.Parse(answer.ResponseJson!);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+            return false;
+        }
+
+        session.Turn = nextTurn;
+        if (speakerId is not null
+            && (root.TryGetProperty("attitude_delta", out _) || root.TryGetProperty("persistent", out _)))
+        {
+            speakerMem = Ask.GetOrCreateSpeaker(speakerId);
+        }
+
+        if (speakerMem is not null
+            && root.TryGetProperty("attitude_delta", out JsonElement deltaEl)
+            && deltaEl.TryGetInt32(out int delta))
+        {
+            speakerMem.Attitude += delta;
+        }
+
+        if (speakerMem is not null
+            && root.TryGetProperty("persistent", out JsonElement persistEl)
+            && persistEl.ValueKind == JsonValueKind.Object)
+        {
+            ApplyScalarPatch(persistEl, speakerMem.Data);
+        }
+
+        bool promptChanged = false;
+        if (root.TryGetProperty("clear_session", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True)
+        {
+            session.Data.Clear();
+            if (session.SpeakerOverride is not null || session.PromptOverride is not null || session.TopicsOverride is not null)
             {
-                facts.Add(new RefusedFact("dialogue.input returned an invalid JSON payload; expected an object."));
-                return true;
+                promptChanged = true;
             }
 
-            if (root.TryGetProperty("handled", out JsonElement handledEl) && handledEl.ValueKind == JsonValueKind.False)
-            {
-                return false;
-            }
+            session.SpeakerOverride = null;
+            session.PromptOverride = null;
+            session.TopicsOverride = null;
+        }
 
-            session.Turn = nextTurn;
-            if (speakerId is not null
-                && (root.TryGetProperty("attitude_delta", out _) || root.TryGetProperty("persistent", out _)))
-            {
-                speakerMem = Ask.GetOrCreateSpeaker(speakerId);
-            }
+        if (root.TryGetProperty("session", out JsonElement sessPatchEl) && sessPatchEl.ValueKind == JsonValueKind.Object)
+        {
+            ApplyScalarPatch(sessPatchEl, session.Data);
+        }
 
-            if (speakerMem is not null
-                && root.TryGetProperty("attitude_delta", out JsonElement deltaEl)
-                && deltaEl.TryGetInt32(out int delta))
-            {
-                speakerMem.Attitude += delta;
-            }
+        if (root.TryGetProperty("speaker", out JsonElement spkOvEl))
+        {
+            session.SpeakerOverride = spkOvEl.ValueKind == JsonValueKind.String ? spkOvEl.GetString() : null;
+            promptChanged = true;
+        }
 
-            if (speakerMem is not null
-                && root.TryGetProperty("persistent", out JsonElement persistEl)
-                && persistEl.ValueKind == JsonValueKind.Object)
-            {
-                ApplyScalarPatch(persistEl, speakerMem.Data);
-            }
+        if (root.TryGetProperty("prompt", out JsonElement promptOvEl))
+        {
+            session.PromptOverride = promptOvEl.ValueKind == JsonValueKind.String ? promptOvEl.GetString() : null;
+            promptChanged = true;
+        }
 
-            bool promptChanged = false;
-            if (root.TryGetProperty("clear_session", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True)
+        if (root.TryGetProperty("topics", out JsonElement topicsOvEl))
+        {
+            if (topicsOvEl.ValueKind == JsonValueKind.Array)
             {
-                session.Data.Clear();
-                if (session.SpeakerOverride is not null || session.PromptOverride is not null || session.TopicsOverride is not null)
+                List<string> topics = [];
+                foreach (JsonElement item in topicsOvEl.EnumerateArray())
                 {
-                    promptChanged = true;
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    {
+                        topics.Add(item.GetString()!.Trim());
+                    }
                 }
 
-                session.SpeakerOverride = null;
-                session.PromptOverride = null;
+                session.TopicsOverride = topics;
+            }
+            else
+            {
                 session.TopicsOverride = null;
             }
 
-            if (root.TryGetProperty("session", out JsonElement sessPatchEl) && sessPatchEl.ValueKind == JsonValueKind.Object)
-            {
-                ApplyScalarPatch(sessPatchEl, session.Data);
-            }
+            promptChanged = true;
+        }
 
-            if (root.TryGetProperty("speaker", out JsonElement spkOvEl))
-            {
-                session.SpeakerOverride = spkOvEl.ValueKind == JsonValueKind.String ? spkOvEl.GetString() : null;
-                promptChanged = true;
-            }
+        if (root.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String)
+        {
+            string line = textEl.GetString()!;
+            facts.Add(new TextFact(line));
+            DiscoverKeywordsFromText(ask, line);
+        }
 
-            if (root.TryGetProperty("prompt", out JsonElement promptOvEl))
+        if (root.TryGetProperty("lines", out JsonElement linesEl) && linesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in linesEl.EnumerateArray())
             {
-                session.PromptOverride = promptOvEl.ValueKind == JsonValueKind.String ? promptOvEl.GetString() : null;
-                promptChanged = true;
-            }
-
-            if (root.TryGetProperty("topics", out JsonElement topicsOvEl))
-            {
-                if (topicsOvEl.ValueKind == JsonValueKind.Array)
+                if (item.ValueKind == JsonValueKind.String)
                 {
-                    List<string> topics = [];
-                    foreach (JsonElement item in topicsOvEl.EnumerateArray())
+                    string line = item.GetString()!;
+                    facts.Add(new TextFact(line));
+                    DiscoverKeywordsFromText(ask, line);
+                }
+            }
+        }
+
+        if (root.TryGetProperty("unlocks", out JsonElement unlocksEl) && unlocksEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement kw in unlocksEl.EnumerateArray())
+            {
+                if (kw.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(kw.GetString()))
+                {
+                    string unlocked = kw.GetString()!.Trim();
+                    Ask.KnownTopics.Add(unlocked);
+                    AddDiscoveredKeyword(unlocked);
+                }
+            }
+        }
+
+        bool exitAfter = root.TryGetProperty("exit", out JsonElement exitEl) && exitEl.ValueKind == JsonValueKind.True;
+        Definition? nextEvent = null;
+        if (root.TryGetProperty("next", out JsonElement nextEl) && nextEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nextEl.GetString()))
+        {
+            nextEvent = ResolveEventDefinition(ask.Module, nextEl.GetString()!);
+            if (nextEvent is null)
+            {
+                facts.Add(new RefusedFact($"dialogue.input referenced unknown event '{nextEl.GetString()}'."));
+            }
+        }
+
+        if (exitAfter)
+        {
+            State.PendingAsk = null;
+            State.DiscoveredAskKeywords.Clear();
+            if (nextEvent is not null)
+            {
+                RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
+            }
+
+            if (State.PendingAsk is null && !Ask.SpeakerBoundWait)
+            {
+                Ask.Session = null;
+            }
+
+            return true;
+        }
+
+        if (nextEvent is not null && !State.Ended && !HasNonAskWaitOrGate() && ReferenceEquals(State.PendingAsk, ask))
+        {
+            Definition areaBefore = State.Area;
+            int factStart = facts.Count;
+            State.PendingAsk = null;
+            RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
+            bool reopens = runner.ReopenAfterActivity(ask);
+            if (reopens || (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore))
+            {
+                for (int i = factStart; i < facts.Count; i++)
+                {
+                    if (facts[i] is TextFact tf)
                     {
-                        if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-                        {
-                            topics.Add(item.GetString()!.Trim());
-                        }
-                    }
-
-                    session.TopicsOverride = topics;
-                }
-                else
-                {
-                    session.TopicsOverride = null;
-                }
-
-                promptChanged = true;
-            }
-
-            if (root.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String)
-            {
-                string line = textEl.GetString()!;
-                facts.Add(new TextFact(line));
-                DiscoverKeywordsFromText(ask, line);
-            }
-
-            if (root.TryGetProperty("lines", out JsonElement linesEl) && linesEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in linesEl.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                    {
-                        string line = item.GetString()!;
-                        facts.Add(new TextFact(line));
-                        DiscoverKeywordsFromText(ask, line);
+                        DiscoverKeywordsFromText(ask, tf.Text);
                     }
                 }
-            }
 
-            if (root.TryGetProperty("unlocks", out JsonElement unlocksEl) && unlocksEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement kw in unlocksEl.EnumerateArray())
+                State.PendingAsk = reopens ? null : ask;
+                if (promptChanged && !reopens)
                 {
-                    if (kw.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(kw.GetString()))
-                    {
-                        string unlocked = kw.GetString()!.Trim();
-                        Ask.KnownTopics.Add(unlocked);
-                        AddDiscoveredKeyword(unlocked);
-                    }
+                    facts.Add(AskPrompt()!);
                 }
             }
-
-            bool exitAfter = root.TryGetProperty("exit", out JsonElement exitEl) && exitEl.ValueKind == JsonValueKind.True;
-            Definition? nextEvent = null;
-            if (root.TryGetProperty("next", out JsonElement nextEl) && nextEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nextEl.GetString()))
+            else if (State.PendingAsk is null)
             {
-                nextEvent = ResolveEventDefinition(ask.Module, nextEl.GetString()!);
-                if (nextEvent is null)
-                {
-                    facts.Add(new RefusedFact($"dialogue.input referenced unknown event '{nextEl.GetString()}'."));
-                }
-            }
-
-            if (exitAfter)
-            {
-                State.PendingAsk = null;
                 State.DiscoveredAskKeywords.Clear();
-                if (nextEvent is not null)
-                {
-                    RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
-                }
-
-                if (State.PendingAsk is null && !Ask.SpeakerBoundWait)
+                if (!Ask.SpeakerBoundWait)
                 {
                     Ask.Session = null;
                 }
-
-                return true;
-            }
-
-            if (nextEvent is not null && !State.Ended && !HasNonAskWaitOrGate() && ReferenceEquals(State.PendingAsk, ask))
-            {
-                Definition areaBefore = State.Area;
-                int factStart = facts.Count;
-                State.PendingAsk = null;
-                RunInSpeakerInteraction(() => runner.Chain.Run(nextEvent, dice, facts));
-                bool reopens = runner.ReopenAfterActivity(ask);
-                if (reopens || (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore))
-                {
-                    for (int i = factStart; i < facts.Count; i++)
-                    {
-                        if (facts[i] is TextFact tf)
-                        {
-                            DiscoverKeywordsFromText(ask, tf.Text);
-                        }
-                    }
-
-                    State.PendingAsk = reopens ? null : ask;
-                    if (promptChanged && !reopens)
-                    {
-                        facts.Add(AskPrompt()!);
-                    }
-                }
-                else if (State.PendingAsk is null)
-                {
-                    State.DiscoveredAskKeywords.Clear();
-                    if (!Ask.SpeakerBoundWait)
-                    {
-                        Ask.Session = null;
-                    }
-                }
-
-                return true;
-            }
-
-            if (promptChanged && State.PendingAsk is not null)
-            {
-                facts.Add(AskPrompt()!);
             }
 
             return true;
         }
-        catch (JsonException ex)
+
+        if (promptChanged && State.PendingAsk is not null)
         {
-            facts.Add(new RefusedFact($"dialogue.input returned invalid JSON: {ex.Message}"));
-            return true;
+            facts.Add(AskPrompt()!);
         }
+
+        return true;
     }
 
     /// <summary>Read-only view for the <c>dialogue_session()</c> script query.</summary>
@@ -650,9 +636,9 @@ public sealed partial class Asking
                 ? idEl.GetString()!
                 : "";
             (string opcodeText, int opcodeNum) = ReadOpcode(entry.GetProperty("opcode"));
-            string argsJson = entry.TryGetProperty("args", out JsonElement argsEl) && argsEl.ValueKind == JsonValueKind.Array
-                ? argsEl.GetRawText()
-                : "[]";
+            JsonElement argsElement = entry.TryGetProperty("args", out JsonElement argsEl) && argsEl.ValueKind == JsonValueKind.Array
+                ? argsEl.Clone()
+                : EmptyJsonArray;
 
             ActionTableOpcodeQuery query = new(
                 frame.Table.QualifiedId,
@@ -661,22 +647,24 @@ public sealed partial class Asking
                 label,
                 opcodeText,
                 opcodeNum,
-                argsJson,
+                argsElement,
                 _actionTableFrameDepth - 1,
                 _actionTableTotalSteps,
                 effectiveSpeaker,
-                ScalarMapToJsonObject(runtimeState).ToJsonString());
+                ToJsonElement(ScalarMapToJsonObject(runtimeState)),
+                Ask.ActiveCharacterId);
 
             CampaignContext context = new(runner, dice, facts);
+            int factsBefore = facts.Count;
             bool claimed = Rules.Domains.TryAsk(RpgHooks.ActionTableOpcode, context, query, out ActionTableOpcodeAnswer? answer);
             if (_actionTableAborted)
             {
                 return false;
             }
 
-            if (claimed && answer is null)
+            if (answer is null && (claimed || facts.Skip(factsBefore).Any(f => f is ScriptFailedFact)))
             {
-                // Two-phase opcode hook failed (ScriptFailedFact already emitted); abort cleanly.
+                // Opcode hook failed validation or execution (ScriptFailedFact already emitted); abort cleanly.
                 _actionTableAborted = true;
                 return false;
             }
@@ -708,184 +696,166 @@ public sealed partial class Asking
             bool hookReturn = false;
             Definition? pendingEvent = null;
 
-            if (claimed && !string.IsNullOrWhiteSpace(answer?.ResponseJson))
+            if (claimed && answer?.Response is JsonElement root)
             {
-                try
+                if (root.TryGetProperty("state", out JsonElement statePatch) && statePatch.ValueKind == JsonValueKind.Object)
                 {
-                    using JsonDocument doc = JsonDocument.Parse(answer!.ResponseJson!);
-                    JsonElement root = doc.RootElement;
-                    if (root.ValueKind != JsonValueKind.Object)
+                    ApplyScalarPatch(statePatch, runtimeState);
+                }
+
+                if (root.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String)
+                {
+                    facts.Add(new TextFact(textEl.GetString()!));
+                }
+
+                if (root.TryGetProperty("lines", out JsonElement linesEl) && linesEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in linesEl.EnumerateArray())
                     {
-                        facts.Add(new RefusedFact("action_table.opcode returned an invalid JSON payload; expected an object."));
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            facts.Add(new TextFact(item.GetString()!));
+                        }
+                    }
+                }
+
+                if (root.TryGetProperty("event", out JsonElement evtEl) && evtEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(evtEl.GetString()))
+                {
+                    pendingEvent = ResolveEventDefinition(frame.Table.Module, evtEl.GetString()!);
+                    if (pendingEvent is null)
+                    {
+                        facts.Add(new RefusedFact($"action_table.opcode referenced unknown event '{evtEl.GetString()}'."));
+                        _actionTableAborted = true;
+                        return false;
+                    }
+                }
+
+                if (root.TryGetProperty("next_index", out JsonElement niEl) && niEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (niEl.ValueKind != JsonValueKind.Number || !niEl.TryGetInt32(out int nextIdx))
+                    {
+                        facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index must be an integer, got '{niEl.GetRawText()}'."));
                         _actionTableAborted = true;
                         return false;
                     }
 
-                    if (root.TryGetProperty("state", out JsonElement statePatch) && statePatch.ValueKind == JsonValueKind.Object)
+                    if (nextIdx < 0 || nextIdx >= frame.Entries.GetArrayLength())
                     {
-                        ApplyScalarPatch(statePatch, runtimeState);
+                        facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index {nextIdx} is out of range (0..{Math.Max(0, frame.Entries.GetArrayLength() - 1)})."));
+                        _actionTableAborted = true;
+                        return false;
                     }
 
-                    if (root.TryGetProperty("text", out JsonElement textEl) && textEl.ValueKind == JsonValueKind.String)
-                    {
-                        facts.Add(new TextFact(textEl.GetString()!));
-                    }
-
-                    if (root.TryGetProperty("lines", out JsonElement linesEl) && linesEl.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (JsonElement item in linesEl.EnumerateArray())
-                        {
-                            if (item.ValueKind == JsonValueKind.String)
-                            {
-                                facts.Add(new TextFact(item.GetString()!));
-                            }
-                        }
-                    }
-
-                    if (root.TryGetProperty("event", out JsonElement evtEl) && evtEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(evtEl.GetString()))
-                    {
-                        pendingEvent = ResolveEventDefinition(frame.Table.Module, evtEl.GetString()!);
-                        if (pendingEvent is null)
-                        {
-                            facts.Add(new RefusedFact($"action_table.opcode referenced unknown event '{evtEl.GetString()}'."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-                    }
-
-                    if (root.TryGetProperty("next_index", out JsonElement niEl) && niEl.ValueKind != JsonValueKind.Null)
-                    {
-                        if (niEl.ValueKind != JsonValueKind.Number || !niEl.TryGetInt32(out int nextIdx))
-                        {
-                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index must be an integer, got '{niEl.GetRawText()}'."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        if (nextIdx < 0 || nextIdx >= frame.Entries.GetArrayLength())
-                        {
-                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_index {nextIdx} is out of range (0..{Math.Max(0, frame.Entries.GetArrayLength() - 1)})."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        frame.NextIndex = nextIdx;
-                        hookDirectedFlow = true;
-                    }
-                    else if (root.TryGetProperty("next_label", out JsonElement nlEl) && nlEl.ValueKind != JsonValueKind.Null)
-                    {
-                        if (nlEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(nlEl.GetString()))
-                        {
-                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_label must be a non-empty string, got '{nlEl.GetRawText()}'."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        if (!frame.Labels.TryGetValue(nlEl.GetString()!.Trim(), out int targetIdx))
-                        {
-                            facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has no label '{nlEl.GetString()}'."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        frame.NextIndex = targetIdx;
-                        hookDirectedFlow = true;
-                    }
-
-                    hookStop = root.TryGetProperty("stop", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.True;
-                    hookReturn = root.TryGetProperty("return", out JsonElement retEl) && retEl.ValueKind == JsonValueKind.True;
-
-                    bool hasHookCall = (root.TryGetProperty("call_table", out JsonElement ctCheck) && ctCheck.ValueKind != JsonValueKind.Null)
-                        || (root.TryGetProperty("call_subtable", out JsonElement cstCheck) && cstCheck.ValueKind != JsonValueKind.Null)
-                        || (root.TryGetProperty("call_index", out JsonElement ciCheck) && ciCheck.ValueKind != JsonValueKind.Null)
-                        || (root.TryGetProperty("call_label", out JsonElement clCheck) && clCheck.ValueKind != JsonValueKind.Null);
-
-                    if (!hookStop && !hookReturn && hasHookCall)
-                    {
-                        if (_actionTableFrameDepth >= ActionTableMaxDepth)
-                        {
-                            facts.Add(new RefusedFact($"action_table call stack exceeded max depth ({ActionTableMaxDepth})."));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        Definition targetTable = frame.Table;
-                        bool hasExplicitCallTable = root.TryGetProperty("call_table", out JsonElement ctEl) && ctEl.ValueKind != JsonValueKind.Null;
-                        if (hasExplicitCallTable)
-                        {
-                            if (ctEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(ctEl.GetString()))
-                            {
-                                facts.Add(new RefusedFact($"action_table.opcode call_table must be a non-empty string, got '{ctEl.GetRawText()}'."));
-                                _actionTableAborted = true;
-                                return false;
-                            }
-
-                            Definition? resolved = ResolveActionTableDefinition(frame.Table.Module, ctEl.GetString()!);
-                            if (resolved is null)
-                            {
-                                facts.Add(new RefusedFact($"action_table.opcode referenced unknown action_table '{ctEl.GetString()}'."));
-                                _actionTableAborted = true;
-                                return false;
-                            }
-
-                            targetTable = resolved;
-                        }
-
-                        string? targetSubtable = targetTable == frame.Table && !hasExplicitCallTable ? frame.Subtable : null;
-                        if (root.TryGetProperty("call_subtable", out JsonElement cstEl) && cstEl.ValueKind != JsonValueKind.Null)
-                        {
-                            if (cstEl.ValueKind != JsonValueKind.String)
-                            {
-                                facts.Add(new RefusedFact($"action_table.opcode call_subtable must be a string, got '{cstEl.GetRawText()}'."));
-                                _actionTableAborted = true;
-                                return false;
-                            }
-
-                            targetSubtable = cstEl.GetString();
-                        }
-
-                        int targetIndex = 0;
-                        if (root.TryGetProperty("call_index", out JsonElement ciEl) && ciEl.ValueKind != JsonValueKind.Null)
-                        {
-                            if (ciEl.ValueKind != JsonValueKind.Number || !ciEl.TryGetInt32(out targetIndex))
-                            {
-                                facts.Add(new RefusedFact($"action_table.opcode call_index must be an integer, got '{ciEl.GetRawText()}'."));
-                                _actionTableAborted = true;
-                                return false;
-                            }
-                        }
-
-                        string? targetLabel = null;
-                        if (root.TryGetProperty("call_label", out JsonElement clEl) && clEl.ValueKind != JsonValueKind.Null)
-                        {
-                            if (clEl.ValueKind != JsonValueKind.String)
-                            {
-                                facts.Add(new RefusedFact($"action_table.opcode call_label must be a string, got '{clEl.GetRawText()}'."));
-                                _actionTableAborted = true;
-                                return false;
-                            }
-
-                            targetLabel = clEl.GetString();
-                        }
-
-                        if (!TryBuildFrame(targetTable, targetSubtable, targetIndex, targetLabel, out ActionFrame? callee, out string? callErr))
-                        {
-                            facts.Add(new RefusedFact(callErr!));
-                            _actionTableAborted = true;
-                            return false;
-                        }
-
-                        stack.Add(callee!);
-                        _actionTableFrameDepth++;
-                        localPushedFrames++;
-                        hookDirectedFlow = true;
-                    }
+                    frame.NextIndex = nextIdx;
+                    hookDirectedFlow = true;
                 }
-                catch (JsonException ex)
+                else if (root.TryGetProperty("next_label", out JsonElement nlEl) && nlEl.ValueKind != JsonValueKind.Null)
                 {
-                    facts.Add(new RefusedFact($"action_table.opcode returned invalid JSON: {ex.Message}"));
-                    _actionTableAborted = true;
-                    return false;
+                    if (nlEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(nlEl.GetString()))
+                    {
+                        facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' next_label must be a non-empty string, got '{nlEl.GetRawText()}'."));
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
+                    if (!frame.Labels.TryGetValue(nlEl.GetString()!.Trim(), out int targetIdx))
+                    {
+                        facts.Add(new RefusedFact($"action_table '{frame.Table.QualifiedId}' has no label '{nlEl.GetString()}'."));
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
+                    frame.NextIndex = targetIdx;
+                    hookDirectedFlow = true;
+                }
+
+                hookStop = root.TryGetProperty("stop", out JsonElement stopEl) && stopEl.ValueKind == JsonValueKind.True;
+                hookReturn = root.TryGetProperty("return", out JsonElement retEl) && retEl.ValueKind == JsonValueKind.True;
+
+                bool hasHookCall = (root.TryGetProperty("call_table", out JsonElement ctCheck) && ctCheck.ValueKind != JsonValueKind.Null)
+                    || (root.TryGetProperty("call_subtable", out JsonElement cstCheck) && cstCheck.ValueKind != JsonValueKind.Null)
+                    || (root.TryGetProperty("call_index", out JsonElement ciCheck) && ciCheck.ValueKind != JsonValueKind.Null)
+                    || (root.TryGetProperty("call_label", out JsonElement clCheck) && clCheck.ValueKind != JsonValueKind.Null);
+
+                if (!hookStop && !hookReturn && hasHookCall)
+                {
+                    if (_actionTableFrameDepth >= ActionTableMaxDepth)
+                    {
+                        facts.Add(new RefusedFact($"action_table call stack exceeded max depth ({ActionTableMaxDepth})."));
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
+                    Definition targetTable = frame.Table;
+                    bool hasExplicitCallTable = root.TryGetProperty("call_table", out JsonElement ctEl) && ctEl.ValueKind != JsonValueKind.Null;
+                    if (hasExplicitCallTable)
+                    {
+                        if (ctEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(ctEl.GetString()))
+                        {
+                            facts.Add(new RefusedFact($"action_table.opcode call_table must be a non-empty string, got '{ctEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
+                        Definition? resolved = ResolveActionTableDefinition(frame.Table.Module, ctEl.GetString()!);
+                        if (resolved is null)
+                        {
+                            facts.Add(new RefusedFact($"action_table.opcode referenced unknown action_table '{ctEl.GetString()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
+                        targetTable = resolved;
+                    }
+
+                    string? targetSubtable = targetTable == frame.Table && !hasExplicitCallTable ? frame.Subtable : null;
+                    if (root.TryGetProperty("call_subtable", out JsonElement cstEl) && cstEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (cstEl.ValueKind != JsonValueKind.String)
+                        {
+                            facts.Add(new RefusedFact($"action_table.opcode call_subtable must be a string, got '{cstEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
+                        targetSubtable = cstEl.GetString();
+                    }
+
+                    int targetIndex = 0;
+                    if (root.TryGetProperty("call_index", out JsonElement ciEl) && ciEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (ciEl.ValueKind != JsonValueKind.Number || !ciEl.TryGetInt32(out targetIndex))
+                        {
+                            facts.Add(new RefusedFact($"action_table.opcode call_index must be an integer, got '{ciEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+                    }
+
+                    string? targetLabel = null;
+                    if (root.TryGetProperty("call_label", out JsonElement clEl) && clEl.ValueKind != JsonValueKind.Null)
+                    {
+                        if (clEl.ValueKind != JsonValueKind.String)
+                        {
+                            facts.Add(new RefusedFact($"action_table.opcode call_label must be a string, got '{clEl.GetRawText()}'."));
+                            _actionTableAborted = true;
+                            return false;
+                        }
+
+                        targetLabel = clEl.GetString();
+                    }
+
+                    if (!TryBuildFrame(targetTable, targetSubtable, targetIndex, targetLabel, out ActionFrame? callee, out string? callErr))
+                    {
+                        facts.Add(new RefusedFact(callErr!));
+                        _actionTableAborted = true;
+                        return false;
+                    }
+
+                    stack.Add(callee!);
+                    _actionTableFrameDepth++;
+                    localPushedFrames++;
+                    hookDirectedFlow = true;
                 }
             }
 
@@ -1190,7 +1160,15 @@ public sealed partial class Asking
         return Rules.Find(InteractionDomain.ActionTable, id, out _);
     }
 
-    private static string SerializeDialogueSession(DialogueSession session)
+    private static readonly JsonElement EmptyJsonArray = JsonDocument.Parse("[]").RootElement.Clone();
+
+    private static JsonElement ToJsonElement(JsonNode node)
+    {
+        using JsonDocument doc = JsonDocument.Parse(node.ToJsonString());
+        return doc.RootElement.Clone();
+    }
+
+    private static JsonElement SerializeDialogueSession(DialogueSession session)
     {
         JsonObject obj = new()
         {
@@ -1200,25 +1178,24 @@ public sealed partial class Asking
             ["topics"] = session.TopicsOverride is not null ? new JsonArray(session.TopicsOverride.Select(t => (JsonNode)t).ToArray()) : null,
             ["data"] = ScalarMapToJsonObject(session.Data),
         };
-        return obj.ToJsonString();
+        return ToJsonElement(obj);
     }
 
-    private static string SerializeSpeakerMemory(SpeakerMemory? mem)
+    private static JsonElement SerializeSpeakerMemory(SpeakerMemory? mem)
     {
-        if (mem is null)
-        {
-            return "{}";
-        }
-
         JsonObject obj = new()
         {
-            ["attitude"] = mem.Attitude,
-            ["meetings"] = mem.Meetings,
-            ["asked_topics"] = new JsonArray(mem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
-            ["once_topics"] = new JsonArray(mem.OnceTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray()),
-            ["data"] = ScalarMapToJsonObject(mem.Data),
+            ["attitude"] = mem?.Attitude ?? 0,
+            ["meetings"] = mem?.Meetings ?? 0,
+            ["asked_topics"] = mem is not null
+                ? new JsonArray(mem.AskedTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray())
+                : new JsonArray(),
+            ["once_topics"] = mem is not null
+                ? new JsonArray(mem.OnceTopics.Order(StringComparer.OrdinalIgnoreCase).Select(t => (JsonNode)t).ToArray())
+                : new JsonArray(),
+            ["data"] = ScalarMapToJsonObject(mem?.Data),
         };
-        return obj.ToJsonString();
+        return ToJsonElement(obj);
     }
 
     internal static JsonObject ScalarMapToJsonObject(IReadOnlyDictionary<string, Value>? map)

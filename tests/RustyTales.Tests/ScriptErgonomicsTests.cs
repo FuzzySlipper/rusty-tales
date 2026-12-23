@@ -476,7 +476,7 @@ public sealed class ScriptErgonomicsTests
                     if (q.spell === "ergo-rules:gate_spell") {
                         set("label", "Gate:" + (q.arg || "britain"));
                         set("ready", true);
-                        say("script cast " + q.spell + " arg=" + q.arg + " by=" + q.caster);
+                        say("script cast " + q.spell + " arg=" + q.arg + " by=" + q.caster.name);
                         return true;
                     }
                     return undefined;

@@ -497,14 +497,7 @@ public static class WorldInteraction
                         Definition varDef = runner.Rules.Reference(area, $"{path}.set.{prop.Name}");
                         Kernel.Expressions.Value val = CampaignRunner.Located(area, $"{path}.set.{prop.Name}", () =>
                             eval.Evaluate(runner.Rules.Expression(area, $"{path}.set.{prop.Name}"), runner.Operations.Scope()));
-                        if (varDef.Json.TryGetProperty("scope", out JsonElement sc) && sc.GetString() == "area")
-                        {
-                            runner.State.ValuesFor(area)[varDef.Id] = val;
-                        }
-                        else
-                        {
-                            runner.State.Variables[varDef.Id] = val;
-                        }
+                        runner.SetVariable(varDef, val, facts, area);
                     }
                 }
 

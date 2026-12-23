@@ -112,6 +112,101 @@ public sealed class Spells(CampaignRunner runner)
         return null;
     }
 
+    /// <summary>
+    /// Validates and spends a spell's access, level, preparation, reagent, and track costs for a scene check or area-object interaction,
+    /// recording <see cref="SpellCastFact"/> and skill practice on success or emitting <paramref name="onFailure"/> when unable to cast.
+    /// </summary>
+    internal bool TrySpendSpell(
+        Character caster,
+        int member,
+        Definition spell,
+        string? targetName,
+        bool checkAntiMagic,
+        Func<string, PlayFact> onFailure,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (checkAntiMagic && runner.Grid.IsAntiMagicAtParty())
+        {
+            facts.Add(onFailure($"{caster.Name} tries to cast {spell.Name}, but magic fails in this anti-magic zone."));
+            return false;
+        }
+
+        if (!SpellAccess.HasSpell(Rules, State, caster, spell))
+        {
+            facts.Add(onFailure(SpellAccess.RulesetUsesSpellbooks(Rules)
+                ? $"{caster.Name} does not have {spell.Name} in a spellbook."
+                : $"{caster.Name} does not know {spell.Name}."));
+            return false;
+        }
+
+        if (SpellAccess.LevelProblem(Rules, caster, spell) is string levelReason)
+        {
+            facts.Add(onFailure(levelReason));
+            return false;
+        }
+
+        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
+        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
+        if (needsPreparing && !preparedLeft.Contains(spell))
+        {
+            facts.Add(onFailure($"{caster.Name} has no prepared copy of {spell.Name} left."));
+            return false;
+        }
+
+        if (!SpellItemCosts.CanPay(Rules, State, caster, spell, out string? itemReason))
+        {
+            facts.Add(onFailure(itemReason!));
+            return false;
+        }
+
+        Creature casterCreature = caster.ToLiveCreature();
+        Evaluator evaluator = new(Rules, dice);
+        List<(Definition Track, decimal Amount)> prices = [];
+        if (spell.Json.TryGetProperty("cost", out JsonElement cost))
+        {
+            foreach (JsonProperty entry in cost.EnumerateObject())
+            {
+                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
+                decimal left = evaluator.TrackCurrent(casterCreature, track);
+                if (left < amount)
+                {
+                    facts.Add(onFailure($"{caster.Name} lacks enough {track.Name.ToLowerInvariant()} to cast {spell.Name} ({left} left, needs {amount})."));
+                    return false;
+                }
+
+                prices.Add((track, amount));
+            }
+        }
+
+        List<(Definition Track, decimal Amount, decimal Left)> spent = [];
+        foreach ((Definition track, decimal amount) in prices)
+        {
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            decimal current = evaluator.TrackCurrent(casterCreature, track);
+            decimal next = current - amount;
+            casterCreature.Track(track.Id).Current = next;
+            spent.Add((track, amount, next));
+        }
+
+        if (needsPreparing)
+        {
+            preparedLeft.Remove(spell);
+            caster.Prepared = preparedLeft;
+        }
+
+        SpellItemCosts.Spend(Rules, State, caster, spell);
+        facts.Add(new SpellCastFact(member, caster.Name, spell, null, targetName, spent));
+        runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
+        return true;
+    }
+
     internal bool Cast(
         int member,
         string spellId,

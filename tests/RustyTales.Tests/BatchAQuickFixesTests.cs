@@ -290,10 +290,10 @@ public sealed class BatchAQuickFixesTests
 
         // #12096: dialogue.input receives query.verb ("ask", "tell", or "") while keeping raw/normalized_input.
         hook("dialogue.input", (q) => {
-          return JSON.stringify({
+          return {
             handled: true,
             text: `VERB=${q.verb}|RAW=${q.raw_input}|NORM=${q.normalized_input}`,
-          });
+          };
         });
 
         // #12103: give_item direct to object/floor/bad destination and silent give/take.

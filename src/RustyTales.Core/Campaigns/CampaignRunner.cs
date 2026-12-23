@@ -1197,7 +1197,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
+        if (OpenGate() is CommandGate gate && !OpenGateAdmitsVerb(gate, verb, plainLook, includeHelp: true))
         {
             facts.Add(new RefusedFact(gate.Refusal(Context(dice, facts))));
             return facts;
@@ -1249,7 +1249,7 @@ public sealed partial class CampaignRunner
         try
         {
         CampaignContext commandContext = looksOnly ? new CampaignContext(this, dice, facts, scripts: false) : Context(dice, facts);
-        if (!_rules.Domains.TryRun(words, commandContext, out bool domainCostsTime))
+        if (!_rules.Domains.TryRun(words, commandContext, out bool domainCostsTime, static (gate, v) => OpenGateAdmitsVerb(gate, v)))
         {
             switch (verb)
             {
@@ -1545,8 +1545,11 @@ public sealed partial class CampaignRunner
         {
             Add("answer <text>");
             Add("cancel");
-            Add("leave");
-            Add("status");
+            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
+            {
+                Add(syntax);
+            }
+
             Add("look");
             Add("help [command|all]");
             return entries;
@@ -1574,8 +1577,11 @@ public sealed partial class CampaignRunner
                 }
             }
 
-            Add("leave");
-            Add("status");
+            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
+            {
+                Add(syntax);
+            }
+
             Add("look");
             Add("help [command|all]");
             return entries;
@@ -1589,8 +1595,11 @@ public sealed partial class CampaignRunner
             Add("tell <name> about <topic>");
             Add("topics");
             Add("bye");
-            Add("leave");
-            Add("status");
+            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
+            {
+                Add(syntax);
+            }
+
             Add("look");
             Add("help [command|all]");
             return entries;
@@ -1931,6 +1940,23 @@ public sealed partial class CampaignRunner
             .ToList();
     }
 
+    /// <summary>Verbs always admitted while a domain command gate (shop, temple, tavern, vault, ...) is open, alongside the gate's own verbs and plain <c>look</c>.</summary>
+    private static readonly (string Verb, string Syntax)[] OpenGateAlwaysAdmitted =
+    [
+        ("leave", "leave"),
+        ("view", "view <member>"),
+        ("status", "status"),
+        ("journal", "journal"),
+        ("codex", "codex [entry]"),
+        ("inspect", "inspect <target>"),
+    ];
+
+    internal static bool OpenGateAdmitsVerb(CommandGate gate, string verb, bool plainLook = false, bool includeHelp = false) =>
+        plainLook
+        || gate.Verbs.Contains(verb)
+        || OpenGateAlwaysAdmitted.Any(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Verb, verb))
+        || (includeHelp && StringComparer.OrdinalIgnoreCase.Equals(verb, "help"));
+
     private bool CurrentGateAdmitsVerb(string verb)
     {
         if (Advancement.Pending is not null)
@@ -1945,7 +1971,7 @@ public sealed partial class CampaignRunner
 
         if (OpenGate() is CommandGate gate)
         {
-            return gate.Verbs.Contains(verb);
+            return OpenGateAdmitsVerb(gate, verb);
         }
 
         if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null || Advancement.Pending is not null)
@@ -2322,13 +2348,18 @@ public sealed partial class CampaignRunner
         _state.ViewedCharacter = null;
     }
 
-    /// <summary>Sets <paramref name="variable"/> in its scope (the campaign, or the current area) and reports it.</summary>
-    internal void SetVariable(Definition variable, Value value, List<PlayFact> facts)
+    /// <summary>Sets <paramref name="variable"/> in its scope (the campaign, or <paramref name="area"/> / the current area) and reports it.</summary>
+    internal void SetVariable(Definition variable, Value value, List<PlayFact> facts, Definition? area = null)
     {
-        (variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area"
-            ? _state.ValuesFor(_state.Area)
-            : _state.Variables)[variable.Id] = value;
-        facts.Add(new VariableFact(variable.Id, value));
+        bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
+        SetVariable(variable.Id, areaScoped, value, facts, area);
+    }
+
+    /// <summary>Sets a variable by ID in its scope (the campaign, or <paramref name="area"/> / the current area) and reports it.</summary>
+    internal void SetVariable(string variableId, bool areaScoped, Value value, List<PlayFact> facts, Definition? area = null)
+    {
+        (areaScoped ? _state.ValuesFor(area ?? _state.Area) : _state.Variables)[variableId] = value;
+        facts.Add(new VariableFact(variableId, value));
     }
 
     /// <summary>

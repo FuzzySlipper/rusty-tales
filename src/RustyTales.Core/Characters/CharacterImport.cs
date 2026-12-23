@@ -173,7 +173,7 @@ public static class CharacterImport
             campaign?.QualifiedId ?? "");
 
         bool claimed = rules.Domains.TryAsk(RpgHooks.CharacterImportLegacy, hookContext, query, out CharacterImportLegacyAnswer? answer);
-        if (!claimed || string.IsNullOrWhiteSpace(answer?.ResponseJson))
+        if (!claimed || answer?.Response is not JsonElement root)
         {
             problems.Add(new ModuleDiagnostic(
                 "character.import.legacy",
@@ -186,87 +186,71 @@ public static class CharacterImport
             return new LegacyCharacterImportResult(null, storyFlags, log, problems);
         }
 
-        try
+        if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
         {
-            using JsonDocument doc = JsonDocument.Parse(answer!.ResponseJson!);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                problems.Add(new ModuleDiagnostic("character.import.legacy", "character.import must return a JSON object.", File: sourceLabel));
-                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
-            }
-
-            if (root.TryGetProperty("error", out JsonElement errEl) && errEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errEl.GetString()))
-            {
-                problems.Add(new ModuleDiagnostic("character.import.legacy", errEl.GetString()!, File: sourceLabel));
-                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
-            }
-
-            if (root.TryGetProperty("log", out JsonElement logEl) && logEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement entry in logEl.EnumerateArray())
-                {
-                    if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
-                    {
-                        log.Add(entry.GetString()!);
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("story_flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.Object)
-            {
-                foreach (JsonProperty fp in flagsEl.EnumerateObject())
-                {
-                    switch (fp.Value.ValueKind)
-                    {
-                        case JsonValueKind.True:
-                        case JsonValueKind.False:
-                            storyFlags[fp.Name] = Value.Of(fp.Value.GetBoolean());
-                            break;
-                        case JsonValueKind.Number when fp.Value.TryGetDecimal(out decimal num):
-                            storyFlags[fp.Name] = Value.Of(num);
-                            break;
-                        case JsonValueKind.String:
-                            storyFlags[fp.Name] = Value.Of(fp.Value.GetString() ?? "");
-                            break;
-                    }
-                }
-            }
-
-            JsonElement charEl = root.TryGetProperty("character", out JsonElement wrapped) && wrapped.ValueKind == JsonValueKind.Object
-                ? wrapped
-                : root;
-
-            JsonObject? canonical = ImportReferences.Plain(charEl) as JsonObject;
-            if (canonical is not null && charEl.ValueKind == JsonValueKind.Object && root.TryGetProperty("character", out _))
-            {
-                Merge(canonical, root, "maps");
-                Merge(canonical, root, "bitsets");
-            }
-
-            using JsonDocument merged = JsonDocument.Parse(canonical?.ToJsonString() ?? "null");
-            CharacterImportResult inner = ImportCore(merged.RootElement, sourceLabel, rules, targetStamps, targetRuleset, campaign, policy, knownRuleset: targetRuleset);
-            log.AddRange(inner.Log);
-            problems.AddRange(inner.Problems);
-            if (!inner.Succeeded || inner.Character is null)
-            {
-                return new LegacyCharacterImportResult(null, storyFlags, log, problems);
-            }
-
-            foreach ((string fk, Value fv) in storyFlags)
-            {
-                inner.Character.StoryFlags[fk] = fv;
-            }
-
-            // R12007-12: Return the merged story_flags from both the outer wrapper and wrapped canonical character.
-            Dictionary<string, Value> mergedStoryFlags = new(inner.Character.StoryFlags, StringComparer.Ordinal);
-            return new LegacyCharacterImportResult(inner.Character, mergedStoryFlags, log, problems);
-        }
-        catch (JsonException ex)
-        {
-            problems.Add(new ModuleDiagnostic("character.import.legacy", $"character.import returned invalid JSON: {ex.Message}", File: sourceLabel));
+            problems.Add(new ModuleDiagnostic("character.import.legacy", errEl.GetString()!, File: sourceLabel));
             return new LegacyCharacterImportResult(null, storyFlags, log, problems);
         }
+
+        if (root.TryGetProperty("log", out JsonElement logEl) && logEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement entry in logEl.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                {
+                    log.Add(entry.GetString()!);
+                }
+            }
+        }
+
+        if (root.TryGetProperty("story_flags", out JsonElement flagsEl) && flagsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty fp in flagsEl.EnumerateObject())
+            {
+                switch (fp.Value.ValueKind)
+                {
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                        storyFlags[fp.Name] = Value.Of(fp.Value.GetBoolean());
+                        break;
+                    case JsonValueKind.Number when fp.Value.TryGetDecimal(out decimal num):
+                        storyFlags[fp.Name] = Value.Of(num);
+                        break;
+                    case JsonValueKind.String:
+                        storyFlags[fp.Name] = Value.Of(fp.Value.GetString() ?? "");
+                        break;
+                }
+            }
+        }
+
+        JsonElement charEl = root.TryGetProperty("character", out JsonElement wrapped) && wrapped.ValueKind == JsonValueKind.Object
+            ? wrapped
+            : root;
+
+        JsonObject? canonical = ImportReferences.Plain(charEl) as JsonObject;
+        if (canonical is not null && charEl.ValueKind == JsonValueKind.Object && root.TryGetProperty("character", out _))
+        {
+            Merge(canonical, root, "maps");
+            Merge(canonical, root, "bitsets");
+        }
+
+        using JsonDocument merged = JsonDocument.Parse(canonical?.ToJsonString() ?? "null");
+        CharacterImportResult inner = ImportCore(merged.RootElement, sourceLabel, rules, targetStamps, targetRuleset, campaign, policy, knownRuleset: targetRuleset);
+        log.AddRange(inner.Log);
+        problems.AddRange(inner.Problems);
+        if (!inner.Succeeded || inner.Character is null)
+        {
+            return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+        }
+
+        foreach ((string fk, Value fv) in storyFlags)
+        {
+            inner.Character.StoryFlags[fk] = fv;
+        }
+
+        // R12007-12: Return the merged story_flags from both the outer wrapper and wrapped canonical character.
+        Dictionary<string, Value> mergedStoryFlags = new(inner.Character.StoryFlags, StringComparer.Ordinal);
+        return new LegacyCharacterImportResult(inner.Character, mergedStoryFlags, log, problems);
     }
 
     public static CharacterImportResult Import(JsonElement root, string sourceLabel, ModuleSet targetSet, Definition? campaign = null, CharacterImportPolicy? policy = null, ModuleStamp? knownRuleset = null)

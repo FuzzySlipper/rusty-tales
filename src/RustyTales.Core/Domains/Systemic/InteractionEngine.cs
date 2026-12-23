@@ -1007,7 +1007,7 @@ public static class InteractionEngine
             for (int e = 0; e < member.Equipment.Count; e++)
             {
                 ItemCopy copy = member.Equipment.CopyAt(e);
-                string slot = StimulusEngine.SlotOfItem(runner.Rules, copy.Item);
+                string slot = ItemPlaceResolver.SlotOfItem(runner.Rules, copy.Item);
                 int pos = slotPos.GetValueOrDefault(slot);
                 slotPos[slot] = pos + 1;
                 if (StimulusEngine.Resolve(runner, EntityPlace.WornItem(member.Id, slot, pos)) is ResolvedEntity worn)
@@ -1348,7 +1348,7 @@ public static class InteractionEngine
 
             if (rule.IsLoweredInline
                 ? !CheckInlineObjectSpatialDryRun(runner, rule, target, out string spatialCode, out string spatialReason)
-                : !CheckSpatialConstraintsDryRun(runner, rule.Target, target, out spatialCode, out spatialReason))
+                : !CheckSpatialConstraints(runner, rule.Target, target, dryRun: true, out spatialCode, out spatialReason))
             {
                 rawEval.Add((rule, false, spatialReason, spatialCode));
                 continue;
@@ -1747,128 +1747,6 @@ public static class InteractionEngine
         {
             code = "obstruction";
             reason = $"A wall or closed barrier blocks access to {target.Name}.";
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool CheckSpatialConstraintsDryRun(
-        CampaignRunner runner,
-        EntityPattern pattern,
-        ResolvedEntity target,
-        out string code,
-        out string reason)
-    {
-        code = "";
-        reason = "";
-        if (pattern.Reach is null && !pattern.Facing && !pattern.Los)
-        {
-            return true;
-        }
-
-        if (target.AreaId is null
-            || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
-        {
-            code = "area";
-            reason = $"{target.Name} is not in {runner.State.Area.Name}.";
-            return false;
-        }
-
-        if (ContinuousAreaConfig.IsContinuous(runner.State.Area)
-            && ContinuousWorldDomain.Find(runner.State.Domains) is ContinuousPoseState pose)
-        {
-            Definition area = runner.State.Area;
-            ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
-            SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
-            CampaignContext ctx = new(runner, null, []);
-            WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
-                ?? CoreTargetHelpers.WrapResolved(target);
-            if (wt.Position is null)
-            {
-                code = "area";
-                reason = $"{target.Name} has no spatial position in {area.Name}.";
-                return false;
-            }
-
-            double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
-            if (pattern.Reach is double contReach && dist3d > contReach + 1e-6)
-            {
-                code = "reach";
-                reason = string.Create(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    $"{target.Name} is out of reach (distance {dist3d:F2}u, reach {contReach:0.##}).");
-                return false;
-            }
-
-            if (pattern.Facing && dist3d > 0.15)
-            {
-                ContinuousSpatialTargeting.TargetBounds bounds = ContinuousSpatialTargeting.BoundsOf(wt);
-                double fdx = bounds.Center.X - eye.X;
-                double fdy = bounds.Center.Y - eye.Y;
-                double hDist = Math.Sqrt((fdx * fdx) + (fdy * fdy));
-                if (hDist > 1e-4)
-                {
-                    double targetYaw = Math.Atan2(fdx, -fdy) * (180.0 / Math.PI);
-                    double delta = (targetYaw - pose.Yaw) % 360.0;
-                    if (delta > 180.0) delta -= 360.0;
-                    if (delta < -180.0) delta += 360.0;
-                    if (Math.Abs(delta) > 65.0)
-                    {
-                        code = "facing";
-                        reason = $"Not facing toward {target.Name}.";
-                        return false;
-                    }
-                }
-            }
-
-            if (pattern.Los && !ContinuousSpatialTargeting.HasSight(runner, area, eye, wt))
-            {
-                code = "obstruction";
-                reason = $"Line of sight to {target.Name} is obstructed.";
-                return false;
-            }
-
-            return true;
-        }
-
-        if (target.X is not int tx || target.Y is not int ty)
-        {
-            code = "area";
-            reason = $"{target.Name} is not in {runner.State.Area.Name}.";
-            return false;
-        }
-
-        int px = runner.State.X;
-        int py = runner.State.Y;
-        int dx = tx - px;
-        int dy = ty - py;
-        int dist = Math.Abs(dx) + Math.Abs(dy);
-
-        if (pattern.Reach is double reach && dist > reach + 1e-6)
-        {
-            code = "reach";
-            reason = $"{target.Name} is out of reach (distance {dist}, reach {reach:0.##}).";
-            return false;
-        }
-
-        if (pattern.Facing && dist > 0)
-        {
-            (int fx, int fy) = Facings.Step(runner.State.Facing);
-            int forward = dx * fx + dy * fy;
-            int lateral = Math.Abs(dx * fy - dy * fx);
-            if (forward <= 0 || forward < lateral)
-            {
-                code = "facing";
-                reason = $"Not facing toward {target.Name}.";
-                return false;
-            }
-        }
-
-        if (pattern.Los && dist > 0 && !HasLineOfSight(runner, runner.State.Area, px, py, tx, ty))
-        {
-            code = "obstruction";
-            reason = $"Line of sight to {target.Name} is obstructed.";
             return false;
         }
 
@@ -2690,7 +2568,7 @@ public static class InteractionEngine
             for (int e = 0; e < member.Equipment.Count; e++)
             {
                 ItemCopy copy = member.Equipment.CopyAt(e);
-                string slot = StimulusEngine.SlotOfItem(runner.Rules, copy.Item);
+                string slot = ItemPlaceResolver.SlotOfItem(runner.Rules, copy.Item);
                 int pos = slotPos.GetValueOrDefault(slot);
                 slotPos[slot] = pos + 1;
                 if (ItemMatchesToken(copy, token))
@@ -2886,8 +2764,18 @@ public static class InteractionEngine
         }
     }
 
-    private static bool CheckSpatialConstraints(CampaignRunner runner, EntityPattern pattern, ResolvedEntity target, out string reason)
+    private static bool CheckSpatialConstraints(CampaignRunner runner, EntityPattern pattern, ResolvedEntity target, out string reason) =>
+        CheckSpatialConstraints(runner, pattern, target, dryRun: false, out _, out reason);
+
+    private static bool CheckSpatialConstraints(
+        CampaignRunner runner,
+        EntityPattern pattern,
+        ResolvedEntity target,
+        bool dryRun,
+        out string code,
+        out string reason)
     {
+        code = "";
         reason = "";
         if (pattern.Reach is null && !pattern.Facing && !pattern.Los)
         {
@@ -2897,7 +2785,8 @@ public static class InteractionEngine
         if (target.AreaId is null
             || !string.Equals(target.AreaId, runner.State.Area.QualifiedId, StringComparison.Ordinal))
         {
-            reason = $"{target.Name} is not here.";
+            code = "area";
+            reason = dryRun ? $"{target.Name} is not in {runner.State.Area.Name}." : $"{target.Name} is not here.";
             return false;
         }
 
@@ -2907,21 +2796,26 @@ public static class InteractionEngine
             Definition area = runner.State.Area;
             ContinuousAreaConfig config = ContinuousAreaConfig.Read(area);
             SpatialVec3 eye = new(pose.X, pose.Y, pose.Z + config.EyeHeight);
-            CampaignContext ctx = new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.spatial"), []);
+            CampaignContext ctx = dryRun
+                ? new(runner, null, [])
+                : new(runner, new DiceRoller(Kernel.Random.DeterministicRandom.Shared, runner.State.Seed, "target.spatial"), []);
             WorldTarget wt = runner.Rules.Domains.ResolveTarget(ctx, target.Place.Key)
                 ?? CoreTargetHelpers.WrapResolved(target);
             if (wt.Position is null)
             {
-                reason = $"{target.Name} is not here.";
+                code = "area";
+                reason = dryRun ? $"{target.Name} has no spatial position in {area.Name}." : $"{target.Name} is not here.";
                 return false;
             }
 
             double dist3d = ContinuousSpatialTargeting.DistanceToTarget(eye, wt);
             if (pattern.Reach is double contReach && dist3d > contReach + 1e-6)
             {
+                code = "reach";
+                string reachVerb = dryRun ? "is out of reach" : "is too far away";
                 reason = string.Create(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    $"{target.Name} is too far away (distance {dist3d:F2}u, reach {contReach:0.##}).");
+                    $"{target.Name} {reachVerb} (distance {dist3d:F2}u, reach {contReach:0.##}).");
                 return false;
             }
 
@@ -2939,7 +2833,8 @@ public static class InteractionEngine
                     if (delta < -180.0) delta += 360.0;
                     if (Math.Abs(delta) > 65.0)
                     {
-                        reason = $"Turn to face toward {target.Name} first.";
+                        code = "facing";
+                        reason = dryRun ? $"Not facing toward {target.Name}." : $"Turn to face toward {target.Name} first.";
                         return false;
                     }
                 }
@@ -2947,7 +2842,8 @@ public static class InteractionEngine
 
             if (pattern.Los && !ContinuousSpatialTargeting.HasSight(runner, area, eye, wt))
             {
-                reason = $"Your view of {target.Name} is blocked.";
+                code = "obstruction";
+                reason = dryRun ? $"Line of sight to {target.Name} is obstructed." : $"Your view of {target.Name} is blocked.";
                 return false;
             }
 
@@ -2956,7 +2852,8 @@ public static class InteractionEngine
 
         if (target.X is not int tx || target.Y is not int ty)
         {
-            reason = $"{target.Name} is not here.";
+            code = "area";
+            reason = dryRun ? $"{target.Name} is not in {runner.State.Area.Name}." : $"{target.Name} is not here.";
             return false;
         }
 
@@ -2968,7 +2865,10 @@ public static class InteractionEngine
 
         if (pattern.Reach is double reach && dist > reach + 1e-6)
         {
-            reason = $"{target.Name} is too far away (distance {dist}, reach {reach:0.##}).";
+            code = "reach";
+            reason = dryRun
+                ? $"{target.Name} is out of reach (distance {dist}, reach {reach:0.##})."
+                : $"{target.Name} is too far away (distance {dist}, reach {reach:0.##}).";
             return false;
         }
 
@@ -2979,17 +2879,27 @@ public static class InteractionEngine
             int lateral = Math.Abs(dx * fy - dy * fx);
             if (forward <= 0 || forward < lateral)
             {
-                string dirName = Math.Abs(dx) >= Math.Abs(dy)
-                    ? (dx > 0 ? "east" : "west")
-                    : (dy > 0 ? "south" : "north");
-                reason = $"Turn to face {dirName} toward {target.Name} first.";
+                code = "facing";
+                if (dryRun)
+                {
+                    reason = $"Not facing toward {target.Name}.";
+                }
+                else
+                {
+                    string dirName = Math.Abs(dx) >= Math.Abs(dy)
+                        ? (dx > 0 ? "east" : "west")
+                        : (dy > 0 ? "south" : "north");
+                    reason = $"Turn to face {dirName} toward {target.Name} first.";
+                }
+
                 return false;
             }
         }
 
         if (pattern.Los && dist > 0 && !HasLineOfSight(runner, runner.State.Area, px, py, tx, ty))
         {
-            reason = $"Your view of {target.Name} is blocked.";
+            code = "obstruction";
+            reason = dryRun ? $"Line of sight to {target.Name} is obstructed." : $"Your view of {target.Name} is blocked.";
             return false;
         }
 

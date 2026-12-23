@@ -523,9 +523,9 @@ public sealed partial class CombatRunner
             PublishHookFacts(schedFacts);
             scheduleFailed = scheduleClaimed && answer is null;
 
-            if (!string.IsNullOrWhiteSpace(answer?.ScheduleJson))
+            if (answer?.Schedule is JsonElement schedule)
             {
-                TryApplyScheduledSlotsJson(answer.ScheduleJson!);
+                TryApplyScheduledSlots(schedule);
             }
         }
 
@@ -568,71 +568,57 @@ public sealed partial class CombatRunner
         }
     }
 
-    private void TryApplyScheduledSlotsJson(string rawJson)
+    private void TryApplyScheduledSlots(JsonElement root)
     {
-        string trimmed = rawJson.Trim();
-        if (!trimmed.StartsWith('[') && !trimmed.StartsWith('{'))
+        JsonElement arrayEl = root.ValueKind == JsonValueKind.Array
+            ? root
+            : (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("slots", out JsonElement nested)
+                && nested.ValueKind == JsonValueKind.Array
+                    ? nested
+                    : default);
+        if (arrayEl.ValueKind != JsonValueKind.Array)
         {
             return;
         }
 
-        try
+        foreach (JsonElement item in arrayEl.EnumerateArray())
         {
-            using JsonDocument doc = JsonDocument.Parse(trimmed);
-            JsonElement arrayEl = doc.RootElement.ValueKind == JsonValueKind.Array
-                ? doc.RootElement
-                : (doc.RootElement.ValueKind == JsonValueKind.Object
-                    && doc.RootElement.TryGetProperty("slots", out JsonElement nested)
-                    && nested.ValueKind == JsonValueKind.Array
-                        ? nested
-                        : default);
-            if (arrayEl.ValueKind != JsonValueKind.Array)
+            if (item.ValueKind != JsonValueKind.Object)
             {
-                return;
+                continue;
             }
 
-            foreach (JsonElement item in arrayEl.EnumerateArray())
+            string actor = item.TryGetProperty("actor", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+                ? aEl.GetString()!
+                : (item.TryGetProperty("actor_id", out JsonElement aidEl) && aidEl.ValueKind == JsonValueKind.String
+                    ? aidEl.GetString()!
+                    : string.Empty);
+            if (!item.TryGetProperty("tick", out JsonElement tickEl) || !tickEl.TryGetInt32(out int tick)
+                || (!string.IsNullOrWhiteSpace(actor) && Find(actor.Trim()) is null))
             {
-                if (item.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                string actor = item.TryGetProperty("actor", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
-                    ? aEl.GetString()!
-                    : (item.TryGetProperty("actor_id", out JsonElement aidEl) && aidEl.ValueKind == JsonValueKind.String
-                        ? aidEl.GetString()!
-                        : string.Empty);
-                if (!item.TryGetProperty("tick", out JsonElement tickEl) || !tickEl.TryGetInt32(out int tick)
-                    || (!string.IsNullOrWhiteSpace(actor) && Find(actor.Trim()) is null))
-                {
-                    continue;
-                }
-
-                int? slotIdx = item.TryGetProperty("slot", out JsonElement sEl) && sEl.TryGetInt32(out int sVal)
-                    ? sVal
-                    : (item.TryGetProperty("slot_index", out JsonElement siEl) && siEl.TryGetInt32(out int siVal) ? siVal : null);
-                string? order = item.TryGetProperty("order", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
-                string? action = item.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
-                    ? actEl.GetString()
-                    : (item.TryGetProperty("action_id", out JsonElement actIdEl) && actIdEl.ValueKind == JsonValueKind.String ? actIdEl.GetString() : null);
-                string? tag = item.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String ? tagEl.GetString() : null;
-                int priority = item.TryGetProperty("priority", out JsonElement pEl) && pEl.TryGetInt32(out int pVal) ? pVal : 0;
-                List<string>? targets = null;
-                if (item.TryGetProperty("targets", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Array)
-                {
-                    targets = tEl.EnumerateArray()
-                        .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
-                        .Select(e => e.GetString()!)
-                        .ToList();
-                }
-
-                ScheduleSlot(actor, tick, slotIdx, order, action, targets, tag, priority);
+                continue;
             }
-        }
-        catch (JsonException)
-        {
-            // Ignore malformed JSON gracefully so a script cannot crash the combat loop.
+
+            int? slotIdx = item.TryGetProperty("slot", out JsonElement sEl) && sEl.TryGetInt32(out int sVal)
+                ? sVal
+                : (item.TryGetProperty("slot_index", out JsonElement siEl) && siEl.TryGetInt32(out int siVal) ? siVal : null);
+            string? order = item.TryGetProperty("order", out JsonElement oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
+            string? action = item.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
+                ? actEl.GetString()
+                : (item.TryGetProperty("action_id", out JsonElement actIdEl) && actIdEl.ValueKind == JsonValueKind.String ? actIdEl.GetString() : null);
+            string? tag = item.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String ? tagEl.GetString() : null;
+            int priority = item.TryGetProperty("priority", out JsonElement pEl) && pEl.TryGetInt32(out int pVal) ? pVal : 0;
+            List<string>? targets = null;
+            if (item.TryGetProperty("targets", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.Array)
+            {
+                targets = tEl.EnumerateArray()
+                    .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
+                    .Select(e => e.GetString()!)
+                    .ToList();
+            }
+
+            ScheduleSlot(actor, tick, slotIdx, order, action, targets, tag, priority);
         }
     }
 
@@ -813,22 +799,32 @@ public sealed partial class CombatRunner
         return ScheduleDescending ? ticks.Max() : ticks.Min();
     }
 
-    private static (HashSet<string>? Allow, HashSet<string>? Deny) ParseLegalActionsFilter(string? filterJson)
+    private static (HashSet<string>? Allow, HashSet<string>? Deny) ParseLegalActionsFilter(JsonElement? filter)
     {
-        if (string.IsNullOrWhiteSpace(filterJson))
+        if (filter is not JsonElement root)
         {
             return (null, null);
         }
 
         HashSet<string>? allow = null;
         HashSet<string>? deny = null;
-        try
+        if (root.ValueKind == JsonValueKind.Array)
         {
-            using JsonDocument doc = JsonDocument.Parse(filterJson);
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (JsonElement el in root.EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
+                {
+                    allow.Add(el.GetString()!);
+                }
+            }
+        }
+        else if (root.ValueKind == JsonValueKind.Object)
+        {
+            if (root.TryGetProperty("allow", out JsonElement allowEl) && allowEl.ValueKind == JsonValueKind.Array)
             {
                 allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (JsonElement el in doc.RootElement.EnumerateArray())
+                foreach (JsonElement el in allowEl.EnumerateArray())
                 {
                     if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
                     {
@@ -836,42 +832,24 @@ public sealed partial class CombatRunner
                     }
                 }
             }
-            else if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                if (doc.RootElement.TryGetProperty("allow", out JsonElement allowEl) && allowEl.ValueKind == JsonValueKind.Array)
-                {
-                    allow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (JsonElement el in allowEl.EnumerateArray())
-                    {
-                        if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
-                        {
-                            allow.Add(el.GetString()!);
-                        }
-                    }
-                }
 
-                if (doc.RootElement.TryGetProperty("deny", out JsonElement denyEl) && denyEl.ValueKind == JsonValueKind.Array)
+            if (root.TryGetProperty("deny", out JsonElement denyEl) && denyEl.ValueKind == JsonValueKind.Array)
+            {
+                deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonElement el in denyEl.EnumerateArray())
                 {
-                    deny = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (JsonElement el in denyEl.EnumerateArray())
+                    if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
                     {
-                        if (el.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(el.GetString()))
-                        {
-                            deny.Add(el.GetString()!);
-                        }
+                        deny.Add(el.GetString()!);
                     }
                 }
             }
-        }
-        catch (JsonException)
-        {
-            return (null, null);
         }
 
         return (allow, deny);
     }
 
-    private string BuildCandidatesJson(
+    private JsonElement BuildCandidates(
         Combatant actor,
         IReadOnlyList<(string Id, string ActionId, string Name, decimal? Range, string? ItemId, int? ItemCharges, string? SpellId, bool IsMove, IReadOnlyList<Combatant> Targets)> entries)
     {
@@ -906,14 +884,15 @@ public sealed partial class CombatRunner
             });
         }
 
-        return arr.ToJsonString();
+        using JsonDocument doc = JsonDocument.Parse(arr.ToJsonString());
+        return doc.RootElement.Clone();
     }
 
     private (HashSet<string>? Allow, HashSet<string>? Deny) AskLegalActionsHook(
         Combatant actor,
         List<string> actionIds,
         List<string> actionNames,
-        string candidatesJson)
+        JsonElement candidates)
     {
         if (_hookContext is null || !_rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatLegalActions, _rules.Scripts))
         {
@@ -944,10 +923,10 @@ public sealed partial class CombatRunner
                 actor.Creature.Equipment.Select(e => e.QualifiedId).ToList(),
                 actionIds,
                 actionNames,
-                candidatesJson));
+                candidates));
         PublishHookFacts(hookFacts);
 
-        return ParseLegalActionsFilter(answer?.FilterJson);
+        return ParseLegalActionsFilter(answer?.Filter);
     }
 
     private List<(UseOption Use, List<Combatant> Targets, IReadOnlyDictionary<string, decimal>? SpellCosts, int? PortionCount)> FilterLegalActionsWithHook(
@@ -971,7 +950,7 @@ public sealed partial class CombatRunner
             meta.Add((choiceId, use.Action.QualifiedId, use.Name, PreviewRange(actor, use), use.Item?.QualifiedId, actor.ItemCharges(use), (use.Spell ?? use.DeviceSpell)?.QualifiedId, IsPureMoveAction(use.Action), targets));
         }
 
-        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidatesJson(actor, meta));
+        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidates(actor, meta));
         if (allow is null && deny is null)
         {
             return options;
@@ -1032,7 +1011,7 @@ public sealed partial class CombatRunner
             meta.Add((ch.Id, ch.ActionId, ch.Name, ch.Range, ch.ItemId, ch.ItemCharges, ch.SpellId, ch.IsMoveAction, resolvedTargets));
         }
 
-        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidatesJson(actor, meta));
+        (HashSet<string>? allow, HashSet<string>? deny) = AskLegalActionsHook(actor, actionIds, actionNames, BuildCandidates(actor, meta));
         if (allow is null && deny is null)
         {
             return choices;
