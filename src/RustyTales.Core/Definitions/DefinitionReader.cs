@@ -996,18 +996,19 @@ public static partial class DefinitionReader
             bool hasCheck = value.TryGetProperty("check", out JsonElement check);
             bool hasTrack = value.TryGetProperty("track", out JsonElement track);
             bool hasDamageType = value.TryGetProperty("damage_type", out JsonElement damageType);
+            bool hasOutgoingDamage = value.TryGetProperty("outgoing_damage", out JsonElement outgoingDamage);
             bool hasLocation = value.TryGetProperty("location", out JsonElement location);
             foreach (JsonProperty property in value.EnumerateObject())
             {
-                if (property.Name is not ("stat" or "check" or "track" or "damage_type" or "location" or "value" or "multiplier" or "against"))
+                if (property.Name is not ("stat" or "check" or "track" or "damage_type" or "outgoing_damage" or "location" or "value" or "multiplier" or "against" or "when_used"))
                 {
-                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check, track, damage_type or location, value, multiplier (for damage_type), and against (for check or damage_type).");
+                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check, track, damage_type, outgoing_damage or location, value, multiplier (for damage_type or outgoing_damage), against (for check, damage_type or outgoing_damage), and when_used (for item outgoing_damage).");
                 }
             }
 
-            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) + (hasDamageType ? 1 : 0) + (hasLocation ? 1 : 0) != 1)
+            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) + (hasDamageType ? 1 : 0) + (hasOutgoingDamage ? 1 : 0) + (hasLocation ? 1 : 0) != 1)
             {
-                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference), \"track\" (a track whose maximum it raises), \"damage_type\" (a damage type tag or \"all\") or \"location\" (a hit location ID or \"all\").");
+                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference), \"track\" (a track whose maximum it raises), \"damage_type\" (an incoming damage type tag or \"all\"), \"outgoing_damage\" (an outgoing damage type tag or \"all\") or \"location\" (a hit location ID or \"all\").");
             }
             else if (hasStat)
             {
@@ -1032,6 +1033,17 @@ public static partial class DefinitionReader
                     }
                 }
             }
+            else if (hasOutgoingDamage)
+            {
+                if (ExpectKind(outgoingDamage, JsonValueKind.String, $"{path}.outgoing_damage", new TextKind()))
+                {
+                    string typeTag = outgoingDamage.GetString()!;
+                    if (!DefinitionIds.IsValid(typeTag))
+                    {
+                        Error("definition.field-value", $"{path}.outgoing_damage", $"'{typeTag}' is not a valid outgoing_damage type. Use {DefinitionIds.FormatDescription} (or \"all\").");
+                    }
+                }
+            }
             else if (ExpectKind(damageType, JsonValueKind.String, $"{path}.damage_type", new TextKind()))
             {
                 string typeTag = damageType.GetString()!;
@@ -1043,9 +1055,9 @@ public static partial class DefinitionReader
 
             if (value.TryGetProperty("against", out JsonElement against))
             {
-                if (!hasCheck && !hasDamageType)
+                if (!hasCheck && !hasDamageType && !hasOutgoingDamage)
                 {
-                    Error("definition.field-value", $"{path}.against", "\"against\" reads the target of a check or the attacker dealing damage, so it only goes on a check or damage_type modifier; a stat or track has no target.");
+                    Error("definition.field-value", $"{path}.against", "\"against\" reads the target of a check, the attacker dealing damage, or the target taking outgoing damage, so it only goes on a check, damage_type or outgoing_damage modifier; a stat or track has no target.");
                 }
                 else
                 {
@@ -1053,30 +1065,43 @@ public static partial class DefinitionReader
                 }
             }
 
+            if (value.TryGetProperty("when_used", out JsonElement whenUsed))
+            {
+                if (!hasOutgoingDamage || !kind.Roots.HasFlag(Roots.Item))
+                {
+                    Error("definition.field-value", $"{path}.when_used", "\"when_used\" only goes on an item's outgoing_damage modifier to restrict it to attacks made with that specific item copy.");
+                }
+                else
+                {
+                    ReadValue(whenUsed, new BooleanKind(), $"{path}.when_used");
+                }
+            }
+
+            Roots valueRoots = hasOutgoingDamage ? kind.Roots | Roots.Target : kind.Roots;
             bool hasValue = value.TryGetProperty("value", out JsonElement amount);
             if (hasValue)
             {
-                ReadExpression(amount, new ExpressionKind(ExprType.Number, kind.Roots), $"{path}.value");
+                ReadExpression(amount, new ExpressionKind(ExprType.Number, valueRoots), $"{path}.value");
             }
 
             bool hasMultiplier = value.TryGetProperty("multiplier", out JsonElement multiplier);
             if (hasMultiplier)
             {
-                if (!hasDamageType)
+                if (!hasDamageType && !hasOutgoingDamage)
                 {
-                    Error("definition.field-value", $"{path}.multiplier", "\"multiplier\" only goes on a damage_type modifier (for example 0.5 for resistance, 0 for immunity, or 2 for vulnerability).");
+                    Error("definition.field-value", $"{path}.multiplier", "\"multiplier\" only goes on a damage_type or outgoing_damage modifier (for example 0.5 for resistance, 0 for immunity, or 2–3 for vulnerability/slayer weapons).");
                 }
                 else
                 {
-                    ReadExpression(multiplier, new ExpressionKind(ExprType.Number, kind.Roots), $"{path}.multiplier");
+                    ReadExpression(multiplier, new ExpressionKind(ExprType.Number, valueRoots), $"{path}.multiplier");
                 }
             }
 
-            if (hasDamageType)
+            if (hasDamageType || hasOutgoingDamage)
             {
                 if (!hasValue && !hasMultiplier)
                 {
-                    Error("definition.field-required", path, "A damage_type modifier needs \"value\" (flat damage adjustment), \"multiplier\" (damage factor such as 0.5, 0 or 2), or both.");
+                    Error("definition.field-required", path, "A damage_type or outgoing_damage modifier needs \"value\" (flat damage adjustment), \"multiplier\" (damage factor such as 0.5, 0, 2 or 3), or both.");
                 }
             }
             else if (!hasValue)

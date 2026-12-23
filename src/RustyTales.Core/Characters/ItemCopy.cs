@@ -464,9 +464,9 @@ public static class ItemStates
             start[Identified] = Value.Of(true);
         }
 
-        if (ItemProperties.IsCursed(item))
+        if (item.Json.TryGetProperty("cursed", out JsonElement cursedEl) && cursedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
         {
-            start[Cursed] = Value.Of(true);
+            start[Cursed] = Value.Of(cursedEl.GetBoolean());
         }
 
         if (ItemProperties.InitialCharges(item) is int charges)

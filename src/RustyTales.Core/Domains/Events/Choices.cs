@@ -309,6 +309,12 @@ public sealed class Choices(CampaignRunner runner)
 
     internal void CancelPrompt(DiceRoller dice, List<PlayFact> facts)
     {
+        if (runner.Advancement.Pending is not null)
+        {
+            runner.Advancement.Cancel(dice, facts);
+            return;
+        }
+
         if (State.PendingPrompt is not Definition prompt)
         {
             facts.Add(new RefusedFact("there is no prompt to cancel."));
@@ -355,6 +361,12 @@ public sealed class Choices(CampaignRunner runner)
 
     internal void Choose(int number, DiceRoller dice, List<PlayFact> facts)
     {
+        if (runner.Advancement.Pending is not null)
+        {
+            runner.Advancement.Choose(number, dice, facts);
+            return;
+        }
+
         if (State.PendingCheck is Definition pendingCheck)
         {
             if (number < 1 || number > State.Party.Count)
@@ -478,6 +490,11 @@ public sealed class Choices(CampaignRunner runner)
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
     public IReadOnlyList<(int Number, string Label)> Options()
     {
+        if (runner.Advancement.Pending is PendingAdvancementState pendingAdv)
+        {
+            return pendingAdv.Options.Select((opt, idx) => (idx + 1, opt.Label)).ToList();
+        }
+
         if (State.PendingCheck is Definition pendingCheck)
         {
             return runner.SceneEvents.CheckMemberOptions(pendingCheck);

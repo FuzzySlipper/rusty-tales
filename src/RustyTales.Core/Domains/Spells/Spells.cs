@@ -33,7 +33,7 @@ public sealed class Spells(CampaignRunner runner)
         List<FieldSpellOffer> offers = [];
         foreach (Definition spell in SpellAccess.EffectiveSpells(Rules, State, character))
         {
-            if (!spell.Json.TryGetProperty("field", out JsonElement field))
+            if (CharacterRules.IsInertSpell(spell) || !spell.Json.TryGetProperty("field", out JsonElement field))
             {
                 continue;
             }
@@ -49,6 +49,11 @@ public sealed class Spells(CampaignRunner runner)
 
     internal string? FieldSpellProblem(Character character, Definition spell)
     {
+        if (CharacterRules.IsInertSpell(spell))
+        {
+            return $"{spell.Name} is inert and cannot be cast.";
+        }
+
         if (runner.Grid.IsAntiMagicAtParty())
         {
             return "Magic fails here: this place is an anti-magic zone.";
@@ -136,6 +141,12 @@ public sealed class Spells(CampaignRunner runner)
         if (Rules.Find(DefinitionTypes.Spell, spellId, out string? problem) is not Definition spell)
         {
             facts.Add(new RefusedFact($"{problem ?? $"There is no spell '{spellId}'."} Use cast <member> <spell-id> [target]."));
+            return false;
+        }
+
+        if (CharacterRules.IsInertSpell(spell))
+        {
+            facts.Add(new RefusedFact($"{spell.Name} is inert and cannot be cast."));
             return false;
         }
 

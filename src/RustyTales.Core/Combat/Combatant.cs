@@ -383,6 +383,11 @@ public sealed class Combatant
 
     private static IEnumerable<UseOption> ReadSpellCombatUses(RuleSet rules, Definition spell, IReadOnlyList<Definition> equipment, Definition? combat = null)
     {
+        if (CharacterRules.IsInertSpell(spell))
+        {
+            return [];
+        }
+
         if (spell.Json.TryGetProperty("effect", out JsonElement effect))
         {
             return ReadUse(rules, spell, effect, "$.effect", equipment)

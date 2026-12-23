@@ -1169,7 +1169,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        bool awaitingChoice = _state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null;
+        bool awaitingChoice = _state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null || Advancement.Pending is not null;
         if (awaitingChoice
             && words.Length == 1
             && int.TryParse(words[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bareChoice))
@@ -1178,11 +1178,14 @@ public sealed partial class CampaignRunner
             verb = "choose";
         }
 
-        if (awaitingChoice && !plainLook && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
+        bool canCancelAdvancement = Advancement.Pending is { AllowCancel: true } && verb == "cancel";
+        if (awaitingChoice && !plainLook && !canCancelAdvancement && verb is not ("choose" or "view" or "status" or "journal" or "codex" or "inspect" or "help"))
         {
             facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."
-                : "choose an option first (choose <n>)."));
+                : Advancement.Pending is { AllowCancel: true }
+                    ? "choose an advancement option first (choose <n>, or cancel)."
+                    : "choose an option first (choose <n>)."));
             return facts;
         }
 
@@ -1296,7 +1299,14 @@ public sealed partial class CampaignRunner
                     break;
                 case "status" when words.Length == 1:
                     facts.Add(PartyStatus.Status());
-                    OpenGate()?.Show(Context(dice, facts));
+                    if (Advancement.CurrentMenu() is MenuFact advMenu)
+                    {
+                        facts.Add(advMenu);
+                    }
+                    else
+                    {
+                        OpenGate()?.Show(Context(dice, facts));
+                    }
 
                     break;
                 case "help":
@@ -1512,9 +1522,14 @@ public sealed partial class CampaignRunner
             return entries;
         }
 
-        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null || Advancement.Pending is not null)
         {
             Add("choose <n>");
+            if (Advancement.Pending is { AllowCancel: true })
+            {
+                Add("cancel");
+            }
+
             if (CurrentViews().Count > 0)
             {
                 Add("view <member>");
@@ -1918,13 +1933,28 @@ public sealed partial class CampaignRunner
 
     private bool CurrentGateAdmitsVerb(string verb)
     {
+        if (Advancement.Pending is not null)
+        {
+            if (Advancement.Pending.AllowCancel && verb == "cancel")
+            {
+                return true;
+            }
+
+            return verb is "choose" or "view" or "status" or "journal" or "codex" or "inspect";
+        }
+
         if (OpenGate() is CommandGate gate)
         {
             return gate.Verbs.Contains(verb);
         }
 
-        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null)
+        if (_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null || Advancement.Pending is not null)
         {
+            if (Advancement.Pending is { AllowCancel: true } && verb == "cancel")
+            {
+                return true;
+            }
+
             return verb is "choose" or "view" or "status" or "journal" or "codex" or "inspect";
         }
 
@@ -1951,6 +1981,11 @@ public sealed partial class CampaignRunner
         if (_state.PendingCombat is not null)
         {
             return "combat";
+        }
+
+        if (Advancement.Pending is not null)
+        {
+            return "advancement";
         }
 
         if (OpenGate() is CommandGate gate)
@@ -2276,6 +2311,7 @@ public sealed partial class CampaignRunner
             || _state.PendingCheck is not null
             || _state.PendingPay is not null
             || _state.PendingPrompt is not null
+            || Advancement.Pending is not null
             || OpenGate() is not null;
     }
 

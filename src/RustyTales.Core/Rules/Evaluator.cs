@@ -396,6 +396,118 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         return total;
     }
 
+    /// <summary>One outgoing damage modifier that contributed to an attack's final damage.</summary>
+    public sealed record OutgoingDamageContribution(
+        Definition Source,
+        Characters.ItemCopy? ItemCopy,
+        decimal FlatDelta,
+        decimal? Multiplier);
+
+    /// <summary>Result of applying outgoing damage modifiers from an attacker against a defender.</summary>
+    public sealed record OutgoingDamageAdjustment(
+        decimal BaseAmount,
+        decimal AdjustedAmount,
+        IReadOnlyList<OutgoingDamageContribution> Contributions);
+
+    /// <summary>
+    /// Adjusts outgoing damage dealt by <paramref name="attacker"/> against <paramref name="defender"/>
+    /// using matching <c>outgoing_damage</c> (and <c>"all"</c>) modifiers across the attacker's character,
+    /// race, classes, features, conditions and equipment (plus <paramref name="activeItem"/> when used).
+    /// Item modifiers with <c>when_used: true</c> apply only when <paramref name="activeItem"/> is that
+    /// exact item copy. Additive <c>value</c> deltas apply first (clamped at 0), followed by multiplicative
+    /// <c>multiplier</c> factors (clamped at 0 and floored when any multiplier applies).
+    /// </summary>
+    public OutgoingDamageAdjustment AdjustOutgoingDamage(
+        Creature attacker,
+        Creature defender,
+        string? damageType,
+        decimal amount,
+        Characters.ItemCopy? activeItem = null)
+    {
+        decimal clampedBase = Math.Max(0m, amount);
+        if (clampedBase <= 0m)
+        {
+            return new OutgoingDamageAdjustment(clampedBase, clampedBase, []);
+        }
+
+        decimal flat = 0m;
+        decimal factor = 1m;
+        bool hasMultiplier = false;
+        List<OutgoingDamageContribution> contributions = [];
+        bool sawActiveItem = false;
+
+        IEnumerable<(Definition Source, Characters.ItemCopy? Item)> entries = attacker.ModifierEntries();
+        foreach ((Definition source, Characters.ItemCopy? itemCopy) in entries)
+        {
+            if (activeItem is not null && itemCopy is not null && ReferenceEquals(activeItem.Identity, itemCopy.Identity))
+            {
+                sawActiveItem = true;
+            }
+
+            ApplyOutgoingModifiersFrom(source, itemCopy);
+        }
+
+        if (activeItem is not null && !sawActiveItem)
+        {
+            ApplyOutgoingModifiersFrom(activeItem.Item, activeItem);
+        }
+
+        if (contributions.Count == 0)
+        {
+            return new OutgoingDamageAdjustment(clampedBase, clampedBase, contributions);
+        }
+
+        decimal adjusted = Math.Max(0m, Add(clampedBase, flat, 1));
+        if (hasMultiplier)
+        {
+            adjusted = decimal.Floor(Arithmetic(() => adjusted * factor, 1));
+        }
+
+        return new OutgoingDamageAdjustment(clampedBase, Math.Max(0m, adjusted), contributions);
+
+        void ApplyOutgoingModifiersFrom(Definition source, Characters.ItemCopy? itemCopy)
+        {
+            foreach (Modifier modifier in rules.ModifiersOf(source))
+            {
+                if (modifier.OutgoingDamageType is not string targetType
+                    || (targetType != "all" && (damageType is null || targetType != damageType)))
+                {
+                    continue;
+                }
+
+                if (modifier.WhenUsed
+                    && (activeItem is null || itemCopy is null || !ReferenceEquals(activeItem.Identity, itemCopy.Identity)))
+                {
+                    continue;
+                }
+
+                Scope scope = ModifierScope(attacker, source, itemCopy) with { Target = defender };
+                if (modifier.Against is not null && !Evaluate(modifier.Against, scope).Boolean)
+                {
+                    continue;
+                }
+
+                decimal flatDelta = 0m;
+                if (modifier.Value is not null)
+                {
+                    flatDelta = Evaluate(modifier.Value, scope).Number;
+                    flat = Add(flat, flatDelta, 1);
+                }
+
+                decimal? multApplied = null;
+                if (modifier.Multiplier is not null)
+                {
+                    decimal multiplier = Math.Max(0m, Evaluate(modifier.Multiplier, scope).Number);
+                    factor = Arithmetic(() => factor * multiplier, 1);
+                    hasMultiplier = true;
+                    multApplied = multiplier;
+                }
+
+                contributions.Add(new OutgoingDamageContribution(source, itemCopy, flatDelta, multApplied));
+            }
+        }
+    }
+
     /// <summary>
     /// Adjusts incoming typed damage for <paramref name="defender"/> using matching
     /// <c>damage_type</c> (and <c>"all"</c>) modifiers across its character, race,

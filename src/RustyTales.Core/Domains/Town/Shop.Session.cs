@@ -974,6 +974,12 @@ public sealed partial class Shop
 
     private void GiveResolved(Definition shop, ShopOffer offer, Held held, Character? actingMember, DiceRoller dice, List<PlayFact> facts)
     {
+        if (held.IsEquipped && held.Copy.Cursed)
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is cursed and cannot be removed."));
+            return;
+        }
+
         ShopSession session = CurrentOrEmptySession(shop);
         Character? giver = actingMember
             ?? HolderOf(held) ?? (held.Holder is null ? State.Party.FirstOrDefault() : null);
@@ -985,12 +991,6 @@ public sealed partial class Shop
             basePrice, 0m, 0m, offer.Currency, null, "", "the merchant refuses the gift.", dice, facts,
             out ShopTransactionDecision? decision))
         {
-            return;
-        }
-
-        if (held.IsEquipped && held.Copy.Cursed)
-        {
-            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is cursed and cannot be removed."));
             return;
         }
 

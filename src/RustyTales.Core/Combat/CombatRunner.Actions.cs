@@ -100,6 +100,26 @@ public sealed partial class CombatRunner
 
         public int SpellMaxPower { get; init; } = 1;
 
+        public Definition? ItemDefinition { get; init; }
+
+        public Definition? ResolvedSpell { get; init; }
+
+        public bool IsItemUse { get; init; }
+
+        public bool IsReaction { get; init; }
+
+        public int Hits { get; set; }
+
+        public int Misses { get; set; }
+
+        public string? LastOutcome { get; set; }
+
+        public decimal TotalDamageDealt { get; set; }
+
+        public List<string> ResolvedTargets { get; } = [];
+
+        public List<string> DefeatedTargets { get; } = [];
+
         /// <summary>Whether its target is an enemy, which may react and whose reaction may fell it.</summary>
         public bool AgainstEnemy => Target != Actor && Target.Side != Actor.Side;
     }
@@ -184,7 +204,11 @@ public sealed partial class CombatRunner
         IReadOnlyList<Combatant> targets,
         IReadOnlyList<Combatant>? selectedTargets,
         int? committedPortions,
-        IReadOnlyList<Cell>? path)
+        IReadOnlyList<Cell>? path,
+        Definition? itemDefinition = null,
+        Definition? resolvedSpell = null,
+        bool isItemUse = false,
+        bool isReaction = false)
     {
         CombatActionRepeat repeat = CombatActionRepeat.Targets;
         int count = targets.Count;
@@ -200,6 +224,21 @@ public sealed partial class CombatRunner
         {
             if (first is null)
             {
+                RaiseCombatActionResolved(
+                    actor,
+                    use,
+                    itemDefinition,
+                    resolvedSpell,
+                    isItemUse,
+                    isReaction,
+                    [],
+                    succeeded: false,
+                    hit: false,
+                    outcome: "no_target",
+                    damageDealt: 0m,
+                    hits: 0,
+                    misses: 0,
+                    defeatedTargets: []);
                 return;
             }
 
@@ -225,6 +264,10 @@ public sealed partial class CombatRunner
                 Spell = _activeSpell,
                 SpellPower = _activeSpellPower,
                 SpellMaxPower = _activeSpellMaxPower,
+                ItemDefinition = itemDefinition,
+                ResolvedSpell = resolvedSpell,
+                IsItemUse = isItemUse,
+                IsReaction = isReaction,
             },
             rollsBefore);
     }
@@ -242,6 +285,7 @@ public sealed partial class CombatRunner
         else
         {
             _action = null;
+            RaiseCombatActionResolved(action);
         }
     }
 
@@ -260,8 +304,97 @@ public sealed partial class CombatRunner
             if (!_suspending)
             {
                 _action = null;
+                RaiseCombatActionResolved(action);
             }
         }
+    }
+
+    private void RaiseCombatActionResolved(ActionProgress action)
+    {
+        bool hadChecks = action.Hits + action.Misses > 0;
+        bool hit = action.Hits > 0 || action.TotalDamageDealt > 0m;
+        bool succeeded = hadChecks ? action.Hits > 0 : true;
+        string outcome = action.LastOutcome ?? (hadChecks ? (action.Hits > 0 ? "success" : "failure") : "resolved");
+        IReadOnlyList<string> targetIds = action.ResolvedTargets.Count > 0
+            ? action.ResolvedTargets
+            : action.Targets.Select(t => t.Id).Distinct(StringComparer.Ordinal).ToList();
+        Definition? itemDef = action.ItemDefinition
+            ?? action.Use.Item
+            ?? action.Use.ItemCopy?.Item;
+        Definition? spellDef = action.ResolvedSpell ?? action.Use.Spell ?? action.Use.DeviceSpell;
+        RaiseCombatActionResolved(
+            action.Actor,
+            action.Use,
+            itemDef,
+            spellDef,
+            action.IsItemUse,
+            action.IsReaction,
+            targetIds,
+            succeeded,
+            hit,
+            outcome,
+            action.TotalDamageDealt,
+            action.Hits,
+            action.Misses,
+            action.DefeatedTargets);
+    }
+
+    private void RaiseCombatActionResolved(
+        Combatant actor,
+        UseOption use,
+        Definition? itemDef,
+        Definition? spellDef,
+        bool isItemUse,
+        bool isReaction,
+        IReadOnlyList<string> targets,
+        bool succeeded,
+        bool hit,
+        string outcome,
+        decimal damageDealt,
+        int hits,
+        int misses,
+        IReadOnlyList<string> defeatedTargets)
+    {
+        if (_hookContext is null || !_rules.Domains.HasEventListeners(Sdk.RpgHooks.CombatActionResolved, _rules.Scripts))
+        {
+            return;
+        }
+
+        _combatantOrders.TryGetValue(actor.Id, out CombatOrderState? orderState);
+        string currentOrder = !string.IsNullOrEmpty(ActiveSlot?.Order) ? ActiveSlot.Order : (orderState?.Order ?? string.Empty);
+        string currentStance = orderState?.Stance ?? string.Empty;
+
+        List<Kernel.Facts.PlayFact> eventFacts = [];
+        List<CombatQueuedScriptOp> eventOps = [];
+        _rules.Domains.Raise(
+            Sdk.RpgHooks.CombatActionResolved,
+            HookContextWithDeferredOps(eventFacts, eventOps),
+            new Sdk.CombatActionResolvedRaised(
+                _round,
+                _currentTick,
+                ActiveSlot?.Id ?? string.Empty,
+                ActiveSlot?.SlotIndex ?? -1,
+                actor.Id,
+                actor.DisplayName,
+                actor.Side,
+                use.Action.QualifiedId,
+                use.Name,
+                itemDef?.QualifiedId ?? string.Empty,
+                spellDef?.QualifiedId ?? string.Empty,
+                isItemUse,
+                isReaction,
+                targets,
+                succeeded,
+                hit,
+                outcome,
+                damageDealt,
+                hits,
+                misses,
+                defeatedTargets,
+                currentOrder,
+                currentStance));
+        PublishHookFacts(eventFacts);
+        DrainHookQueuedCombatScriptOps(eventOps);
     }
 
     /// <summary>
@@ -292,6 +425,11 @@ public sealed partial class CombatRunner
         }
 
         action.Target = target;
+        if (!action.ResolvedTargets.Contains(target.Id))
+        {
+            action.ResolvedTargets.Add(target.Id);
+        }
+
         action.Stage = CombatActionStage.Targeted;
         action.Check = null;
         action.Hit = null;
@@ -405,6 +543,20 @@ public sealed partial class CombatRunner
         if (blow.Stage == CombatActionStage.Outcomes)
         {
             blow.Stage = CombatActionStage.LocationCheck;
+            if (blow.Check is CheckResult primaryCheck)
+            {
+                if (primaryCheck.Success)
+                {
+                    blow.Hits++;
+                }
+                else
+                {
+                    blow.Misses++;
+                }
+
+                blow.LastOutcome = primaryCheck.Tier;
+            }
+
             blow.Hit = TryRollHitLocation(action, actor, target, blow.Check);
             scope = scope with { Hit = blow.Hit };
             if (blow.Check is CheckResult check)
@@ -687,6 +839,35 @@ public sealed partial class CombatRunner
         decimal amount,
         int rollsBefore)
     {
+        if (amount > 0m)
+        {
+            Evaluator.OutgoingDamageAdjustment outgoing = Located(
+                owner,
+                path,
+                () => _evaluator.AdjustOutgoingDamage(source.Creature, target.Creature, damageType, amount, scope.Item));
+            if (outgoing.Contributions.Count > 0)
+            {
+                amount = outgoing.AdjustedAmount;
+                foreach (Evaluator.OutgoingDamageContribution contribution in outgoing.Contributions)
+                {
+                    string sourceLabel = contribution.ItemCopy?.DisplayName ?? contribution.Source.Name;
+                    Record(
+                        new DamageModifierFact(
+                            source.DisplayName,
+                            target.DisplayName,
+                            sourceLabel,
+                            damageType,
+                            outgoing.BaseAmount,
+                            outgoing.AdjustedAmount,
+                            contribution.FlatDelta,
+                            contribution.Multiplier,
+                            contribution.Source),
+                        subject: source,
+                        targets: [target]);
+                }
+            }
+        }
+
         if (damageType is not null && amount > 0m)
         {
             amount = Located(owner, path, () => _evaluator.AdjustDamage(target.Creature, source.Creature, damageType, amount));
@@ -737,6 +918,11 @@ public sealed partial class CombatRunner
         }
 
         Record(new DamageFact(target.DisplayName, damage.Track, result.PrimaryApplied, result.PrimaryRemaining, damage.DamageType), subject: damage.Source, targets: [target], committedRolls: rolls);
+        if (_action is ActionProgress activeAction && activeAction.Actor == damage.Source && dealt > 0m)
+        {
+            activeAction.TotalDamageDealt += dealt;
+        }
+
         ReactToHarm(target, damage.Source, dealt);
     }
 
@@ -744,6 +930,11 @@ public sealed partial class CombatRunner
     private void ReactToHarm(Combatant target, Combatant source, decimal damage)
     {
         bool fell = CheckDefeated(target);
+        if (fell && _action is ActionProgress active && !active.DefeatedTargets.Contains(target.Id))
+        {
+            active.DefeatedTargets.Add(target.Id);
+        }
+
         if (target.Side == source.Side)
         {
             return;

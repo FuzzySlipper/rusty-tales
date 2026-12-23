@@ -907,7 +907,7 @@ public sealed class ShopDomain : ITalesDomain
         public override void Run(DomainContext context, int payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Shop.ShopUncurse(payload, campaign.FactSink);
+            campaign.Runner.Shop.ShopUncurse(payload, campaign.FactSink, context.DiceOrNull);
         }
     }
 
@@ -928,7 +928,7 @@ public sealed class ShopDomain : ITalesDomain
         public override void Run(DomainContext context, int payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.Shop.ShopRepair(payload, campaign.FactSink);
+            campaign.Runner.Shop.ShopRepair(payload, campaign.FactSink, context.DiceOrNull);
         }
     }
 

@@ -102,6 +102,21 @@ public sealed class EquipmentDomain : ITalesDomain
         ],
         """{ "op": "recharge_item", "member": "ada.1", "place": "stash:party.1:0", "add": 4, "force": true }""");
 
+    /// <summary><c>{ "op": "set_all_item_state", "state": "broken", "value": false, "only_where_equals": true }</c>.</summary>
+    public static DefinitionType SetAllItemStateOp { get; } = new(
+        "set_all_item_state",
+        "Updates a carried or built-in item state key across all matching item copies held by one party member or the whole active party (for example bulk repair, bulk uncurse, or bulk corrosion).",
+        [
+            new("state", new TextKind(), true, "Item state key to update (for example \"broken\", \"cursed\", \"identified\", \"charges\", or a declared item_state)."),
+            new("value", new ScalarKind(), true, "New scalar value (boolean, number, or text) matching the state key's type."),
+            new("member", new TextKind(), false, "Optional party member character ID; omit to apply across the entire active party (every member's equipment/pack plus shared inventory)."),
+            new("scope", new EnumKind(["all", "worn", "pack"]), false, "Which item locations to update: \"all\" (default), \"worn\", or \"pack\"."),
+            new("only_where_equals", new ScalarKind(), false, "Optional current-value filter: update only copies whose current value for state equals this value."),
+            new("tag", new TextKind(), false, "Optional item tag filter: update only copies whose item definition carries this tag."),
+            new("kind", new TextKind(), false, "Optional item kind filter (for example \"weapon\" or \"armour\")."),
+        ],
+        """{ "op": "set_all_item_state", "state": "broken", "value": false, "only_where_equals": true }""");
+
     public void Register(DomainRegistration domain)
     {
         domain.TargetProvider(new Systemic.WornItemTargetProvider());
@@ -124,6 +139,7 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(MergeItemsOp, ApplyMergeItemsOp));
         domain.ScriptOperation(new ScriptOperation(IdentifyItemOp, ApplyIdentifyItemOp));
         domain.ScriptOperation(new ScriptOperation(RechargeItemOp, ApplyRechargeItemOp));
+        domain.ScriptOperation(new ScriptOperation(SetAllItemStateOp, ApplySetAllItemStateOp));
         domain.Fact("equipped", "A member puts on an item copy.");
         domain.Fact("unequipped", "A member takes off an item copy.");
         domain.Fact("stowed", "An item moved to another pack cell or slot.");
@@ -300,6 +316,155 @@ public sealed class EquipmentDomain : ITalesDomain
         bool destroy = json.TryGetProperty("destroy", out JsonElement destroyEl) && destroyEl.ValueKind == JsonValueKind.True;
         bool force = json.TryGetProperty("force", out JsonElement forceEl) && forceEl.ValueKind == JsonValueKind.True;
         campaign.Runner.Equipment.Recharge(member, place, add, rcContext, destroy, force, campaign.Dice, campaign.FactSink);
+    }
+
+    private static Kernel.Expressions.Value RequireScalar(JsonElement json, string field, string opName)
+    {
+        if (!json.TryGetProperty(field, out JsonElement el))
+        {
+            throw new ScriptValueException($"{opName} needs {field}");
+        }
+
+        return el.ValueKind switch
+        {
+            JsonValueKind.True => Kernel.Expressions.Value.Of(true),
+            JsonValueKind.False => Kernel.Expressions.Value.Of(false),
+            JsonValueKind.Number => Kernel.Expressions.Value.Of(el.GetDecimal()),
+            JsonValueKind.String => Kernel.Expressions.Value.Of(el.GetString()!),
+            _ => throw new ScriptValueException($"{opName} {field} must be a boolean, number, or string"),
+        };
+    }
+
+    private static Kernel.Expressions.Value? OptionalScalar(JsonElement json, string field, string opName)
+    {
+        if (!json.TryGetProperty(field, out JsonElement el) || el.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return el.ValueKind switch
+        {
+            JsonValueKind.True => Kernel.Expressions.Value.Of(true),
+            JsonValueKind.False => Kernel.Expressions.Value.Of(false),
+            JsonValueKind.Number => Kernel.Expressions.Value.Of(el.GetDecimal()),
+            JsonValueKind.String => Kernel.Expressions.Value.Of(el.GetString()!),
+            _ => throw new ScriptValueException($"{opName} {field} must be a boolean, number, or string"),
+        };
+    }
+
+    private static void ApplySetAllItemStateOp(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string stateKey = RequireText(json, "state", "set_all_item_state");
+        Kernel.Expressions.Value newValue = RequireScalar(json, "value", "set_all_item_state");
+        Kernel.Expressions.Value? onlyWhereEquals = OptionalScalar(json, "only_where_equals", "set_all_item_state");
+        string scope = json.TryGetProperty("scope", out JsonElement scopeEl) && scopeEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(scopeEl.GetString())
+            ? scopeEl.GetString()!.Trim().ToLowerInvariant()
+            : "all";
+        if (scope is not ("all" or "worn" or "pack"))
+        {
+            throw new ScriptValueException($"set_all_item_state scope must be 'all', 'worn', or 'pack', got '{scope}'");
+        }
+
+        string? tagFilter = json.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tagEl.GetString())
+            ? tagEl.GetString()!.Trim()
+            : null;
+        string? kindFilter = json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(kindEl.GetString())
+            ? kindEl.GetString()!.Trim()
+            : null;
+
+        bool includeWorn = scope is "all" or "worn";
+        bool includePack = scope is "all" or "pack";
+        bool singleMember = json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(memberEl.GetString());
+        List<Character> targets = singleMember
+            ? [campaign.Campaign.Party[ScriptMembers.Require(campaign, json, "set_all_item_state") - 1]]
+            : [.. campaign.Campaign.Party];
+
+        bool changedAny = false;
+        foreach (Character character in targets)
+        {
+            if (includeWorn)
+            {
+                for (int i = 0; i < character.Equipment.Count; i++)
+                {
+                    ItemCopy copy = character.Equipment.CopyAt(i);
+                    if (TryApplyState(copy, out ItemCopy updated))
+                    {
+                        character.Equipment.SetCopy(i, updated);
+                        campaign.FactSink.Add(new ItemStateFact(character.Name, updated.DisplayName, stateKey, newValue));
+                        changedAny = true;
+                    }
+                }
+            }
+
+            if (includePack)
+            {
+                for (int i = 0; i < character.Pack.CopyCells.Count; i++)
+                {
+                    if (character.Pack.CopyAt(i) is ItemCopy copy && TryApplyState(copy, out ItemCopy updated))
+                    {
+                        character.Pack.Put(i, updated);
+                        campaign.FactSink.Add(new ItemStateFact(character.Name, updated.DisplayName, stateKey, newValue));
+                        changedAny = true;
+                    }
+                }
+            }
+        }
+
+        if (!singleMember && includePack && campaign.Runner.Packs.Shared)
+        {
+            for (int i = 0; i < campaign.Campaign.Inventory.CopyCells.Count; i++)
+            {
+                if (campaign.Campaign.Inventory.CopyAt(i) is ItemCopy copy && TryApplyState(copy, out ItemCopy updated))
+                {
+                    campaign.Campaign.Inventory.Put(i, updated);
+                    campaign.FactSink.Add(new ItemStateFact("The party", updated.DisplayName, stateKey, newValue));
+                    changedAny = true;
+                }
+            }
+        }
+
+        if (changedAny)
+        {
+            campaign.Campaign.Domains.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
+        }
+
+        bool TryApplyState(ItemCopy copy, out ItemCopy updated)
+        {
+            updated = copy;
+            if (!copy.Carries(stateKey) || copy.State[stateKey].Type != newValue.Type)
+            {
+                return false;
+            }
+
+            if (onlyWhereEquals is Kernel.Expressions.Value expected && copy.State[stateKey] != expected)
+            {
+                return false;
+            }
+
+            if (kindFilter is not null
+                && (!copy.Item.Json.TryGetProperty("kind", out JsonElement itemKindEl)
+                    || !string.Equals(itemKindEl.GetString(), kindFilter, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+
+            if (tagFilter is not null
+                && (!copy.Item.Json.TryGetProperty("tags", out JsonElement tagsEl)
+                    || tagsEl.ValueKind != JsonValueKind.Array
+                    || !tagsEl.EnumerateArray().Any(t => t.ValueKind == JsonValueKind.String && string.Equals(t.GetString(), tagFilter, StringComparison.Ordinal))))
+            {
+                return false;
+            }
+
+            if (copy.State[stateKey] == newValue)
+            {
+                return false;
+            }
+
+            updated = copy.With(stateKey, newValue);
+            return true;
+        }
     }
 
     private sealed class SplitCommand : Command<(string Place, int Count)>

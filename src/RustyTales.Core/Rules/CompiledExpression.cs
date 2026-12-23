@@ -21,7 +21,7 @@ public sealed record Stat(string Id, Definition Definition, ExprType Type)
     public bool IsAttribute => Definition.Type == DefinitionTypes.Attribute;
 }
 
-/// <summary>A modifier from a character, race, class, feature, condition or item: adjusts a stat, check roll, track maximum, or incoming damage of a type.</summary>
+/// <summary>A modifier from a character, race, class, feature, condition or item: adjusts a stat, check roll, track maximum, hit location defense, incoming damage of a type, or outgoing damage of a type.</summary>
 /// <param name="Path">Where the modifier is in its definition, for messages.</param>
 public sealed record Modifier(
     string? Stat,
@@ -32,4 +32,6 @@ public sealed record Modifier(
     Definition? Track = null,
     string? DamageType = null,
     CompiledExpression? Multiplier = null,
-    string? Location = null);
+    string? Location = null,
+    string? OutgoingDamageType = null,
+    bool WhenUsed = false);

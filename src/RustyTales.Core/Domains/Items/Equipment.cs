@@ -513,9 +513,9 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
-        runner.ItemMoves.Note(copy, "destroyed", null);
         if (place is CellPlace cell)
         {
+            runner.ItemMoves.Note(copy, "destroyed", null);
             cell.Pack.RemoveAt(cell.Cell!.Value);
         }
         else
@@ -526,6 +526,7 @@ public sealed class Equipment(CampaignRunner runner)
                 return;
             }
 
+            runner.ItemMoves.Note(copy, "destroyed", null);
             worn.Character.Equipment.RemoveAt(EquipmentIndex(worn));
         }
 

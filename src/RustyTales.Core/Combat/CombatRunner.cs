@@ -950,6 +950,10 @@ public sealed partial class CombatRunner
             Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), subject: actor, targets: targets);
         }
 
+        bool isItemUse = use.Item is not null;
+        bool isReaction = _interrupted.Count > 0;
+        Definition? effectiveSpell = use.Spell ?? use.DeviceSpell;
+
         if (AskCombatOrderHook("commit", actor, use.Action.QualifiedId, use.Name, targets.Select(t => t.Id).ToList()))
         {
             return;
@@ -960,6 +964,21 @@ public sealed partial class CombatRunner
         // costs without default PayItemUse pre-spending the copy (R12010-1 & R12010-12).
         if (AskItemUseHook(actor, use, targets))
         {
+            RaiseCombatActionResolved(
+                actor,
+                use,
+                itemDef,
+                effectiveSpell,
+                isItemUse: true,
+                isReaction,
+                targets.Select(t => t.Id).ToList(),
+                succeeded: true,
+                hit: true,
+                outcome: "handled",
+                damageDealt: 0m,
+                hits: 0,
+                misses: 0,
+                defeatedTargets: []);
             return;
         }
 
@@ -972,7 +991,6 @@ public sealed partial class CombatRunner
             PayItemUse(actor, use);
         }
 
-        Definition? effectiveSpell = use.Spell ?? use.DeviceSpell;
         if (effectiveSpell is Definition castSpell)
         {
             int castPower = _activeSpell == castSpell ? _activeSpellPower : 1;
@@ -1015,17 +1033,47 @@ public sealed partial class CombatRunner
                 // A hook that took the cast and failed ends it too: the built-in effect doesn't follow.
                 if (combatCastAnswer is null ? castClaimed : combatCastAnswer.Handled == true)
                 {
+                    RaiseCombatActionResolved(
+                        actor,
+                        use,
+                        itemDef,
+                        castSpell,
+                        isItemUse,
+                        isReaction,
+                        targets.Select(t => t.Id).ToList(),
+                        succeeded: outcome.Succeeded,
+                        hit: outcome.Succeeded,
+                        outcome: outcome.Succeeded ? "handled" : (outcome.Backfired ? "backfire" : "fizzle"),
+                        damageDealt: 0m,
+                        hits: outcome.Succeeded ? 1 : 0,
+                        misses: outcome.Succeeded ? 0 : 1,
+                        defeatedTargets: []);
                     return;
                 }
             }
 
             if (!outcome.Succeeded)
             {
+                RaiseCombatActionResolved(
+                    actor,
+                    use,
+                    itemDef,
+                    castSpell,
+                    isItemUse,
+                    isReaction,
+                    targets.Select(t => t.Id).ToList(),
+                    succeeded: false,
+                    hit: false,
+                    outcome: outcome.Backfired ? "backfire" : "fizzle",
+                    damageDealt: 0m,
+                    hits: 0,
+                    misses: 1,
+                    defeatedTargets: []);
                 return;
             }
         }
 
-        ResolveAction(actor, use, targets, selectedTargets, committedPortions, path);
+        ResolveAction(actor, use, targets, selectedTargets, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
     }
 
     private void PayUse(
@@ -1485,6 +1533,24 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "set_track":
+            {
+                Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
+                decimal targetValue = Number(owner, $"{path}.value", scope);
+                decimal delta = TrackOperations.Set(_evaluator, who.Creature, track, targetValue);
+                decimal now = who.Creature.Track(track.Id).Current ?? 0m;
+                if (delta > 0m)
+                {
+                    Record(new HealFact(who.DisplayName, track, delta, now), before, who);
+                }
+                else if (delta < 0m)
+                {
+                    Record(new DamageFact(who.DisplayName, track, -delta, now), before, source ?? actor, [who]);
+                }
+
+                break;
+            }
+
             case "kill":
             {
                 if (!who.Creature.Durable.Dead)
@@ -1733,7 +1799,7 @@ public sealed partial class CombatRunner
                 break;
             }
 
-            default:
+            case "remove_condition":
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
                 if (who.ActiveConditions.Remove(condition))
@@ -1742,6 +1808,11 @@ public sealed partial class CombatRunner
                 }
 
                 break;
+            }
+
+            default:
+            {
+                throw new RuleFailure(new ModuleDiagnostic("combat.operation", $"Operation '{op}' is not supported in combat.", owner.Module, owner.File, path));
             }
         }
 

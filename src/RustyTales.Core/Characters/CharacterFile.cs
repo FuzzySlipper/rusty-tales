@@ -1458,17 +1458,12 @@ public static class CharacterFile
             for (int index = 0; index < character.Spells.Count; index++)
             {
                 Definition spell = character.Spells[index];
-                if (allowRetainedSpells)
+                if (CharacterRules.IsInertSpell(spell) || allowRetainedSpells)
                 {
-                    bool hasContexts = spell.Json.TryGetProperty("contexts", out JsonElement ctxEl)
-                        && ctxEl.ValueKind == JsonValueKind.Array
-                        && ctxEl.GetArrayLength() > 0;
-                    if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _) && !hasContexts)
-                    {
-                        Error($"$.spells[{index}]", $"{spell.Name} has no combat effect, field effect, or contexts to cast.");
-                    }
+                    continue;
                 }
-                else if (CharacterRules.SpellProblem(_rules, character, spell) is string unknown)
+
+                if (CharacterRules.SpellProblem(_rules, character, spell) is string unknown)
                 {
                     Error($"$.spells[{index}]", unknown);
                 }

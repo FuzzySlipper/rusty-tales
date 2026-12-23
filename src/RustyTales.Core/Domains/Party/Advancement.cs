@@ -338,6 +338,11 @@ public sealed class Advancement(CampaignRunner runner)
             });
         });
         ReportLevels(character, member, gains, before, dice, facts);
+        if (member > 0 && gains.Count > 0)
+        {
+            BeginAdvancementSteps(character, gains, trained: false, preSuppliedChoices: null, dice, facts);
+        }
+
         ReportUntaken(character, problems, facts);
     }
 
@@ -798,11 +803,32 @@ public sealed class Advancement(CampaignRunner runner)
         }
 
         Dictionary<string, string> given = [];
+        Dictionary<string, string> stepChoices = new(StringComparer.Ordinal);
         for (int index = 0; index < options.Length; index++)
         {
+            if (options[index] == "--choice")
+            {
+                if (index + 1 >= options.Length)
+                {
+                    facts.Add(new RefusedFact("--choice needs a <step>=<option-id> pair."));
+                    return false;
+                }
+
+                string rawPair = options[++index];
+                int eq = rawPair.IndexOf('=');
+                if (eq <= 0 || eq >= rawPair.Length - 1)
+                {
+                    facts.Add(new RefusedFact($"--choice must be <step>=<option-id>; got '{rawPair}'."));
+                    return false;
+                }
+
+                stepChoices[rawPair[..eq].Trim()] = rawPair[(eq + 1)..].Trim();
+                continue;
+            }
+
             if (options[index] is not ("--class" or "--feature" or "--boosts") || index + 1 >= options.Length || given.ContainsKey(options[index]))
             {
-                facts.Add(new RefusedFact($"level takes a member number, then --class <id>, --feature <id>,... and --boosts <id>,..., each once."));
+                facts.Add(new RefusedFact($"level takes a member number, then --class <id>, --feature <id>,..., --boosts <id>,... and optional --choice <step>=<id>."));
                 return false;
             }
 
@@ -848,6 +874,7 @@ public sealed class Advancement(CampaignRunner runner)
         if (!tryOnly)
         {
             ReportLevels(character, member, gains, before, dice, facts);
+            BeginAdvancementSteps(character, gains, trained, stepChoices.Count > 0 ? stepChoices : null, dice, facts);
         }
 
         if (problems.Count > 0)
@@ -899,6 +926,7 @@ public sealed class Advancement(CampaignRunner runner)
             {
                 totalGained += gains.Count;
                 ReportLevels(character, member, gains, before, dice, facts);
+                BeginAdvancementSteps(character, gains, trained: false, preSuppliedChoices: null, dice, facts);
             }
 
             if (problems.Count > 0)
@@ -1164,5 +1192,404 @@ public sealed class Advancement(CampaignRunner runner)
                 ? new TextFact($"{character.Name} has the experience for a new level; use train {member} at a training event.")
                 : new LevelFact(character.Name, member, character.Level + 1, "", 0, track, Waiting: true));
         }
+    }
+
+    /// <summary>The active interactive advancement choice waiting for the player, or null.</summary>
+    internal PendingAdvancementState? Pending
+    {
+        get => PartyDomain.Find(State.Domains)?.PendingAdvancement;
+        set
+        {
+            if (PartyDomain.Find(State.Domains) is CampaignParty party)
+            {
+                party.PendingAdvancement = value;
+            }
+        }
+    }
+
+    /// <summary>A <see cref="MenuFact"/> describing the active advancement step, or null when none waits.</summary>
+    internal MenuFact? CurrentMenu() => Pending is PendingAdvancementState pending
+        ? new MenuFact(pending.Prompt, pending.Options.Select((opt, idx) => (idx + 1, opt.Label)).ToList())
+        : null;
+
+    /// <summary>Starts or queues interactive <c>advancement.step</c> hooks for each level in <paramref name="gains"/>.</summary>
+    internal void BeginAdvancementSteps(
+        Character character,
+        IReadOnlyList<LevelGain> gains,
+        bool trained,
+        IReadOnlyDictionary<string, string>? preSuppliedChoices,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        if (gains.Count == 0 || !Rules.Domains.HasHookHandlers(Sdk.RpgHooks.AdvancementStep, Rules.Scripts))
+        {
+            return;
+        }
+
+        List<PendingAdvancementTarget> targets = [];
+        int totalClassLevels = gains[^1].Class is Definition lastClass
+            ? character.ClassLevels().GetValueOrDefault(lastClass)
+            : 0;
+        for (int index = 0; index < gains.Count; index++)
+        {
+            LevelGain gain = gains[index];
+            int classLevel = gain.Class is not null
+                ? Math.Max(1, character.ClassLevels().GetValueOrDefault(gain.Class) - gains.Skip(index + 1).Count(later => later.Class == gain.Class))
+                : 0;
+            if (index == gains.Count - 1 && gain.Class is not null)
+            {
+                classLevel = totalClassLevels;
+            }
+
+            targets.Add(new PendingAdvancementTarget(
+                character.Id,
+                gain.Class?.QualifiedId ?? "",
+                gain.Level,
+                classLevel,
+                trained));
+        }
+
+        if (Pending is PendingAdvancementState existing)
+        {
+            existing.Remaining.AddRange(targets);
+            return;
+        }
+
+        StartTargetSteps(targets[0], targets.Skip(1).ToList(), preSuppliedChoices, dice, facts);
+    }
+
+    /// <summary>Submits the player's 1-based choice for the waiting <c>advancement.step</c>.</summary>
+    internal void Choose(int number, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Pending is not PendingAdvancementState pending)
+        {
+            facts.Add(new RefusedFact("there is no advancement choice waiting."));
+            return;
+        }
+
+        if (number < 1 || number > pending.Options.Count)
+        {
+            facts.Add(new RefusedFact($"{number} is not one of the options: {string.Join(", ", Enumerable.Range(1, pending.Options.Count))}."));
+            return;
+        }
+
+        PendingAdvancementOption picked = pending.Options[number - 1];
+        Character? character = State.Characters.AllCharacters.Find(pending.CharacterId);
+        if (character is null)
+        {
+            Pending = null;
+            facts.Add(new RefusedFact("the advancing character is no longer in the campaign."));
+            return;
+        }
+
+        facts.Add(new ChoseFact(number, picked.Label));
+        Dictionary<string, string> candidateChoices = new(pending.Choices, StringComparer.Ordinal)
+        {
+            [pending.Step] = picked.Id,
+        };
+        DriveStepHook(
+            character,
+            new PendingAdvancementTarget(pending.CharacterId, pending.ClassId, pending.Level, pending.ClassLevel, pending.Trained),
+            pending.Step,
+            picked.Id,
+            candidateChoices,
+            pending.Remaining,
+            preSuppliedChoices: null,
+            previousPending: pending,
+            dice,
+            facts);
+    }
+
+    /// <summary>Cancels the waiting <c>advancement.step</c> when allowed by its prompt.</summary>
+    internal void Cancel(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Pending is not PendingAdvancementState pending)
+        {
+            facts.Add(new RefusedFact("there is no advancement choice to cancel."));
+            return;
+        }
+
+        if (!pending.AllowCancel)
+        {
+            facts.Add(new RefusedFact("this advancement choice cannot be cancelled; choose an option (choose <n>)."));
+            return;
+        }
+
+        List<PendingAdvancementTarget> remaining = [.. pending.Remaining];
+        Pending = null;
+        facts.Add(new TextFact("Advancement choice cancelled."));
+        if (remaining.Count > 0)
+        {
+            StartTargetSteps(remaining[0], remaining.Skip(1).ToList(), preSuppliedChoices: null, dice, facts);
+        }
+    }
+
+    private void StartTargetSteps(
+        PendingAdvancementTarget target,
+        List<PendingAdvancementTarget> remaining,
+        IReadOnlyDictionary<string, string>? preSuppliedChoices,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        Character? character = State.Characters.AllCharacters.Find(target.CharacterId);
+        if (character is null)
+        {
+            if (remaining.Count > 0)
+            {
+                StartTargetSteps(remaining[0], remaining.Skip(1).ToList(), preSuppliedChoices: null, dice, facts);
+            }
+
+            return;
+        }
+
+        DriveStepHook(
+            character,
+            target,
+            step: "",
+            selected: "",
+            choices: new Dictionary<string, string>(StringComparer.Ordinal),
+            remaining,
+            preSuppliedChoices,
+            previousPending: null,
+            dice,
+            facts);
+    }
+
+    private void DriveStepHook(
+        Character character,
+        PendingAdvancementTarget target,
+        string step,
+        string selected,
+        Dictionary<string, string> choices,
+        List<PendingAdvancementTarget> remaining,
+        IReadOnlyDictionary<string, string>? preSuppliedChoices,
+        PendingAdvancementState? previousPending,
+        DiceRoller dice,
+        List<PlayFact> facts)
+    {
+        const int maxAutoSteps = 32;
+        for (int iteration = 0; iteration < maxAutoSteps; iteration++)
+        {
+            string choicesJson = SerializeChoices(choices);
+            bool claimed = Rules.Domains.TryAsk(
+                Sdk.RpgHooks.AdvancementStep,
+                new CampaignContext(runner, dice, facts),
+                new Sdk.AdvancementStepQuery(
+                    character.Id,
+                    character.Name,
+                    target.ClassId,
+                    target.Level,
+                    target.ClassLevel,
+                    target.Trained,
+                    step,
+                    selected,
+                    choicesJson),
+                out Sdk.AdvancementStepAnswer? answer);
+
+            if (claimed && answer is null)
+            {
+                if (previousPending is not null)
+                {
+                    Pending = previousPending;
+                }
+
+                return;
+            }
+
+            string? raw = answer?.ResponseJson;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                FinishTarget(remaining, null, dice, facts);
+                return;
+            }
+
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(raw);
+            }
+            catch (JsonException)
+            {
+                facts.Add(new RefusedFact("advancement.step returned invalid JSON."));
+                if (previousPending is not null)
+                {
+                    Pending = previousPending;
+                }
+
+                return;
+            }
+
+            using (doc)
+            {
+                JsonElement root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    facts.Add(new RefusedFact("advancement.step must return a JSON object."));
+                    if (previousPending is not null)
+                    {
+                        Pending = previousPending;
+                    }
+
+                    return;
+                }
+
+                if (root.TryGetProperty("error", out JsonElement errorEl) && errorEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(errorEl.GetString()))
+                {
+                    facts.Add(new RefusedFact(errorEl.GetString()!));
+                    if (previousPending is not null)
+                    {
+                        Pending = previousPending;
+                    }
+
+                    return;
+                }
+
+                bool done = root.TryGetProperty("done", out JsonElement doneEl) && doneEl.ValueKind == JsonValueKind.True;
+                string? message = root.TryGetProperty("message", out JsonElement msgEl) && msgEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(msgEl.GetString())
+                    ? msgEl.GetString()
+                    : null;
+                if (done || !root.TryGetProperty("options", out JsonElement optionsEl))
+                {
+                    FinishTarget(remaining, message, dice, facts);
+                    return;
+                }
+
+                string nextStep = root.TryGetProperty("step", out JsonElement stepEl) && stepEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(stepEl.GetString())
+                    ? stepEl.GetString()!.Trim()
+                    : "choice";
+                string prompt = root.TryGetProperty("prompt", out JsonElement promptEl) && promptEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                    ? promptEl.GetString()!
+                    : $"Choose an advancement option for {character.Name}:";
+                bool allowCancel = root.TryGetProperty("allow_cancel", out JsonElement cancelEl) && cancelEl.ValueKind == JsonValueKind.True;
+
+                List<PendingAdvancementOption> parsedOptions = [];
+                if (optionsEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement optEl in optionsEl.EnumerateArray())
+                    {
+                        if (optEl.ValueKind == JsonValueKind.String && optEl.GetString() is string text && !string.IsNullOrWhiteSpace(text))
+                        {
+                            parsedOptions.Add(new PendingAdvancementOption(text, text));
+                        }
+                        else if (optEl.ValueKind == JsonValueKind.Object)
+                        {
+                            string? id = optEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                            string? label = optEl.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String ? labelEl.GetString() : id;
+                            string? desc = optEl.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String ? descEl.GetString() : null;
+                            if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(label))
+                            {
+                                parsedOptions.Add(new PendingAdvancementOption(id!, label!, desc));
+                            }
+                        }
+                    }
+                }
+
+                if (parsedOptions.Count == 0)
+                {
+                    FinishTarget(remaining, message, dice, facts);
+                    return;
+                }
+
+                if (message is not null)
+                {
+                    facts.Add(new TextFact(message));
+                }
+
+                if (preSuppliedChoices is not null && preSuppliedChoices.TryGetValue(nextStep, out string? givenValue))
+                {
+                    PendingAdvancementOption? matched = MatchOption(parsedOptions, givenValue, out int matchedNumber);
+                    if (matched is not null)
+                    {
+                        facts.Add(new ChoseFact(matchedNumber, matched.Label));
+                        choices[nextStep] = matched.Id;
+                        step = nextStep;
+                        selected = matched.Id;
+                        previousPending = null;
+                        continue;
+                    }
+
+                    facts.Add(new RefusedFact($"'{givenValue}' is not a valid option for advancement step '{nextStep}'. Valid options: {string.Join(", ", parsedOptions.Select(o => o.Id))}."));
+                }
+
+                PendingAdvancementState waiting = new()
+                {
+                    CharacterId = target.CharacterId,
+                    ClassId = target.ClassId,
+                    Level = target.Level,
+                    ClassLevel = target.ClassLevel,
+                    Trained = target.Trained,
+                    Step = nextStep,
+                    Prompt = prompt,
+                    AllowCancel = allowCancel,
+                };
+                waiting.Options.AddRange(parsedOptions);
+                foreach ((string k, string v) in choices)
+                {
+                    waiting.Choices[k] = v;
+                }
+
+                waiting.Remaining.AddRange(remaining);
+                Pending = waiting;
+                facts.Add(CurrentMenu()!);
+                return;
+            }
+        }
+
+        facts.Add(new RefusedFact("advancement.step exceeded the maximum number of chained steps."));
+        Pending = null;
+    }
+
+    private void FinishTarget(List<PendingAdvancementTarget> remaining, string? message, DiceRoller dice, List<PlayFact> facts)
+    {
+        Pending = null;
+        if (message is not null)
+        {
+            facts.Add(new TextFact(message));
+        }
+
+        if (remaining.Count > 0)
+        {
+            StartTargetSteps(remaining[0], remaining.Skip(1).ToList(), preSuppliedChoices: null, dice, facts);
+        }
+    }
+
+    private static PendingAdvancementOption? MatchOption(IReadOnlyList<PendingAdvancementOption> options, string token, out int number)
+    {
+        number = 0;
+        if (int.TryParse(token, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int idx)
+            && idx >= 1 && idx <= options.Count)
+        {
+            number = idx;
+            return options[idx - 1];
+        }
+
+        for (int i = 0; i < options.Count; i++)
+        {
+            if (string.Equals(options[i].Id, token, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(options[i].Label, token, StringComparison.OrdinalIgnoreCase))
+            {
+                number = i + 1;
+                return options[i];
+            }
+        }
+
+        return null;
+    }
+
+    private static string SerializeChoices(IReadOnlyDictionary<string, string> choices)
+    {
+        using MemoryStream buffer = new();
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            writer.WriteStartObject();
+            foreach ((string key, string val) in choices.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                writer.WriteString(key, val);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.ToArray());
     }
 }

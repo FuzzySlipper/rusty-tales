@@ -579,6 +579,27 @@ public sealed partial class RuleSetBuilder
                     continue;
                 }
 
+                if (modifier.TryGetProperty("outgoing_damage", out JsonElement outgoingDamage))
+                {
+                    if (!hasValue && !hasMultiplier)
+                    {
+                        continue;
+                    }
+
+                    _rules.TryExpression(definition, $"{path}.against", out CompiledExpression? against);
+                    bool whenUsed = modifier.TryGetProperty("when_used", out JsonElement wuEl) && wuEl.ValueKind == JsonValueKind.True;
+                    list.Add(new Modifier(
+                        null,
+                        null,
+                        value,
+                        path,
+                        against,
+                        Multiplier: multiplier,
+                        OutgoingDamageType: outgoingDamage.GetString()!,
+                        WhenUsed: whenUsed));
+                    continue;
+                }
+
                 if (!hasValue)
                 {
                     continue;

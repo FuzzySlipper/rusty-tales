@@ -243,7 +243,7 @@ public sealed record ModifierKind(Roots Roots = Roots.Self) : FieldKind
     public override string Describe()
     {
         string reads = "self" + (Roots.HasFlag(Roots.Class) ? ", class.level" : "") + (Roots.HasFlag(Roots.Condition) ? ", condition.<value>" : "");
-        return $"modifier {{ \"stat\": stat ID, \"check\": check reference, \"track\": track reference (raises its maximum) or \"damage_type\": damage type tag (or \"all\"), \"value\"?: number expression (may read {reads}; required for stat/check/track, flat damage adjustment for damage_type), \"multiplier\"?: for damage_type, number expression multiplying incoming damage (e.g. 0.5 resist, 0 immune, 2 vulnerable), \"against\"?: for check or damage_type, a boolean that may also read target; the modifier applies only when it holds }}";
+        return $"modifier {{ \"stat\": stat ID, \"check\": check reference, \"track\": track reference (raises its maximum), \"damage_type\": incoming damage type tag (or \"all\"), \"outgoing_damage\": outgoing damage type tag (or \"all\"), or \"location\": hit location ID (or \"all\"), \"value\"?: number expression (may read {reads}, plus target for outgoing_damage; required for stat/check/track/location, flat damage adjustment for damage_type/outgoing_damage), \"multiplier\"?: for damage_type or outgoing_damage, number expression multiplying damage (e.g. 0.5 resist, 0 immune, 2 vulnerable, 3 dragon-slayer), \"against\"?: for check, damage_type or outgoing_damage, a boolean that may also read target (for example target.tag.dragon or item.state.*); the modifier applies only when it holds, \"when_used\"?: for item outgoing_damage modifiers, boolean restricting the modifier to attacks made with this specific item copy }}";
     }
 }
 

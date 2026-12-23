@@ -684,6 +684,12 @@ public sealed partial class Shop(CampaignRunner runner)
         string? payerOverride,
         DiceRoller? dice)
     {
+        if (held.IsEquipped && held.Copy.Cursed)
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is cursed and cannot be removed."));
+            return;
+        }
+
         ShopSession session = CurrentOrEmptySession(shop);
         Character? seller = actingMember ?? HolderOf(held);
         string requestedPayer = !string.IsNullOrWhiteSpace(payerOverride) ? payerOverride! : "party";
@@ -872,7 +878,7 @@ public sealed partial class Shop(CampaignRunner runner)
         facts.Add(Snapshot()!);
     }
 
-    internal void ShopUncurse(int number, List<PlayFact> facts)
+    internal void ShopUncurse(int number, List<PlayFact> facts, DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -900,21 +906,59 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal price = CampaignRunner.Located(shop, "$.uncurse_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        decimal baseItemPrice = ItemCost(held.Item);
+        decimal price = CampaignRunner.Located(shop, "$.uncurse_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
         Definition currency = Rules.Reference(held.Item, "$.currency");
-        if (!runner.Temple.CanPay(shop, $"Uncursing {held.Copy.DisplayName}", currency, price, facts))
+        ShopSession session = CurrentOrEmptySession(shop);
+        Character? holder = HolderOf(held);
+        if (!AskTransaction(
+            shop, session, "uncurse", holder, "party",
+            held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
+            baseItemPrice, price, price, currency, null, "",
+            "this shop refuses to uncurse that item.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        Till(CurrentSession)?.Pay(currency.Id, price);
+        decimal finalPrice = decision?.TotalPrice ?? decision?.UnitPrice ?? price;
+        Definition finalCurrency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            ? curOverride
+            : currency;
+        string effectivePayer = decision?.Payer ?? "party";
+        IReadOnlyList<Character> payPool = ResolvePayerPool(effectivePayer, holder, out _);
+        if (finalPrice > 0m)
+        {
+            if (effectivePayer == "party")
+            {
+                if (!runner.Temple.CanPay(shop, $"Uncursing {held.Copy.DisplayName}", finalCurrency, finalPrice, facts))
+                {
+                    return;
+                }
+            }
+            else if (!CurrencyLedger.CanPay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange))
+            {
+                facts.Add(new RefusedFact($"Uncursing {held.Copy.DisplayName} costs {CampaignRunner.Fact(finalPrice)} {finalCurrency.Name.ToLowerInvariant()}, which {holder?.Name ?? "the party"} cannot pay."));
+                return;
+            }
+
+            CurrencyLedger.Pay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange);
+            Till(CurrentSession)?.Pay(finalCurrency.Id, finalPrice);
+        }
+
         held.Replace(held.Copy.WithCursed(false));
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
-        facts.Add(Snapshot()!);
+        if (decision is not null)
+        {
+            Finish(session, decision, null, facts);
+        }
+        else
+        {
+            facts.Add(Snapshot()!);
+        }
     }
 
-    internal void ShopRepair(int number, List<PlayFact> facts)
+    internal void ShopRepair(int number, List<PlayFact> facts, DiceRoller? dice = null)
     {
         if (Opened.Open is not Definition shop)
         {
@@ -943,18 +987,56 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal price = CampaignRunner.Located(shop, "$.repair_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        decimal baseItemPrice = ItemCost(held.Item);
+        decimal price = CampaignRunner.Located(shop, "$.repair_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
         Definition currency = Rules.Reference(held.Item, "$.currency");
-        if (!runner.Temple.CanPay(shop, $"Repairing {held.Copy.DisplayName}", currency, price, facts))
+        ShopSession session = CurrentOrEmptySession(shop);
+        Character? holder = HolderOf(held);
+        if (!AskTransaction(
+            shop, session, "repair", holder, "party",
+            held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
+            baseItemPrice, price, price, currency, null, repairKey,
+            "this shop refuses to repair that item.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        Till(CurrentSession)?.Pay(currency.Id, price);
+        decimal finalPrice = decision?.TotalPrice ?? decision?.UnitPrice ?? price;
+        Definition finalCurrency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            ? curOverride
+            : currency;
+        string effectivePayer = decision?.Payer ?? "party";
+        IReadOnlyList<Character> payPool = ResolvePayerPool(effectivePayer, holder, out _);
+        if (finalPrice > 0m)
+        {
+            if (effectivePayer == "party")
+            {
+                if (!runner.Temple.CanPay(shop, $"Repairing {held.Copy.DisplayName}", finalCurrency, finalPrice, facts))
+                {
+                    return;
+                }
+            }
+            else if (!CurrencyLedger.CanPay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange))
+            {
+                facts.Add(new RefusedFact($"Repairing {held.Copy.DisplayName} costs {CampaignRunner.Fact(finalPrice)} {finalCurrency.Name.ToLowerInvariant()}, which {holder?.Name ?? "the party"} cannot pay."));
+                return;
+            }
+
+            CurrencyLedger.Pay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange);
+            Till(CurrentSession)?.Pay(finalCurrency.Id, finalPrice);
+        }
+
         held.Replace(held.Copy.With(repairKey, repairedValue));
-        facts.Add(new ItemRepairedFact(held.Holder ?? "The party", held.Item, price, currency));
-        facts.Add(Snapshot()!);
+        facts.Add(new ItemRepairedFact(held.Holder ?? "The party", held.Item, finalPrice, finalCurrency));
+        if (decision is not null)
+        {
+            Finish(session, decision, null, facts);
+        }
+        else
+        {
+            facts.Add(Snapshot()!);
+        }
     }
 
     internal void Steal(int number, int member, DiceRoller dice, List<PlayFact> facts)

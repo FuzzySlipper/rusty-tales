@@ -16,7 +16,7 @@ namespace RustyTales.Core.Domains;
 /// </summary>
 public sealed class PartySection : StateSection<CampaignParty>
 {
-    private static readonly string[] Fields = ["player", "characters", "parties", "waiting", "positions", "selected", "next_character_number", "used_character_ids"];
+    private static readonly string[] Fields = ["player", "characters", "parties", "waiting", "positions", "selected", "pending_advancement", "next_character_number", "used_character_ids"];
 
     public override string Id => "party";
 
@@ -84,6 +84,80 @@ public sealed class PartySection : StateSection<CampaignParty>
         {
             writer.WriteString("selected", selected);
         }
+
+        if (state.PendingAdvancement is PendingAdvancementState pendingAdv)
+        {
+            WritePendingAdvancement(writer, pendingAdv);
+        }
+    }
+
+    private static void WritePendingAdvancement(Utf8JsonWriter writer, PendingAdvancementState pending)
+    {
+        writer.WriteStartObject("pending_advancement");
+        writer.WriteString("character_id", pending.CharacterId);
+        writer.WriteString("class_id", pending.ClassId);
+        writer.WriteNumber("level", pending.Level);
+        writer.WriteNumber("class_level", pending.ClassLevel);
+        if (pending.Trained)
+        {
+            writer.WriteBoolean("trained", true);
+        }
+
+        writer.WriteString("step", pending.Step);
+        writer.WriteString("prompt", pending.Prompt);
+        if (pending.AllowCancel)
+        {
+            writer.WriteBoolean("allow_cancel", true);
+        }
+
+        writer.WriteStartArray("options");
+        foreach (PendingAdvancementOption option in pending.Options)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", option.Id);
+            writer.WriteString("label", option.Label);
+            if (option.Description is string desc)
+            {
+                writer.WriteString("description", desc);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        if (pending.Choices.Count > 0)
+        {
+            writer.WriteStartObject("choices");
+            foreach ((string key, string val) in pending.Choices.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                writer.WriteString(key, val);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (pending.Remaining.Count > 0)
+        {
+            writer.WriteStartArray("remaining");
+            foreach (PendingAdvancementTarget rem in pending.Remaining)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("character_id", rem.CharacterId);
+                writer.WriteString("class_id", rem.ClassId);
+                writer.WriteNumber("level", rem.Level);
+                writer.WriteNumber("class_level", rem.ClassLevel);
+                if (rem.Trained)
+                {
+                    writer.WriteBoolean("trained", true);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+
+        writer.WriteEndObject();
     }
 
     /// <summary>Where everyone who stands somewhere by themselves is: <c>{ "&lt;character&gt;": { "area", "at": [x, y], "pos"?: [x, y, z], "facing"? } }</c>.</summary>
@@ -281,7 +355,101 @@ public sealed class PartySection : StateSection<CampaignParty>
             }
         }
 
+        if (json.TryGetProperty("pending_advancement", out JsonElement pendingAdvEl) && pendingAdvEl.ValueKind != JsonValueKind.Null)
+        {
+            ReadPendingAdvancement(pendingAdvEl, party, context);
+        }
+
         return party;
+    }
+
+    private static void ReadPendingAdvancement(JsonElement json, CampaignParty party, StateReadContext context)
+    {
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Error("$.pending_advancement", "pending_advancement must be an object.");
+            return;
+        }
+
+        string? characterId = Text(json, "character_id");
+        string? step = Text(json, "step");
+        string? prompt = Text(json, "prompt");
+        if (string.IsNullOrEmpty(characterId) || party.AllCharacters.Find(characterId) is null)
+        {
+            context.Dropped("$.pending_advancement.character_id", "pending_advancement names a character not in this save; cleared.");
+            return;
+        }
+
+        if (string.IsNullOrEmpty(step) || string.IsNullOrEmpty(prompt))
+        {
+            context.Error("$.pending_advancement", "pending_advancement needs non-empty step and prompt.");
+            return;
+        }
+
+        int level = json.TryGetProperty("level", out JsonElement lvlEl) && lvlEl.TryGetInt32(out int l) ? l : 1;
+        int classLevel = json.TryGetProperty("class_level", out JsonElement clEl) && clEl.TryGetInt32(out int cl) ? cl : 0;
+        bool trained = json.TryGetProperty("trained", out JsonElement trEl) && trEl.ValueKind == JsonValueKind.True;
+        bool allowCancel = json.TryGetProperty("allow_cancel", out JsonElement acEl) && acEl.ValueKind == JsonValueKind.True;
+        string classId = Text(json, "class_id") ?? "";
+
+        PendingAdvancementState pending = new()
+        {
+            CharacterId = characterId,
+            ClassId = classId,
+            Level = level,
+            ClassLevel = classLevel,
+            Trained = trained,
+            Step = step,
+            Prompt = prompt,
+            AllowCancel = allowCancel,
+        };
+
+        if (json.TryGetProperty("options", out JsonElement optionsEl) && optionsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement opt in optionsEl.EnumerateArray())
+            {
+                string? id = Text(opt, "id");
+                string? label = Text(opt, "label");
+                if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(label))
+                {
+                    pending.Options.Add(new PendingAdvancementOption(id, label, Text(opt, "description")));
+                }
+            }
+        }
+
+        if (pending.Options.Count == 0)
+        {
+            context.Dropped("$.pending_advancement.options", "pending_advancement had no options; cleared.");
+            return;
+        }
+
+        if (json.TryGetProperty("choices", out JsonElement choicesEl) && choicesEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in choicesEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String && entry.Value.GetString() is string val)
+                {
+                    pending.Choices[entry.Name] = val;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("remaining", out JsonElement remEl) && remEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement rem in remEl.EnumerateArray())
+            {
+                string? remChar = Text(rem, "character_id");
+                if (!string.IsNullOrEmpty(remChar) && party.AllCharacters.Find(remChar) is not null)
+                {
+                    int remLevel = rem.TryGetProperty("level", out JsonElement rlEl) && rlEl.TryGetInt32(out int rl) ? rl : 1;
+                    int remClassLevel = rem.TryGetProperty("class_level", out JsonElement rclEl) && rclEl.TryGetInt32(out int rcl) ? rcl : 0;
+                    bool remTrained = rem.TryGetProperty("trained", out JsonElement rtrEl) && rtrEl.ValueKind == JsonValueKind.True;
+                    pending.Remaining.Add(new PendingAdvancementTarget(remChar, Text(rem, "class_id") ?? "", remLevel, remClassLevel, remTrained));
+                }
+            }
+        }
+
+        party.PendingAdvancement = pending;
     }
 
     private static void ReadIds(JsonElement json, CampaignParty party, StateReadContext context)

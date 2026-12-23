@@ -186,6 +186,39 @@ public sealed record DamageFact(string Who, Definition Track, decimal Amount, de
         : $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({DamageType}, {N(Left)} left).";
 }
 
+/// <summary>Provenance for an outgoing damage modifier (for example a dragon-slayer weapon multiplier) that adjusted damage before defender resistance.</summary>
+public sealed record DamageModifierFact(
+    string Attacker,
+    string Target,
+    string SourceName,
+    string? DamageType,
+    decimal BaseAmount,
+    decimal AdjustedAmount,
+    decimal FlatDelta,
+    decimal? Multiplier,
+    Definition? SourceDefinition = null) : CombatFact
+{
+    public override string Kind => "damage_modifier";
+
+    public override string Describe()
+    {
+        List<string> parts = [];
+        if (FlatDelta != 0m)
+        {
+            parts.Add(FlatDelta > 0m ? $"+{N(FlatDelta)}" : $"-{N(-FlatDelta)}");
+        }
+
+        if (Multiplier is decimal mult)
+        {
+            parts.Add($"x{N(mult)}");
+        }
+
+        string detail = parts.Count > 0 ? string.Join(", ", parts) : "modified";
+        string typeLabel = string.IsNullOrEmpty(DamageType) ? "damage" : $"{DamageType} damage";
+        return $"{Attacker}'s {SourceName} modifies {typeLabel} against {Target} ({detail}: {N(BaseAmount)} -> {N(AdjustedAmount)}).";
+    }
+}
+
 public sealed record HealFact(string Who, Definition Track, decimal Amount, decimal Now) : CombatFact
 {
     public override string Kind => "heal";

@@ -406,6 +406,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.AdvancementBeforeLevelUp);
         domain.HookPoint(RpgHooks.AdvancementLevelHp);
         domain.EventPoint(RpgHooks.AdvancementLevelUp);
+        domain.HookPoint(RpgHooks.AdvancementStep);
         domain.HookPoint(RpgHooks.AdvancementClassChangeCheck);
         domain.EventPoint(RpgHooks.AdvancementClassChanged);
         domain.EventPoint(RpgHooks.RestCompleted);
@@ -437,6 +438,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.CombatTick);
         domain.HookPoint(RpgHooks.CombatLegalActions);
         domain.HookPoint(RpgHooks.CombatOrder);
+        domain.EventPoint(RpgHooks.CombatActionResolved);
         domain.EventPoint(RpgHooks.CombatEffectTick);
         domain.DefinitionType(Operations);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));

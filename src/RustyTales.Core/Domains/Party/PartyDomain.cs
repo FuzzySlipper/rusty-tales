@@ -13,6 +13,38 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
+/// <summary>One selectable option offered by an interactive <c>advancement.step</c> hook.</summary>
+public sealed record PendingAdvancementOption(string Id, string Label, string? Description = null);
+
+/// <summary>One queued gained level waiting for <c>advancement.step</c> after the active step completes.</summary>
+public sealed record PendingAdvancementTarget(string CharacterId, string ClassId, int Level, int ClassLevel, bool Trained);
+
+/// <summary>An active interactive <c>advancement.step</c> prompt persisted across saves until answered.</summary>
+public sealed class PendingAdvancementState
+{
+    public required string CharacterId { get; init; }
+
+    public required string ClassId { get; init; }
+
+    public required int Level { get; init; }
+
+    public required int ClassLevel { get; init; }
+
+    public required bool Trained { get; init; }
+
+    public required string Step { get; set; }
+
+    public required string Prompt { get; set; }
+
+    public bool AllowCancel { get; set; }
+
+    public List<PendingAdvancementOption> Options { get; } = [];
+
+    public Dictionary<string, string> Choices { get; } = new(StringComparer.Ordinal);
+
+    public List<PendingAdvancementTarget> Remaining { get; } = [];
+}
+
 /// <summary>
 /// The campaign's characters and parties, whom of them the player controls, and the member a scene or payment last chose.
 /// </summary>
@@ -81,6 +113,9 @@ public sealed class CampaignParty
 
     /// <summary>The character a scene or payment last chose, if any.</summary>
     public string? SelectedId { get; set; }
+
+    /// <summary>An active interactive <c>advancement.step</c> choice waiting for the player, if any.</summary>
+    public PendingAdvancementState? PendingAdvancement { get; set; }
 
     /// <summary>The selected character's current 1-based party position.</summary>
     public int? Selected
@@ -913,7 +948,7 @@ public sealed class PartyDomain : ITalesDomain
     {
         public override string Verb => "level";
 
-        public override IReadOnlyList<string> Syntax => ["level <member>", "level all", "level <member> --class <id> --feature <id>,... --boosts <id>,..."];
+        public override IReadOnlyList<string> Syntax => ["level <member>", "level all", "level <member> --class <id> --feature <id>,... --boosts <id>,... --choice <step>=<id>"];
 
         public override string Description => "The member (or every ready member with `level all`) takes all levels it has the experience for, with any choices they need.";
 

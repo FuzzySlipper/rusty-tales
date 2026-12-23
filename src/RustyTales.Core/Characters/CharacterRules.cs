@@ -882,13 +882,23 @@ public static partial class CharacterRules
         return $"{character.Name} can't equip {item.Name}: {classes} {(refusing.Count == 1 ? "doesn't" : "don't")} allow it.";
     }
 
+    /// <summary>Whether <paramref name="spell"/> is explicitly marked inert (tracked as known without being castable).</summary>
+    public static bool IsInertSpell(Definition spell) =>
+        spell.Json.TryGetProperty("inert", out JsonElement inertEl) && inertEl.ValueKind == JsonValueKind.True;
+
     /// <summary>
     /// Why the character can't know <paramref name="spell"/>, or null when it
-    /// can: the spell must be on one of its classes' lists, castable (it has an
-    /// effect), and payable from its tracks at their maximum.
+    /// can: an inert spell is always valid as known; otherwise the spell must be
+    /// on one of its classes' lists, castable (it has an effect, field, or
+    /// contexts), and payable from its tracks at their maximum.
     /// </summary>
     public static string? SpellProblem(RuleSet rules, Character character, Definition spell)
     {
+        if (IsInertSpell(spell))
+        {
+            return null;
+        }
+
         Creature creature = character.ToCreature();
         bool listed = false;
         if (spell.Json.TryGetProperty("lists", out JsonElement lists))
@@ -937,6 +947,11 @@ public static partial class CharacterRules
     /// </summary>
     public static bool NeedsPreparing(RuleSet rules, Character character, Definition spell)
     {
+        if (IsInertSpell(spell))
+        {
+            return false;
+        }
+
         if (!spell.Json.TryGetProperty("lists", out JsonElement lists)
             || !spell.Json.TryGetProperty("cost", out JsonElement cost) || !cost.EnumerateObject().Any())
         {
@@ -1034,6 +1049,11 @@ public static partial class CharacterRules
     /// <summary>Why the character can't memorise another copy of the spell with what <paramref name="left"/> of its tracks remains, or null (and pays for it) when it can.</summary>
     public static string? MemorisedProblem(RuleSet rules, Character character, Definition spell, Dictionary<Definition, decimal> left)
     {
+        if (IsInertSpell(spell))
+        {
+            return $"{spell.Name} is inert and cannot be memorised.";
+        }
+
         if (!character.Spells.Contains(spell))
         {
             return $"{character.Name} doesn't know {spell.Name}; it can memorise only spells it knows.";

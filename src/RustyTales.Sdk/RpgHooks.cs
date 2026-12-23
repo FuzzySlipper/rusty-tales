@@ -381,13 +381,13 @@ public static class RpgHooks
         answerMayBeNull: true,
         nullPasses: true);
 
-    /// <summary>Asked around shop transactions (buy, sell, give, pool, negotiate, pilfer, or custom shop_service actions).</summary>
+    /// <summary>Asked around shop transactions (buy, sell, give, pool, negotiate, pilfer, repair, uncurse, or custom shop_service actions).</summary>
     public static HookPoint<ShopTransactionQuery, ShopTransactionAnswer> ShopTransaction { get; } = new(
         "shop.transaction",
-        "Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, or custom shop_service actions). Return a JSON object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement.",
+        "Asked around open-shop transactions (buy, sell, give, pool, negotiate, pilfer, repair, uncurse, or custom shop_service actions). Return a JSON object ({ handled?, allow?, reason?, payer?, recipient?, unit_price?, total_price?, currency?, merchant_cash?, markup?, sell_rate?, greeting?, data?, succeeded?, close_shop?, message? }) to customize payer/recipient, pricing, eligibility, transient merchant state, or full custom settlement, or null/undefined for default settlement.",
         [
             new("shop", ExprType.Text, "The shop event (module:id).", "event"),
-            new("action", ExprType.Text, "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", or a custom shop_service action."),
+            new("action", ExprType.Text, "Transaction kind: \"buy\", \"sell\", \"give\", \"pool\", \"negotiate\", \"pilfer\", \"repair\", \"uncurse\", or a custom shop_service action."),
             new("member_id", ExprType.Text, "Acting member's stable character ID, or \"\"."),
             new("member_name", ExprType.Text, "Acting member's display name, or \"\"."),
             new("payer", ExprType.Text, "Requested payer mode: \"member\" or \"party\"."),
@@ -593,6 +593,38 @@ public static class RpgHooks
             ("hp_gain", ScriptArg.Of(raised.HpGain)),
             ("trained", ScriptArg.Of(raised.Trained)),
         ]);
+
+    /// <summary>Asked after a character gains a level to drive interactive or pre-supplied advancement choices (such as spell school/spell picks).</summary>
+    public static HookPoint<AdvancementStepQuery, AdvancementStepAnswer> AdvancementStep { get; } = new(
+        "advancement.step",
+        "Asked after a character gains a level (and again after each player/agent choice) so a ruleset can present validated interactive choices (for example spell school and spell picks) without pausing an event handler. Return a JSON object { step, prompt, options: [{ id, label, description? }], allow_cancel? } to prompt the player/agent (auto-consuming matching --choice <step>=<id> in headless runs), { error } to reject an invalid selection and re-prompt, or { done: true, message? } / null / undefined when finished. Handlers have full dice and write access (roll(), op()).",
+        [
+            new("character_id", ExprType.Text, "Advancing character's stable ID."),
+            new("character_name", ExprType.Text, "Advancing character's display name."),
+            new("class_id", ExprType.Text, "Class in which the level was gained (module:id), or empty for classless rulesets.", "class"),
+            new("level", ExprType.Number, "New total character level."),
+            new("class_level", ExprType.Number, "New level in the gained class (0 for classless rulesets)."),
+            new("trained", ExprType.Boolean, "True when the level was gained via paid training."),
+            new("step", ExprType.Text, "Current step ID being answered (empty on initial entry for this level)."),
+            new("selected", ExprType.Text, "Option ID just chosen for step (empty on initial entry)."),
+            new("choices_json", ExprType.Text, "JSON object mapping previously accepted step IDs to their chosen option IDs for this level."),
+        ],
+        query =>
+        [
+            ("character_id", ScriptArg.Of(query.CharacterId)),
+            ("character_name", ScriptArg.Of(query.CharacterName)),
+            ("class_id", ScriptArg.Of(query.ClassId)),
+            ("level", ScriptArg.Of(query.Level)),
+            ("class_level", ScriptArg.Of(query.ClassLevel)),
+            ("trained", ScriptArg.Of(query.Trained)),
+            ("step", ScriptArg.Of(query.Step)),
+            ("selected", ScriptArg.Of(query.Selected)),
+            ("choices_json", ScriptArg.Of(query.ChoicesJson)),
+        ],
+        ExprType.Text,
+        answer => new AdvancementStepAnswer(answer?.Text),
+        answerMayBeNull: true,
+        nullPasses: true);
 
     /// <summary>Asked before a character changes class (reclass, out-of-training change_class or a promotion); return a non-empty refusal message to block, or null/"" to allow.</summary>
     public static HookPoint<AdvancementClassChangeCheckQuery, AdvancementClassChangeCheckAnswer> AdvancementClassChangeCheck { get; } = new(
@@ -1510,6 +1542,62 @@ public static class RpgHooks
         nullPasses: true,
         falsePasses: true);
 
+    /// <summary>Raised after a combat action finishes resolving (hit, miss, spell cast, fizzle, or item use).</summary>
+    public static EventPoint<CombatActionResolvedRaised> CombatActionResolved { get; } = new(
+        "combat.action_resolved",
+        "Raised once after a combat action commits and finishes resolving (including hits, misses, multi-swings, spells, fizzles/backfires, and item-special uses) without replacing default resolution. Handlers have full dice and write access (roll(), op()) to apply practice-by-doing / use-based skill growth, stamina costs, or post-action effects.",
+        [
+            new("round", ExprType.Number, "The 1-based combat round number."),
+            new("tick", ExprType.Number, "Current timeline tick (0 in initiative mode)."),
+            new("slot_id", ExprType.Text, "Current scheduled slot ID (empty in initiative mode)."),
+            new("slot_index", ExprType.Number, "Current 0-based slot index (-1 in initiative mode)."),
+            new("actor_id", ExprType.Text, "Stable combatant ID of who acted."),
+            new("actor_name", ExprType.Text, "Display name of who acted."),
+            new("side", ExprType.Number, "Combatant side index (0 = party, 1 = enemies)."),
+            new("action_id", ExprType.Text, "Qualified action definition ID (module:id)."),
+            new("action_name", ExprType.Text, "Action display name."),
+            new("item_id", ExprType.Text, "Qualified item definition ID used by this action (weapon, consumable, or device; empty if none)."),
+            new("spell_id", ExprType.Text, "Qualified spell definition ID cast by this action (including device_spell; empty if none)."),
+            new("is_item_use", ExprType.Boolean, "True when this action was an item-special / combat_use / device_spell item activation rather than a weapon or spell action."),
+            new("is_reaction", ExprType.Boolean, "True when this action ran as a combat reaction."),
+            new("targets", ExprType.Text, "Stable IDs of the action's targets.", List: true),
+            new("succeeded", ExprType.Boolean, "True when the action succeeded (at least one primary check succeeded, a spell/item-use succeeded, or no check failed)."),
+            new("hit", ExprType.Boolean, "True when at least one primary check succeeded or damage was dealt."),
+            new("outcome", ExprType.Text, "Resolved outcome tier or status (for example \"success\", \"critical\", \"failure\", \"fumble\", \"fizzle\", \"backfire\", \"handled\", or \"resolved\")."),
+            new("damage_dealt", ExprType.Number, "Total damage dealt to targets during this action (including absorbed shield damage)."),
+            new("hits", ExprType.Number, "Number of blows/swings/targets whose primary check succeeded."),
+            new("misses", ExprType.Number, "Number of blows/swings/targets whose primary check failed."),
+            new("defeated_targets", ExprType.Text, "Stable IDs of targets defeated during this action.", List: true),
+            new("order", ExprType.Text, "Current rule-defined battle order tag for the actor (empty if unset)."),
+            new("stance", ExprType.Text, "Current rule-defined battle stance tag for the actor (empty if unset)."),
+        ],
+        raised =>
+        [
+            ("round", ScriptArg.Of(raised.Round)),
+            ("tick", ScriptArg.Of(raised.Tick)),
+            ("slot_id", ScriptArg.Of(raised.SlotId)),
+            ("slot_index", ScriptArg.Of(raised.SlotIndex)),
+            ("actor_id", ScriptArg.Of(raised.ActorId)),
+            ("actor_name", ScriptArg.Of(raised.ActorName)),
+            ("side", ScriptArg.Of(raised.Side)),
+            ("action_id", ScriptArg.Of(raised.ActionId)),
+            ("action_name", ScriptArg.Of(raised.ActionName)),
+            ("item_id", ScriptArg.Of(raised.ItemId)),
+            ("spell_id", ScriptArg.Of(raised.SpellId)),
+            ("is_item_use", ScriptArg.Of(raised.IsItemUse)),
+            ("is_reaction", ScriptArg.Of(raised.IsReaction)),
+            ("targets", ScriptArg.List(raised.Targets)),
+            ("succeeded", ScriptArg.Of(raised.Succeeded)),
+            ("hit", ScriptArg.Of(raised.Hit)),
+            ("outcome", ScriptArg.Of(raised.Outcome)),
+            ("damage_dealt", ScriptArg.Of(raised.DamageDealt)),
+            ("hits", ScriptArg.Of(raised.Hits)),
+            ("misses", ScriptArg.Of(raised.Misses)),
+            ("defeated_targets", ScriptArg.List(raised.DefeatedTargets)),
+            ("order", ScriptArg.Of(raised.Order)),
+            ("stance", ScriptArg.Of(raised.Stance)),
+        ]);
+
     /// <summary>Raised whenever a timed combat effect (ward, cloud, barrier, aura, countdown) ticks on the combat schedule.</summary>
     public static EventPoint<CombatEffectTickRaised> CombatEffectTick { get; } = new(
         "combat.effect_tick",
@@ -2422,3 +2510,44 @@ public sealed record CharacterImportLegacyQuery(
 
 /// <summary>Optional canonical character JSON returned by <see cref="RpgHooks.CharacterImportLegacy"/>.</summary>
 public sealed record CharacterImportLegacyAnswer(string? ResponseJson);
+
+/// <summary>Asked after a character gains a level to drive interactive or pre-supplied advancement choices.</summary>
+public sealed record AdvancementStepQuery(
+    string CharacterId,
+    string CharacterName,
+    string ClassId,
+    int Level,
+    int ClassLevel,
+    bool Trained,
+    string Step,
+    string Selected,
+    string ChoicesJson);
+
+/// <summary>Optional JSON step prompt, validation error, or completion directive returned by <see cref="RpgHooks.AdvancementStep"/>.</summary>
+public sealed record AdvancementStepAnswer(string? ResponseJson);
+
+/// <summary>Raised after a combat action commits and finishes resolving.</summary>
+public sealed record CombatActionResolvedRaised(
+    int Round,
+    int Tick,
+    string SlotId,
+    int SlotIndex,
+    string ActorId,
+    string ActorName,
+    int Side,
+    string ActionId,
+    string ActionName,
+    string ItemId,
+    string SpellId,
+    bool IsItemUse,
+    bool IsReaction,
+    IReadOnlyList<string> Targets,
+    bool Succeeded,
+    bool Hit,
+    string Outcome,
+    decimal DamageDealt,
+    int Hits,
+    int Misses,
+    IReadOnlyList<string> DefeatedTargets,
+    string Order,
+    string Stance);

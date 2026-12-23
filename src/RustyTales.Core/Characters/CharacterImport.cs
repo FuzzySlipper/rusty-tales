@@ -879,7 +879,7 @@ public static class CharacterImport
         {
             foreach (Definition spell in character.Spells.ToList())
             {
-                if (CharacterRules.SpellProblem(rules, character, spell) is string refused)
+                if (!CharacterRules.IsInertSpell(spell) && CharacterRules.SpellProblem(rules, character, spell) is string refused)
                 {
                     character.Spells.Remove(spell);
                     log.Add($"Dropped spell '{spell.Name}' ({refused}).");

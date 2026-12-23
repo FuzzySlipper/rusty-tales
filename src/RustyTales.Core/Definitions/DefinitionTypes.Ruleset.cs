@@ -427,7 +427,7 @@ public static partial class DefinitionTypes
                 new("blocks_stimuli", new ListKind(new ReferenceKind("stimulus")), false, "Optional denylist of stimuli blocked from crossing this container boundary."),
                 new("exposed_contents", new BooleanKind(), false, "If true, external stimuli delivered directly to this container also propagate to its contents (subject to sealed/transmits/blocks_stimuli and systemic.transmit; default false)."),
             ]), false, "Marks this item as a container (pouch, sack, backpack, chest) that can hold other items, including nested containers."),
-            new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed."),
+            new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed. Set false to declare that copies start uncursed while still carrying the built-in cursed state for runtime cursing via set_item_state."),
             new("spellbook", new BooleanKind(), false, "If true, marks this item as a physical spellbook: whoever carries it (or the party when held in shared inventory) can cast any spell stored in it, and dropping or transferring it moves those spells with the item."),
             new("spells", new ListKind(new ReferenceKind("spell")), false, "With spellbook: true, initial spells inscribed in a new copy of this spellbook item. Additional spells can be inscribed onto a carried copy at runtime via the inscribe_spell operation."),
             new("charges", new IntegerKind(), false, "Optional positive number of uses before the copy is consumed or decays into decay_to."),
@@ -551,6 +551,7 @@ public static partial class DefinitionTypes
                 new("script", new BooleanKind(), false, "If true, documents that this field spell's effect is driven by a spell.field_cast or spell.cast_context script hook."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target] [--power <n>]. Reuses the spell's cost, known list and preparation rules."),
             new("contexts", new ListKind(new TextKind()), false, "Optional cast contexts supported by this spell (for example [\"combat\", \"field\", \"character\", \"treasure\"]). Enables context-specific spell.cast_context handlers without requiring a static field block."),
+            new("inert", new BooleanKind(), false, "If true, marks this spell as inert (known and tracked on characters without requiring effect, field, contexts, or class-list membership). Inert spells round-trip cleanly through character files, imports, saves, and character show, and refuse casting cleanly."),
             new("power", new ObjectKind(
             [
                 new("min", new IntegerKind(), false, "Minimum selectable cast power level (>= 1; defaults to 1)."),
