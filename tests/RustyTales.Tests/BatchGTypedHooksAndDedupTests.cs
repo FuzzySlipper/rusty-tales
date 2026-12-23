@@ -455,16 +455,17 @@ public sealed class BatchGTypedHooksAndDedupTests
         List<PlayFact> zeroCostFacts = runner.Execute("free-mutate", DeterministicRandom.Shared);
         Assert.Contains(zeroCostFacts, f => f is ScriptFailedFact sf && sf.Reason.Contains("zero-cost", StringComparison.OrdinalIgnoreCase));
 
-        // 2. Open shop gate: ContextualCommandList() lists every always-admitted verb AND ActiveCommandForms admits gate: "any" on "journal":
+        // 2. Open shop gate: ContextualCommandList() uses real registered & built-in syntaxes for admitted verbs (preserving plain look)!
         runner.Execute("open-shop", DeterministicRandom.Shared);
         IReadOnlyList<string> syntaxes = runner.ContextualCommandList();
         Assert.Contains("leave", syntaxes);
         Assert.Contains("view <member>", syntaxes);
         Assert.Contains("status", syntaxes);
-        Assert.Contains("journal", syntaxes);
-        Assert.Contains("codex [entry]", syntaxes);
-        Assert.Contains("inspect <target>", syntaxes);
+        Assert.Contains("journal [category]", syntaxes);
+        Assert.Contains("codex [category]", syntaxes);
+        Assert.Contains(syntaxes, s => s.StartsWith("inspect", StringComparison.Ordinal) && s.Contains("here", StringComparison.Ordinal));
         Assert.Contains("look", syntaxes);
+        Assert.DoesNotContain(syntaxes, s => s.StartsWith("look ", StringComparison.Ordinal));
         Assert.Contains("help [command|all]", syntaxes);
 
         // ActiveCommandForms(all: false) now surfaces the gate:"any" form on "view" because CurrentGateAdmitsVerb shares OpenGateAdmitsVerb!
@@ -486,5 +487,290 @@ public sealed class BatchGTypedHooksAndDedupTests
         List<PlayFact> roState = [];
         rules.Domains.Ask(RpgHooks.ShopPriceMultiplier, new CampaignContext(runner, null, roState), priceQuery);
         Assert.Contains(roState, f => f is ScriptFailedFact sf && sf.Call.Contains("shop.price_multiplier", StringComparison.Ordinal) && sf.Reason.Contains("may only read", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void FloorItemTargetProvider_TwoStacksAtOneCell_PreserveDistinctWorldPositionsAndMutations()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("fl-art", """
+            { "format": 1, "id": "fl-art", "kind": "assets", "version": "1.0.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "fl-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "fl-rules", "kind": "ruleset", "version": "1.0.0", "title": "FL Rules", "requires": [], "provenance": "Test." }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "item_state", "id": "lit", "value_type": "boolean", "initial": "false" },
+              { "type": "item", "id": "torch", "name": "Torch", "kind": "tool", "weight": 1, "cost": 1, "currency": "gp", "state": { "lit": "false" } },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
+            ]
+            """);
+        string campDir = Path.Combine(scratch.Root, "fl-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1, "id": "fl-camp", "kind": "campaign", "version": "1.0.0", "title": "FL Camp", "provenance": "Test.",
+              "requires": [{ "id": "fl-rules", "version": ">=1.0.0" }, { "id": "fl-art", "version": ">=1.0.0" }]
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "continuous": { "bounds": { "min": [0, 0, -1], "max": [10, 10, 5] }, "eye_height": 1.6, "body_radius": 0.35, "body_height": 1.8 },
+                "entries": { "start": { "at": [0, 0], "facing": "east", "pos": [1.0, 1.0, 0.0], "yaw": 0.0 } }
+              },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Hero",
+                "race": "fl-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "fl-rules:standard", "levels": [{ "class": "fl-rules:scout", "gain": 20 }] }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "FL Camp",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+        runner.Begin(DeterministicRandom.Shared);
+
+        Definition area = runner.State.Area;
+        Definition torch = rules.Find(DefinitionTypes.Item, "fl-rules:torch", out _) ?? throw new InvalidOperationException();
+        runner.State.Features.FloorItems.Add(new FloorItem { Area = area, X = 2, Y = 2, WorldX = 2.15, WorldY = 2.25, WorldZ = 0.0, Copy = ItemCopy.Default(torch), Count = 1 });
+        runner.State.Features.FloorItems.Add(new FloorItem { Area = area, X = 2, Y = 2, WorldX = 2.85, WorldY = 2.75, WorldZ = 0.0, Copy = ItemCopy.Default(torch), Count = 1 });
+
+        CampaignContext ctx = new(runner, new DiceRoller(DeterministicRandom.Shared, 7, "test"), []);
+        IWorldTargetProvider provider = rules.Domains.TargetProviders.Single(p => p.Id == "features.floor");
+
+        List<WorldTarget> spatial = provider.EnumerateSpatial(ctx, area.QualifiedId).ToList();
+        Assert.Equal(2, spatial.Count);
+        Assert.Equal(2.15, spatial[0].Position!.Value.X, 3);
+        Assert.Equal(2.85, spatial[1].Position!.Value.X, 3);
+
+        // Resolving and mutating the second stack's target MUST update the second stack's state and position, leaving stack 0 untouched!
+        WorldTarget second = provider.Resolve(ctx, spatial[1].Place)!;
+        Assert.Equal(2.85, second.Position!.Value.X, 3);
+        Assert.Equal(2.75, second.Position!.Value.Y, 3);
+        var resolvedEntity = Assert.IsType<RustyTales.Core.Domains.Systemic.ResolvedEntity>(second.OwnerPayload);
+        Assert.True(resolvedEntity.UpdateItemCopy!(c => c.With("lit", Value.Of(true))));
+        Assert.False(runner.State.Features.FloorItems[0].Copy.State["lit"].Boolean);
+        Assert.True(runner.State.Features.FloorItems[1].Copy.State["lit"].Boolean);
+    }
+
+    [Fact]
+    public void TypedHooks_ReviewRegressions_CharacterImportSchema_StandaloneFailures_NullableItemLevel_And_ItemUseTargetCharacter()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("hr-art", """
+            { "format": 1, "id": "hr-art", "kind": "assets", "version": "1.0.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+        string rulesDir = Path.Combine(scratch.Root, "hr-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1, "id": "hr-rules", "kind": "ruleset", "version": "1.0.0", "title": "HR Rules", "requires": [], "provenance": "Test.",
+              "scripts": { "files": ["scripts/hooks.ts"] }
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "core.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "item", "id": "tonic", "name": "Tonic", "kind": "consumable", "weight": 1, "cost": 5, "currency": "gp", "use": { "target": "ally", "text": "Refreshed." } },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "method": "array",
+                "attributes": ["str"],
+                "array": [12],
+                "starting_kits": [{ "class": "scout", "pack": ["tonic"] }]
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
+        File.WriteAllText(Path.Combine(rulesDir, "scripts", "hooks.ts"), """
+            hook("creation.step", (q) => {
+              if (q.name === "BadStep" && q.stage === "traits") {
+                return { attributes: true } as unknown as { attributes: Record<string, number> };
+              }
+              return null;
+            });
+
+            hook("creation.finalize", (q) => {
+              if (q.name === "CheckLevel") {
+                const lvl = q.character.pack_items[0]?.level;
+                return { traits: { item_level_state: lvl === null ? "null" : String(lvl) } };
+              }
+              return null;
+            });
+
+            hook("character.import", (q) => {
+              if (q.format === "bad-wrapped") {
+                return { character: { name: 42, attributes: false } } as unknown as { error: string };
+              }
+              if (q.format === "bad-bare") {
+                return { name: 42, attributes: false } as unknown as { error: string };
+              }
+              if (q.format === "bad-log") {
+                return { log: 1 } as unknown as { error: string };
+              }
+              return null;
+            });
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "hr-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1, "id": "hr-camp", "kind": "campaign", "version": "1.0.0", "title": "HR Camp", "provenance": "Test.",
+              "requires": [{ "id": "hr-rules", "version": ">=1.0.0" }, { "id": "hr-art", "version": ">=1.0.0" }],
+              "scripts": {
+                "files": ["scripts/main.ts"],
+                "state": { "item_use_log": "" }
+              }
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "area", "id": "town", "name": "Town", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+              {
+                "type": "character",
+                "id": "aria",
+                "name": "Aria",
+                "race": "hr-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "hr-rules:standard", "levels": [{ "class": "hr-rules:scout", "gain": 20 }] },
+                "belongings": { "pack": ["hr-rules:tonic"] }
+              },
+              {
+                "type": "character",
+                "id": "bram",
+                "name": "Bram",
+                "race": "hr-rules:human",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 12 },
+                "progression": { "creation": "hr-rules:standard", "levels": [{ "class": "hr-rules:scout", "gain": 20 }] }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "HR Camp",
+                "start": { "area": "town", "entry": "start" },
+                "party": { "min": 2, "max": 4 },
+                "starting_party": ["aria", "bram"]
+              }
+            ]
+            """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "main.ts"), """
+            command("use-text-target", () => {
+              const aria = party().members[0]!;
+              op({ op: "use_item", member: aria.id, item: "hr-rules:tonic", target: "north" });
+            });
+            hook("item.use", (q, s) => {
+              const direct = q.target_character ? character(q.target) : null;
+              const match = q.target_character !== null && direct !== null && q.target_character.id === direct.id && q.target_character.name === direct.name;
+              const entry = `tgt=${q.target}|has=${q.target_character !== null}|match=${match}`;
+              set("item_use_log", s.item_use_log ? `${s.item_use_log};${entry}` : entry);
+              return true;
+            });
+            """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        // R12076-4: Generated tales.d.ts declares nullable level on creation item summary!
+        string dts = File.ReadAllText(Path.Combine(rulesDir, "scripts", "out", "tales.d.ts"));
+        Assert.Contains("readonly level: number | null;", dts, StringComparison.Ordinal);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition creation = rules.Find(DefinitionTypes.CharacterCreation, "hr-rules:standard", out _) ?? throw new InvalidOperationException();
+        Definition race = rules.Find(DefinitionTypes.Race, "hr-rules:human", out _) ?? throw new InvalidOperationException();
+        Definition cls = rules.Find(DefinitionTypes.Class, "hr-rules:scout", out _) ?? throw new InvalidOperationException();
+
+        // R12076-3: Single-function creation.step returning malformed { attributes: true } MUST fail creation with hook + field path!
+        IReadOnlyList<ModuleStamp> stamps = Character.StampsOf(set);
+        DiceRoller dice = new(DeterministicRandom.Shared, 7, "test");
+        List<ModuleDiagnostic> badStepProblems = [];
+        Character? badChar = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest("BadStep", cls.QualifiedId, race.QualifiedId),
+            dice,
+            badStepProblems);
+        Assert.Null(badChar);
+        Assert.Contains(badStepProblems, p => p.Message.Contains("creation.step", StringComparison.Ordinal) && p.Message.Contains("attributes", StringComparison.Ordinal));
+
+        // R12076-4: Ordinary kit item with no level passes level === null to creation.finalize without throwing!
+        List<ModuleDiagnostic> okProblems = [];
+        Character? goodChar = CharacterRules.Create(
+            rules,
+            stamps,
+            new CreationRequest("CheckLevel", cls.QualifiedId, race.QualifiedId),
+            dice,
+            okProblems);
+        Assert.NotNull(goodChar);
+        Assert.Empty(okProblems);
+        Assert.Equal("null", goodChar!.Traits["item_level_state"]);
+
+        // R12076-1 & R12076-3: Malformed wrapped, bare, and log-field character.import answers MUST fail through the shared schema validator (NOT "No character.import handler recognized format")!
+        LegacyCharacterImportResult badWrapped = CharacterImport.ImportLegacy([1, 2], "bad-wrapped", "bad-wrapped.bin", set, dice: dice);
+        Assert.False(badWrapped.Succeeded);
+        Assert.Contains(badWrapped.Problems, p => p.Message.Contains("character.import", StringComparison.Ordinal) && p.Message.Contains("character.name", StringComparison.Ordinal));
+        Assert.DoesNotContain(badWrapped.Problems, p => p.Message.Contains("recognized format", StringComparison.Ordinal));
+
+        LegacyCharacterImportResult badBare = CharacterImport.ImportLegacy([1, 2], "bad-bare", "bad-bare.bin", set, dice: dice);
+        Assert.False(badBare.Succeeded);
+        Assert.Contains(badBare.Problems, p => p.Message.Contains("character.import", StringComparison.Ordinal) && p.Message.Contains("name", StringComparison.Ordinal));
+
+        LegacyCharacterImportResult badLog = CharacterImport.ImportLegacy([1, 2], "bad-log", "bad-log.bin", set, dice: dice);
+        Assert.False(badLog.Succeeded);
+        Assert.Contains(badLog.Problems, p => p.Message.Contains("character.import", StringComparison.Ordinal) && p.Message.Contains("log", StringComparison.Ordinal));
+
+        // R12076-2: item.use passes target_character matching character(id) for a party member target, and null for absent/text targets!
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+        runner.Begin(DeterministicRandom.Shared);
+
+        runner.Execute("use 1 hr-rules:tonic 2", DeterministicRandom.Shared);
+        runner.Execute("use 1 hr-rules:tonic", DeterministicRandom.Shared);
+        runner.Execute("use-text-target", DeterministicRandom.Shared);
+
+        string useLog = runner.State.Domains.Get(ScriptsSection.Instance).Of("hr-camp").Fields["item_use_log"].GetString()!;
+        Assert.Contains($"tgt={runner.State.Party[1].Id}|has=true|match=true", useLog, StringComparison.Ordinal);
+        Assert.Contains("tgt=|has=false|match=false", useLog, StringComparison.Ordinal);
+        Assert.Contains("tgt=north|has=false|match=false", useLog, StringComparison.Ordinal);
     }
 }

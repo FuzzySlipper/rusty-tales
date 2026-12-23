@@ -1197,7 +1197,8 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (OpenGate() is CommandGate gate && !OpenGateAdmitsVerb(gate, verb, plainLook, includeHelp: true))
+        bool answeringPendingChoice = awaitingChoice && (verb == "choose" || canCancelAdvancement);
+        if (!answeringPendingChoice && OpenGate() is CommandGate gate && !OpenGateAdmitsVerb(gate, verb, plainLook, includeHelp: true))
         {
             facts.Add(new RefusedFact(gate.Refusal(Context(dice, facts))));
             return facts;
@@ -1545,10 +1546,7 @@ public sealed partial class CampaignRunner
         {
             Add("answer <text>");
             Add("cancel");
-            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
-            {
-                Add(syntax);
-            }
+            AddAdmittedVerbSyntaxes(OpenGateAlwaysAdmittedVerbs, Add);
 
             Add("look");
             Add("help [command|all]");
@@ -1577,10 +1575,7 @@ public sealed partial class CampaignRunner
                 }
             }
 
-            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
-            {
-                Add(syntax);
-            }
+            AddAdmittedVerbSyntaxes(OpenGateAlwaysAdmittedVerbs, Add);
 
             Add("look");
             Add("help [command|all]");
@@ -1595,10 +1590,7 @@ public sealed partial class CampaignRunner
             Add("tell <name> about <topic>");
             Add("topics");
             Add("bye");
-            foreach ((_, string syntax) in OpenGateAlwaysAdmitted)
-            {
-                Add(syntax);
-            }
+            AddAdmittedVerbSyntaxes(OpenGateAlwaysAdmittedVerbs, Add);
 
             Add("look");
             Add("help [command|all]");
@@ -1941,20 +1933,47 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Verbs always admitted while a domain command gate (shop, temple, tavern, vault, ...) is open, alongside the gate's own verbs and plain <c>look</c>.</summary>
-    private static readonly (string Verb, string Syntax)[] OpenGateAlwaysAdmitted =
+    private static readonly string[] OpenGateAlwaysAdmittedVerbs =
     [
-        ("leave", "leave"),
-        ("view", "view <member>"),
-        ("status", "status"),
-        ("journal", "journal"),
-        ("codex", "codex [entry]"),
-        ("inspect", "inspect <target>"),
+        "leave",
+        "view",
+        "status",
+        "journal",
+        "codex",
+        "inspect",
     ];
+
+    private void AddAdmittedVerbSyntaxes(IEnumerable<string> verbs, Action<string> add)
+    {
+        foreach (string verb in verbs)
+        {
+            foreach ((_, ICommand cmd) in _rules.Domains.CommandEntries)
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(cmd.Verb, verb))
+                {
+                    foreach (string syntax in cmd.Syntax)
+                    {
+                        add(syntax);
+                    }
+                }
+            }
+
+            foreach (string syntax in BuiltInCommandSyntax)
+            {
+                int sep = syntax.IndexOf(' ');
+                string syntaxVerb = sep < 0 ? syntax : syntax[..sep];
+                if (StringComparer.OrdinalIgnoreCase.Equals(syntaxVerb, verb))
+                {
+                    add(syntax);
+                }
+            }
+        }
+    }
 
     internal static bool OpenGateAdmitsVerb(CommandGate gate, string verb, bool plainLook = false, bool includeHelp = false) =>
         plainLook
         || gate.Verbs.Contains(verb)
-        || OpenGateAlwaysAdmitted.Any(entry => StringComparer.OrdinalIgnoreCase.Equals(entry.Verb, verb))
+        || OpenGateAlwaysAdmittedVerbs.Contains(verb, StringComparer.OrdinalIgnoreCase)
         || (includeHelp && StringComparer.OrdinalIgnoreCase.Equals(verb, "help"));
 
     private bool CurrentGateAdmitsVerb(string verb)

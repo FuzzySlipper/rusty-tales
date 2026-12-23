@@ -149,13 +149,13 @@ test('#12135 shop with 20 items filters to "sword", sorts by price, preserves CL
   ]);
 
   // Clicking Buy on the last sorted item (Flame Sword +2) MUST send its original CLI offer number `buy 6`.
-  const buyFlame = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:buy:6')[0];
+  const buyFlame = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:buy:stock:rules:flame_sword:6')[0];
   assert.ok(buyFlame, 'expected buy button for offer 6');
   buyFlame.dispatch('click');
   assert.deepEqual(sent, [{ action: 'play', command: 'buy 6' }]);
 
   // Focusing Flame Sword +2 updates the item comparison panel against Valen's equipped Rusty Blade!
-  const inspectFlame = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:stock:6')[0];
+  const inspectFlame = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:item:stock:rules:flame_sword:6')[0];
   inspectFlame.dispatch('focus');
   const compareRegion = overlay.node.findAll((n) => n.classList.contains('gb-item-compare'))[0];
   assert.ok(compareRegion, 'expected item comparison panel');
@@ -173,7 +173,7 @@ test('#12135 shop with 20 items filters to "sword", sorts by price, preserves CL
   overlay.render({ ...view }, null);
   const bodyAfter = overlay.node.findAll((n) => n.classList.contains('gb-body'))[0];
   assert.equal(bodyAfter.scrollTop, 140);
-  assert.equal(document.activeElement?.getAttribute('data-focus-key'), 'shop:stock:6');
+  assert.equal(document.activeElement?.getAttribute('data-focus-key'), 'shop:item:stock:rules:flame_sword:6');
 
   overlay.dispose();
 });
@@ -258,4 +258,175 @@ test('#12135 inventory sorts by weight, filters by type/max weight, compares arm
   );
 
   inv.dispose();
+});
+
+test('#12135 R12135-3 shop selection and action focus track stable holding place across sales and do not transfer to another item', () => {
+  const sent = [];
+  const overlay = createOverlay((payload) => sent.push(payload), {
+    open: () => {},
+    close: () => {},
+    scale: () => {},
+    toggle: () => {},
+    textScale: () => {},
+  });
+
+  const makeView = (carried) => ({
+    screen: 'play',
+    openPlace: 'shop',
+    party: [buildHeroWithGear()],
+    slices: {
+      shop: {
+        text: 'Trading Post',
+        balances: { 'rules:gold': 600 },
+        stock: [],
+        carried,
+        canIdentify: false,
+        canUncurse: false,
+      },
+    },
+  });
+
+  const item1 = { number: 1, place: 'pack:valen:0', id: 'rules:dagger', name: 'Iron Dagger', kind: 'weapon', weight: 1, price: 8, currency: 'rules:gold', sellable: true, identified: true, effects: [] };
+  const item2 = { number: 2, place: 'pack:valen:1', id: 'rules:mace', name: 'Heavy Mace', kind: 'weapon', weight: 8, price: 30, currency: 'rules:gold', sellable: true, identified: true, effects: ['attack +1'] };
+  const item3 = { number: 3, place: 'pack:valen:2', id: 'rules:rope', name: 'Hempen Rope', kind: 'tool', weight: 5, price: 2, currency: 'rules:gold', sellable: true, identified: true, effects: [] };
+
+  overlay.render(makeView([item1, item2, item3]), null);
+
+  // Inspect carried item 2 (Heavy Mace at pack:valen:1)
+  const inspectMace = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:item:carried:pack:valen:1:rules:mace')[0];
+  assert.ok(inspectMace);
+  inspectMace.focus();
+  inspectMace.dispatch('focus');
+  assert.match(overlay.node.findAll((n) => n.classList.contains('gb-item-compare'))[0].allText(), /Heavy Mace/);
+
+  // Now sell carried item 1 (Iron Dagger): server renumbers Mace -> 1 and Rope -> 2!
+  const sellDagger = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:sell:carried:pack:valen:0:rules:dagger')[0];
+  assert.ok(sellDagger);
+  sellDagger.focus();
+  sellDagger.dispatch('click');
+  assert.deepEqual(sent, [{ action: 'play', command: 'sell 1' }]);
+
+  overlay.render(makeView([
+    { ...item2, number: 1 },
+    { ...item3, number: 2 },
+  ]), null);
+
+  // Comparison MUST still show Heavy Mace (NOT Hempen Rope which took number 2)!
+  assert.match(overlay.node.findAll((n) => n.classList.contains('gb-item-compare'))[0].allText(), /Heavy Mace/);
+  // Focus MUST NOT have transferred to Heavy Mace's Sell button after Dagger disappeared!
+  assert.notEqual(document.activeElement?.getAttribute('data-focus-key'), 'shop:sell:carried:pack:valen:1:rules:mace');
+
+  // Clicking Sell on Heavy Mace now dispatches its updated server number `sell 1`!
+  const sellMace = overlay.node.findAll((n) => n.getAttribute('data-focus-key') === 'shop:sell:carried:pack:valen:1:rules:mace')[0];
+  sellMace.dispatch('click');
+  assert.deepEqual(sent, [
+    { action: 'play', command: 'sell 1' },
+    { action: 'play', command: 'sell 1' },
+  ]);
+
+  overlay.dispose();
+});
+
+test('#12135 R12135-4 unequipping an inspected worn item clears Currently equipped on the next projection', () => {
+  const sent = [];
+  const inv = createInventory((payload) => sent.push(payload), null);
+
+  const heroEquipped = buildHeroWithGear();
+  const baseView = {
+    screen: 'play',
+    packs: {
+      open: 0,
+      shared: true,
+      spaces: 20,
+      columns: 5,
+      showCoords: true,
+      fillPanel: false,
+      cells: [],
+    },
+    party: [heroEquipped],
+  };
+
+  inv.render(baseView);
+  const wornBlade = inv.node.findAll((n) => n.getAttribute('data-focus-key') === 'inventory:tile:1/main_hand/1')[0];
+  assert.ok(wornBlade, 'expected worn Rusty Blade tile');
+  wornBlade.focus();
+  wornBlade.dispatch('focus');
+  assert.match(inv.node.findAll((n) => n.classList.contains('gb-item-compare'))[0].allText(), /Currently equipped/);
+
+  // Press Enter to move it to pack
+  wornBlade.dispatch('keydown', { key: 'Enter' });
+  assert.deepEqual(sent, [{ action: 'play', command: 'move 1/main_hand/1 1/pack' }]);
+
+  // Next projection has Rusty Blade moved into pack[0] and main_hand slot empty
+  const heroUnequipped = buildHeroWithGear();
+  const movedBlade = heroUnequipped.slots[0].items[0];
+  heroUnequipped.slots[0].items[0] = null;
+  inv.render({
+    ...baseView,
+    packs: { ...baseView.packs, cells: [movedBlade] },
+    party: [heroUnequipped],
+  });
+
+  const compareTextAfter = inv.node.findAll((n) => n.classList.contains('gb-item-compare'))[0].allText();
+  assert.doesNotMatch(compareTextAfter, /Currently equipped/);
+  inv.dispose();
+});
+
+test('#12135 R12135-1 Tab and Shift+Tab navigate inventory and shop controls without cycling party members in widescreen_bar hotbar play', async () => {
+  const { root, win } = createDomShim();
+  const { mountProductUi } = await import('../../src/ui/main.js');
+  const sent = [];
+  let rawPublish = null;
+  const publish = (value) => rawPublish({ value });
+  const mounted = mountProductUi(root, {
+    intents: { claim: (_intent, payload) => sent.push(payload.data) },
+    projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
+    ui: { setCursorMode: () => {}, setScale: () => {} },
+  });
+
+  const hero1 = buildHeroWithGear();
+  const hero2 = { ...buildHeroWithGear(), name: 'Lyra' };
+
+  // 1) Inventory open in widescreen_bar with 2 party members + hotbar slice
+  publish({
+    screen: 'play',
+    skin: { layoutPreset: 'widescreen_bar' },
+    party: [hero1, hero2],
+    packs: { open: 0, shared: true, spaces: 20, columns: 5, cells: [] },
+    slices: { hotbar: { active_member: 1, has_bindings: true, slots: [] } },
+    controls: { bindings: {}, hide: [], show: [], extra: [] },
+  });
+
+  const invKindBtn = root.findAll((n) => n.getAttribute('data-focus-key') === 'inventory:kind')[0];
+  assert.ok(invKindBtn, 'expected inventory kind dropdown trigger');
+  sent.length = 0;
+  let prevented = false;
+  win.dispatchEvent({ type: 'keydown', code: 'Tab', key: 'Tab', target: invKindBtn, preventDefault: () => { prevented = true; } });
+  win.dispatchEvent({ type: 'keydown', code: 'Tab', key: 'Tab', shiftKey: true, target: invKindBtn, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, 'Tab/Shift+Tab inside inventory must not be prevented by cycle_member');
+  assert.deepEqual(sent, [], 'Tab inside inventory must not send hotbar select or inventory switch');
+
+  // 2) Shop open in widescreen_bar with 2 party members + hotbar slice
+  publish({
+    screen: 'play',
+    openPlace: 'shop',
+    skin: { layoutPreset: 'widescreen_bar' },
+    party: [hero1, hero2],
+    packs: { open: null, shared: true, spaces: 20, columns: 5, cells: [] },
+    slices: {
+      hotbar: { active_member: 1, has_bindings: true, slots: [] },
+      shop: { text: 'Armory', balances: { 'rules:gold': 600 }, stock: buildMerchantStock20(), carried: [], canIdentify: false, canUncurse: false },
+    },
+    controls: { bindings: {}, hide: [], show: [], extra: [] },
+  });
+
+  const shopKindBtn = root.findAll((n) => n.getAttribute('data-focus-key') === 'shop:kind')[0];
+  assert.ok(shopKindBtn, 'expected shop kind dropdown trigger');
+  sent.length = 0;
+  prevented = false;
+  win.dispatchEvent({ type: 'keydown', code: 'Tab', key: 'Tab', target: shopKindBtn, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, false, 'Tab inside shop must not be prevented by cycle_member');
+  assert.deepEqual(sent, [], 'Tab inside shop must not cycle party members');
+
+  mounted.dispose?.();
 });

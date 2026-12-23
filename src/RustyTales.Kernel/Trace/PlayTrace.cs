@@ -497,6 +497,32 @@ public static class TraceComparer
                 {
                     factDiffs.Add($"fact[{fi}].page_wait: expected {ef.PageWait}, actual {af.PageWait}");
                 }
+
+                IReadOnlyList<string> expRolls = ef.Rolls ?? [];
+                IReadOnlyList<string> actRolls = af.Rolls ?? [];
+                int rollCount = Math.Max(expRolls.Count, actRolls.Count);
+                for (int ri = 0; ri < rollCount; ri++)
+                {
+                    if (ri >= expRolls.Count)
+                    {
+                        factDiffs.Add($"fact[{fi}].rolls[{ri}]: unexpected '{actRolls[ri]}'");
+                    }
+                    else if (ri >= actRolls.Count)
+                    {
+                        factDiffs.Add($"fact[{fi}].rolls[{ri}]: missing '{expRolls[ri]}'");
+                    }
+                    else if (!string.Equals(expRolls[ri], actRolls[ri], StringComparison.Ordinal))
+                    {
+                        factDiffs.Add($"fact[{fi}].rolls[{ri}]: expected '{expRolls[ri]}', actual '{actRolls[ri]}'");
+                    }
+                }
+
+                List<RawStateDiffEntry> detailDiffs = [];
+                DiffNode($"fact[{fi}].details", ef.Details, af.Details, detailDiffs);
+                foreach (RawStateDiffEntry detailDiff in detailDiffs)
+                {
+                    factDiffs.Add($"{detailDiff.Path}: expected {detailDiff.Expected?.ToJsonString() ?? "null"}, actual {detailDiff.Actual?.ToJsonString() ?? "null"}");
+                }
             }
 
             rawDiffs = DiffRawState(exp.RawState, act.RawState);

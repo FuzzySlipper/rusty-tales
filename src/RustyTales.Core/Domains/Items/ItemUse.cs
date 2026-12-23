@@ -104,9 +104,10 @@ public sealed class ItemUse(CampaignRunner runner)
                 ?? Conditions.EntityPlace.WornItem(character.Id, Conditions.ItemPlaceResolver.SlotOfItem(Rules, item), 0).Key
             : runner.Equipment.PackKey(pack, inventoryIndex, itemId);
 
-        string target = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
+        string? targetCharacterId = targetMember is int tm && tm >= 1 && tm <= State.Party.Count
             ? State.Party[tm - 1].Id
-            : (targetToken?.Trim() ?? string.Empty);
+            : null;
+        string target = targetCharacterId ?? (targetToken?.Trim() ?? string.Empty);
 
         bool hookClaimed = Rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemUse,
@@ -124,7 +125,8 @@ public sealed class ItemUse(CampaignRunner runner)
                 copy.Identified,
                 copy.Cursed,
                 requestedPower ?? 0,
-                copy.State),
+                copy.State,
+                targetCharacterId),
             out Sdk.ItemUseAnswer? hookAnswer);
         if (hookClaimed && hookAnswer is null)
         {

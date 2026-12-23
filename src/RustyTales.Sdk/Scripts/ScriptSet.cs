@@ -177,6 +177,7 @@ public sealed partial class ScriptSet
 
             object? produced = null;
             bool answered = false;
+            bool schemaFailed = false;
             string? noDiceReason = !point.ReadOnly && !twoPhase && (chained || hasCsharpHook || point.NullPasses || point.FalsePasses)
                 ? $"{(chained ? "chained " : "")}single-function hook {point.Name} may pass to another handler or built-in fallback; use hook(\"{point.Name}\", {{ when, run }}) so a read-only when guard decides before run rolls dice"
                 : null;
@@ -201,15 +202,23 @@ public sealed partial class ScriptSet
                 }
 
                 string said = $"hook {point.Name}'s answer";
-                if (point.AnswerSchema is ScriptSchemaType schema)
+                try
                 {
-                    produced = result.IsNull() && point.AnswerMayBeNull
-                        ? point.AnswerFromScript((JsonElement?)null)
-                        : point.AnswerFromScript((JsonElement?)ScriptSchema.FromScript(result, schema, said, omitUndefined: true));
+                    if (point.AnswerSchema is ScriptSchemaType schema)
+                    {
+                        produced = result.IsNull() && point.AnswerMayBeNull
+                            ? point.AnswerFromScript((JsonElement?)null)
+                            : point.AnswerFromScript((JsonElement?)ScriptSchema.FromScript(result, schema, said, omitUndefined: true));
+                    }
+                    else
+                    {
+                        produced = point.AnswerFromScript(result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, said));
+                    }
                 }
-                else
+                catch (ScriptValueException)
                 {
-                    produced = point.AnswerFromScript(result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, said));
+                    schemaFailed = true;
+                    throw;
                 }
 
                 answered = true;
@@ -221,11 +230,12 @@ public sealed partial class ScriptSet
                 return true;
             }
 
-            if (twoPhase)
+            if (twoPhase || schemaFailed)
             {
                 // Phase 1 (`when`) accepted ownership and Phase 2 (`run`) may have drawn dice
-                // before failing. Surface the ScriptFailedFact without falling through to
-                // lower-precedence script modules or C# hooks on a mutated dice stream.
+                // before failing, or a handler returned a non-passing answer that violated the
+                // hook's schema. Surface the ScriptFailedFact without falling through to
+                // lower-precedence script modules or C# hooks.
                 answer = null;
                 return true;
             }

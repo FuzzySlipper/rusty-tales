@@ -156,6 +156,7 @@ internal sealed class SessionProjectionCache
     private (long GameplayEpoch, object? ImgTarget, object? ImgMethod) _staticSlicesKey;
     private readonly Dictionary<string, JsonNode?> _staticSlices = new(StringComparer.Ordinal);
     private JsonObject? _panelIconsValue;
+    private bool _panelsHaveDynamicIcon;
     private bool _hasStaticSlices;
 
     private (long GameplayEpoch, Definition Area, long TacticsVisualVersion, long ActiveTimerMs) _tacticsSliceKey;
@@ -548,16 +549,16 @@ internal sealed class SessionProjectionCache
         return _panelsSliceValue?.DeepClone();
     }
 
-    internal (Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons) GetOrBuildStaticDomainSlices(
+    internal (Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons, bool PanelsHaveDynamicIcon) GetOrBuildStaticDomainSlices(
         long gameplayEpoch,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<(Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons)> build)
+        Func<(Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons, bool PanelsHaveDynamicIcon)> build)
     {
         var key = (gameplayEpoch, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasStaticSlices || !Equals(_staticSlicesKey, key))
         {
             _staticSlicesKey = key;
-            (Dictionary<string, JsonNode?> built, JsonObject? panelIcons) = build();
+            (Dictionary<string, JsonNode?> built, JsonObject? panelIcons, bool hasDynamicIcon) = build();
             _staticSlices.Clear();
             foreach (KeyValuePair<string, JsonNode?> kv in built)
             {
@@ -565,6 +566,7 @@ internal sealed class SessionProjectionCache
             }
 
             _panelIconsValue = panelIcons;
+            _panelsHaveDynamicIcon = hasDynamicIcon;
             _hasStaticSlices = true;
             StaticSlicesRebuilds++;
         }
@@ -575,7 +577,7 @@ internal sealed class SessionProjectionCache
             copy[kv.Key] = kv.Value?.DeepClone();
         }
 
-        return (copy, _panelIconsValue?.DeepClone().AsObject());
+        return (copy, _panelIconsValue?.DeepClone().AsObject(), _panelsHaveDynamicIcon);
     }
 
     internal JsonNode? GetOrBuildTacticsSlice(
@@ -710,11 +712,12 @@ internal sealed class SessionProjectionCache
             h = (h * 31) + (pose.Grounded ? 1 : 0);
             h = (h * 31) + (pose.Flying ? 2 : 0);
             h = (h * 31) + (pose.SurfaceId?.GetHashCode(StringComparison.Ordinal) ?? 0);
+            h = (h * 31) + (pose.MovementMode?.GetHashCode(StringComparison.Ordinal) ?? 0);
             return h;
         }
     }
 
-    internal static long HashTactics(TacticsState? tacticsState, Definition area)
+    internal static long HashTactics(TacticsState? tacticsState, Definition area, long presentMs)
     {
         if (tacticsState is null)
         {
@@ -758,8 +761,16 @@ internal sealed class SessionProjectionCache
                 {
                     h = MixStr(h, actor.Key);
                     h = Mix(h, (ulong)actor.Value.ReadyMs);
+                    h = Mix(h, actor.Value.ReadyMs > presentMs ? 1UL : 0UL);
                     h = Mix(h, (ulong)(actor.Value.LastHitMs ?? -1L));
                     h = Mix(h, (ulong)actor.Value.Cooldowns.Count);
+                    foreach (KeyValuePair<string, long> cooldown in actor.Value.Cooldowns)
+                    {
+                        h = MixStr(h, cooldown.Key);
+                        h = Mix(h, (ulong)cooldown.Value);
+                        h = Mix(h, cooldown.Value > presentMs ? 1UL : 0UL);
+                    }
+
                     if (actor.Value.Action is RunningAction a)
                     {
                         h = MixStr(h, a.Action);
@@ -785,7 +796,7 @@ internal sealed class SessionProjectionCache
         {
             foreach (ActorState actor in body.Actors.Values)
             {
-                if (actor.Action is not null)
+                if (actor.Action is not null || actor.ReadyMs > presentMs)
                 {
                     return presentMs;
                 }
@@ -1017,13 +1028,48 @@ internal sealed class SessionProjectionCache
 
             h = Mix(h, HashPack(c.Pack));
             h = Mix(h, (ulong)c.Spells.Count);
+            foreach (Definition spell in c.Spells)
+            {
+                h = MixStr(h, spell.QualifiedId);
+            }
+
             h = Mix(h, (ulong)c.Memorised.Count);
+            foreach (Definition memorised in c.Memorised)
+            {
+                h = MixStr(h, memorised.QualifiedId);
+            }
+
+            if (c.Prepared is null)
+            {
+                h = Mix(h, 0UL);
+            }
+            else
+            {
+                h = Mix(h, 1UL);
+                h = Mix(h, (ulong)c.Prepared.Count);
+                foreach (Definition prepared in c.Prepared)
+                {
+                    h = MixStr(h, prepared.QualifiedId);
+                }
+            }
+
             foreach (Definition f in c.Features)
             {
                 h = MixStr(h, f.QualifiedId);
             }
             h = Mix(h, (ulong)c.SkillAllocations.Count);
+            foreach (KeyValuePair<string, SkillAllocation> alloc in c.SkillAllocations)
+            {
+                h = MixStr(h, alloc.Key);
+                h = MixDec(h, alloc.Value.Profession);
+                h = MixDec(h, alloc.Value.Personal);
+            }
+
             h = Mix(h, (ulong)c.Tags.Count);
+            foreach (string tag in c.Tags)
+            {
+                h = MixStr(h, tag);
+            }
             h = Mix(h, (ulong)c.Balances.Count);
             foreach (KeyValuePair<string, decimal> b in c.Balances)
             {

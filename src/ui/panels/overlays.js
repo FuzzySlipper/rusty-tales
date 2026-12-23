@@ -739,15 +739,32 @@ export function createOverlay(send, ui, dragDrop = null) {
     const filteredCarried = filterAndSortEntries(allCarried, shopFilterBar.state);
     shopFilterBar.setSummary(filteredStock.length + filteredCarried.length, allStock.length + allCarried.length);
 
+    const offerKey = (offer, bucket) => {
+      const itemIdentity = offer.id ?? offer.item ?? offer.name ?? '';
+      if (bucket === 'carried') {
+        if (offer.place) {
+          return `carried:${offer.place}:${itemIdentity}`;
+        }
+        return `carried:${offer.holder ?? ''}:${itemIdentity}:${offer.number}`;
+      }
+      if (offer.offer) {
+        return `stock:${offer.offer}:${itemIdentity}`;
+      }
+      return `stock:${itemIdentity}:${offer.number}`;
+    };
+
     let selectedOffer = null;
     let selectedContext = null;
     if (shopSelectedKey) {
-      const [bucket, numStr] = shopSelectedKey.split(':');
-      const num = Number(numStr);
-      const list = bucket === 'carried' ? allCarried : allStock;
-      selectedOffer = list.find((o) => o.number === num) ?? null;
-      selectedContext = bucket === 'carried' ? 'Carried' : 'For sale';
-      if (!selectedOffer) {
+      const stockMatch = allStock.find((o) => offerKey(o, 'stock') === shopSelectedKey) ?? null;
+      const carriedMatch = stockMatch ? null : (allCarried.find((o) => offerKey(o, 'carried') === shopSelectedKey) ?? null);
+      if (stockMatch) {
+        selectedOffer = stockMatch;
+        selectedContext = 'For sale';
+      } else if (carriedMatch) {
+        selectedOffer = carriedMatch;
+        selectedContext = 'Carried';
+      } else {
         shopSelectedKey = null;
       }
     }
@@ -766,7 +783,7 @@ export function createOverlay(send, ui, dragDrop = null) {
         return element('p', { class: 'gb-muted' }, bucket === 'stock' ? 'No matching items for sale.' : 'No matching carried items.');
       }
       const rows = list.map((offer) => {
-        const key = `${bucket}:${offer.number}`;
+        const key = offerKey(offer, bucket);
         const selectThis = () => {
           shopSelectedKey = key;
           selectedOffer = offer;
@@ -789,7 +806,7 @@ export function createOverlay(send, ui, dragDrop = null) {
         const labelBtn = element('button', {
           type: 'button',
           class: 'gb-shop-item-btn',
-          'data-focus-key': `shop:${bucket}:${offer.number}`,
+          'data-focus-key': `shop:item:${key}`,
           'data-offer-number': String(offer.number),
           'aria-label': `Inspect ${offer.name} (${offer.price} ${currencyName(offer.currency)})`,
         },
@@ -800,7 +817,7 @@ export function createOverlay(send, ui, dragDrop = null) {
 
         const actions = [];
         const actBtn = button(verb, play(`${verb.toLowerCase()} ${offer.number}`), {
-          'data-focus-key': `shop:${verb.toLowerCase()}:${offer.number}`,
+          'data-focus-key': `shop:${verb.toLowerCase()}:${key}`,
         });
         const rejected = verb === 'Sell' && offer.sellable === false;
         actBtn.disabled = (verb === 'Buy' && offer.remaining === 0) || rejected;
@@ -809,10 +826,10 @@ export function createOverlay(send, ui, dragDrop = null) {
         }
         actions.push(actBtn);
         if (verb === 'Sell' && shopSlice.canIdentify && offer.identified === false) {
-          actions.push(button('Identify', play(`identify ${offer.number}`), { 'data-focus-key': `shop:identify:${offer.number}` }));
+          actions.push(button('Identify', play(`identify ${offer.number}`), { 'data-focus-key': `shop:identify:${key}` }));
         }
         if (verb === 'Sell' && shopSlice.canUncurse && offer.cursed === true) {
-          actions.push(button('Uncurse', play(`uncurse ${offer.number}`), { 'data-focus-key': `shop:uncurse:${offer.number}` }));
+          actions.push(button('Uncurse', play(`uncurse ${offer.number}`), { 'data-focus-key': `shop:uncurse:${key}` }));
         }
         return {
           key,

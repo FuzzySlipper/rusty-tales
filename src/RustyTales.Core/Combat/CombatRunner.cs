@@ -1146,7 +1146,8 @@ public sealed partial class CombatRunner
                 itemStateCopy?.Identified ?? true,
                 itemStateCopy?.Cursed ?? false,
                 _activeSpellPower,
-                itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal)),
+                itemStateCopy?.State ?? new Dictionary<string, Value>(StringComparer.Ordinal),
+                target?.Id),
             out Sdk.ItemUseAnswer? itemUseAnswer);
         PublishHookFacts(hookFacts);
         return itemUseAnswer is null ? useClaimed : itemUseAnswer.Handled == true;

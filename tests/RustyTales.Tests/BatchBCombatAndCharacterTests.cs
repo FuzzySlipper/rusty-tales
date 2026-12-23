@@ -1023,11 +1023,284 @@ public sealed class BatchBCombatAndCharacterTests
         Assert.Contains(resumed.State.Party[0].Spells, s => s.Id == "fireball");
 
         // 2) Headless one-shot level-up for member 2 (Bram) with pre-supplied --choice flags!
+        // R12024-1: First verify a pre-supplied --choice rejected by hook's { error } preserves Pending and re-emits the menu!
+        CampaignRunner retryRunner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99));
+        retryRunner.Begin(DeterministicRandom.Shared);
+        retryRunner.Execute("grant-xp", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> rejectedPreSupplied = retryRunner.Execute("level 2 --choice school=forbidden", DeterministicRandom.Shared);
+        Assert.Contains(rejectedPreSupplied, f => f is RefusedFact r && r.Reason.Contains("Forbidden school is sealed.", StringComparison.Ordinal));
+        Assert.Contains(rejectedPreSupplied, f => f is MenuFact m && m.Text.Contains("Choose a spell school for Bram", StringComparison.Ordinal));
+        Assert.NotNull(PartyDomain.StateOf(retryRunner.State.Domains).PendingAdvancement);
+        Assert.True(retryRunner.IsAwaitingInput());
+        Assert.Equal(3, retryRunner.Choices.Options().Count);
+        IReadOnlyList<PlayFact> retrySchool = retryRunner.Execute("choose 2", DeterministicRandom.Shared);
+        Assert.Contains(retrySchool, f => f is MenuFact m && m.Text.Contains("Choose a water spell", StringComparison.Ordinal));
+        IReadOnlyList<PlayFact> retrySpell = retryRunner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(retrySpell, f => f is RefusedFact);
+        Assert.Null(PartyDomain.StateOf(retryRunner.State.Domains).PendingAdvancement);
+        Assert.Single(retryRunner.State.Party[1].Spells, s => s.Id == "frost_ray");
+
         IReadOnlyList<PlayFact> headless = resumed.Execute("level 2 --choice school=water --choice spell=bb-adv-rules:frost_ray", DeterministicRandom.Shared);
         Assert.DoesNotContain(headless, f => f is RefusedFact);
         Assert.False(resumed.IsAwaitingInput());
         Assert.Equal(2, resumed.State.Party[1].Level);
         Assert.Contains(resumed.State.Party[1].Spells, s => s.Id == "frost_ray");
+    }
+
+    [Fact]
+    public void AdvancementStep_PreSuppliedChoiceErrorPreservesPending_AndTrainerGateAdmitsChooseAndCancel()
+    {
+        using TempModules scratch = new();
+        scratch.Manifest("bb-adv-reg-art", """
+            { "format": 1, "id": "bb-adv-reg-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "bb-adv-reg-rules");
+        string campDir = Path.Combine(scratch.Root, "bb-adv-reg-camp");
+        Directory.CreateDirectory(rulesDir);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "bb-adv-reg-rules",
+          "kind": "ruleset",
+          "version": "1.0.0",
+          "title": "Advancement Step Regression Rules",
+          "requires": [],
+          "provenance": "Test."
+        }
+        """);
+
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "int", "name": "Intellect", "min": 3, "max": 20, "default": 12 },
+          { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": 0 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "race", "id": "human", "name": "Human" },
+          {
+            "type": "character-creation",
+            "id": "standard",
+            "name": "Standard",
+            "method": "array",
+            "attributes": ["int"],
+            "array": [12]
+          },
+          {
+            "type": "advancement",
+            "id": "standard",
+            "name": "Standard Advancement",
+            "kind": "experience",
+            "experience": "class",
+            "defer_level_up": true,
+            "training": { "cost": "0", "currency": "bb-adv-reg-rules:gold", "days": "0" }
+          },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "levels": [
+              { "xp": 0, "hp": "6" },
+              { "xp": 100, "hp": "4" }
+            ]
+          },
+          {
+            "type": "spell",
+            "id": "fireball",
+            "name": "Fireball",
+            "lists": { "mage": 1 },
+            "range": "long",
+            "duration": "instant",
+            "area": "burst",
+            "casting_time": "1 action",
+            "field": { "target": "self", "text": "Boom." },
+            "description": "Fire spell."
+          },
+          {
+            "type": "spell",
+            "id": "frost_ray",
+            "name": "Frost Ray",
+            "lists": { "mage": 1 },
+            "range": "medium",
+            "duration": "instant",
+            "area": "1 target",
+            "casting_time": "1 action",
+            "field": { "target": "self", "text": "Chill." },
+            "description": "Water spell."
+          }
+        ]
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "bb-adv-reg-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Advancement Step Regression Campaign",
+          "requires": [
+            { "id": "bb-adv-reg-rules", "version": ">=1.0.0" },
+            { "id": "bb-adv-reg-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/main.ts"]
+          },
+          "provenance": "Test."
+        }
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "scripts", "main.ts"), """
+        hook("advancement.step", {
+          when: () => true,
+          run: (q) => {
+            const choices = q.choices;
+            if (q.step === "school" && q.selected === "forbidden") {
+              return { error: "Forbidden school is sealed." };
+            }
+            if (!choices.school) {
+              return {
+                step: "school",
+                prompt: `Choose a spell school for ${q.character.name}:`,
+                allow_cancel: q.trained,
+                options: [
+                  { id: "fire", label: "Fire Magic" },
+                  { id: "water", label: "Water Magic" },
+                  { id: "forbidden", label: "Forbidden Arts" }
+                ]
+              };
+            }
+            if (!choices.spell) {
+              const opts = choices.school === "fire"
+                ? [{ id: "bb-adv-reg-rules:fireball", label: "Fireball" }]
+                : [{ id: "bb-adv-reg-rules:frost_ray", label: "Frost Ray" }];
+              return {
+                step: "spell",
+                prompt: `Choose a ${choices.school} spell:`,
+                allow_cancel: q.trained,
+                options: opts
+              };
+            }
+            op({ op: "learn_spell", member: q.character.id, spell: choices.spell as "bb-adv-reg-rules:fireball" | "bb-adv-reg-rules:frost_ray" });
+            return { done: true, message: `${q.character.name} mastered ${choices.spell}!` };
+          }
+        });
+
+        command("grant-xp", () => {
+          op({ op: "award_xp", amount: 500, source: "quest" });
+        });
+        """);
+
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "area",
+            "id": "tower",
+            "name": "Tower",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          },
+          { "type": "event", "id": "guild_trainer", "kind": "training", "text": "Welcome to the Guildhall." },
+          {
+            "type": "character",
+            "id": "aria",
+            "name": "Aria",
+            "race": "bb-adv-reg-rules:human",
+            "stats": { "int": 12 },
+            "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
+            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+          },
+          {
+            "type": "character",
+            "id": "bram",
+            "name": "Bram",
+            "race": "bb-adv-reg-rules:human",
+            "stats": { "int": 12 },
+            "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
+            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+          },
+          {
+            "type": "character",
+            "id": "cora",
+            "name": "Cora",
+            "race": "bb-adv-reg-rules:human",
+            "stats": { "int": 12 },
+            "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
+            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+          },
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Tower",
+            "start": { "area": "tower", "entry": "start" },
+            "party": { "min": 3, "max": 3 },
+            "starting_party": ["aria", "bram", "cora"]
+          }
+        ]
+        """);
+
+        foreach (string dir in new[] { rulesDir, campDir })
+        {
+            using StringWriter sw = new();
+            Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99));
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("grant-xp", DeterministicRandom.Shared);
+
+        // R12024-2: opening a default non-interruptible training gate and running `train` admits `choose`, bare numbers, and `cancel`!
+        Definition trainer = rules.Find(DefinitionTypes.Event, "bb-adv-reg-camp:guild_trainer", out _) ?? throw new InvalidOperationException("trainer missing");
+        runner.RunEvent(trainer, DeterministicRandom.Shared);
+        Assert.True(runner.IsAwaitingInput());
+
+        // R12024-1 inside trainer: `train 1 --choice school=forbidden` refuses with hook error, preserves Pending, and lets player finish via `choose`!
+        IReadOnlyList<PlayFact> rejectedPreSupplied = runner.Execute("train 1 --choice school=forbidden", DeterministicRandom.Shared);
+        Assert.Contains(rejectedPreSupplied, f => f is RefusedFact r && r.Reason.Contains("Forbidden school is sealed.", StringComparison.Ordinal));
+        Assert.Contains(rejectedPreSupplied, f => f is MenuFact m && m.Text.Contains("Choose a spell school for Aria", StringComparison.Ordinal));
+        Assert.NotNull(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+        Assert.Equal(3, runner.Choices.Options().Count);
+
+        IReadOnlyList<PlayFact> retrySchool = runner.Execute("choose 2", DeterministicRandom.Shared);
+        Assert.Contains(retrySchool, f => f is MenuFact m && m.Text.Contains("Choose a water spell", StringComparison.Ordinal));
+        IReadOnlyList<PlayFact> retrySpell = runner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(retrySpell, f => f is RefusedFact);
+        Assert.Null(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+        Assert.Single(runner.State.Party[0].Spells, s => s.Id == "frost_ray");
+
+        // Train Bram -> opens advancement.step inside the open training gate
+        IReadOnlyList<PlayFact> trainBram = runner.Execute("train 2", DeterministicRandom.Shared);
+        Assert.Contains(trainBram, f => f is MenuFact m && m.Text.Contains("Choose a spell school for Bram", StringComparison.Ordinal));
+        Assert.NotNull(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+
+        // While advancement choice awaits, `choose 1` and bare `1` MUST NOT be refused by the trainer gate!
+        IReadOnlyList<PlayFact> pickInTrainer = runner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(pickInTrainer, f => f is RefusedFact);
+        Assert.Contains(pickInTrainer, f => f is MenuFact m && m.Text.Contains("Choose a fire spell", StringComparison.Ordinal));
+
+        IReadOnlyList<PlayFact> barePickInTrainer = runner.Execute("1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(barePickInTrainer, f => f is RefusedFact);
+        Assert.Null(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+        Assert.Single(runner.State.Party[1].Spells, s => s.Id == "fireball");
+
+        // Trainer gate is still open -> train Cora and test `cancel` (allowed because q.trained == true)
+        IReadOnlyList<PlayFact> trainCora = runner.Execute("train 3", DeterministicRandom.Shared);
+        Assert.Contains(trainCora, f => f is MenuFact m && m.Text.Contains("Choose a spell school for Cora", StringComparison.Ordinal));
+        Assert.NotNull(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+
+        IReadOnlyList<PlayFact> cancelInTrainer = runner.Execute("cancel", DeterministicRandom.Shared);
+        Assert.DoesNotContain(cancelInTrainer, f => f is RefusedFact);
+        Assert.Contains(cancelInTrainer, f => f is TextFact t && t.Text.Contains("Advancement choice cancelled.", StringComparison.Ordinal));
+        Assert.Null(PartyDomain.StateOf(runner.State.Domains).PendingAdvancement);
+
+        // Normal trainer `leave` works once advancement finishes
+        IReadOnlyList<PlayFact> leaveTrainer = runner.Execute("leave", DeterministicRandom.Shared);
+        Assert.DoesNotContain(leaveTrainer, f => f is RefusedFact);
+        Assert.False(runner.IsAwaitingInput());
     }
 
     [Fact]

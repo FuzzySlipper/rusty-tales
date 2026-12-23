@@ -2423,7 +2423,7 @@ public sealed class CharacterCreationTraitsAndRosterTests
                     maps: {
                         kit_check: {
                             blade_level: bladeLevel,
-                            elixir_sum: seenPackLevels.reduce((a, b) => a + b, 0),
+                            elixir_sum: seenPackLevels.reduce((a, b) => a + (b ?? 0), 0),
                         },
                     },
                 };

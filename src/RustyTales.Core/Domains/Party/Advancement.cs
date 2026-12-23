@@ -1320,6 +1320,7 @@ public sealed class Advancement(CampaignRunner runner)
         List<PlayFact> facts)
     {
         const int maxAutoSteps = 32;
+        bool previousPendingShown = previousPending is not null;
         for (int iteration = 0; iteration < maxAutoSteps; iteration++)
         {
             JsonElement choicesElement = SerializeChoices(choices);
@@ -1343,6 +1344,10 @@ public sealed class Advancement(CampaignRunner runner)
                 if (previousPending is not null)
                 {
                     Pending = previousPending;
+                    if (!previousPendingShown && CurrentMenu() is MenuFact restoredMenu)
+                    {
+                        facts.Add(restoredMenu);
+                    }
                 }
 
                 return;
@@ -1360,6 +1365,10 @@ public sealed class Advancement(CampaignRunner runner)
                 if (previousPending is not null)
                 {
                     Pending = previousPending;
+                    if (!previousPendingShown && CurrentMenu() is MenuFact restoredMenu)
+                    {
+                        facts.Add(restoredMenu);
+                    }
                 }
 
                 return;
@@ -1416,6 +1425,7 @@ public sealed class Advancement(CampaignRunner runner)
                 facts.Add(new TextFact(message));
             }
 
+            PendingAdvancementState offered = BuildPendingState(target, nextStep, prompt, allowCancel, parsedOptions, choices, remaining);
             if (preSuppliedChoices is not null && preSuppliedChoices.TryGetValue(nextStep, out string? givenValue))
             {
                 PendingAdvancementOption? matched = MatchOption(parsedOptions, givenValue, out int matchedNumber);
@@ -1425,38 +1435,51 @@ public sealed class Advancement(CampaignRunner runner)
                     choices[nextStep] = matched.Id;
                     step = nextStep;
                     selected = matched.Id;
-                    previousPending = null;
+                    previousPending = offered;
+                    previousPendingShown = false;
                     continue;
                 }
 
                 facts.Add(new RefusedFact($"'{givenValue}' is not a valid option for advancement step '{nextStep}'. Valid options: {string.Join(", ", parsedOptions.Select(o => o.Id))}."));
             }
 
-            PendingAdvancementState waiting = new()
-            {
-                CharacterId = target.CharacterId,
-                ClassId = target.ClassId,
-                Level = target.Level,
-                ClassLevel = target.ClassLevel,
-                Trained = target.Trained,
-                Step = nextStep,
-                Prompt = prompt,
-                AllowCancel = allowCancel,
-            };
-            waiting.Options.AddRange(parsedOptions);
-            foreach ((string k, string v) in choices)
-            {
-                waiting.Choices[k] = v;
-            }
-
-            waiting.Remaining.AddRange(remaining);
-            Pending = waiting;
+            Pending = offered;
             facts.Add(CurrentMenu()!);
             return;
         }
 
         facts.Add(new RefusedFact("advancement.step exceeded the maximum number of chained steps."));
         Pending = null;
+    }
+
+    private static PendingAdvancementState BuildPendingState(
+        PendingAdvancementTarget target,
+        string step,
+        string prompt,
+        bool allowCancel,
+        IReadOnlyList<PendingAdvancementOption> options,
+        IReadOnlyDictionary<string, string> choices,
+        IReadOnlyList<PendingAdvancementTarget> remaining)
+    {
+        PendingAdvancementState state = new()
+        {
+            CharacterId = target.CharacterId,
+            ClassId = target.ClassId,
+            Level = target.Level,
+            ClassLevel = target.ClassLevel,
+            Trained = target.Trained,
+            Step = step,
+            Prompt = prompt,
+            AllowCancel = allowCancel,
+        };
+        state.Options.AddRange(options);
+        foreach ((string k, string v) in choices)
+        {
+            state.Choices[k] = v;
+        }
+
+        state.Remaining.AddRange(remaining);
+        return state;
     }
 
     private void FinishTarget(List<PendingAdvancementTarget> remaining, string? message, DiceRoller dice, List<PlayFact> facts)

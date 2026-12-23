@@ -38,7 +38,8 @@ internal sealed record ResolvedItemPlace(
     string? DisplayMember,
     string? DisplaySlot,
     int? DisplaySlotPosition = null,
-    Func<Action>? TakeWithUndo = null);
+    Func<Action>? TakeWithUndo = null,
+    FloorItem? FloorStack = null);
 
 /// <summary>
 /// Canonical item-copy enumeration and resolution over <see cref="EntityPlace"/> across all
@@ -592,104 +593,7 @@ internal static class ItemPlaceResolver
                 }
 
                 FloorItem stack = state.Features.FloorItems[rawIndex];
-                string cellOwner = runner.AreaObjects.OwnerOfCell(area, place.X, place.Y);
-                return WrapNested(
-                    runner,
-                    place,
-                    stack.Copy,
-                    readRoot: () =>
-                    {
-                        int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
-                        return cur >= 0 ? state.Features.FloorItems[cur].Copy : null;
-                    },
-                    takeRootWithUndo: () =>
-                    {
-                        int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
-                        if (cur < 0)
-                        {
-                            return static () => { };
-                        }
-
-                        FloorItem current = state.Features.FloorItems[cur];
-                        if (current.Count > 1)
-                        {
-                            current.Count--;
-                            DirtySystemicClock(runner);
-                            return () =>
-                            {
-                                current.Count++;
-                                DirtySystemicClock(runner);
-                            };
-                        }
-
-                        state.Features.FloorItems.RemoveAt(cur);
-                        DirtySystemicClock(runner);
-                        return () =>
-                        {
-                            state.Features.FloorItems.Insert(Math.Min(cur, state.Features.FloorItems.Count), current);
-                            DirtySystemicClock(runner);
-                        };
-                    },
-                    replaceRoot: updated =>
-                    {
-                        int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
-                        if (cur >= 0)
-                        {
-                            FloorItem current = state.Features.FloorItems[cur];
-                            if (current.Count > 1)
-                            {
-                                // Keep the addressed index in place for the mutated copy and append the untouched
-                                // sibling so pre-existing cell indices on the same tile remain valid.
-                                state.Features.FloorItems[cur] = new FloorItem
-                                {
-                                    Area = current.Area,
-                                    X = current.X,
-                                    Y = current.Y,
-                                    WorldX = current.WorldX,
-                                    WorldY = current.WorldY,
-                                    WorldZ = current.WorldZ,
-                                    Copy = updated,
-                                    Count = 1,
-                                };
-                                state.Features.FloorItems.Add(new FloorItem
-                                {
-                                    Area = current.Area,
-                                    X = current.X,
-                                    Y = current.Y,
-                                    WorldX = current.WorldX,
-                                    WorldY = current.WorldY,
-                                    WorldZ = current.WorldZ,
-                                    Copy = current.Copy,
-                                    Count = current.Count - 1,
-                                });
-                            }
-                            else
-                            {
-                                state.Features.FloorItems[cur] = new FloorItem
-                                {
-                                    Area = current.Area,
-                                    X = current.X,
-                                    Y = current.Y,
-                                    WorldX = current.WorldX,
-                                    WorldY = current.WorldY,
-                                    WorldZ = current.WorldZ,
-                                    Copy = updated,
-                                    Count = 1,
-                                };
-                            }
-
-                            DirtySystemicClock(runner);
-                        }
-                    },
-                    holderLabel: $"floor ({place.X},{place.Y})",
-                    sourceKind: "floor",
-                    sourceId: $"{place.X},{place.Y}",
-                    sourceOwner: cellOwner,
-                    theftPolicy: "allow",
-                    onTheft: null,
-                    displayCell: place.ContainerPath.Count == 0 ? place.Index + 1 : null,
-                    displayMember: null,
-                    displaySlot: null);
+                return ResolveFloorStack(runner, place, area, stack);
             }
 
             case EntityPlaceKind.DroppedPickup:
@@ -778,6 +682,110 @@ internal static class ItemPlaceResolver
         }
 
         return -1;
+    }
+
+    public static ResolvedItemPlace? ResolveFloorStack(CampaignRunner runner, EntityPlace place, Definition area, FloorItem stack)
+    {
+        CampaignState state = runner.State;
+        string cellOwner = runner.AreaObjects.OwnerOfCell(area, place.X, place.Y);
+        ResolvedItemPlace? wrapped = WrapNested(
+            runner,
+            place,
+            stack.Copy,
+            readRoot: () =>
+            {
+                int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
+                return cur >= 0 ? state.Features.FloorItems[cur].Copy : null;
+            },
+            takeRootWithUndo: () =>
+            {
+                int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
+                if (cur < 0)
+                {
+                    return static () => { };
+                }
+
+                FloorItem current = state.Features.FloorItems[cur];
+                if (current.Count > 1)
+                {
+                    current.Count--;
+                    DirtySystemicClock(runner);
+                    return () =>
+                    {
+                        current.Count++;
+                        DirtySystemicClock(runner);
+                    };
+                }
+
+                state.Features.FloorItems.RemoveAt(cur);
+                DirtySystemicClock(runner);
+                return () =>
+                {
+                    state.Features.FloorItems.Insert(Math.Min(cur, state.Features.FloorItems.Count), current);
+                    DirtySystemicClock(runner);
+                };
+            },
+            replaceRoot: updated =>
+            {
+                int cur = FindFloorRawIndex(state.Features.FloorItems, area, place.X, place.Y, place.Index);
+                if (cur >= 0)
+                {
+                    FloorItem current = state.Features.FloorItems[cur];
+                    if (current.Count > 1)
+                    {
+                        // Keep the addressed index in place for the mutated copy and append the untouched
+                        // sibling so pre-existing cell indices on the same tile remain valid.
+                        state.Features.FloorItems[cur] = new FloorItem
+                        {
+                            Area = current.Area,
+                            X = current.X,
+                            Y = current.Y,
+                            WorldX = current.WorldX,
+                            WorldY = current.WorldY,
+                            WorldZ = current.WorldZ,
+                            Copy = updated,
+                            Count = 1,
+                        };
+                        state.Features.FloorItems.Add(new FloorItem
+                        {
+                            Area = current.Area,
+                            X = current.X,
+                            Y = current.Y,
+                            WorldX = current.WorldX,
+                            WorldY = current.WorldY,
+                            WorldZ = current.WorldZ,
+                            Copy = current.Copy,
+                            Count = current.Count - 1,
+                        });
+                    }
+                    else
+                    {
+                        state.Features.FloorItems[cur] = new FloorItem
+                        {
+                            Area = current.Area,
+                            X = current.X,
+                            Y = current.Y,
+                            WorldX = current.WorldX,
+                            WorldY = current.WorldY,
+                            WorldZ = current.WorldZ,
+                            Copy = updated,
+                            Count = 1,
+                        };
+                    }
+
+                    DirtySystemicClock(runner);
+                }
+            },
+            holderLabel: $"floor ({place.X},{place.Y})",
+            sourceKind: "floor",
+            sourceId: $"{place.X},{place.Y}",
+            sourceOwner: cellOwner,
+            theftPolicy: "allow",
+            onTheft: null,
+            displayCell: place.ContainerPath.Count == 0 ? place.Index + 1 : null,
+            displayMember: null,
+            displaySlot: null);
+        return wrapped is null ? null : wrapped with { FloorStack = stack };
     }
 
     private static int FindFloorRawIndex(List<FloorItem> items, Definition area, int x, int y, int itemIndex)

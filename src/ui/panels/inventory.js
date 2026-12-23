@@ -414,9 +414,36 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
 
     if (inspected) {
       const matchInPack = placedItems.find((entry) => `${prefix}/${entry.index + 1}` === inspected.place);
-      if (matchInPack) {
+      if (matchInPack && !inspected.isEquipped) {
         inspected = { place: inspected.place, item: matchInPack.item, isEquipped: false };
-      } else if (!inspected.isEquipped) {
+      } else if (inspected.isEquipped) {
+        let matchEquipped = null;
+        for (const slot of who.slots ?? []) {
+          const slotItems = slot.items ?? [];
+          for (let position = 0; position < slotItems.length; position++) {
+            const equippedItem = slotItems[position];
+            if (equippedItem && `${member + 1}/${slot.id}/${position + 1}` === inspected.place) {
+              matchEquipped = equippedItem;
+              break;
+            }
+          }
+          if (matchEquipped) break;
+        }
+        if (!matchEquipped) {
+          const worn = who.worn ?? [];
+          for (let idx = 0; idx < worn.length; idx++) {
+            if (worn[idx] && `${member + 1}/worn/${idx + 1}` === inspected.place) {
+              matchEquipped = worn[idx];
+              break;
+            }
+          }
+        }
+        if (matchEquipped && (!inspected.item?.id || matchEquipped.id === inspected.item.id)) {
+          inspected = { place: inspected.place, item: matchEquipped, isEquipped: true };
+        } else {
+          inspected = null;
+        }
+      } else {
         inspected = null;
       }
     }

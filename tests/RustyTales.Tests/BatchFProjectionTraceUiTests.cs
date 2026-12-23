@@ -38,7 +38,7 @@ public sealed class BatchFProjectionTraceUiTests
         File.WriteAllText(Path.Combine(outDir, "compiled.json"), ModuleScripts.FormatCompiledMetadata(TalesVersion.Current));
     }
 
-    private static (string RulesDir, string ArtDir, string CampDir) CreatePrivateStateModules(TempModules scratch, string? extraPanelJson = null)
+    private static (string RulesDir, string ArtDir, string CampDir) CreatePrivateStateModules(TempModules scratch, string? extraPanelJson = null, string? extraStateJson = null)
     {
         string artDir = scratch.Manifest("priv-art", """
             { "format": 1, "id": "priv-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
@@ -74,7 +74,8 @@ public sealed class BatchFProjectionTraceUiTests
 
         string campDir = Path.Combine(scratch.Root, "priv-camp");
         Directory.CreateDirectory(campDir);
-        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        string extraStatePart = string.IsNullOrWhiteSpace(extraStateJson) ? "" : extraStateJson + ",";
+        File.WriteAllText(Path.Combine(campDir, "module.json"), $$"""
         {
           "format": 1,
           "id": "priv-camp",
@@ -90,6 +91,7 @@ public sealed class BatchFProjectionTraceUiTests
             "files": ["scripts/secrets.ts"],
             "state": {
               "public_hint": "Keep looking.",
+              {{extraStatePart}}
               "hidden_culprit": { "type": "string", "default": "butler", "private": true },
               "hidden_ledger": { "type": { "list": "string" }, "default": ["origin:dock"], "private": true }
             }
@@ -225,6 +227,75 @@ public sealed class BatchFProjectionTraceUiTests
         Assert.Contains("defs.json", diag.File ?? "", StringComparison.Ordinal);
         Assert.Contains("hidden_culprit", diag.Message, StringComparison.Ordinal);
         Assert.Contains(".text", diag.JsonPath ?? "", StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PanelBindingPrivateScriptState_CatchesChoiceLabel_GridTone_DynamicTabsId_And_UnshadowedRowFallback_WhileAllowingShadowedRowFields()
+    {
+        using TempModules scratch = new();
+        string mixedPanel = """
+            {
+              "type": "panel",
+              "id": "scoped_panel",
+              "title": "Scoped",
+              "source": "scripts",
+              "body": [
+                {
+                  "kind": "choice",
+                  "name": "target",
+                  "options": "targets",
+                  "label": "{hidden_culprit}",
+                  "text": "{name}"
+                },
+                {
+                  "kind": "grid",
+                  "cells": "cells",
+                  "row": "row",
+                  "col": "col",
+                  "label": "{hidden_culprit}",
+                  "tone": "$.hidden_culprit"
+                },
+                {
+                  "kind": "tabs",
+                  "items": "targets",
+                  "id": "$.hidden_culprit",
+                  "title": "{name}",
+                  "body": [
+                    { "kind": "text", "text": "Fallback: {hidden_culprit}" }
+                  ]
+                },
+                {
+                  "kind": "list",
+                  "items": "cells",
+                  "label": "{hidden_culprit}"
+                }
+              ]
+            }
+            """;
+        string extraState = """
+              "targets": {
+                "type": { "list": { "record": { "name": "string" } } },
+                "default": [{ "name": "Guard" }]
+              },
+              "cells": {
+                "type": { "list": { "record": { "row": "number", "col": "number", "name": "string", "hidden_culprit": "string" } } },
+                "default": [{ "row": 0, "col": 0, "name": "Safe", "hidden_culprit": "row-local" }]
+              }
+            """;
+        (_, _, string campDir) = CreatePrivateStateModules(scratch, mixedPanel, extraState);
+
+        ModuleSet loaded = ModuleSets.Load(campDir, [scratch.Root], TalesDomains.Default);
+        Assert.False(loaded.IsValid);
+        List<ModuleDiagnostic> privDiags = loaded.Diagnostics.Where(d => d.Rule == "panel.private-state").ToList();
+        Assert.Equal(4, privDiags.Count);
+        Assert.Contains(privDiags, d => d.JsonPath?.EndsWith(".body[0].label", StringComparison.Ordinal) == true); // choice.label is parent-scoped!
+        Assert.Contains(privDiags, d => d.JsonPath?.EndsWith(".body[1].tone", StringComparison.Ordinal) == true);  // grid.tone direct path $.hidden_culprit!
+        Assert.Contains(privDiags, d => d.JsonPath?.EndsWith(".body[2].id", StringComparison.Ordinal) == true);    // dynamic tabs.id direct path $.hidden_culprit!
+        Assert.Contains(privDiags, d => d.JsonPath?.EndsWith(".body[2].body[0].text", StringComparison.Ordinal) == true); // unshadowed row fallback on targets!
+
+        // Valid shadowed row-local fields on cells (grid.label and list.label) must NOT be flagged!
+        Assert.DoesNotContain(privDiags, d => d.JsonPath?.EndsWith(".body[1].label", StringComparison.Ordinal) == true);
+        Assert.DoesNotContain(privDiags, d => d.JsonPath?.EndsWith(".body[3].label", StringComparison.Ordinal) == true);
     }
 
     [Fact]
@@ -390,6 +461,237 @@ public sealed class BatchFProjectionTraceUiTests
             JsonObject obsObj = JsonNode.Parse(obs.Message)!.AsObject();
             Assert.NotNull(obsObj["localNav"]);
             Assert.NotNull(obsObj["terrainMap"]);
+        });
+    }
+
+    [Fact]
+    public void SessionProjectionCache_ReviewRegressions_MovementMode_MemoriseReplace_TacticsView_ReadyMs_And_ScalarItemCost()
+    {
+        using TempModules scratch = new();
+        string artDir = scratch.Manifest("reg-art", """
+            { "format": 1, "id": "reg-art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test." }
+            """);
+
+        string rulesDir = Path.Combine(scratch.Root, "reg-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+        { "format": 1, "id": "reg-rules", "kind": "ruleset", "version": "1.0.0", "title": "Reg Rules", "requires": [], "provenance": "Test." }
+        """);
+        File.WriteAllText(Path.Combine(rulesDir, "defs.json"), """
+        [
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18 },
+          { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+          { "type": "track", "id": "slots1", "name": "L1 Slots", "max": "1" },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
+          { "type": "item", "id": "long_sword", "name": "Long Sword", "kind": "weapon", "weight": 4, "cost": 15, "currency": "gold" },
+          { "type": "item", "id": "chain_mail", "name": "Chain Mail", "kind": "armour", "weight": 20, "cost": 75, "currency": "gold" },
+          {
+            "type": "spell",
+            "id": "spark",
+            "name": "Spark",
+            "lists": { "mage": 1 },
+            "cost": { "slots1": "1" },
+            "range": "touch",
+            "duration": "instant",
+            "area": "1",
+            "casting_time": "1",
+            "field": { "target": "self", "text": "Spark." },
+            "description": "Spark."
+          },
+          {
+            "type": "spell",
+            "id": "chill",
+            "name": "Chill",
+            "lists": { "mage": 1 },
+            "cost": { "slots1": "1" },
+            "range": "touch",
+            "duration": "instant",
+            "area": "1",
+            "casting_time": "1",
+            "field": { "target": "self", "text": "Chill." },
+            "description": "Chill."
+          },
+          {
+            "type": "timed_action",
+            "id": "jab",
+            "name": "Jab",
+            "effect_ms": "10",
+            "recovery_ms": "10",
+            "actor_cooldown_ms": "80"
+          },
+          {
+            "type": "class",
+            "id": "mage",
+            "name": "Mage",
+            "prepares_spells": true,
+            "spell_slots": [[1]],
+            "levels": [{ "xp": 0, "hp": "10" }]
+          },
+          {
+            "type": "combat",
+            "id": "standard",
+            "name": "Standard",
+            "track": "hp",
+            "defeated": "self.hp <= 0",
+            "dead": "never",
+            "initiative_mode": "elective",
+            "round_seconds": 6,
+            "budget": [{ "id": "action", "per_turn": 1 }]
+          },
+          {
+            "type": "character",
+            "id": "hero",
+            "name": "Hero",
+            "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "slots1": { "current": 1, "max": 1 } } },
+            "stats": { "str": "14" },
+            "progression": { "levels": [{ "class": "mage", "gain": 10 }] },
+            "spells": { "known": ["spark", "chill"] },
+            "belongings": {
+              "equipment": ["long_sword"],
+              "pack": ["chain_mail"]
+            }
+          },
+          {
+            "type": "character",
+            "id": "scout",
+            "name": "Scout",
+            "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
+            "stats": { "str": "10" }
+          },
+          { "type": "body", "id": "party_unit", "name": "Party", "faction": "party", "step_ms": 200, "actions": ["jab"] },
+          { "type": "body", "id": "unit", "name": "Scout", "faction": "foes", "step_ms": 200 }
+        ]
+        """);
+
+        string campDir = Path.Combine(scratch.Root, "reg-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "reg-camp",
+          "kind": "campaign",
+          "version": "1.0.0",
+          "title": "Reg Camp",
+          "provenance": "Test.",
+          "requires": [
+            { "id": "reg-rules", "version": ">=1.0.0" },
+            { "id": "reg-art", "version": ">=0.1.0" }
+          ],
+          "scripts": {
+            "files": ["scripts/views.ts"]
+          }
+        }
+        """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "views.ts"), """
+            project("foe_tracker", { reads: ["tactics"] }, (_state, slices) => {
+              const tac = slices.tactics as { bodies?: Array<{ id: string; x: number }> } | null;
+              const foe = tac?.bodies?.find((b) => b.id === "foe_1") ?? null;
+              return { foe_x: foe ? foe.x : -1 };
+            });
+            """);
+        File.WriteAllText(Path.Combine(campDir, "defs.json"), """
+        [
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Arena",
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["reg-rules:hero"],
+            "start": { "area": "yard", "entry": "start" }
+          },
+          {
+            "type": "area",
+            "id": "yard",
+            "name": "Yard",
+            "clock": { "mode": "real_time" },
+            "continuous": { "bounds": { "min": [0, 0, -1], "max": [10, 10, 5] }, "eye_height": 1.6, "body_radius": 0.35, "body_height": 1.8, "movement_mode": "free" },
+            "map": [
+              "+--+--+--+--+--+--+",
+              "|                 |",
+              "+--+--+--+--+--+--+"
+            ],
+            "entries": { "start": { "at": [0, 0], "facing": "east", "pos": [0.5, 0.5, 0.0], "yaw": 0.0 } }
+          },
+          {
+            "type": "tactics",
+            "id": "yard_tactics",
+            "area": "yard",
+            "bodies": [
+              { "id": "party", "name": "Party", "body": "reg-rules:party_unit", "party": true },
+              { "id": "foe_1", "name": "Scout", "body": "reg-rules:unit", "at": [5, 0], "facing": "west", "members": [{ "character": "reg-rules:scout" }] }
+            ]
+          }
+        ]
+        """);
+
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(dir => EngineContentTests.Pack(dir, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "store") });
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ => containers.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList()));
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("reg-camp", "1").Succeeded);
+
+            // R12135-2: Scalar cost + currency projects non-null value and valueNumber for both equipped and pack items!
+            JsonObject initial = SessionProjection.Build(session);
+            JsonObject equippedSword = initial["party"]![0]!["slots"]![0]!["items"]![0]!.AsObject();
+            Assert.Equal(15m, equippedSword["valueNumber"]!.GetValue<decimal>());
+            Assert.Equal("15 Gold", equippedSword["value"]!.GetValue<string>());
+            JsonObject packMail = (initial["party"]![0]!["pack"] ?? initial["packs"]!["cells"])![0]!.AsObject();
+            Assert.Equal(75m, packMail["valueNumber"]!.GetValue<decimal>());
+            Assert.Equal("75 Gold", packMail["value"]!.GetValue<string>());
+
+            // R12128-1: Stationary `movement toggle` immediately updates slices.continuous.movement_mode!
+            Assert.Equal("free", initial["slices"]!["continuous"]!["movement_mode"]!.GetValue<string>());
+            Assert.True(debug.Play("movement toggle").Succeeded);
+            JsonObject afterToggle = SessionProjection.Build(session);
+            Assert.Equal("step", afterToggle["slices"]!["continuous"]!["movement_mode"]!.GetValue<string>());
+
+            // R12128-2: Replacing memorised spell with another of same cost & count immediately updates party.memorised and preserves prepared!
+            Assert.True(debug.Play("memorise 1 spark").Succeeded);
+            JsonObject afterMem1 = SessionProjection.Build(session);
+            Assert.Equal("reg-rules:spark", afterMem1["party"]![0]!["memorised"]![0]!["id"]!.GetValue<string>());
+            Assert.True(debug.Play("memorise 1 chill").Succeeded);
+            JsonObject afterMem2 = SessionProjection.Build(session);
+            Assert.Equal("reg-rules:chill", afterMem2["party"]![0]!["memorised"]![0]!["id"]!.GetValue<string>());
+            session.ProjectionCache.InvalidateAll();
+            JsonObject freshMem2 = SessionProjection.Build(session);
+            Assert.Equal(freshMem2["party"]!.ToJsonString(), afterMem2["party"]!.ToJsonString());
+
+            // R12128-3: Script view declaring reads: ["tactics"] updates immediately on a motion-only clock step!
+            CampaignState state = session.Runner!.State;
+            TacticsState tactics = TacticsDomain.StateOf(state.Domains);
+            TacticalBody foe = tactics.Areas[state.Area.QualifiedId]["foe_1"];
+            Assert.Equal(5m, afterMem2["slices"]!["views"]!["reg-camp:foe_tracker"]!["foe_x"]!.GetValue<decimal>());
+            foe.Motion = new BodyMotion("step", 4, 0, Facing.West, foe.Slots.ToList(), state.Clock.PresentMs, state.Clock.PresentMs + 40);
+            Assert.True(session.AdvanceClock(engine, 4, 1.0 / 60.0));
+            JsonObject afterMove = SessionProjection.Build(session);
+            Assert.Equal(4m, afterMove["slices"]!["views"]!["reg-camp:foe_tracker"]!["foe_x"]!.GetValue<decimal>());
+
+            // R12128-4: Using an action with actor_cooldown_ms > action phases and crossing ReadyMs via quiet stationary clock steps!
+            Assert.True(debug.Play("act jab all").Succeeded);
+            // Advance 2 frames (~33ms) so effect_ms + recovery_ms (20ms) complete while actor_cooldown_ms (80ms) still holds ReadyMs!
+            session.AdvanceClock(engine, 2, 1.0 / 60.0);
+            JsonObject whileWaiting = SessionProjection.Build(session);
+            JsonObject jabWaiting = whileWaiting["slices"]!["tactics"]!["actions"]!.AsArray()
+                .Select(n => n!.AsObject())
+                .Single(a => a["id"]?.GetValue<string>() == "jab");
+            Assert.False(jabWaiting["available"]!.GetValue<bool>());
+            Assert.Empty(jabWaiting["ready_actors"]!.AsArray());
+
+            // Advance quiet stationary clock steps past ReadyMs (+100ms) with no move or command!
+            session.AdvanceClock(engine, 6, 1.0 / 60.0);
+            JsonObject afterCooldown = SessionProjection.Build(session);
+            JsonObject jabReady = afterCooldown["slices"]!["tactics"]!["actions"]!.AsArray()
+                .Select(n => n!.AsObject())
+                .Single(a => a["id"]?.GetValue<string>() == "jab");
+            Assert.True(jabReady["available"]!.GetValue<bool>());
+            Assert.Contains(jabReady["ready_actors"]!.AsArray(), n => n?.GetValue<string>() == "Hero");
         });
     }
 
@@ -564,5 +866,53 @@ public sealed class BatchFProjectionTraceUiTests
         Assert.Contains(stepDiff.FactDiffs, d => d.Contains("page_wait", StringComparison.Ordinal));
         Assert.Contains(stepDiff.RawStateDiffs, d => d.Path == "catalog.trace-camp.counter");
         Assert.Contains(stepDiff.RawStateDiffs, d => d.Path.Contains("bitsets.area.trace-camp:vault.level_flags", StringComparison.Ordinal));
+
+        // Isolated Rolls mutation (identical total/text, different die faces) must be caught by TraceComparer.Compare!
+        TraceDocument rollBase = new(
+            TraceDocument.CurrentFormat,
+            42,
+            "trace-camp:main",
+            [
+                new TraceStepRecord(
+                    0,
+                    "attack",
+                    [new TraceFactRecord("check", "Attack succeeded (7).", Rolls: ["2d6 = [3, 4] (7)"], Details: new JsonObject { ["check"] = new JsonObject { ["total"] = 7, ["tier"] = "hit" } })],
+                    RawStateSnapshot.Empty,
+                    []),
+            ]);
+        TraceDocument rollDiff = new(
+            TraceDocument.CurrentFormat,
+            42,
+            "trace-camp:main",
+            [
+                new TraceStepRecord(
+                    0,
+                    "attack",
+                    [new TraceFactRecord("check", "Attack succeeded (7).", Rolls: ["2d6 = [2, 5] (7)"], Details: new JsonObject { ["check"] = new JsonObject { ["total"] = 7, ["tier"] = "hit" } })],
+                    RawStateSnapshot.Empty,
+                    []),
+            ]);
+        TraceComparisonResult rollCmp = TraceComparer.Compare(rollBase, rollDiff);
+        Assert.False(rollCmp.Equal);
+        TraceStepDiff rollStepDiff = Assert.Single(rollCmp.StepDiffs);
+        Assert.Contains(rollStepDiff.FactDiffs, d => d.Contains("fact[0].rolls[0]", StringComparison.Ordinal) && d.Contains("[3, 4]", StringComparison.Ordinal) && d.Contains("[2, 5]", StringComparison.Ordinal));
+
+        // Isolated Details mutation (identical text/kind/rolls, different structured payload) must also be caught!
+        TraceDocument detailDiff = new(
+            TraceDocument.CurrentFormat,
+            42,
+            "trace-camp:main",
+            [
+                new TraceStepRecord(
+                    0,
+                    "attack",
+                    [new TraceFactRecord("check", "Attack succeeded (7).", Rolls: ["2d6 = [3, 4] (7)"], Details: new JsonObject { ["check"] = new JsonObject { ["total"] = 7, ["tier"] = "crit" } })],
+                    RawStateSnapshot.Empty,
+                    []),
+            ]);
+        TraceComparisonResult detailCmp = TraceComparer.Compare(rollBase, detailDiff);
+        Assert.False(detailCmp.Equal);
+        TraceStepDiff detailStepDiff = Assert.Single(detailCmp.StepDiffs);
+        Assert.Contains(detailStepDiff.FactDiffs, d => d.Contains("fact[0].details.check.tier", StringComparison.Ordinal) && d.Contains("\"hit\"", StringComparison.Ordinal) && d.Contains("\"crit\"", StringComparison.Ordinal));
     }
 }

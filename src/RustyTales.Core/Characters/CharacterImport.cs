@@ -10,6 +10,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Characters;
 
@@ -173,6 +174,24 @@ public static class CharacterImport
             campaign?.QualifiedId ?? "");
 
         bool claimed = rules.Domains.TryAsk(RpgHooks.CharacterImportLegacy, hookContext, query, out CharacterImportLegacyAnswer? answer);
+        List<ScriptFailedFact> scriptFailures = hookContext.Facts.OfType<ScriptFailedFact>().ToList();
+        if (scriptFailures.Count > 0)
+        {
+            string noDiceHint = dice is null
+                ? " No DiceRoller was supplied; pass a DiceRoller (or --seed on CLI) if the hook calls roll()."
+                : "";
+            foreach (ScriptFailedFact sf in scriptFailures)
+            {
+                problems.Add(new ModuleDiagnostic(
+                    "character.import.legacy",
+                    $"{sf.Call}: {sf.Reason}{noDiceHint}",
+                    Module: sf.Module,
+                    File: sourceLabel));
+            }
+
+            return new LegacyCharacterImportResult(null, storyFlags, log, problems);
+        }
+
         if (!claimed || answer?.Response is not JsonElement root)
         {
             problems.Add(new ModuleDiagnostic(

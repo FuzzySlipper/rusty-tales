@@ -964,8 +964,10 @@ export function mountProductUi(root, context) {
     }
     // In non-modal play (both FPS and turn-based exploration), a previously clicked HUD <button>
     // must NEVER swallow gameplay hotkeys such as Space, movement keys, or campaign.controls.extra (#11858, #11865).
+    // When inventory or shop overlays are open, keep normal focus/keyboard navigation inside those overlays (#12135).
+    const hasItemOverlay = typeof lastView?.packs?.open === 'number' || Boolean(lastView?.slices?.shop);
     const activePlayNoModal = isPointerLocked()
-      || (lastView?.screen === 'play' && open === null && !overlay.hasModulePanel());
+      || (lastView?.screen === 'play' && open === null && !overlay.hasModulePanel() && !hasItemOverlay);
     if (tag === 'BUTTON' && !activePlayNoModal) {
       return;
     }
@@ -1122,16 +1124,13 @@ export function mountProductUi(root, context) {
           return;
         }
       }
-      if (bound?.id === 'cycle_member' && isHotbarMode() && open === null && !overlay.hasModulePanel()) {
+      if (bound?.id === 'cycle_member' && isHotbarMode() && open === null && !overlay.hasModulePanel() && !hasItemOverlay) {
         const partyLen = lastView?.party?.length ?? 0;
         if (partyLen > 1) {
           ev.preventDefault();
           const cur = Math.max(1, Math.min(partyLen, Number(lastView?.slices?.hotbar?.active_member ?? 1)));
           const next = ev.shiftKey ? ((cur - 2 + partyLen) % partyLen) + 1 : (cur % partyLen) + 1;
           send({ action: 'play', command: `hotbar select ${next}` });
-          if (typeof lastView?.packs?.open === 'number') {
-            send({ action: 'inventory', member: next - 1 });
-          }
           ui.onSelectMember(next - 1);
           return;
         }

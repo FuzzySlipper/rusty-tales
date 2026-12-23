@@ -9,6 +9,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Characters;
 
@@ -1135,7 +1136,19 @@ public static partial class CharacterRules
             characterClass?.QualifiedId ?? "",
             ToJsonElement(draft));
 
+        int factsBefore = hookContext.Facts.Count;
         bool claimed = rules.Domains.TryAsk(RpgHooks.CreationStep, hookContext, query, out CreationStepAnswer? answer);
+        List<ScriptFailedFact> scriptFailures = hookContext.Facts.Skip(factsBefore).OfType<ScriptFailedFact>().ToList();
+        if (scriptFailures.Count > 0)
+        {
+            foreach (ScriptFailedFact sf in scriptFailures)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-hook", $"{sf.Call} ('{stage}'): {sf.Reason}", Module: sf.Module));
+            }
+
+            return false;
+        }
+
         if (!claimed)
         {
             return true;
@@ -1292,7 +1305,19 @@ public static partial class CharacterRules
             character.Class?.QualifiedId ?? "",
             ToJsonElement(summary));
 
+        int factsBefore = hookContext.Facts.Count;
         bool claimed = rules.Domains.TryAsk(RpgHooks.CreationFinalize, hookContext, query, out CreationFinalizeAnswer? answer);
+        List<ScriptFailedFact> scriptFailures = hookContext.Facts.Skip(factsBefore).OfType<ScriptFailedFact>().ToList();
+        if (scriptFailures.Count > 0)
+        {
+            foreach (ScriptFailedFact sf in scriptFailures)
+            {
+                problems.Add(new ModuleDiagnostic("character.creation-finalize", $"{sf.Call}: {sf.Reason}", Module: sf.Module));
+            }
+
+            return false;
+        }
+
         if (!claimed)
         {
             return true;

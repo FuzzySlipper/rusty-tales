@@ -193,7 +193,7 @@ public static class RpgHooks
     private static ScriptRecordType CreationItemSummarySchema { get; } = new(
     [
         new("item", ScriptPrimitiveType.String),
-        new("level", ScriptPrimitiveType.Number),
+        new("level", NullableNumber),
         new("charges", NullableNumber),
         new("count", ScriptPrimitiveType.Number),
         new("identified", ScriptPrimitiveType.Boolean),
@@ -311,15 +311,200 @@ public static class RpgHooks
         new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
     ]);
 
-    private static ScriptRecordType CharacterImportAnswerSchema { get; } = new(
+    private static ScriptRecordType CharacterLifepathRollSchema { get; } = new(
     [
-        new("character", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
+        new("kind", ScriptPrimitiveType.String),
+        new("roll", ScriptPrimitiveType.Number),
+        new("modifier", ScriptPrimitiveType.Number),
+        new("total", ScriptPrimitiveType.Number),
+        new("target", ScriptPrimitiveType.Number),
+        new("success", ScriptPrimitiveType.Boolean),
+    ], Nullable: true);
+
+    private static ScriptRecordType CharacterModuleStampSchema { get; } = new(
+    [
+        new("id", ScriptPrimitiveType.String),
+        new("version", ScriptPrimitiveType.String),
+        new("identity", NullableString),
+    ]);
+
+    private static ScriptSchemaType CharacterItemEntrySchema { get; } = new ScriptUnionType(
+    [
+        ScriptPrimitiveType.String,
+        new ScriptRecordType(
+        [
+            new("item", ScriptPrimitiveType.String),
+            new("level", NullableNumber),
+            new("charges", NullableNumber),
+            new("count", NullableNumber),
+            new("identified", NullableBoolean),
+            new("cursed", NullableBoolean),
+            new("display_name", NullableString),
+            new("owner", NullableString),
+            new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("contents", new ScriptListType(ScriptAnyJsonType.Optional, Nullable: true)),
+        ]),
+    ]);
+
+    private static IReadOnlyList<ScriptRecordField> CanonicalCharacterCommonFields { get; } =
+    [
+        new("format", NullableNumber),
+        new("ruleset", CharacterModuleStampSchema with { Nullable = true }),
+        new("modules", new ScriptListType(CharacterModuleStampSchema, Nullable: true)),
+        new("definition", NullableString),
+        new("acts_as", NullableString),
+        new("id", NullableString),
+        new("capabilities", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
+        new("race", NullableString),
+        new("creation", NullableString),
+        new("lifepath", NullableString),
+        new("age", NullableNumber),
+        new("career_terms", new ScriptListType(new ScriptRecordType(
+        [
+            new("career", ScriptPrimitiveType.String),
+            new("number", ScriptPrimitiveType.Number),
+            new("age_before", ScriptPrimitiveType.Number),
+            new("age_after", ScriptPrimitiveType.Number),
+            new("rank_before", ScriptPrimitiveType.Number),
+            new("rank_after", ScriptPrimitiveType.Number),
+            new("qualification", CharacterLifepathRollSchema),
+            new("survival", CharacterLifepathRollSchema),
+            new("commission", CharacterLifepathRollSchema),
+            new("advancement", CharacterLifepathRollSchema),
+            new("aging", CharacterLifepathRollSchema),
+            new("ended", ScriptPrimitiveType.Boolean),
+            new("benefits_lost", ScriptPrimitiveType.Boolean),
+            new("choices", new ScriptListType(ScriptPrimitiveType.String)),
+            new("results", new ScriptListType(ScriptPrimitiveType.String)),
+        ]), Nullable: true)),
+        new("levels", new ScriptListType(new ScriptRecordType(
+        [
+            new("class", NullableString),
+            new("gain", ScriptPrimitiveType.Number),
+            new("features", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("boosts", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        ]), Nullable: true)),
+        new("class_experience", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("left_classes", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("experience", NullableNumber),
+        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("keyed_modifiers", new ScriptListType(new ScriptRecordType(
+        [
+            new("source", ScriptPrimitiveType.String),
+            new("scope", new ScriptEnumType(["stat", "check"])),
+            new("target", ScriptPrimitiveType.String),
+            new("value", ScriptPrimitiveType.Number),
+        ]), Nullable: true)),
+        new("skill_allocations", new ScriptMapType(new ScriptRecordType(
+        [
+            new("profession", ScriptPrimitiveType.Number),
+            new("personal", ScriptPrimitiveType.Number),
+        ]), Nullable: true)),
+        new("skill_point_options", new ScriptRecordType(
+        [
+            new("profession", ScriptPrimitiveType.Number),
+            new("personal", ScriptPrimitiveType.Number),
+            new("skills", new ScriptListType(new ScriptRecordType(
+            [
+                new("id", ScriptPrimitiveType.String),
+                new("base", ScriptPrimitiveType.Number),
+                new("current", ScriptPrimitiveType.Number),
+                new("profession", ScriptPrimitiveType.Boolean),
+            ]))),
+        ], Nullable: true)),
+        new("skill_points_committed", NullableBoolean),
+        new("skill_marks", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("skill_points", NullableNumber),
+        new("ranked_skills", new ScriptMapType(new ScriptRecordType(
+        [
+            new("level", ScriptPrimitiveType.Number),
+            new("tier", ScriptPrimitiveType.Number),
+        ]), Nullable: true)),
+        new("promotions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("milestone_features", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("tracks", new ScriptMapType(new ScriptRecordType(
+        [
+            new("current", ScriptPrimitiveType.Number),
+            new("max", NullableNumber),
+        ]), Nullable: true)),
+        new("balances", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("equipment", new ScriptListType(CharacterItemEntrySchema, Nullable: true)),
+        new("pack", new ScriptListType(CharacterItemEntrySchema with { Nullable = true }, Nullable: true)),
+        new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("memorised", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("prepared", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("condition_expiry_days", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_expiry_steps", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_values", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("condition_expiry_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_expiry_game_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_next_emit_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_next_turn_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_expiry_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_emit_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("condition_turn_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("dead", NullableBoolean),
+        new("spoils_paid", NullableBoolean),
+        new("fall_raised", new ScriptEnumType(["none", "down", "dead"], Nullable: true)),
+        new("casts_left", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("portrait", NullableString),
+        new("look", new ScriptRecordType(
+        [
+            new("sprite", NullableString),
+            new("choices", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
+            new("palette", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
+        ], Nullable: true)),
+        new("perception", new ScriptRecordType(
+        [
+            new("scope", ScriptPrimitiveType.String),
+            new("mode", ScriptPrimitiveType.String),
+        ], Nullable: true)),
+        new("retained_spells", NullableBoolean),
+        new("uses_former_classes", NullableBoolean),
+        new("forfeits_experience", NullableBoolean),
+        new("combat_control", new ScriptEnumType(["automatic", "manual"], Nullable: true)),
+        new("tags", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
         new("story_flags", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
         new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
         new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("keep", NullableBoolean),
+        new("faction", NullableString),
+        new("attitudes", new ScriptListType(new ScriptRecordType(
+        [
+            new("toward", ScriptPrimitiveType.String),
+            new("attitude", ScriptPrimitiveType.String),
+            new("reason", NullableString),
+            new("until_calm", NullableBoolean),
+        ]), Nullable: true)),
+        new("services", new ScriptMapType(new ScriptRecordType(
+        [
+            new("on", NullableBoolean),
+            new("stock", NullableString),
+            new("till", NullableString),
+        ]), Nullable: true)),
+        new("pools", new ScriptMapType(new ScriptRecordType(
+        [
+            new("current", NullableNumber),
+            new("max", NullableNumber),
+        ]), Nullable: true)),
+    ];
+
+    private static ScriptRecordType CanonicalCharacterSchema { get; } = new(
+        [new("name", ScriptPrimitiveType.String), .. CanonicalCharacterCommonFields]);
+
+    private static ScriptRecordType CharacterImportAnswerSchema { get; } = new(
+    [
+        new("character", CanonicalCharacterSchema with { Nullable = true }),
+        new("name", NullableString),
+        .. CanonicalCharacterCommonFields,
         new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
         new("error", NullableString),
-    ], Open: true);
+    ]);
 
     private static ScriptRecordType CombatScheduleSlotSchema { get; } = new(
     [
@@ -1378,6 +1563,7 @@ public static class RpgHooks
             HookField<ItemUseQuery>.Text("context", "Use context name (\"field\", \"combat\", \"menu\", \"character\", or custom).", q => q.Context),
             HookField<ItemUseQuery>.Character("actor", "The character using the item.", q => q.ActorId),
             HookField<ItemUseQuery>.Text("target", "Character ID of the party member it targets, in a fight or out of one. For another target, its combatant ID in a fight, or the target as it was typed; \"\" with no target.", q => q.Target),
+            HookField<ItemUseQuery>.Character("target_character", "The targeted character handle, or null when the target is absent or not a character.", q => q.TargetCharacterId, nullable: true),
             HookField<ItemUseQuery>.Text("item", "Qualified item definition ID (module:id).", q => q.Item, "item"),
             HookField<ItemUseQuery>.Text("place", "Canonical item copy place handle (or combat item key).", q => q.Place),
             HookField<ItemUseQuery>.Number("charges", "Remaining charges on this copy (-1 when untracked).", q => q.Charges),
@@ -2210,7 +2396,8 @@ public sealed record ItemUseQuery(
     bool Identified,
     bool Cursed,
     int Power,
-    IReadOnlyDictionary<string, Value> State);
+    IReadOnlyDictionary<string, Value> State,
+    string? TargetCharacterId = null);
 
 /// <summary>True when a script handled the item use; false/null falls through.</summary>
 public sealed record ItemUseAnswer(bool? Handled);

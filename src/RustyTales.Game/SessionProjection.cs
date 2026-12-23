@@ -238,7 +238,7 @@ internal static partial class SessionProjection
             bool isContinuous = activeContPose is not null;
             long contPoseHash = SessionProjectionCache.HashContinuousPose(activeContPose);
             TacticsState? tacticsStateForCache = TacticsDomain.Find(state.Domains);
-            long tacticsVisualVersion = SessionProjectionCache.HashTactics(tacticsStateForCache, state.Area);
+            long tacticsVisualVersion = SessionProjectionCache.HashTactics(tacticsStateForCache, state.Area, state.Clock.PresentMs);
             long activeTacticalTimerMs = SessionProjectionCache.ActiveTacticalTimerMs(tacticsStateForCache, state.Area, state.Clock.PresentMs);
 
             AreaLighting? lazyLighting = null;
@@ -880,7 +880,7 @@ internal static partial class SessionProjection
             CampaignContext? lazyDomainContext = null;
             CampaignContext GetDomainContext() => lazyDomainContext ??= new CampaignContext(runner, null, []);
 
-            (Dictionary<string, JsonNode?> staticSlices, JsonObject? panelIcons) = cache.GetOrBuildStaticDomainSlices(
+            (Dictionary<string, JsonNode?> staticSlices, JsonObject? panelIcons, bool panelsHaveDynamicIcon) = cache.GetOrBuildStaticDomainSlices(
                 gameplayEpoch,
                 imageUrls,
                 () =>
@@ -889,7 +889,7 @@ internal static partial class SessionProjection
                     JsonObject tempSlices = [];
                     foreach (ProjectionSlice slice in playRules.Domains.Slices)
                     {
-                        if (slice.Key is "tactics" or "world_interaction" or "continuous" or "calendar" or "automap")
+                        if (slice.Key is "tactics" or "world_interaction" or "continuous" or "calendar" or "automap" or "views")
                         {
                             continue;
                         }
@@ -904,7 +904,7 @@ internal static partial class SessionProjection
                         }
                     }
 
-                    JsonObject? icons = EnrichPanelIcons(playRules, tempSlices, imageUrl);
+                    JsonObject? icons = EnrichPanelIcons(playRules, tempSlices, imageUrl, out bool hasDynamicIcon);
                     EnrichFormationProjection(runner, playRules, state, tempSlices, imageUrl);
                     Dictionary<string, JsonNode?> map = new(tempSlices.Count, StringComparer.Ordinal);
                     foreach (KeyValuePair<string, JsonNode?> kv in tempSlices.ToList())
@@ -913,7 +913,7 @@ internal static partial class SessionProjection
                         map[kv.Key] = kv.Value;
                     }
 
-                    return (map, icons);
+                    return (map, icons, hasDynamicIcon);
                 });
 
             JsonObject slices = [];
@@ -928,8 +928,19 @@ internal static partial class SessionProjection
                     "continuous" => cache.GetOrBuildContinuousSlice(state.Area, contPoseHash, () => slice.Project(GetDomainContext())),
                     "automap" => cache.GetOrBuildAutomapSlice(gameplayEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext())),
                     "calendar" => slice.Project(GetDomainContext()),
+                    "views" => slice.Project(GetDomainContext()),
                     _ => staticSlices.TryGetValue(slice.Key, out JsonNode? cachedSlice) ? cachedSlice : null,
                 };
+            }
+
+            if (panelsHaveDynamicIcon && slices["views"] is JsonNode liveViewsNode)
+            {
+                panelIcons ??= [];
+                CollectScriptIconPictures(playRules, liveViewsNode, panelIcons, imageUrl);
+                if (panelIcons.Count == 0)
+                {
+                    panelIcons = null;
+                }
             }
 
             projection["panelIcons"] = panelIcons;
@@ -2509,9 +2520,9 @@ internal static partial class SessionProjection
         return sb.ToString();
     }
 
-    private static JsonObject? EnrichPanelIcons(RuleSet rules, JsonObject slices, Func<Definition, string?> imageUrl)
+    private static JsonObject? EnrichPanelIcons(RuleSet rules, JsonObject slices, Func<Definition, string?> imageUrl, out bool hasDynamicIcon)
     {
-        bool hasDynamicIcon = false;
+        hasDynamicIcon = false;
         if (slices["panels"] is JsonArray panels && panels.Count > 0)
         {
             foreach (JsonNode? entry in panels)
@@ -3227,21 +3238,39 @@ internal static partial class SessionProjection
 
         string? valueText = null;
         decimal? valueNumber = null;
-        if (copy.Identified && item.Json.TryGetProperty("cost", out JsonElement itemCostEl) && itemCostEl.ValueKind == JsonValueKind.Object)
+        if (copy.Identified && item.Json.TryGetProperty("cost", out JsonElement itemCostEl))
         {
-            List<string> costParts = [];
-            foreach (JsonProperty cp in itemCostEl.EnumerateObject())
+            if (itemCostEl.ValueKind == JsonValueKind.Number && itemCostEl.TryGetDecimal(out decimal scalarCost))
             {
-                if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
+                valueNumber = scalarCost;
+                string? currencyLabel = null;
+                if (item.Json.TryGetProperty("currency", out JsonElement currEl) && currEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(currEl.GetString()))
                 {
-                    valueNumber ??= amt;
-                    costParts.Add($"{Number(amt)} {cp.Name}");
+                    string rawCurrency = currEl.GetString()!;
+                    currencyLabel = rules.Find(DefinitionTypes.Currency, rawCurrency, out _)?.Name
+                        ?? (rawCurrency.Contains(':', StringComparison.Ordinal)
+                            ? rawCurrency[(rawCurrency.IndexOf(':', StringComparison.Ordinal) + 1)..]
+                            : rawCurrency);
                 }
-            }
 
-            if (costParts.Count > 0)
+                valueText = string.IsNullOrEmpty(currencyLabel) ? Number(scalarCost) : $"{Number(scalarCost)} {currencyLabel}";
+            }
+            else if (itemCostEl.ValueKind == JsonValueKind.Object)
             {
-                valueText = string.Join(", ", costParts);
+                List<string> costParts = [];
+                foreach (JsonProperty cp in itemCostEl.EnumerateObject())
+                {
+                    if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
+                    {
+                        valueNumber ??= amt;
+                        costParts.Add($"{Number(amt)} {cp.Name}");
+                    }
+                }
+
+                if (costParts.Count > 0)
+                {
+                    valueText = string.Join(", ", costParts);
+                }
             }
         }
 

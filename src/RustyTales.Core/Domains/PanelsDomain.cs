@@ -5,6 +5,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
 
@@ -62,6 +63,11 @@ public sealed class PanelsDomain : ITalesDomain
             .ToDictionary(
                 module => module.Id,
                 module => module.Declared.State.Where(f => f.Private).Select(f => f.Name).ToHashSet(StringComparer.Ordinal),
+                StringComparer.Ordinal);
+        Dictionary<string, IReadOnlyList<ScriptStateField>> stateFieldsByModule = rules.Scripts.Modules
+            .ToDictionary(
+                module => module.Id,
+                module => module.Declared.State,
                 StringComparer.Ordinal);
         foreach (Definition panel in rules.OfType(Panels.Type))
         {
@@ -203,7 +209,7 @@ public sealed class PanelsDomain : ITalesDomain
                     }
                 }
             }
-            CheckPrivateBindings(panel, source == Panels.ScriptsSource, privateScriptFields, diagnostics);
+            CheckPrivateBindings(panel, source == Panels.ScriptsSource, privateScriptFields, stateFieldsByModule, diagnostics);
         }
     }
 
@@ -219,33 +225,37 @@ public sealed class PanelsDomain : ITalesDomain
         "shapes",
         "options",
         "remember_by",
-    };
-
-    private static readonly HashSet<string> ItemScopedControlFields = new(StringComparer.Ordinal)
-    {
-        "label",
-        "detail",
-        "tip",
-        "picture",
-        "badges",
-        "actions",
-        "body",
-        "draggable",
-        "row",
-        "col",
-        "empty",
         "meter",
         "tone",
-        "place",
+        "row",
+        "col",
+    };
+
+    private static readonly HashSet<string> ListItemFields = new(StringComparer.Ordinal)
+    {
+        "label", "detail", "tip", "picture", "badges", "actions", "body", "draggable",
+    };
+
+    private static readonly HashSet<string> GridItemFields = new(StringComparer.Ordinal)
+    {
+        "label", "detail", "tip", "picture", "badges", "actions", "draggable", "row", "col", "meter", "tone", "place",
+    };
+
+    private static readonly HashSet<string> ChoiceItemFields = new(StringComparer.Ordinal)
+    {
         "text",
-        "title",
-        "id",
+    };
+
+    private static readonly HashSet<string> DynamicTabItemFields = new(StringComparer.Ordinal)
+    {
+        "id", "title", "body",
     };
 
     private static void CheckPrivateBindings(
         Definition panel,
         bool isScriptsSource,
         Dictionary<string, HashSet<string>> privateFieldsByModule,
+        Dictionary<string, IReadOnlyList<ScriptStateField>> stateFieldsByModule,
         List<ModuleDiagnostic> diagnostics)
     {
         if (privateFieldsByModule.Values.All(set => set.Count == 0))
@@ -254,16 +264,27 @@ public sealed class PanelsDomain : ITalesDomain
         }
 
         privateFieldsByModule.TryGetValue(panel.Module, out HashSet<string>? ownPrivate);
-        WalkPrivateBindings(panel.Json, "$", inItemScope: false);
+        ScriptRecordType? ownRootSchema = null;
+        if (isScriptsSource && stateFieldsByModule.TryGetValue(panel.Module, out IReadOnlyList<ScriptStateField>? ownFields))
+        {
+            ownRootSchema = new ScriptRecordType(
+                ownFields.Select(f => new ScriptRecordField(f.Name, f.Type)).ToArray(),
+                Nullable: false,
+                Open: false);
+        }
 
-        void WalkPrivateBindings(JsonElement node, string path, bool inItemScope)
+        HashSet<string> heldNames = CollectHeldNames(panel.Json);
+        List<ScriptSchemaType?> scopeStack = [];
+        WalkPrivateBindings(panel.Json, "$");
+
+        void WalkPrivateBindings(JsonElement node, string path)
         {
             if (node.ValueKind == JsonValueKind.Array)
             {
                 int idx = 0;
                 foreach (JsonElement item in node.EnumerateArray())
                 {
-                    WalkPrivateBindings(item, $"{path}[{idx++}]", inItemScope);
+                    WalkPrivateBindings(item, $"{path}[{idx++}]");
                 }
 
                 return;
@@ -277,38 +298,80 @@ public sealed class PanelsDomain : ITalesDomain
             string? kind = node.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
                 ? kindEl.GetString()
                 : null;
-            bool introducesItemScope = kind is "list" or "grid" or "choice"
-                || (kind == "tabs" && node.TryGetProperty("items", out _));
+            bool isDynamicTabs = kind == "tabs" && node.TryGetProperty("items", out _);
+            HashSet<string>? itemFields = kind switch
+            {
+                "list" => ListItemFields,
+                "grid" => GridItemFields,
+                "choice" => ChoiceItemFields,
+                "tabs" when isDynamicTabs => DynamicTabItemFields,
+                _ => null,
+            };
+
+            ScriptSchemaType? pushedItemSchema = null;
+            if (itemFields is not null)
+            {
+                string? collectionProp = kind switch
+                {
+                    "list" or "tabs" => "items",
+                    "grid" => "cells",
+                    "choice" => "options",
+                    _ => null,
+                };
+                if (collectionProp is not null
+                    && node.TryGetProperty(collectionProp, out JsonElement collEl)
+                    && collEl.ValueKind == JsonValueKind.String)
+                {
+                    ScriptSchemaType? collSchema = ResolveCollectionItemSchema(collEl.GetString()!, scopeStack, ownRootSchema, stateFieldsByModule);
+                    pushedItemSchema = collSchema;
+                }
+            }
 
             foreach (JsonProperty property in node.EnumerateObject())
             {
                 string propPath = $"{path}.{property.Name}";
-                bool childItemScope = inItemScope || (introducesItemScope && ItemScopedControlFields.Contains(property.Name));
-
-                if (property.Value.ValueKind == JsonValueKind.String)
+                bool pushesScope = itemFields is not null && itemFields.Contains(property.Name);
+                if (pushesScope)
                 {
-                    string text = property.Value.GetString()!;
-                    if (property.Name == "meter" || DirectPathFields.Contains(property.Name))
-                    {
-                        CheckBindingExpression(text, propPath, childItemScope);
-                    }
+                    scopeStack.Add(pushedItemSchema);
+                }
 
-                    if (text.Contains('{', StringComparison.Ordinal))
+                try
+                {
+                    if (property.Value.ValueKind == JsonValueKind.String)
                     {
-                        foreach (System.Text.RegularExpressions.Match match in Panels.Binding().Matches(text))
+                        string text = property.Value.GetString()!;
+                        bool isDirectPath = DirectPathFields.Contains(property.Name)
+                            || (isDynamicTabs && property.Name == "id");
+                        if (isDirectPath && !text.Contains('{', StringComparison.Ordinal))
                         {
-                            CheckBindingExpression(match.Groups[1].Value, propPath, childItemScope);
+                            CheckBindingExpression(text, propPath);
+                        }
+
+                        if (text.Contains('{', StringComparison.Ordinal))
+                        {
+                            foreach (System.Text.RegularExpressions.Match match in Panels.Binding().Matches(text))
+                            {
+                                CheckBindingExpression(match.Groups[1].Value, propPath);
+                            }
                         }
                     }
+                    else
+                    {
+                        WalkPrivateBindings(property.Value, propPath);
+                    }
                 }
-                else
+                finally
                 {
-                    WalkPrivateBindings(property.Value, propPath, childItemScope);
+                    if (pushesScope)
+                    {
+                        scopeStack.RemoveAt(scopeStack.Count - 1);
+                    }
                 }
             }
         }
 
-        void CheckBindingExpression(string rawExpr, string atPath, bool inItemScope)
+        void CheckBindingExpression(string rawExpr, string atPath)
         {
             string expr = rawExpr.Trim();
             if (expr.StartsWith('!'))
@@ -344,24 +407,183 @@ public sealed class PanelsDomain : ITalesDomain
             }
 
             bool explicitRoot = expr.StartsWith("$.", StringComparison.Ordinal);
-            if (!explicitRoot && inItemScope)
+            string candidate = explicitRoot ? expr[2..] : expr;
+            int dot = candidate.IndexOf('.', StringComparison.Ordinal);
+            string fieldName = dot >= 0 ? candidate[..dot] : candidate;
+            if (!ownPrivate.Contains(fieldName))
             {
                 return;
             }
 
-            string candidate = explicitRoot ? expr[2..] : expr;
-            int dot = candidate.IndexOf('.', StringComparison.Ordinal);
-            string fieldName = dot >= 0 ? candidate[..dot] : candidate;
-            if (ownPrivate.Contains(fieldName))
+            if (!explicitRoot)
             {
-                diagnostics.Add(Problem(
-                    panel,
-                    "panel.private-state",
-                    atPath,
-                    $"Panel '{panel.QualifiedId}' with source \"scripts\" binds private script state field '{fieldName}' of module '{panel.Module}' at {atPath}. Private state fields are excluded from the \"scripts\" projection slice; remove \"private\": true or expose a chosen view with project() and \"source\": \"view:<name>\"."));
+                if (heldNames.Contains(fieldName))
+                {
+                    return;
+                }
+
+                // Match panelBinding.js read(): walk active item scopes from innermost to outermost;
+                // only a shadowed row field or an open/untyped item scope prevents falling back to the panel root.
+                for (int i = scopeStack.Count - 1; i >= 0; i--)
+                {
+                    if (ScopeMayContainField(scopeStack[i], fieldName))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            diagnostics.Add(Problem(
+                panel,
+                "panel.private-state",
+                atPath,
+                $"Panel '{panel.QualifiedId}' with source \"scripts\" binds private script state field '{fieldName}' of module '{panel.Module}' at {atPath}. Private state fields are excluded from the \"scripts\" projection slice; remove \"private\": true or expose a chosen view with project() and \"source\": \"view:<name>\"."));
+        }
+    }
+
+    private static HashSet<string> CollectHeldNames(JsonElement root)
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        Collect(root);
+        return names;
+
+        void Collect(JsonElement node)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement item in node.EnumerateArray())
+                {
+                    Collect(item);
+                }
+
+                return;
+            }
+
+            if (node.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            string? kind = node.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+                ? kindEl.GetString()
+                : null;
+            if (kind is "choice" or "input"
+                && node.TryGetProperty("name", out JsonElement nameEl)
+                && nameEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(nameEl.GetString()))
+            {
+                names.Add(nameEl.GetString()!);
+            }
+
+            if (kind == "grid"
+                && node.TryGetProperty("pick", out JsonElement pickEl)
+                && pickEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(pickEl.GetString()))
+            {
+                names.Add(pickEl.GetString()!);
+            }
+
+            foreach (JsonProperty prop in node.EnumerateObject())
+            {
+                if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                {
+                    Collect(prop.Value);
+                }
             }
         }
     }
+
+    private static ScriptSchemaType? ResolveCollectionItemSchema(
+        string rawPath,
+        List<ScriptSchemaType?> scopeStack,
+        ScriptRecordType? ownRootSchema,
+        Dictionary<string, IReadOnlyList<ScriptStateField>> stateFieldsByModule)
+    {
+        string expr = rawPath.Trim();
+        if (expr.Length == 0)
+        {
+            return null;
+        }
+
+        ScriptSchemaType? current = null;
+        string[] segments;
+        if (expr.StartsWith("$scripts.", StringComparison.Ordinal))
+        {
+            string[] parts = expr["$scripts.".Length..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2 || !stateFieldsByModule.TryGetValue(parts[0], out IReadOnlyList<ScriptStateField>? modFields))
+            {
+                return null;
+            }
+
+            current = new ScriptRecordType(modFields.Select(f => new ScriptRecordField(f.Name, f.Type)).ToArray(), Nullable: false, Open: false);
+            segments = parts[1..];
+        }
+        else if (expr.StartsWith("$.", StringComparison.Ordinal))
+        {
+            current = ownRootSchema;
+            segments = expr[2..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+        }
+        else
+        {
+            segments = expr.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+            {
+                return null;
+            }
+
+            for (int i = scopeStack.Count - 1; i >= 0; i--)
+            {
+                if (TryGetSchemaField(scopeStack[i], segments[0], out ScriptSchemaType? hit))
+                {
+                    current = hit;
+                    segments = segments[1..];
+                    break;
+                }
+            }
+
+            current ??= ownRootSchema;
+        }
+
+        foreach (string seg in segments)
+        {
+            if (!TryGetSchemaField(current, seg, out current))
+            {
+                return null;
+            }
+        }
+
+        return current is ScriptListType list ? list.Item : null;
+    }
+
+    private static bool TryGetSchemaField(ScriptSchemaType? schema, string name, out ScriptSchemaType? fieldType)
+    {
+        if (schema is ScriptRecordType rec)
+        {
+            foreach (ScriptRecordField field in rec.Fields)
+            {
+                if (string.Equals(field.Name, name, StringComparison.Ordinal))
+                {
+                    fieldType = field.Type;
+                    return true;
+                }
+            }
+        }
+
+        fieldType = null;
+        return false;
+    }
+
+    private static bool ScopeMayContainField(ScriptSchemaType? schema, string name) => schema switch
+    {
+        null => true,
+        ScriptAnyJsonType => true,
+        ScriptMapType => true,
+        ScriptRecordType rec => rec.Open || rec.Fields.Any(f => string.Equals(f.Name, name, StringComparison.Ordinal)),
+        ScriptTaggedType tagged => string.Equals(tagged.Tag, name, StringComparison.Ordinal)
+            || tagged.Variants.Values.Any(v => ScopeMayContainField(v, name)),
+        ScriptUnionType union => union.Options.Any(opt => ScopeMayContainField(opt, name)),
+        _ => false,
+    };
 
     /// <summary>Every control among a panel body's controls (including inside sections, tabs, and list row bodies), with its JSON path.</summary>
     private static IEnumerable<(JsonElement Control, string Path)> Controls(JsonElement node, string path)

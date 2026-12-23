@@ -109,6 +109,41 @@ internal static class CoreTargetHelpers
             return null;
         }
 
+        return WrapResolvedItemPlace(
+            runner,
+            parsed,
+            resolvedPlace,
+            areaId,
+            x,
+            y,
+            worldX,
+            worldY,
+            worldZ,
+            extents,
+            nameOverride,
+            kindOverride,
+            displayTokenOverride,
+            localIdOverride,
+            aliases);
+    }
+
+    public static WorldTarget WrapResolvedItemPlace(
+        CampaignRunner runner,
+        EntityPlace parsed,
+        ResolvedItemPlace resolvedPlace,
+        string? areaId = null,
+        int? x = null,
+        int? y = null,
+        double? worldX = null,
+        double? worldY = null,
+        double? worldZ = null,
+        (double HalfX, double HalfY, double Height)? extents = null,
+        string? nameOverride = null,
+        string? kindOverride = null,
+        string? displayTokenOverride = null,
+        string? localIdOverride = null,
+        IReadOnlyList<string>? aliases = null)
+    {
         ItemCopy leaf = resolvedPlace.Copy;
         ResolvedEntity resolved = new()
         {
@@ -972,29 +1007,40 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
         }
 
         CampaignRunner runner = CampaignContext.Of(context).Runner;
-        CampaignState state = runner.State;
-        FloorItem? stack = null;
-        int seen = 0;
-        for (int i = 0; i < state.Features.FloorItems.Count; i++)
-        {
-            FloorItem fi = state.Features.FloorItems[i];
-            if (fi.Area.QualifiedId == parsed.AreaId && fi.X == parsed.X && fi.Y == parsed.Y)
-            {
-                if (seen == parsed.Index)
-                {
-                    stack = fi;
-                    break;
-                }
-
-                seen++;
-            }
-        }
-
-        if (stack is null)
+        ResolvedItemPlace? resolvedPlace = ItemPlaceResolver.TryResolve(runner, parsed, readOnly: context.DiceOrNull is null);
+        if (resolvedPlace?.FloorStack is not FloorItem stack)
         {
             return null;
         }
 
+        return WrapFloor(runner, parsed, resolvedPlace, stack);
+    }
+
+    public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
+    {
+        CampaignRunner runner = CampaignContext.Of(context).Runner;
+        CampaignState state = runner.State;
+        Dictionary<(int X, int Y), int> cellCounts = [];
+        foreach (FloorItem stack in state.Features.FloorItems)
+        {
+            if (!string.Equals(stack.Area.QualifiedId, areaId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            (int, int) key = (stack.X, stack.Y);
+            int idx = cellCounts.GetValueOrDefault(key);
+            cellCounts[key] = idx + 1;
+            EntityPlace place = EntityPlace.FloorItem(areaId, stack.X, stack.Y, idx);
+            if (ItemPlaceResolver.ResolveFloorStack(runner, place, stack.Area, stack) is ResolvedItemPlace resolvedPlace)
+            {
+                yield return WrapFloor(runner, place, resolvedPlace, stack);
+            }
+        }
+    }
+
+    private static WorldTarget WrapFloor(CampaignRunner runner, EntityPlace parsed, ResolvedItemPlace resolvedPlace, FloorItem stack)
+    {
         double? floorWx = stack.WorldX;
         double? floorWy = stack.WorldY;
         double? floorWz = stack.WorldZ;
@@ -1007,28 +1053,7 @@ internal sealed class FloorItemTargetProvider : IWorldTargetProvider
             floorExtents = (0.35, 0.35, 0.35);
         }
 
-        return CoreTargetHelpers.WrapItemPlace(context, parsed, parsed.AreaId, parsed.X, parsed.Y, floorWx, floorWy, floorWz, floorExtents);
-    }
-
-    public IEnumerable<WorldTarget> EnumerateSpatial(DomainContext context, string areaId)
-    {
-        CampaignState state = CampaignContext.Of(context).Campaign;
-        Dictionary<(int X, int Y), int> cellCounts = [];
-        foreach (FloorItem stack in state.Features.FloorItems)
-        {
-            if (!string.Equals(stack.Area.QualifiedId, areaId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            (int, int) key = (stack.X, stack.Y);
-            int idx = cellCounts.GetValueOrDefault(key);
-            cellCounts[key] = idx + 1;
-            if (Resolve(context, EntityPlace.FloorItem(areaId, stack.X, stack.Y, idx).Key) is WorldTarget target)
-            {
-                yield return target;
-            }
-        }
+        return CoreTargetHelpers.WrapResolvedItemPlace(runner, parsed, resolvedPlace, stack.Area.QualifiedId, stack.X, stack.Y, floorWx, floorWy, floorWz, floorExtents);
     }
 
     public IEnumerable<string> EnumerateChildren(DomainContext context, string place)
