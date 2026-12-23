@@ -107,7 +107,11 @@ public sealed class Loot(CampaignRunner runner)
         Dictionary<Definition, decimal> currencies = [];
         List<ItemCopy> copies = [];
         RollLootTableInto(table, dice, currencies, copies, depth: 0);
-        character.Pack.AddCopies(copies);
+        foreach (ItemCopy copy in copies)
+        {
+            character.Pack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
+        }
+
         foreach ((Definition coin, decimal amount) in currencies.Where(rolled => rolled.Value > 0))
         {
             character.Balances[coin.Id] = character.Balances.GetValueOrDefault(coin.Id) + amount;

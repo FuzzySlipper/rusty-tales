@@ -355,7 +355,8 @@ public sealed record PackRules(
     /// <summary>
     /// Puts every carried item where these rules keep it: members' packs into
     /// the shared one, or the shared pack's items out to the members. Run when
-    /// a party forms, a member joins or a save loads.
+    /// a party forms, a member joins or a save loads. Someone made before they joined was packed without a grid, so
+    /// anything of theirs that lies over something else is moved.
     /// </summary>
     public void Settle(CampaignState state)
     {
@@ -363,11 +364,20 @@ public sealed record PackRules(
         {
             foreach (Character member in state.Party)
             {
-                state.Inventory.AddCopies(member.Pack.Copies);
+                foreach (ItemCopy copy in member.Pack.Copies)
+                {
+                    state.Inventory.AddRect(copy, Columns, Spaces);
+                }
+
                 member.Pack.Clear();
             }
 
             return;
+        }
+
+        foreach (Character member in state.Party)
+        {
+            member.Pack.Separate(Columns, Spaces);
         }
 
         if (state.Party.Count == 0 || state.Inventory.Count == 0)

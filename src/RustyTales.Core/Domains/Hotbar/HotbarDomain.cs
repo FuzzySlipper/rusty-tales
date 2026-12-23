@@ -1462,10 +1462,23 @@ public sealed class HotbarDomain : ITalesDomain
                 {
                     Character fromChar = runner.State.Party[actorMember - 1];
                     Character toChar = runner.State.Party[targetMember - 1];
+                    if (!runner.Packs.Shared && fromChar.Pack.Copies.FirstOrDefault(held => held.Item == itemDef) is ItemCopy offered)
+                    {
+                        if (!runner.Packs.HasRoomFor(runner.State, itemDef, toChar))
+                        {
+                            return Refuse(facts, $"{toChar.Name}'s pack has no room for {offered.DisplayName}.");
+                        }
+
+                        if (runner.Packs.WeightRefusal(runner, toChar, offered.TotalWeight) is string overweight)
+                        {
+                            return Refuse(facts, overweight);
+                        }
+                    }
+
                     if (TryTakeFromPack(fromChar.Pack, itemDef, out ItemCopy? copy)
                         || TryTakeFromPack(runner.State.Inventory, itemDef, out copy))
                     {
-                        toChar.Pack.Add(copy!);
+                        runner.Packs.Stow(runner.State, copy!, toChar);
                         runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
                         facts.Add(new TextFact($"{fromChar.Name} hands {copy!.DisplayName} to {toChar.Name}."));
                         return "portrait";

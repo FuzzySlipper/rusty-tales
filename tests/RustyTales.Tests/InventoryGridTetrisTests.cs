@@ -74,6 +74,76 @@ public sealed class InventoryGridTetrisTests
         Assert.Equal(armor, state.Inventory[2]);
     }
 
+    /// <summary>However an item comes into a pack, it lies over nothing else there, or stays where it was.</summary>
+    [Fact]
+    public void WhateverComesIntoAPackLiesOverNothingElse()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = ModuleLoader.Load(WriteTetrisFixture(scratch, shared: false), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 21));
+        runner.Begin(DeterministicRandom.Shared);
+        Definition Item(string id) => rules.OfType(DefinitionTypes.Item).Single(item => item.Id == id);
+        IReadOnlyList<PlayFact> Do(string command) => runner.Execute(command, DeterministicRandom.Shared);
+        (Character hero, Character friend) = (runner.State.Party[0], runner.State.Party[1]);
+
+        // The hero starts with a shield, a ring and a shield again, listed one after another.
+        Apart(hero.Pack, 3);
+
+        // Given by an event: a 2x3 armour beside a shield in the first two columns.
+        friend.Pack.Clear();
+        friend.Pack.Put(0, Item("kite_shield"));
+        Assert.DoesNotContain(Do("give-armor"), fact => fact is RefusedFact);
+        Assert.Equal("plate_armor", friend.Pack[2]?.Id);
+        Apart(friend.Pack, 2);
+
+        // Dropped, and picked up again where the first empty cell is under the shield.
+        Assert.DoesNotContain(Do("drop 2 plate_armor"), fact => fact is RefusedFact);
+        Assert.DoesNotContain(Do("take 2 plate_armor"), fact => fact is RefusedFact);
+        Assert.Equal("plate_armor", friend.Pack[2]?.Id);
+
+        // Handed over by dragging it onto someone.
+        hero.Pack.Clear();
+        hero.Pack.Put(0, Item("kite_shield"));
+        Assert.DoesNotContain(Do("ui-drop item rules:plate_armor portrait 1 2 -"), fact => fact is RefusedFact);
+        Assert.Equal("plate_armor", hero.Pack[2]?.Id);
+        Assert.Equal(1, friend.Pack.Count);
+
+        // With single cells free but no room for it, it stays where it is, handed over or lying on the floor.
+        friend.Pack.Clear();
+        for (int cell = 0; cell < 60; cell += 2)
+        {
+            friend.Pack.Put(cell, Item("gold_ring"));
+        }
+
+        Assert.Contains(Do("ui-drop item rules:plate_armor portrait 2 1 -"), fact => fact is RefusedFact);
+        Assert.Equal((2, 30), (hero.Pack.Count, friend.Pack.Count));
+        Do("drop 1 plate_armor");
+        Assert.Contains(Do("take 2 plate_armor"), fact => fact is RefusedFact);
+        Assert.Single(runner.State.Features.FloorItems);
+        Assert.Equal(30, friend.Pack.Count);
+    }
+
+    /// <summary>Every item there is, each in cells of its own within the ten columns.</summary>
+    private static void Apart(Pack pack, int count)
+    {
+        Assert.Equal(count, pack.Count);
+        List<(int X, int Y)> covered = [];
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack[cell] is Definition item)
+            {
+                (int w, int h) = PackRules.ItemSize(item);
+                Assert.True((cell % 10) + w <= 10, $"{item.Id} at {cell} sticks out");
+                covered.AddRange(from x in Enumerable.Range(cell % 10, w) from y in Enumerable.Range(cell / 10, h) select (x, y));
+            }
+        }
+
+        Assert.Equal(covered.Count, covered.Distinct().Count());
+    }
+
     [Fact]
     public void SessionProjection_ExposesPackGridOptionsAndItemFootprints()
     {
@@ -122,7 +192,7 @@ public sealed class InventoryGridTetrisTests
         Assert.Contains(set.Diagnostics, d => d.Rule == "item.size");
     }
 
-    private static string WriteTetrisFixture(TempModules scratch, bool invalidSize = false)
+    private static string WriteTetrisFixture(TempModules scratch, bool invalidSize = false, bool shared = true)
     {
         Rules.WriteSmallRuleset(scratch);
         scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
@@ -162,7 +232,7 @@ public sealed class InventoryGridTetrisTests
 
         scratch.Module("tetris-art", "assets");
         string camp = scratch.Module("tetris-camp", "campaign");
-        scratch.Write("tetris-camp/module.json", """
+        scratch.Write("tetris-camp/module.json", $$"""
             {
               "format": 1,
               "id": "tetris-camp",
@@ -173,10 +243,11 @@ public sealed class InventoryGridTetrisTests
                 { "id": "rules", "version": ">=0.1.0" },
                 { "id": "tetris-art", "version": ">=0.1.0" }
               ],
-              "provenance": "Test fixture."
+              "provenance": "Test fixture."{{(shared ? "" : """, "scripts": { "files": ["scripts/give.ts"] }""")}}
             }
             """);
-        scratch.Write("tetris-camp/world.json", """
+        scratch.Write("tetris-camp/scripts/out/give.js", """command("give-armor", () => op({ op: "apply", creature: "tetris-camp.friend", do: { op: "give_item", item: "rules:plate_armor" } }));""");
+        scratch.Write("tetris-camp/world.json", $$"""
             [
               {
                 "type": "character",
@@ -185,8 +256,9 @@ public sealed class InventoryGridTetrisTests
                 "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
-                "belongings": { "balances": { "gold": 50 } }
+                "belongings": { "balances": { "gold": 50 }{{(shared ? "" : """, "pack": ["rules:kite_shield", "rules:gold_ring", "rules:kite_shield"]""")}} }
               },
+              { "type": "character", "id": "friend", "extends": "tetris-camp:hero", "name": "Friend" },
               {
                 "type": "area",
                 "id": "hall",
@@ -200,9 +272,9 @@ public sealed class InventoryGridTetrisTests
                 "name": "Tetris Pack Test",
                 "start": { "area": "tetris-camp:hall", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": ["hero"],
+                "starting_party": ["hero"{{(shared ? "" : ", \"friend\"")}}],
                 "inventory": {
-                  "shared": true,
+                  "shared": {{(shared ? "true" : "false")}},
                   "spaces": 60,
                   "columns": 10,
                   "show_coords": false,

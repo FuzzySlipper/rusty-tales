@@ -185,7 +185,7 @@ public sealed partial class CampaignRunner
         string? refusal = null;
         bool Take(ItemCopy copy)
         {
-            if (!WorldInteraction.TryStowIntoPartyPack(this, copy, out string? why))
+            if (!WorldInteraction.TryStowIntoPartyPack(this, copy, out string? why, out _))
             {
                 refusal ??= why ?? $"could not take everything from {from.Name} (pack full).";
                 return false;

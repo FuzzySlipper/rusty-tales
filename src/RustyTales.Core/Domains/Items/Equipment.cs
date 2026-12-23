@@ -1786,7 +1786,14 @@ public sealed class Equipment(CampaignRunner runner)
             targetPack = dest.Pack;
             if (dest.Cell is int explicitCell)
             {
-                if (targetPack.CopyAt(explicitCell) is not null)
+                (int width, int height) = PackRules.ItemSize(child.Item);
+                if (!targetPack.CanPlaceRect(explicitCell, width, height, runner.Packs.Columns, runner.Packs.Spaces, ignoreOrigin: null, out List<int> covered, out string? bounds))
+                {
+                    facts.Add(new RefusedFact($"{child.DisplayName} doesn't fit at {dest.Label}: {bounds}."));
+                    return;
+                }
+
+                if (covered.Count > 0)
                 {
                     facts.Add(new RefusedFact($"{dest.Label} is occupied."));
                     return;
@@ -1796,7 +1803,7 @@ public sealed class Equipment(CampaignRunner runner)
             }
             else
             {
-                targetCell = targetPack.FreeCell(runner.Packs.Spaces);
+                targetCell = FreeCellFor(child, targetPack);
                 if (targetCell < 0)
                 {
                     facts.Add(new RefusedFact($"{Capital(dest.Label)} is full ({runner.Packs.Spaces} spaces)."));
@@ -1809,7 +1816,7 @@ public sealed class Equipment(CampaignRunner runner)
         else
         {
             targetPack = containerRef.RootPack;
-            targetCell = targetPack.FreeCell(runner.Packs.Spaces);
+            targetCell = FreeCellFor(child, targetPack);
             if (targetCell < 0)
             {
                 facts.Add(new RefusedFact($"The pack is full ({runner.Packs.Spaces} spaces)."));
@@ -1836,6 +1843,13 @@ public sealed class Equipment(CampaignRunner runner)
         targetPack.Put(targetCell, child);
         MarkSystemicClockDirty();
         facts.Add(new StowedFact(child.Item, targetLabel, child.DisplayName));
+    }
+
+    /// <summary>The first cell of <paramref name="pack"/> where <paramref name="copy"/> fits by its size, or -1.</summary>
+    private int FreeCellFor(ItemCopy copy, Pack pack)
+    {
+        (int width, int height) = PackRules.ItemSize(copy.Item);
+        return pack.FindFreeRect(width, height, runner.Packs.Columns, runner.Packs.Spaces);
     }
 
     /// <summary>Lists the contents, nested containers, and weight of the container at <paramref name="containerToken"/>.</summary>

@@ -363,41 +363,15 @@ public sealed class Puzzles(CampaignRunner runner)
             return false;
         }
 
-        Character? recipient;
-        Pack targetPack;
-        if (runner.Packs.Shared)
-        {
-            if (State.Inventory.FreeCell(runner.Packs.Spaces) < 0)
-            {
-                facts.Add(new RefusedFact("the party pack is full."));
-                return false;
-            }
-
-            targetPack = State.Inventory;
-            recipient = State.Party.Count > 0 ? State.Party[0] : null;
-        }
-        else
-        {
-            recipient = State.Party.FirstOrDefault(c => c.Pack.FreeCell(runner.Packs.Spaces) >= 0);
-            if (recipient is null)
-            {
-                facts.Add(new RefusedFact("every party member's pack is full."));
-                return false;
-            }
-
-            targetPack = recipient.Pack;
-        }
-
         ItemCopy pickedCopy = chosen.Copy;
-        if (runner.Packs.WeightRefusal(runner, recipient, pickedCopy.TotalWeight) is string overweight)
+        if (!WorldInteraction.TryStowIntoPartyPack(runner, pickedCopy, out string? refusal, out Character? recipient))
         {
-            facts.Add(new RefusedFact(overweight));
+            facts.Add(new RefusedFact(refusal!));
             return false;
         }
 
         RemoveFloorItem(chosen, 1);
-        targetPack.Add(pickedCopy);
-        string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
+        string who = recipient?.Name ?? "The party";
         facts.Add(new TextFact($"{who} picks up {pickedCopy.DisplayName}."));
         SyncWeightedTriggers(State.Area, dice, facts);
         return true;
@@ -441,57 +415,20 @@ public sealed class Puzzles(CampaignRunner runner)
             }
         }
 
-        Character? recipient = null;
-        Pack targetPack;
-        if (runner.Packs.Shared)
+        if (!runner.Packs.Shared && member is int explicitMember && !runner.Equipment.TryPartyMember(explicitMember, "take", out _, facts))
         {
-            if (State.Inventory.FreeCell(runner.Packs.Spaces) < 0)
-            {
-                facts.Add(new RefusedFact("the party pack is full."));
-                return;
-            }
-
-            targetPack = State.Inventory;
-            recipient = member is int m && m >= 1 && m <= State.Party.Count ? State.Party[m - 1] : (State.Party.Count > 0 ? State.Party[0] : null);
-        }
-        else if (member is int explicitMember)
-        {
-            if (!runner.Equipment.TryPartyMember(explicitMember, "take", out Character chosenMember, facts))
-            {
-                return;
-            }
-
-            if (chosenMember.Pack.FreeCell(runner.Packs.Spaces) < 0)
-            {
-                facts.Add(new RefusedFact($"{chosenMember.Name}'s pack is full."));
-                return;
-            }
-
-            recipient = chosenMember;
-            targetPack = chosenMember.Pack;
-        }
-        else
-        {
-            recipient = State.Party.FirstOrDefault(c => c.Pack.FreeCell(runner.Packs.Spaces) >= 0);
-            if (recipient is null)
-            {
-                facts.Add(new RefusedFact("every party member's pack is full."));
-                return;
-            }
-
-            targetPack = recipient.Pack;
+            return;
         }
 
         ItemCopy pickedCopy = chosen.Copy;
-        if (runner.Packs.WeightRefusal(runner, recipient, pickedCopy.TotalWeight) is string overweight)
+        if (!WorldInteraction.TryStowIntoPartyPack(runner, pickedCopy, out string? refusal, out Character? recipient, preferredMember: member))
         {
-            facts.Add(new RefusedFact(overweight));
+            facts.Add(new RefusedFact(refusal!));
             return;
         }
 
         RemoveFloorItem(chosen, 1);
-        targetPack.Add(pickedCopy);
-        string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
+        string who = recipient?.Name ?? "The party";
         facts.Add(new TextFact($"{who} picks up {pickedCopy.DisplayName}."));
         SyncWeightedTriggers(State.Area, dice, facts);
     }
@@ -594,17 +531,14 @@ public sealed class Puzzles(CampaignRunner runner)
         }
 
         ItemCopy picked = resolved.Copy;
-        if (!WorldInteraction.TryStowIntoPartyPack(runner, picked, out string? refusal, preferredMember: member))
+        if (!WorldInteraction.TryStowIntoPartyPack(runner, picked, out string? refusal, out Character? recipient, preferredMember: member))
         {
-            facts.Add(new RefusedFact(refusal ?? "every party member's pack is full."));
+            facts.Add(new RefusedFact(refusal!));
             return;
         }
 
         resolved.Take();
-        string who = member is int m && m >= 1 && m <= State.Party.Count
-            ? State.Party[m - 1].Name
-            : (State.Party.Count > 0 ? State.Party[0].Name : "The party");
-        facts.Add(new TextFact($"{who} picks up {picked.DisplayName}."));
+        facts.Add(new TextFact($"{recipient?.Name ?? "The party"} picks up {picked.DisplayName}."));
         SyncWeightedTriggers(State.Area, dice, facts);
     }
 

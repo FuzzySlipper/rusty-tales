@@ -752,7 +752,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                             continue;
                         }
 
-                        targetPack.Add(copy);
+                        targetPack.AddRect(copy, runner.Packs.Columns, runner.Packs.Spaces);
                         lastCopy = copy;
                     }
 

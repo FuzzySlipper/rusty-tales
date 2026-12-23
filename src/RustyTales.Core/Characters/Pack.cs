@@ -5,8 +5,8 @@ namespace RustyTales.Core.Characters;
 
 /// <summary>
 /// Items carried in a grid: each cell holds one <see cref="ItemCopy"/> or nothing,
-/// numbered from 0 here and from 1 in commands. Adding fills the first empty cell,
-/// or a new one past the last; how many spaces a pack should have is the
+/// numbered from 0 here and from 1 in commands. <see cref="Add(ItemCopy)"/> fills the first empty cell,
+/// or a new one past the last, whatever the items' sizes; <see cref="AddRect"/> is for a pack someone plays with. How many spaces a pack should have is the
 /// campaign's rule (<see cref="Campaigns.PackRules"/>), which commands check
 /// before they fill one. Enumerating it gives the item definitions, in cell order.
 /// </summary>
@@ -54,14 +54,6 @@ public sealed class Pack : IEnumerable<Definition>
         foreach (Definition item in items)
         {
             Add(item);
-        }
-    }
-
-    public void AddCopies(IEnumerable<ItemCopy> copies)
-    {
-        foreach (ItemCopy copy in copies)
-        {
-            Add(copy);
         }
     }
 
@@ -121,20 +113,6 @@ public sealed class Pack : IEnumerable<Definition>
         List<ItemCopy?> cells = [.. other._cells];
         _cells.Clear();
         _cells.AddRange(cells);
-    }
-
-    /// <summary>The first empty cell among the first <paramref name="spaces"/>, or -1 when they are all full.</summary>
-    public int FreeCell(int spaces)
-    {
-        for (int cell = 0; cell < spaces; cell++)
-        {
-            if (this[cell] is null)
-            {
-                return cell;
-            }
-        }
-
-        return -1;
     }
 
     /// <summary>
@@ -309,6 +287,43 @@ public sealed class Pack : IEnumerable<Definition>
         }
 
         return Add(copy);
+    }
+
+    /// <summary>Moves whatever lies over an item before it, or past the last column, to where it fits.</summary>
+    internal void Separate(int columns, int spaces)
+    {
+        int cols = Math.Max(1, columns);
+        Pack settled = new();
+        List<ItemCopy> moved = [];
+        for (int cell = 0; cell < _cells.Count; cell++)
+        {
+            if (_cells[cell] is not ItemCopy copy)
+            {
+                continue;
+            }
+
+            (int w, int h) = Campaigns.PackRules.ItemSize(copy.Item);
+            if (settled.CanPlaceRect(cell, Math.Min(w, cols), h, cols, int.MaxValue, ignoreOrigin: null, out List<int> under, out _) && under.Count == 0)
+            {
+                settled.Put(cell, copy);
+            }
+            else
+            {
+                moved.Add(copy);
+            }
+        }
+
+        if (moved.Count == 0)
+        {
+            return;
+        }
+
+        foreach (ItemCopy copy in moved)
+        {
+            settled.AddRect(copy, cols, spaces);
+        }
+
+        Replace(settled);
     }
 
     /// <summary>Another pack with the same items in the same cells, to try something out in.</summary>

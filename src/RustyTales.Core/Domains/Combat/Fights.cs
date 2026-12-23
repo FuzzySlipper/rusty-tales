@@ -279,7 +279,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
         else
         {
-            taker.Pack.Add(item);
+            taker.Pack.AddRect(item, runner.Packs.Columns, runner.Packs.Spaces);
         }
     }
 

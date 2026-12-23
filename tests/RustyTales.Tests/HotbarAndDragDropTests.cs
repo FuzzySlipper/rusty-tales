@@ -227,11 +227,10 @@ public sealed class HotbarAndDragDropTests
         runner.Execute("ui-drop spell rules:mend hotbar 3 1 -", random);
         Assert.Equal("rules:mend", HotbarDomain.StateOf(runner.State.Domains).SlotsFor(runner.State.Party[0].Id)[3].Id);
 
-        // 2. Portrait drop transfers flint from Ada (1) to Brom (2), and casts mend from Ada (1) onto Brom (2)!
-        Assert.Empty(runner.State.Party[1].Pack.Copies);
+        // 2. Portrait drop leaves flint in the pack Ada (1) and Brom (2) share, and casts mend from Ada (1) onto Brom (2)!
         runner.Execute("ui-drop item rules:flint portrait 2 1 -", random);
-        Assert.Single(runner.State.Party[1].Pack.Copies);
-        Assert.Equal("rules:flint", runner.State.Party[1].Pack.Copies.First().Item.QualifiedId);
+        Assert.Empty(runner.State.Party[1].Pack.Copies);
+        Assert.Single(runner.State.Inventory.Copies, copy => copy.Item.QualifiedId == "rules:flint");
 
         decimal bromHpBefore = runner.State.Party[1].Tracks["hit_points"].Current!.Value;
         runner.Execute("ui-drop spell rules:mend portrait 2 1 -", random);

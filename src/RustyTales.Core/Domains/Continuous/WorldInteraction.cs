@@ -539,7 +539,7 @@ public static class WorldInteraction
                     continue;
                 }
 
-                if (!TryStowIntoPartyPack(runner, pickup.Copy, out _))
+                if (!TryStowIntoPartyPack(runner, pickup.Copy, out _, out _))
                 {
                     continue;
                 }
@@ -1049,7 +1049,7 @@ public static class WorldInteraction
                 return;
             }
 
-            if (!TryStowIntoPartyPack(runner, dropped.Copy, out string? refusal))
+            if (!TryStowIntoPartyPack(runner, dropped.Copy, out string? refusal, out _))
             {
                 facts.Add(new RefusedFact(refusal ?? "The party's packs are full."));
                 return;
@@ -2249,9 +2249,11 @@ public static class WorldInteraction
         return false;
     }
 
-    internal static bool TryStowIntoPartyPack(CampaignRunner runner, ItemCopy copy, out string? refusal, int? preferredMember = null)
+    /// <summary>Puts <paramref name="copy"/> where it fits in the shared pack, <paramref name="preferredMember"/>'s, or the first member's with room, and says whose hands it went through; or why it can't.</summary>
+    internal static bool TryStowIntoPartyPack(CampaignRunner runner, ItemCopy copy, out string? refusal, out Character? recipient, int? preferredMember = null)
     {
         refusal = null;
+        recipient = null;
         CampaignState state = runner.State;
         (int w, int h) = PackRules.ItemSize(copy.Item);
         int cols = runner.Packs.Columns;
@@ -2266,7 +2268,7 @@ public static class WorldInteraction
                 return false;
             }
 
-            Character? recipient = preferredMember is int m && m >= 1 && m <= state.Party.Count
+            recipient = preferredMember is int m && m >= 1 && m <= state.Party.Count
                 ? state.Party[m - 1]
                 : (state.Party.Count > 0 ? state.Party[0] : null);
             if (runner.Packs.WeightRefusal(runner, recipient, copy.TotalWeight) is string overweight)
@@ -2302,6 +2304,7 @@ public static class WorldInteraction
             }
 
             chosen.Pack.Put(free, copy);
+            recipient = chosen;
             return true;
         }
 
@@ -2321,6 +2324,7 @@ public static class WorldInteraction
             }
 
             candidate.Pack.Put(free, copy);
+            recipient = candidate;
             return true;
         }
 
