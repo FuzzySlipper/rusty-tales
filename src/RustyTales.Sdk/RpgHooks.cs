@@ -339,11 +339,21 @@ public static class RpgHooks
             new("count", NullableNumber),
             new("identified", NullableBoolean),
             new("cursed", NullableBoolean),
-            new("display_name", NullableString),
             new("owner", NullableString),
             new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
-            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
             new("contents", new ScriptListType(ScriptAnyJsonType.Optional, Nullable: true)),
+            new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("conditions", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("condition_values", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+            new("condition_expiry_steps", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_expiry_days", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_expiry_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_expiry_game_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_next_emit_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_next_turn_ms", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_expiry_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_emit_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
+            new("condition_turn_held_at", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
         ]),
     ]);
 
@@ -353,7 +363,11 @@ public static class RpgHooks
         new("ruleset", CharacterModuleStampSchema with { Nullable = true }),
         new("modules", new ScriptListType(CharacterModuleStampSchema, Nullable: true)),
         new("definition", NullableString),
-        new("acts_as", NullableString),
+        new("acts_as", new ScriptRecordType(
+        [
+            new("class", NullableString),
+            new("level", NullableNumber),
+        ], Nullable: true)),
         new("id", NullableString),
         new("capabilities", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
         new("race", NullableString),
@@ -497,13 +511,29 @@ public static class RpgHooks
     private static ScriptRecordType CanonicalCharacterSchema { get; } = new(
         [new("name", ScriptPrimitiveType.String), .. CanonicalCharacterCommonFields]);
 
-    private static ScriptRecordType CharacterImportAnswerSchema { get; } = new(
+    private static ScriptSchemaType CharacterImportAnswerSchema { get; } = new ScriptUnionType(
     [
-        new("character", CanonicalCharacterSchema with { Nullable = true }),
-        new("name", NullableString),
-        .. CanonicalCharacterCommonFields,
-        new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-        new("error", NullableString),
+        new ScriptRecordType(
+        [
+            new("character", CanonicalCharacterSchema),
+            new("story_flags", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
+            new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
+            new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+            new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("error", NullableString),
+        ]),
+        new ScriptRecordType(
+        [
+            new("name", ScriptPrimitiveType.String),
+            .. CanonicalCharacterCommonFields,
+            new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+            new("error", NullableString),
+        ]),
+        new ScriptRecordType(
+        [
+            new("error", ScriptPrimitiveType.String),
+            new("log", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        ]),
     ]);
 
     private static ScriptRecordType CombatScheduleSlotSchema { get; } = new(

@@ -226,10 +226,24 @@ public sealed class PanelsDomain : ITalesDomain
         "options",
         "remember_by",
         "meter",
-        "tone",
         "row",
         "col",
     };
+
+    private static readonly ScriptRecordType GridRowAxisSchema = new(
+        [new("row", ScriptPrimitiveType.Number)],
+        Nullable: false,
+        Open: false);
+
+    private static readonly ScriptRecordType GridColAxisSchema = new(
+        [new("col", ScriptPrimitiveType.Number)],
+        Nullable: false,
+        Open: false);
+
+    private static readonly ScriptRecordType GridCoordSchema = new(
+        [new("row", ScriptPrimitiveType.Number), new("col", ScriptPrimitiveType.Number)],
+        Nullable: false,
+        Open: false);
 
     private static readonly HashSet<string> ListItemFields = new(StringComparer.Ordinal)
     {
@@ -330,19 +344,55 @@ public sealed class PanelsDomain : ITalesDomain
             foreach (JsonProperty property in node.EnumerateObject())
             {
                 string propPath = $"{path}.{property.Name}";
-                bool pushesScope = itemFields is not null && itemFields.Contains(property.Name);
-                if (pushesScope)
+                bool pushesScope = false;
+                if (kind == "grid" && property.Name == "rows_label")
                 {
-                    scopeStack.Add(pushedItemSchema);
+                    scopeStack.Add(GridRowAxisSchema);
+                    pushesScope = true;
+                }
+                else if (kind == "grid" && property.Name == "cols_label")
+                {
+                    scopeStack.Add(GridColAxisSchema);
+                    pushesScope = true;
+                }
+                else if (kind == "grid" && property.Name == "empty")
+                {
+                    scopeStack.Add(GridCoordSchema);
+                    pushesScope = true;
+                }
+                else if (kind == "grid" && property.Name == "place")
+                {
+                    ScriptSchemaType cellType = pushedItemSchema ?? ScriptAnyJsonType.Optional;
+                    scopeStack.Add(new ScriptRecordType(
+                        [new("from", cellType), new("to", cellType)],
+                        Nullable: false,
+                        Open: false));
+                    pushesScope = true;
+                }
+                else if (itemFields is not null && itemFields.Contains(property.Name))
+                {
+                    if (kind == "grid" && property.Name is not ("row" or "col"))
+                    {
+                        scopeStack.Add(GridCoordSchema);
+                        scopeStack.Add(pushedItemSchema);
+                        pushesScope = true;
+                    }
+                    else
+                    {
+                        scopeStack.Add(pushedItemSchema);
+                        pushesScope = true;
+                    }
                 }
 
+                bool pushedGridCoord = kind == "grid" && itemFields is not null && itemFields.Contains(property.Name) && property.Name is not ("row" or "col");
                 try
                 {
                     if (property.Value.ValueKind == JsonValueKind.String)
                     {
                         string text = property.Value.GetString()!;
                         bool isDirectPath = DirectPathFields.Contains(property.Name)
-                            || (isDynamicTabs && property.Name == "id");
+                            || (isDynamicTabs && property.Name == "id")
+                            || (kind == "grid" && property.Name == "tone");
                         if (isDirectPath && !text.Contains('{', StringComparison.Ordinal))
                         {
                             CheckBindingExpression(text, propPath);
@@ -366,6 +416,10 @@ public sealed class PanelsDomain : ITalesDomain
                     if (pushesScope)
                     {
                         scopeStack.RemoveAt(scopeStack.Count - 1);
+                        if (pushedGridCoord)
+                        {
+                            scopeStack.RemoveAt(scopeStack.Count - 1);
+                        }
                     }
                 }
             }
@@ -475,7 +529,7 @@ public sealed class PanelsDomain : ITalesDomain
                 names.Add(nameEl.GetString()!);
             }
 
-            if (kind == "grid"
+            if (kind is "grid" or "list"
                 && node.TryGetProperty("pick", out JsonElement pickEl)
                 && pickEl.ValueKind == JsonValueKind.String
                 && !string.IsNullOrWhiteSpace(pickEl.GetString()))

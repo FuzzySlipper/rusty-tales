@@ -299,6 +299,103 @@ public sealed class BatchFProjectionTraceUiTests
     }
 
     [Fact]
+    public void PanelBindingPrivateScriptState_AllowsListPicks_GridAxisLabels_And_LiteralBadgeTones_WhileRejectingExplicitRootPrivatePaths()
+    {
+        using TempModules scratch = new();
+        string extraState = """
+              "targets": {
+                "type": { "list": { "record": { "name": "string" } } },
+                "default": [{ "name": "Guard" }]
+              },
+              "cells": {
+                "type": { "list": { "record": { "r": "number", "c": "number", "name": "string" } } },
+                "default": [{ "r": 0, "c": 0, "name": "Safe" }]
+              },
+              "target": { "type": "string", "default": "secret-target", "private": true },
+              "row": { "type": "number", "default": 9, "private": true },
+              "col": { "type": "number", "default": 9, "private": true },
+              "good": { "type": "string", "default": "secret-good", "private": true }
+            """;
+
+        string validPanel = """
+            {
+              "type": "panel",
+              "id": "valid_pick_axis_badge",
+              "title": "Valid",
+              "source": "scripts",
+              "body": [
+                {
+                  "kind": "list",
+                  "items": "targets",
+                  "label": "{name}",
+                  "pick": "target",
+                  "badges": [
+                    { "text": "Ready", "tone": "good" }
+                  ]
+                },
+                {
+                  "kind": "text",
+                  "text": "Picked: {target.name}"
+                },
+                {
+                  "kind": "grid",
+                  "cells": "cells",
+                  "row": "r",
+                  "col": "c",
+                  "label": "{name} ({row},{col})",
+                  "rows_label": "Rank {row}",
+                  "cols_label": "File {col}",
+                  "empty": "{row}:{col}"
+                }
+              ]
+            }
+            """;
+        (_, _, string validCampDir) = CreatePrivateStateModules(scratch, validPanel, extraState);
+        ModuleSet validLoaded = ModuleSets.Load(validCampDir, [scratch.Root], TalesDomains.Default);
+        Assert.True(validLoaded.IsValid, string.Join(Environment.NewLine, validLoaded.Diagnostics));
+
+        // Explicit root paths to those same private fields (`$.target`, `$.row`, `$.good`) MUST still be rejected!
+        using TempModules scratchBad = new();
+        string explicitRootPanel = """
+            {
+              "type": "panel",
+              "id": "explicit_root_leak",
+              "title": "Leak",
+              "source": "scripts",
+              "body": [
+                {
+                  "kind": "list",
+                  "items": "targets",
+                  "label": "{name}",
+                  "pick": "target"
+                },
+                {
+                  "kind": "text",
+                  "text": "Leaked: {$.target}"
+                },
+                {
+                  "kind": "grid",
+                  "cells": "cells",
+                  "row": "r",
+                  "col": "c",
+                  "label": "{name}",
+                  "rows_label": "Rank {$.row}",
+                  "tone": "$.good"
+                }
+              ]
+            }
+            """;
+        (_, _, string badCampDir) = CreatePrivateStateModules(scratchBad, explicitRootPanel, extraState);
+        ModuleSet badLoaded = ModuleSets.Load(badCampDir, [scratchBad.Root], TalesDomains.Default);
+        Assert.False(badLoaded.IsValid);
+        List<ModuleDiagnostic> badDiags = badLoaded.Diagnostics.Where(d => d.Rule == "panel.private-state").ToList();
+        Assert.Equal(3, badDiags.Count);
+        Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[1].text", StringComparison.Ordinal) == true);
+        Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[2].rows_label", StringComparison.Ordinal) == true);
+        Assert.Contains(badDiags, d => d.JsonPath?.EndsWith(".body[2].tone", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public void SessionProjection_BodyMotionClockStepReusesUnchangedSlicesAndPreservesParity()
     {
         using TempModules scratch = new();

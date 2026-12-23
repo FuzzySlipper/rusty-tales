@@ -282,6 +282,19 @@ public sealed class BatchGTypedHooksAndDedupTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "blessed", "name": "Blessed" },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "lists": { "scout": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1",
+                "casting_time": "1",
+                "field": { "target": "self", "text": "Spark." },
+                "description": "Spark."
+              },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
             ]
@@ -367,6 +380,19 @@ public sealed class BatchGTypedHooksAndDedupTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "economy", "id": "std", "sell_fraction": 0.5 },
               { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "blessed", "name": "Blessed" },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "lists": { "scout": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1",
+                "casting_time": "1",
+                "field": { "target": "self", "text": "Spark." },
+                "description": "Spark."
+              },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
               { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
@@ -507,6 +533,19 @@ public sealed class BatchGTypedHooksAndDedupTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "blessed", "name": "Blessed" },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "lists": { "scout": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1",
+                "casting_time": "1",
+                "field": { "target": "self", "text": "Spark." },
+                "description": "Spark."
+              },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item_state", "id": "lit", "value_type": "boolean", "initial": "false" },
               { "type": "item", "id": "torch", "name": "Torch", "kind": "tool", "weight": 1, "cost": 1, "currency": "gp", "state": { "lit": "false" } },
@@ -601,6 +640,19 @@ public sealed class BatchGTypedHooksAndDedupTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
+              { "type": "condition", "id": "blessed", "name": "Blessed" },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "lists": { "scout": 1 },
+                "range": "touch",
+                "duration": "instant",
+                "area": "1",
+                "casting_time": "1",
+                "field": { "target": "self", "text": "Spark." },
+                "description": "Spark."
+              },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "tonic", "name": "Tonic", "kind": "consumable", "weight": 1, "cost": 5, "currency": "gp", "use": { "target": "ally", "text": "Refreshed." } },
               {
@@ -640,6 +692,46 @@ public sealed class BatchGTypedHooksAndDedupTests
               }
               if (q.format === "bad-log") {
                 return { log: 1 } as unknown as { error: string };
+              }
+              if (q.format === "bad-missing-name") {
+                return { attributes: {} } as unknown as { error: string };
+              }
+              if (q.format === "valid-bare-acts-as") {
+                return {
+                  name: "Lyra",
+                  race: "hr-rules:human",
+                  acts_as: { class: "hr-rules:scout", level: 2 },
+                  attributes: { str: 14 },
+                  tracks: { hp: { current: 20, max: 20 } },
+                  pack: [
+                    {
+                      item: "hr-rules:tonic",
+                      spells: ["hr-rules:spark"],
+                      conditions: ["hr-rules:blessed"],
+                      condition_expiry_steps: { "hr-rules:blessed": 10 },
+                    },
+                  ],
+                };
+              }
+              if (q.format === "valid-wrapped-acts-as") {
+                return {
+                  character: {
+                    name: "Orin",
+                    race: "hr-rules:human",
+                    acts_as: { level: 2 },
+                    attributes: { str: 13 },
+                    tracks: { hp: { current: 20, max: 20 } },
+                    pack: [
+                      {
+                        item: "hr-rules:tonic",
+                        spells: ["hr-rules:spark"],
+                        conditions: ["hr-rules:blessed"],
+                        condition_expiry_steps: { "hr-rules:blessed": 10 },
+                      },
+                    ],
+                  },
+                  log: ["wrapped-ok"],
+                };
               }
               return null;
             });
@@ -758,6 +850,25 @@ public sealed class BatchGTypedHooksAndDedupTests
         LegacyCharacterImportResult badLog = CharacterImport.ImportLegacy([1, 2], "bad-log", "bad-log.bin", set, dice: dice);
         Assert.False(badLog.Succeeded);
         Assert.Contains(badLog.Problems, p => p.Message.Contains("character.import", StringComparison.Ordinal) && p.Message.Contains("log", StringComparison.Ordinal));
+
+        // R12076-5: Incomplete bare answer `{ attributes: {} }` MUST be rejected by the hook schema (missing name)!
+        LegacyCharacterImportResult badMissingName = CharacterImport.ImportLegacy([1, 2], "bad-missing-name", "bad-missing-name.bin", set, dice: dice);
+        Assert.False(badMissingName.Succeeded);
+        Assert.Contains(badMissingName.Problems, p => p.Message.Contains("hook character.import", StringComparison.Ordinal) && p.Message.Contains("name", StringComparison.Ordinal));
+
+        // R12076-5: Valid canonical bare & wrapped characters with acts_as object and inscribed/conditioned item entries MUST succeed!
+        LegacyCharacterImportResult okBare = CharacterImport.ImportLegacy([1, 2], "valid-bare-acts-as", "bare.bin", set, dice: dice);
+        Assert.True(okBare.Succeeded, string.Join(Environment.NewLine, okBare.Problems));
+        Assert.Equal("Lyra", okBare.Character!.Name);
+        Assert.Equal(2, okBare.Character.ActsAs?.Level);
+        Assert.Contains("hr-rules:spark", okBare.Character.Pack.CopyAt(0)!.InscribedSpells ?? []);
+
+        LegacyCharacterImportResult okWrapped = CharacterImport.ImportLegacy([1, 2], "valid-wrapped-acts-as", "wrapped.bin", set, dice: dice);
+        Assert.True(okWrapped.Succeeded, string.Join(Environment.NewLine, okWrapped.Problems));
+        Assert.Equal("Orin", okWrapped.Character!.Name);
+        Assert.Equal(2, okWrapped.Character.ActsAs?.Level);
+        Assert.Contains("hr-rules:spark", okWrapped.Character.Pack.CopyAt(0)!.InscribedSpells ?? []);
+        Assert.Contains("wrapped-ok", okWrapped.Log);
 
         // R12076-2: item.use passes target_character matching character(id) for a party member target, and null for absent/text targets!
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();

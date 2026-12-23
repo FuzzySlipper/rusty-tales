@@ -15,7 +15,13 @@ namespace RustyTales.Core.Characters;
 /// </summary>
 internal static class ImportReferences
 {
-    private static readonly HashSet<string> OwnFields = new(["format", "modules", "definition", .. CharacterFile.DataFields.Select(field => field.Name)], StringComparer.Ordinal);
+    private static readonly HashSet<string> OwnFields = new(["format", "modules", "definition", "acts_as", .. CharacterFile.DataFields.Select(field => field.Name)], StringComparer.Ordinal);
+
+    private static readonly ObjectKind ActsAsKind = new(
+    [
+        new("class", new ReferenceKind("class"), false, "Class they act as."),
+        new("level", new IntegerKind(), false, "Level they act as."),
+    ]);
 
     /// <summary>What a copy of an item holds that names definitions; its other fields are plain values.</summary>
     private static readonly Dictionary<string, FieldKind> ItemFields = new(StringComparer.Ordinal)
@@ -44,7 +50,9 @@ internal static class ImportReferences
                 continue;
             }
 
-            FieldKind? kind = CharacterFile.DataFields.FirstOrDefault(field => field.Name == property.Name)?.Kind;
+            FieldKind? kind = property.Name == "acts_as"
+                ? ActsAsKind
+                : CharacterFile.DataFields.FirstOrDefault(field => field.Name == property.Name)?.Kind;
             copy[property.Name] = Copy(property.Value, kind, rules, log);
         }
 

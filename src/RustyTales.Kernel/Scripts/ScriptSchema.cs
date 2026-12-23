@@ -1563,6 +1563,7 @@ public static class ScriptSchema
                     }
 
                     writer.WriteStartObject();
+                    List<ScriptRecordField>? missingRequired = null;
                     foreach (ScriptRecordField field in recordType.Fields)
                     {
                         JsValue prop = recObj.HasOwnProperty(field.Name) ? recObj.Get(field.Name) : JsValue.Undefined;
@@ -1583,7 +1584,8 @@ public static class ScriptSchema
                             }
                             else
                             {
-                                throw new ScriptValueException($"{path}.{field.Name} is missing required field \"{field.Name}\" ({field.Type.Describe()})");
+                                missingRequired ??= [];
+                                missingRequired.Add(field);
                             }
                         }
                         else
@@ -1591,6 +1593,12 @@ public static class ScriptSchema
                             writer.WritePropertyName(field.Name);
                             WriteValidatedScript(writer, prop, field.Type, $"{path}.{field.Name}", visiting, depth + 1, ref nodes, omitUndefined);
                         }
+                    }
+
+                    if (missingRequired is not null)
+                    {
+                        ScriptRecordField firstMissing = missingRequired[0];
+                        throw new ScriptValueException($"{path}.{firstMissing.Name} is missing required field \"{firstMissing.Name}\" ({firstMissing.Type.Describe()})");
                     }
 
                     if (extraKeys.Count > 0)
@@ -1653,7 +1661,22 @@ public static class ScriptSchema
             return;
         }
 
-        ScriptValueException? firstError = null;
+        ScriptValueException? bestError = null;
+        (int MatchedRequired, int KnownMatches, int UnknownKeys) bestScore = (-1, -1, int.MaxValue);
+        ObjectInstance? objInstance = IsPlainObject(value) ? value.AsObject() : null;
+        HashSet<string>? presentKeys = null;
+        if (objInstance is not null)
+        {
+            presentKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (JsValue key in objInstance.GetOwnPropertyKeys(Types.String))
+            {
+                if (objInstance.GetOwnProperty(key).Enumerable && !objInstance.Get(key).IsUndefined())
+                {
+                    presentKeys.Add(key.AsString());
+                }
+            }
+        }
+
         foreach (ScriptSchemaType candidate in matching)
         {
             int trialNodes = nodes - 1;
@@ -1672,11 +1695,29 @@ public static class ScriptSchema
             }
             catch (ScriptValueException ex)
             {
-                firstError ??= ex;
+                (int MatchedRequired, int KnownMatches, int UnknownKeys) score = (0, 0, 0);
+                if (presentKeys is not null && candidate is ScriptRecordType rec)
+                {
+                    HashSet<string> allowed = rec.Fields.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+                    int matchedRequired = rec.Fields.Count(f => !f.Type.Nullable && presentKeys.Contains(f.Name));
+                    int knownMatches = presentKeys.Count(allowed.Contains);
+                    int unknownKeys = rec.Open ? 0 : presentKeys.Count - knownMatches;
+                    score = (matchedRequired, knownMatches, unknownKeys);
+                }
+
+                bool better = bestError is null
+                    || score.MatchedRequired > bestScore.MatchedRequired
+                    || (score.MatchedRequired == bestScore.MatchedRequired && score.UnknownKeys < bestScore.UnknownKeys)
+                    || (score.MatchedRequired == bestScore.MatchedRequired && score.UnknownKeys == bestScore.UnknownKeys && score.KnownMatches > bestScore.KnownMatches);
+                if (better)
+                {
+                    bestScore = score;
+                    bestError = ex;
+                }
             }
         }
 
-        throw firstError ?? new ScriptValueException($"{path} must be {unionType.Describe()}, but the script gave {DescribeScript(value)}");
+        throw bestError ?? new ScriptValueException($"{path} must be {unionType.Describe()}, but the script gave {DescribeScript(value)}");
     }
 
     private static void WriteValidatedUnionJson(Utf8JsonWriter writer, JsonElement value, ScriptUnionType unionType, string path, int depth, ref int nodes, Action<string, string> error)
