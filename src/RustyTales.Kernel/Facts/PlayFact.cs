@@ -29,10 +29,15 @@ public sealed record RefusedFact(string Reason) : PlayFact
     public override string Describe() => $"Can't: {Reason}";
 }
 
-/// <summary>Plain narration.</summary>
-public sealed record TextFact(string Text) : PlayFact
+/// <summary>Plain narration, with optional stable message ID and page-wait metadata for canonical traces and oracle parity.</summary>
+public sealed record TextFact(string Text, string? MessageId = null, bool PageWait = false) : PlayFact
 {
     public override string Kind => "text";
 
     public override string Describe() => Text;
+
+    public override (string Key, object Value)? Details =>
+        MessageId is null && !PageWait
+            ? null
+            : ("message", new { id = MessageId, page_wait = PageWait });
 }

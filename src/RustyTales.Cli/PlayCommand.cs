@@ -14,6 +14,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Persistence;
 using RustyTales.Kernel.Random;
+using RustyTales.Kernel.Trace;
 using RustyTales.Presentation;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
@@ -28,15 +29,34 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     public const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "       tales play --campaign <path> --load <save> [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
         + "Omit --party/--roster only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
 
+    /// <summary>Rewrites optional path argument after <c>--trace &lt;path&gt;</c> into <c>--trace --trace-out &lt;path&gt;</c> so both boolean <c>--trace</c> and <c>--trace &lt;path&gt;</c> work seamlessly.</summary>
+    private static List<string> NormalizeTraceArgs(IEnumerable<string> args)
+    {
+        List<string> raw = args.ToList();
+        List<string> normalized = new(raw.Count + 1);
+        for (int i = 0; i < raw.Count; i++)
+        {
+            string token = raw[i];
+            normalized.Add(token);
+            if (token == "--trace" && i + 1 < raw.Count && !raw[i + 1].StartsWith('-'))
+            {
+                normalized.Add("--trace-out");
+                normalized.Add(raw[++i]);
+            }
+        }
+
+        return normalized;
+    }
+
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config"], ["--trace", "--verbose", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(NormalizeTraceArgs(args), ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config", "--trace-out"], ["--trace", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && (parsed.Single("--party") is not null || parsed.Single("--roster") is not null))))
         {
@@ -193,6 +213,12 @@ internal static class PlayCommand
 
         List<PlayStep> transcript = [];
         List<ModuleDiagnostic> refusals = [];
+        string? traceOutPath = parsed.Single("--trace-out") is string traceOutRaw
+            ? Path.GetFullPath(traceOutRaw, workingDirectory)
+            : null;
+        CanonicalTraceEmitter? traceEmitter = traceOutPath is not null ? new CanonicalTraceEmitter() : null;
+        traceEmitter?.BeginRun(state.Seed, state.Campaign.QualifiedId);
+        int traceStepIndex = 0;
         CampaignRunner runner = new(rules, state);
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
@@ -203,6 +229,16 @@ internal static class PlayCommand
         }
         bool invalidScript = false;
 
+        void RecordTraceStep(string? input, IReadOnlyList<PlayFact> facts, string? stepError = null)
+        {
+            if (traceEmitter is null)
+            {
+                return;
+            }
+
+            traceEmitter.RecordStep(traceStepIndex++, input, facts, RawStateCatalog.Capture(runner), stepError);
+        }
+
         void ExecuteScript()
         {
             ITalesRandom random = DeterministicRandom.Shared;
@@ -212,11 +248,13 @@ internal static class PlayCommand
                 List<PlayFact> startFacts = runner.Begin(random);
                 CampaignTitleScreen.ApplyNewGameCommands(runner, newGameOverrides, random, startFacts);
                 transcript.Add(new PlayStep(null, startFacts));
+                RecordTraceStep(null, startFacts);
             }
             else if (runner.ContinuePassing(random) is { Count: > 0 } passed)
             {
                 // The save was made while a long wait or journey was still passing.
                 transcript.Add(new PlayStep(null, passed));
+                RecordTraceStep(null, passed);
             }
 
             string? pendingSirSuggestion = null;
@@ -276,6 +314,7 @@ internal static class PlayCommand
                     }
 
                     transcript.Add(new PlayStep(effectiveCommand, facts));
+                    RecordTraceStep(effectiveCommand, facts);
                     if (parsed.Has("--fail-on-refusal"))
                     {
                         AddRefusals(refusals, facts, scriptLine, scriptPath!, state, set.Root!.Id);
@@ -289,6 +328,7 @@ internal static class PlayCommand
                 {
                     invalidScript = true;
                     transcript.Add(new PlayStep(command, [], Error: scriptError));
+                    RecordTraceStep(command, [], scriptError);
                     continue;
                 }
 
@@ -300,6 +340,7 @@ internal static class PlayCommand
                     result,
                     Trace: trace,
                     BehaviorTrace: trace ? result.Observation.BehaviorTrace : null));
+                RecordTraceStep(command, result.Facts);
                 if (parsed.Has("--fail-on-refusal") && !result.Accepted)
                 {
                     AddRefusal(
@@ -328,6 +369,23 @@ internal static class PlayCommand
 
             output.PlayTranscript(state, transcript, includeScriptTraces);
             return output.Problems([failure.Diagnostic]);
+        }
+
+        if (traceEmitter is not null && traceOutPath is not null)
+        {
+            TraceDocument traceDoc = traceEmitter.Complete();
+            string? traceDir = Path.GetDirectoryName(traceOutPath);
+            if (!string.IsNullOrEmpty(traceDir))
+            {
+                Directory.CreateDirectory(traceDir);
+            }
+
+            bool isJsonLines = traceOutPath.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)
+                || traceOutPath.EndsWith(".ndjson", StringComparison.OrdinalIgnoreCase);
+            string serialized = isJsonLines
+                ? CanonicalTraceEmitter.WriteJsonLines(traceDoc)
+                : CanonicalTraceEmitter.WriteJson(traceDoc);
+            File.WriteAllText(traceOutPath, serialized);
         }
 
         if (parsed.Single("--save") is string save && Save(store, save, SaveFile.ToJson(state, set), workingDirectory) is ModuleDiagnostic problem)

@@ -147,6 +147,17 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "spawn_fx", "fx": "art:fx_pot_shatter", "pos": { "x": 4.5, "y": 6.5, "z": 0.3 }, "duration": 0.8 }""");
 
+    /// <summary><c>{ "op": "emit_text", "text": "The lock clicks.", "message_id": "msg_0042", "page_wait": true }</c>.</summary>
+    public static DefinitionType EmitTextOp { get; } = new(
+        "emit_text",
+        "Emits a TextFact carrying optional stable message_id and page_wait metadata for canonical traces and oracle parity.",
+        [
+            new("text", new TextKind(), true, "The narration line to emit."),
+            new("message_id", new TextKind(), false, "Optional stable message identifier preserved in JSON and canonical traces."),
+            new("page_wait", new BooleanKind(), false, "Optional page-wait flag preserved in JSON and canonical traces (default false)."),
+        ],
+        """{ "op": "emit_text", "text": "A hollow voice echoes from below.", "message_id": "msg_0104", "page_wait": true }""");
+
     /// <summary><c>{ "op": "set_door_surface", "door": "red_bulkhead", "surface": "door_unlocked", "jamb_surface": "trim_green" }</c>.</summary>
     public static DefinitionType SetDoorSurfaceOp { get; } = new(
         "set_door_surface",
@@ -453,6 +464,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(InlineEventOp, ApplyInlineEvent));
         domain.ScriptOperation(new ScriptOperation(PlaySoundOp, ApplyPlaySound));
         domain.ScriptOperation(new ScriptOperation(SpawnFxOp, ApplySpawnFx));
+        domain.ScriptOperation(new ScriptOperation(EmitTextOp, ApplyEmitText));
         domain.ScriptOperation(BoardOperation(OperationTypes.SpawnObject));
         domain.ScriptOperation(BoardOperation(OperationTypes.DestroyObject));
         domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.MoveObject, "steps", new WholeNumberOrExpressionKind(), "Number of cells to move (default 1): a whole number, or a number expression as text.")));
@@ -714,6 +726,15 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         (double? x, double? y, double? z) = ReadOptionalPosition(json);
         campaign.Emit(new ScriptFxCueFact(campaign.Campaign.Area.QualifiedId, fxDef.QualifiedId, x, y, z, duration, decalDuration));
+    }
+
+    private static void ApplyEmitText(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string text = Text(json, "text");
+        string? messageId = json.OptionalText("message_id");
+        bool pageWait = json.TryGetProperty("page_wait", out JsonElement pwEl) && pwEl.ValueKind == JsonValueKind.True;
+        campaign.Emit(new TextFact(text, messageId, pageWait));
     }
 
     private static (double? X, double? Y, double? Z) ReadOptionalPosition(JsonElement json)

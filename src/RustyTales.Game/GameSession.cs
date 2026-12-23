@@ -112,6 +112,9 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Per-session command recorder for <c>tales.history</c> and <c>tales replay export</c> (#11491).</summary>
     public SessionRecorder Recorder { get; } = new();
 
+    /// <summary>Incremental dirty-tracked cache for <see cref="SessionProjection.Build"/> (#12128).</summary>
+    internal SessionProjectionCache ProjectionCache { get; } = new();
+
     /// <summary>Opt-in local specialist inference sidecar host (Sir, Osiris, Porter); disabled by default (#11887).</summary>
     public HelpersHost Helpers { get; private set; } = HelpersHost.LoadFromDisk();
 
@@ -745,6 +748,17 @@ internal sealed class GameSession(ModuleLibrary library)
 
             long visualAfter = TacticsDomain.StateOf(runner.State.Domains).VisualVersion;
             bool visualChanged = visualAfter != visualBefore;
+            bool onlyBodyMotion = facts.Count == 0
+                || facts.All(f => f is BodyMotionFact or BodyArrivedFact or BodyCancelledFact or BodyBlockedFact);
+            if (onlyBodyMotion)
+            {
+                ProjectionCache.NoteQuietClockStep(runner.State.Clock.Step, runner.State.Clock.PresentMs);
+            }
+            else
+            {
+                ProjectionCache.NoteGameplayClockStep();
+            }
+
             if (facts.Count == 0 && !visualChanged)
             {
                 return false;
@@ -1495,6 +1509,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Refresh()
     {
         Notes.Clear();
+        ProjectionCache.LibraryVersion++;
         Skins = library.Skins();
         Campaigns = library.Campaigns(Notes);
         if (Campaigns.Count == 0)

@@ -4,6 +4,13 @@ import { invitation } from '../table.js';
 import { createModulePanels } from './modulePanels.js';
 import { renderContinuousRadarSvg } from './map.js';
 import { resolveControls, formatKeyCode } from '../controlsRegistry.js';
+import {
+  createItemFilterBar,
+  filterAndSortEntries,
+  renderItemComparison,
+  itemKind,
+  itemWeight,
+} from './itemControls.js';
 
 /**
  * What covers the view for a while: the game menu or a member's sheet when the
@@ -675,34 +682,171 @@ export function createOverlay(send, ui, dragDrop = null) {
     });
   };
 
+  let lastShopView = null;
+  let lastShopOpen = null;
+  let shopSelectedKey = null; // 'stock:<number>' | 'carried:<number>'
+  let shopCompareMember = 0;
+  const shopCompareHost = element('div', { class: 'gb-shop-compare-host' });
+  const shopMemberSelect = selectBox({
+    class: 'gb-filter-select',
+    'aria-label': 'Compare against party member',
+    'data-focus-key': 'shop:compare-member',
+  });
+  shopMemberSelect.addEventListener('change', () => {
+    shopCompareMember = Number(shopMemberSelect.value) || 0;
+    if (lastShopView) {
+      render(lastShopView, lastShopOpen);
+    }
+  });
+  const shopFilterBar = createItemFilterBar({
+    prefix: 'shop',
+    showMaxWeight: true,
+    showMaxPrice: true,
+    onChange: () => {
+      if (lastShopView) {
+        render(lastShopView, lastShopOpen);
+      }
+    },
+  });
+
+  node.addEventListener('keydown', (event) => {
+    if (node.dataset.showing === 'shop'
+      && event.key === '/'
+      && document.activeElement !== shopFilterBar.searchInput
+      && document.activeElement?.tagName !== 'INPUT') {
+      event.preventDefault();
+      shopFilterBar.searchInput.focus();
+    }
+  });
+
   const shop = (view) => {
-    const offers = (list, verb) => table(list.map((offer) => [
-      `${offer.number}. ${offer.name}${offer.holder ? ` (${offer.holder})` : ''}${offer.remaining === null || offer.remaining === undefined ? '' : ` · ${offer.remaining} left`}${verb === 'Sell' && offer.sellable === false && offer.refusalReason ? ` · unavailable: ${offer.refusalReason}` : ''}`,
-      { text: `${offer.price} ${currencyName(offer.currency)}`, number: true },
-      { node: (() => {
+    lastShopView = view;
+    const shopSlice = view.slices.shop;
+    const allStock = Array.isArray(shopSlice.stock) ? shopSlice.stock : [];
+    const allCarried = Array.isArray(shopSlice.carried) ? shopSlice.carried : [];
+    const party = Array.isArray(view.party) ? view.party : [];
+    if (shopCompareMember >= party.length) {
+      shopCompareMember = 0;
+    }
+    if (party.length > 1) {
+      fill(shopMemberSelect, party.map((who, idx) => ({ id: String(idx), name: `Compare: ${who.name}` })));
+      shopMemberSelect.value = String(shopCompareMember);
+    }
+    const compareMember = party[shopCompareMember] ?? null;
+
+    shopFilterBar.syncKinds([...allStock, ...allCarried]);
+    const filteredStock = filterAndSortEntries(allStock, shopFilterBar.state);
+    const filteredCarried = filterAndSortEntries(allCarried, shopFilterBar.state);
+    shopFilterBar.setSummary(filteredStock.length + filteredCarried.length, allStock.length + allCarried.length);
+
+    let selectedOffer = null;
+    let selectedContext = null;
+    if (shopSelectedKey) {
+      const [bucket, numStr] = shopSelectedKey.split(':');
+      const num = Number(numStr);
+      const list = bucket === 'carried' ? allCarried : allStock;
+      selectedOffer = list.find((o) => o.number === num) ?? null;
+      selectedContext = bucket === 'carried' ? 'Carried' : 'For sale';
+      if (!selectedOffer) {
+        shopSelectedKey = null;
+      }
+    }
+
+    const updateShopCompare = () => {
+      shopCompareHost.replaceChildren(
+        renderItemComparison(selectedOffer, compareMember, {
+          contextLabel: selectedContext,
+        }),
+      );
+    };
+    updateShopCompare();
+
+    const offers = (list, verb, bucket) => {
+      if (list.length === 0) {
+        return element('p', { class: 'gb-muted' }, bucket === 'stock' ? 'No matching items for sale.' : 'No matching carried items.');
+      }
+      const rows = list.map((offer) => {
+        const key = `${bucket}:${offer.number}`;
+        const selectThis = () => {
+          shopSelectedKey = key;
+          selectedOffer = offer;
+          selectedContext = bucket === 'carried' ? 'Carried' : 'For sale';
+          updateShopCompare();
+          for (const tr of node.querySelectorAll('tr.gb-shop-row-selected')) {
+            tr.classList.remove('gb-shop-row-selected');
+          }
+          const activeRow = [...node.querySelectorAll('tr[data-shop-key]')]
+            .find((tr) => tr.getAttribute('data-shop-key') === key);
+          activeRow?.classList.add('gb-shop-row-selected');
+        };
+        const meta = [
+          itemKind(offer) || null,
+          itemWeight(offer) > 0 ? `${itemWeight(offer)} wt` : null,
+          offer.holder ? offer.holder : null,
+          offer.remaining === null || offer.remaining === undefined ? null : `${offer.remaining} left`,
+          verb === 'Sell' && offer.sellable === false && offer.refusalReason ? `unavailable: ${offer.refusalReason}` : null,
+        ].filter(Boolean).join(' · ');
+        const labelBtn = element('button', {
+          type: 'button',
+          class: 'gb-shop-item-btn',
+          'data-focus-key': `shop:${bucket}:${offer.number}`,
+          'data-offer-number': String(offer.number),
+          'aria-label': `Inspect ${offer.name} (${offer.price} ${currencyName(offer.currency)})`,
+        },
+        element('span', { class: 'gb-shop-item-name' }, `${offer.number}. ${offer.name}`),
+        ...(meta ? [element('small', { class: 'gb-muted gb-shop-item-meta' }, ` ${meta}`)] : []));
+        labelBtn.addEventListener('click', selectThis);
+        labelBtn.addEventListener('focus', selectThis);
+
         const actions = [];
-        const node = button(verb, play(`${verb.toLowerCase()} ${offer.number}`));
+        const actBtn = button(verb, play(`${verb.toLowerCase()} ${offer.number}`), {
+          'data-focus-key': `shop:${verb.toLowerCase()}:${offer.number}`,
+        });
         const rejected = verb === 'Sell' && offer.sellable === false;
-        node.disabled = (verb === 'Buy' && offer.remaining === 0) || rejected;
+        actBtn.disabled = (verb === 'Buy' && offer.remaining === 0) || rejected;
         if (rejected && offer.refusalReason) {
-          node.title = offer.refusalReason;
+          actBtn.title = offer.refusalReason;
         }
-        actions.push(node);
-        if (verb === 'Sell' && view.slices.shop.canIdentify && offer.identified === false) {
-          actions.push(button('Identify', play(`identify ${offer.number}`)));
+        actions.push(actBtn);
+        if (verb === 'Sell' && shopSlice.canIdentify && offer.identified === false) {
+          actions.push(button('Identify', play(`identify ${offer.number}`), { 'data-focus-key': `shop:identify:${offer.number}` }));
         }
-        if (verb === 'Sell' && view.slices.shop.canUncurse && offer.cursed === true) {
-          actions.push(button('Uncurse', play(`uncurse ${offer.number}`)));
+        if (verb === 'Sell' && shopSlice.canUncurse && offer.cursed === true) {
+          actions.push(button('Uncurse', play(`uncurse ${offer.number}`), { 'data-focus-key': `shop:uncurse:${offer.number}` }));
         }
-        return actions.length === 1 ? actions[0] : row(...actions);
-      })() },
-    ]));
-    return frame(view.slices.shop.text, `Party: ${formatBalances(view.slices.shop.balances)}`,
-      ...(view.slices.shop.buyingMaxValue === null || view.slices.shop.buyingMaxValue === undefined ? [] : [element('p', {}, `Buys goods worth at most ${view.slices.shop.buyingMaxValue} ${currencyName(view.slices.shop.buyingCurrency)} each.`)]),
+        return {
+          key,
+          selected: shopSelectedKey === key,
+          cells: [
+            labelBtn,
+            { text: `${offer.price} ${currencyName(offer.currency)}`, number: true },
+            { node: actions.length === 1 ? actions[0] : row(...actions) },
+          ],
+        };
+      });
+      return element('table', { class: 'gb-shop-table', 'data-shop-list': bucket }, ...rows.map((entry) => {
+        const tr = element('tr', {
+          class: entry.selected ? 'gb-shop-row-selected' : '',
+          'data-shop-key': entry.key,
+        }, ...entry.cells.map((cell) => {
+          if (cell?.node) return element('td', { class: 'gb-act' }, cell.node);
+          if (isDomNode(cell)) return element('td', {}, cell);
+          return cell?.number ? element('td', { class: 'gb-num' }, cell.text) : element('td', {}, String(cell));
+        }));
+        return tr;
+      }));
+    };
+
+    return frame(shopSlice.text, `Party: ${formatBalances(shopSlice.balances)}`,
+      ...(shopSlice.buyingMaxValue === null || shopSlice.buyingMaxValue === undefined ? [] : [element('p', {}, `Buys goods worth at most ${shopSlice.buyingMaxValue} ${currencyName(shopSlice.buyingCurrency)} each.`)]),
+      element('div', { class: 'gb-shop-toolbar' },
+        shopFilterBar.node,
+        ...(party.length > 1 ? [shopMemberSelect] : [])),
+      shopCompareHost,
       element('div', { class: 'gb-columns' },
-        element('div', {}, element('h3', {}, 'For sale'), offers(view.slices.shop.stock, 'Buy')),
-        element('div', {}, element('h3', {}, 'Carried'), offers(view.slices.shop.carried, 'Sell'))),
-      row(button('Leave shop', play('leave'))));
+        element('div', {}, element('h3', {}, `For sale (${filteredStock.length})`), offers(filteredStock, 'Buy', 'stock')),
+        element('div', {}, element('h3', {}, `Carried (${filteredCarried.length})`), offers(filteredCarried, 'Sell', 'carried'))),
+      row(button('Leave shop', play('leave'), { 'data-focus-key': 'shop:leave' })));
   };
 
   const temple = (view) => frame('Temple', '',
@@ -1019,6 +1163,11 @@ export function createOverlay(send, ui, dragDrop = null) {
       content = modules.content(view, playerPanel);
     }
 
+    lastShopOpen = open;
+    if (previousShowing === 'shop' && showing !== 'shop') {
+      shopSelectedKey = null;
+      shopFilterBar.reset();
+    }
     if (!content && place) {
       content = place(view);
     }

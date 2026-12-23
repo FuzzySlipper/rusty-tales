@@ -3,8 +3,8 @@ using RustyTales.Kernel.Scripts;
 
 namespace RustyTales.Kernel.Modules;
 
-/// <summary>One declared persistent field in <c>scripts.state</c>: its name, schema type, and normalized default JSON value.</summary>
-public sealed record ScriptStateField(string Name, ScriptSchemaType Type, JsonElement Default);
+/// <summary>One declared persistent field in <c>scripts.state</c>: its name, schema type, normalized default JSON value, and whether it is kept out of the live <c>scripts</c> projection slice.</summary>
+public sealed record ScriptStateField(string Name, ScriptSchemaType Type, JsonElement Default, bool Private = false);
 
 /// <summary>One declared pure read-only query exported in <c>scripts.exports.queries</c>.</summary>
 public sealed record ScriptExportQuery(string Name, ScriptRecordType Params, ScriptSchemaType Returns, string? Description = null);
@@ -147,7 +147,7 @@ public sealed record ModuleScripts(
     public const string CompiledMetadataPath = OutDirectory + "/compiled.json";
 
     public const string FormatDescription =
-        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value> }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"character_data\"?: { \"<name>\": { \"type\": <schema>, \"default\": <value> }, ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " }, \"simulations\"?: { \"<name>\": " + ScriptSimulation.FormatDescription + " } }";
+        "{ \"files\": [\"scripts/<name>.ts\", ...], \"state\"?: { \"<field>\": <scalar | { \"type\": <schema>, \"default\": <value>, \"private\"?: boolean }>, ... }, \"exports\"?: { \"queries\"?: ..., \"actions\"?: ..., \"events\"?: ... }, \"character_data\"?: { \"<name>\": { \"type\": <schema>, \"default\": <value> }, ... }, \"behaviors\"?: { \"<name>\": " + ScriptBehavior.FormatDescription + " }, \"simulations\"?: { \"<name>\": " + ScriptSimulation.FormatDescription + " } }";
 
     /// <summary>The compiled JavaScript of <paramref name="file"/>: <c>scripts/drill.ts</c> → <c>scripts/out/drill.js</c>.</summary>
     public static string CompiledPath(string file) => $"{OutDirectory}/{file[(Directory.Length + 1)..^3]}.js";

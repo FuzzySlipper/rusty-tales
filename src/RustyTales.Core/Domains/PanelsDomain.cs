@@ -58,6 +58,11 @@ public sealed class PanelsDomain : ITalesDomain
         HashSet<string> sources = rules.Domains.Slices.Select(slice => slice.Key).ToHashSet(StringComparer.Ordinal);
         HashSet<string> verbs = new(CampaignRunner.HostVerbsFor(rules.Domains), StringComparer.Ordinal);
         verbs.UnionWith(rules.Scripts.Modules.SelectMany(module => module.Commands));
+        Dictionary<string, HashSet<string>> privateScriptFields = rules.Scripts.Modules
+            .ToDictionary(
+                module => module.Id,
+                module => module.Declared.State.Where(f => f.Private).Select(f => f.Name).ToHashSet(StringComparer.Ordinal),
+                StringComparer.Ordinal);
         foreach (Definition panel in rules.OfType(Panels.Type))
         {
             string source = panel.Json.GetProperty("source").GetString()!;
@@ -197,6 +202,163 @@ public sealed class PanelsDomain : ITalesDomain
                         }
                     }
                 }
+            }
+            CheckPrivateBindings(panel, source == Panels.ScriptsSource, privateScriptFields, diagnostics);
+        }
+    }
+
+    private static readonly HashSet<string> DirectPathFields = new(StringComparer.Ordinal)
+    {
+        "when",
+        "enabled",
+        "value",
+        "max",
+        "picture",
+        "items",
+        "cells",
+        "shapes",
+        "options",
+        "remember_by",
+    };
+
+    private static readonly HashSet<string> ItemScopedControlFields = new(StringComparer.Ordinal)
+    {
+        "label",
+        "detail",
+        "tip",
+        "picture",
+        "badges",
+        "actions",
+        "body",
+        "draggable",
+        "row",
+        "col",
+        "empty",
+        "meter",
+        "tone",
+        "place",
+        "text",
+        "title",
+        "id",
+    };
+
+    private static void CheckPrivateBindings(
+        Definition panel,
+        bool isScriptsSource,
+        Dictionary<string, HashSet<string>> privateFieldsByModule,
+        List<ModuleDiagnostic> diagnostics)
+    {
+        if (privateFieldsByModule.Values.All(set => set.Count == 0))
+        {
+            return;
+        }
+
+        privateFieldsByModule.TryGetValue(panel.Module, out HashSet<string>? ownPrivate);
+        WalkPrivateBindings(panel.Json, "$", inItemScope: false);
+
+        void WalkPrivateBindings(JsonElement node, string path, bool inItemScope)
+        {
+            if (node.ValueKind == JsonValueKind.Array)
+            {
+                int idx = 0;
+                foreach (JsonElement item in node.EnumerateArray())
+                {
+                    WalkPrivateBindings(item, $"{path}[{idx++}]", inItemScope);
+                }
+
+                return;
+            }
+
+            if (node.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            string? kind = node.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+                ? kindEl.GetString()
+                : null;
+            bool introducesItemScope = kind is "list" or "grid" or "choice"
+                || (kind == "tabs" && node.TryGetProperty("items", out _));
+
+            foreach (JsonProperty property in node.EnumerateObject())
+            {
+                string propPath = $"{path}.{property.Name}";
+                bool childItemScope = inItemScope || (introducesItemScope && ItemScopedControlFields.Contains(property.Name));
+
+                if (property.Value.ValueKind == JsonValueKind.String)
+                {
+                    string text = property.Value.GetString()!;
+                    if (property.Name == "meter" || DirectPathFields.Contains(property.Name))
+                    {
+                        CheckBindingExpression(text, propPath, childItemScope);
+                    }
+
+                    if (text.Contains('{', StringComparison.Ordinal))
+                    {
+                        foreach (System.Text.RegularExpressions.Match match in Panels.Binding().Matches(text))
+                        {
+                            CheckBindingExpression(match.Groups[1].Value, propPath, childItemScope);
+                        }
+                    }
+                }
+                else
+                {
+                    WalkPrivateBindings(property.Value, propPath, childItemScope);
+                }
+            }
+        }
+
+        void CheckBindingExpression(string rawExpr, string atPath, bool inItemScope)
+        {
+            string expr = rawExpr.Trim();
+            if (expr.StartsWith('!'))
+            {
+                expr = expr[1..].TrimStart();
+            }
+
+            if (expr.Length == 0)
+            {
+                return;
+            }
+
+            if (expr.StartsWith("$scripts.", StringComparison.Ordinal))
+            {
+                string[] parts = expr["$scripts.".Length..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2
+                    && privateFieldsByModule.TryGetValue(parts[0], out HashSet<string>? targetPrivate)
+                    && targetPrivate.Contains(parts[1]))
+                {
+                    diagnostics.Add(Problem(
+                        panel,
+                        "panel.private-state",
+                        atPath,
+                        $"Panel '{panel.QualifiedId}' binds private script state field '{parts[1]}' of module '{parts[0]}' via '{rawExpr}'. Private state fields are excluded from the \"scripts\" projection slice; remove \"private\": true or expose a chosen view with project() and \"source\": \"view:<name>\"."));
+                }
+
+                return;
+            }
+
+            if (!isScriptsSource || ownPrivate is null || ownPrivate.Count == 0)
+            {
+                return;
+            }
+
+            bool explicitRoot = expr.StartsWith("$.", StringComparison.Ordinal);
+            if (!explicitRoot && inItemScope)
+            {
+                return;
+            }
+
+            string candidate = explicitRoot ? expr[2..] : expr;
+            int dot = candidate.IndexOf('.', StringComparison.Ordinal);
+            string fieldName = dot >= 0 ? candidate[..dot] : candidate;
+            if (ownPrivate.Contains(fieldName))
+            {
+                diagnostics.Add(Problem(
+                    panel,
+                    "panel.private-state",
+                    atPath,
+                    $"Panel '{panel.QualifiedId}' with source \"scripts\" binds private script state field '{fieldName}' of module '{panel.Module}' at {atPath}. Private state fields are excluded from the \"scripts\" projection slice; remove \"private\": true or expose a chosen view with project() and \"source\": \"view:<name>\"."));
             }
         }
     }

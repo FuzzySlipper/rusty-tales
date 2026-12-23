@@ -26,7 +26,11 @@ public sealed partial class CampaignRunner
                     ? evt
                     : null;
                 _state.ViewedCharacter = null;
-                facts.Add(new TextFact(json.GetProperty("text").GetString()!));
+                string? messageId = json.TryGetProperty("message_id", out JsonElement msgIdEl) && msgIdEl.ValueKind == JsonValueKind.String
+                    ? msgIdEl.GetString()
+                    : null;
+                bool pageWait = json.TryGetProperty("page_wait", out JsonElement pageWaitEl) && pageWaitEl.ValueKind == JsonValueKind.True;
+                facts.Add(new TextFact(json.GetProperty("text").GetString()!, messageId, pageWait));
                 return Chain.Next(evt, "$.next");
             case "perception":
                 ResolvePerception(evt, dice, facts);

@@ -230,7 +230,7 @@ public sealed class ShopDomain : ITalesDomain
         domain.ProjectionSlice(new ProjectionSlice(
             "shop",
             context => ProjectShop(CampaignContext.Of(context)),
-            ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
+            ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
         domain.Simulation(Restock);
         domain.ScriptOperation(new ScriptOperation(BuyOfferOp, ApplyBuyOffer));
         domain.ScriptOperation(new ScriptOperation(SellItemOp, ApplySellItem));
@@ -267,8 +267,8 @@ public sealed class ShopDomain : ITalesDomain
         {
             ["text"] = shop.Text,
             ["balances"] = balances,
-            ["stock"] = ProjectShopOffers(shop.Stock),
-            ["carried"] = ProjectShopOffers(shop.Carried),
+            ["stock"] = ProjectShopOffers(campaign.Rules, shop.Stock),
+            ["carried"] = ProjectShopOffers(campaign.Rules, shop.Carried),
             ["buyingCurrency"] = shop.BuyingCurrency?.QualifiedId,
             ["buyingMaxValue"] = shop.MaxBuyValue,
             ["merchantCash"] = shop.MerchantCash,
@@ -281,7 +281,7 @@ public sealed class ShopDomain : ITalesDomain
         };
     }
 
-    private static JsonArray ProjectShopOffers(IReadOnlyList<ShopOffer> offers)
+    private static JsonArray ProjectShopOffers(RuleSet rules, IReadOnlyList<ShopOffer> offers)
     {
         return new JsonArray(offers.Select(offer =>
         {
@@ -300,11 +300,68 @@ public sealed class ShopDomain : ITalesDomain
                 }
             }
 
+            Definition item = offer.Item;
+            string kind = item.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String
+                ? kindEl.GetString()!
+                : "";
+            decimal weight = item.Json.TryGetProperty("weight", out JsonElement weightEl) && weightEl.TryGetDecimal(out decimal w)
+                ? w
+                : 0m;
+            JsonArray tags = rules.Tags.TryGetValue(item, out HashSet<string>? tagSet)
+                ? new JsonArray(tagSet.Order(StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray())
+                : [];
+            List<string> effects = [];
+            if (offer.Identified)
+            {
+                if (item.Json.TryGetProperty("modifiers", out JsonElement modifiers) && modifiers.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement modifier in modifiers.EnumerateArray())
+                    {
+                        string target = modifier.TryGetProperty("stat", out JsonElement stat) ? stat.GetString()!
+                            : modifier.TryGetProperty("check", out JsonElement check) ? check.GetString()!
+                            : modifier.TryGetProperty("track", out JsonElement track) ? track.GetString()!
+                            : modifier.TryGetProperty("damage_type", out JsonElement damageType) ? $"{damageType.GetString()} damage"
+                            : "modifier";
+                        List<string> parts = [];
+                        if (modifier.TryGetProperty("value", out JsonElement valueEl))
+                        {
+                            parts.Add(valueEl.GetString()!);
+                        }
+
+                        if (modifier.TryGetProperty("multiplier", out JsonElement multiplierEl))
+                        {
+                            parts.Add($"×{multiplierEl.GetString()}");
+                        }
+
+                        if (parts.Count > 0)
+                        {
+                            effects.Add($"{target} {string.Join(" ", parts)}");
+                        }
+                    }
+                }
+
+                if (item.Json.TryGetProperty("parameters", out JsonElement parameters) && parameters.ValueKind == JsonValueKind.Object)
+                {
+                    effects.AddRange(parameters.EnumerateObject().Select(parameter => $"{parameter.Name} {parameter.Value.GetString()}"));
+                }
+            }
+
+            string? description = offer.Identified
+                && item.Json.TryGetProperty("description", out JsonElement descEl)
+                && descEl.ValueKind == JsonValueKind.String
+                ? descEl.GetString()
+                : null;
+
             return (JsonNode)new JsonObject
             {
                 ["number"] = offer.Number,
-                ["id"] = offer.Item.QualifiedId,
-                ["name"] = offer.DisplayName ?? offer.Item.Name,
+                ["id"] = item.QualifiedId,
+                ["name"] = offer.DisplayName ?? item.Name,
+                ["kind"] = kind,
+                ["weight"] = weight,
+                ["tags"] = tags,
+                ["effects"] = new JsonArray(effects.Select(e => (JsonNode)e).ToArray()),
+                ["description"] = description,
                 ["price"] = offer.Price,
                 ["currency"] = offer.Currency.QualifiedId,
                 ["holder"] = offer.Holder,

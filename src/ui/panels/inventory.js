@@ -1,4 +1,13 @@
 import { element, button, picture, trackText, currencyName, formatBalances } from '../dom.js';
+import {
+  createItemFilterBar,
+  filterAndSortEntries,
+  isFilterOrSortActive,
+  renderItemComparison,
+  itemKind,
+  itemWeight,
+  parseNumericValue,
+} from './itemControls.js';
 
 /**
  * The inventory: covers the view with one party member's gear. On the left
@@ -38,6 +47,33 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
   let scrollTop = 0;
   let shownMember = null;
   let lastTap = null; // { from, at }: tiles re-render on every click, so a double click is two taps found here
+  let inspected = null; // { place, item, isEquipped }: currently focused/selected item for comparison
+
+  const filterBar = createItemFilterBar({
+    prefix: 'inventory',
+    showMaxWeight: true,
+    onChange: () => {
+      scrollTop = 0;
+      rerender();
+    },
+  });
+  const compareHost = element('div', { class: 'gb-inv-compare-host' });
+
+  const updateCompare = (who) => {
+    compareHost.replaceChildren(
+      renderItemComparison(inspected?.item ?? null, who, {
+        isAlreadyEquipped: Boolean(inspected?.isEquipped),
+        contextLabel: inspected?.place ?? null,
+      }),
+    );
+  };
+
+  node.addEventListener('keydown', (event) => {
+    if (event.key === '/' && document.activeElement !== filterBar.searchInput && document.activeElement?.tagName !== 'INPUT') {
+      event.preventDefault();
+      filterBar.searchInput.focus();
+    }
+  });
 
   const move = (from, to, item) => {
     picked = null;
@@ -196,17 +232,27 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
   };
 
   /** An item at a place, which can be picked up, dragged and double-clicked. */
-  const tile = (item, place, quick, enabled, coord = null) => {
+  const tile = (item, place, quick, enabled, coord = null, { isEquipped = false, who = null } = {}) => {
     const node = element('div', {
-      class: `gb-tile${picked?.from === place ? ' gb-picked' : ''}`,
+      class: `gb-tile${picked?.from === place ? ' gb-picked' : ''}${inspected?.place === place ? ' gb-tile-selected' : ''}`,
       'data-kind': item.kind ?? '',
+      'data-place': place,
+      'data-focus-key': `inventory:tile:${place}`,
       title: describe(item, coord),
       'aria-label': describe(item, coord),
       role: 'button',
       tabindex: '0',
     }, tileFace(item));
+    const selectForCompare = () => {
+      inspected = { place, item, isEquipped };
+      if (who) {
+        updateCompare(who);
+      }
+    };
+    node.addEventListener('focus', selectForCompare);
     if (!enabled) {
       node.setAttribute('aria-disabled', 'true');
+      node.addEventListener('click', selectForCompare);
       return node;
     }
 
@@ -216,11 +262,13 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       }
 
       event.preventDefault();
+      selectForCompare();
       drag = { from: place, item, quick, x: event.clientX, y: event.clientY, started: false, ghost: null };
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     });
+    node.addEventListener('click', selectForCompare);
     node.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       picked = null;
@@ -245,17 +293,17 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     return node;
   };
 
-  const slotBox = (member, slot, position, item, enabled, forbidden) => {
+  const slotBox = (member, who, slot, position, item, enabled, forbidden) => {
     const at = `${member + 1}/${slot.id}/${position + 1}`;
     const count = slot.items.length;
     return element('div', { class: 'gb-slot' },
       place({ class: 'gb-slot-box', 'data-kinds': (slot.kinds ?? []).join(' '), 'data-forbids': forbidden.join(' ') }, at,
-        ...(item ? [tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled)] : [])),
+        ...(item ? [tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled, null, { isEquipped: true, who })] : [])),
       element('span', { class: 'gb-slot-name' }, count > 1 ? `${slot.name} ${position + 1}` : slot.name));
   };
 
   const doll = (view, member, who, enabled) => {
-    const slots = (who.slots ?? []).flatMap((slot) => slot.items.map((item, position) => slotBox(member, slot, position, item, enabled, who.forbidden ?? [])));
+    const slots = (who.slots ?? []).flatMap((slot) => slot.items.map((item, position) => slotBox(member, who, slot, position, item, enabled, who.forbidden ?? [])));
     const half = Math.ceil(slots.length / 2);
     dollBox.dataset.drop = `${member + 1}/worn`;
     dollBox.title = 'Drop an item on the figure to put it on';
@@ -273,7 +321,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
           place({ class: 'gb-worn' }, `${member + 1}/worn`,
             ...worn.map((item, index) => {
               const at = `${member + 1}/worn/${index + 1}`;
-              return element('div', { class: 'gb-cell', 'data-drop': at }, tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled));
+              return element('div', { class: 'gb-cell', 'data-drop': at }, tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled, null, { isEquipped: true, who }));
             }))]
         : []));
   };
@@ -357,47 +405,113 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       }
     }
 
-    const count = Math.max(packs.spaces, neededRows * columns);
-    body.classList.toggle('gb-inv-wide-pack', fillPanel);
-    const grid = element('div', { class: `gb-pack-grid${fillPanel ? ' gb-pack-fill' : ''}` });
-    grid.style.setProperty('--gb-pack-columns', String(columns));
-    grid.style.setProperty('--gb-pack-rows', String(neededRows));
+    filterBar.syncKinds(placedItems.map((entry) => entry.item));
+    const filteringOrSorting = isFilterOrSortActive(filterBar.state);
+    const visibleItems = filteringOrSorting
+      ? filterAndSortEntries(placedItems, filterBar.state, (entry) => entry.item)
+      : placedItems;
+    filterBar.setSummary(visibleItems.length, placedItems.length);
 
-    for (let index = 0; index < count; index++) {
-      const col = index % columns;
-      const row = Math.floor(index / columns);
-      const coord = cellCoord(index, columns);
-      const at = `${prefix}/${index + 1}`;
-      const isCovered = covered.has(index);
-      const cellNode = place(
-        {
-          class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}${isCovered ? ' gb-cell-occupied' : ''}`,
-          'data-coord': coord,
-          title: isCovered ? undefined : coord,
-        },
-        at,
-        ...(showCoords ? [element('span', { class: 'gb-cell-coord', 'aria-hidden': 'true' }, coord)] : []));
-      cellNode.style.gridColumn = String(col + 1);
-      cellNode.style.gridRow = String(row + 1);
-      grid.append(cellNode);
-    }
-
-    for (const { index, item, col, row, w, h } of placedItems) {
-      const coord = cellCoord(index, columns);
-      const at = `${prefix}/${index + 1}`;
-      const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
-      const tileNode = tile(item, at, quick, enabled, coord);
-      tileNode.classList.add('gb-tile-grid');
-      if (w > 1 || h > 1) {
-        tileNode.classList.add('gb-tile-multi');
+    if (inspected) {
+      const matchInPack = placedItems.find((entry) => `${prefix}/${entry.index + 1}` === inspected.place);
+      if (matchInPack) {
+        inspected = { place: inspected.place, item: matchInPack.item, isEquipped: false };
+      } else if (!inspected.isEquipped) {
+        inspected = null;
       }
-      tileNode.dataset.drop = at;
-      tileNode.style.gridColumn = `${col + 1} / span ${w}`;
-      tileNode.style.gridRow = `${row + 1} / span ${h}`;
-      grid.append(tileNode);
+    }
+    updateCompare(who);
+
+    let packContent;
+    if (filteringOrSorting) {
+      body.classList.toggle('gb-inv-wide-pack', fillPanel);
+      const list = element('div', { class: 'gb-inv-filtered-list', role: 'list', 'aria-label': 'Filtered pack items' });
+      if (visibleItems.length === 0) {
+        list.append(element('p', { class: 'gb-muted gb-inv-empty' }, 'No items match the current filter.'));
+      } else {
+        for (const { index, item } of visibleItems) {
+          const coord = cellCoord(index, columns);
+          const at = `${prefix}/${index + 1}`;
+          const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
+          const tileNode = tile(item, at, quick, enabled, coord, { isEquipped: false, who });
+          tileNode.dataset.drop = at;
+          const valNum = parseNumericValue(item);
+          const metaParts = [
+            itemKind(item) || null,
+            `wt ${itemWeight(item)}`,
+            item.value ? item.value : (valNum !== null ? `val ${valNum}` : null),
+            showCoords ? coord : null,
+          ].filter(Boolean).join(' · ');
+          const actionBtn = button(item?.usable ? 'Use' : 'Equip', quick, {
+            class: 'gb-btn-sm',
+            'data-focus-key': `inventory:act:${at}`,
+          });
+          actionBtn.disabled = !enabled;
+          const rowNode = element('div', {
+            class: `gb-inv-filtered-row${inspected?.place === at ? ' is-selected' : ''}`,
+            role: 'listitem',
+            'data-item-id': item.id ?? '',
+            'data-place': at,
+          },
+          tileNode,
+          element('div', { class: 'gb-inv-filtered-info' },
+            element('strong', { class: 'gb-inv-filtered-name' }, item.name),
+            element('small', { class: 'gb-muted' }, metaParts)),
+          actionBtn);
+          rowNode.addEventListener('click', () => {
+            inspected = { place: at, item, isEquipped: false };
+            updateCompare(who);
+          });
+          list.append(rowNode);
+        }
+      }
+      packContent = list;
+    } else {
+      const count = Math.max(packs.spaces, neededRows * columns);
+      body.classList.toggle('gb-inv-wide-pack', fillPanel);
+      const grid = element('div', { class: `gb-pack-grid${fillPanel ? ' gb-pack-fill' : ''}` });
+      grid.style.setProperty('--gb-pack-columns', String(columns));
+      grid.style.setProperty('--gb-pack-rows', String(neededRows));
+
+      for (let index = 0; index < count; index++) {
+        const col = index % columns;
+        const row = Math.floor(index / columns);
+        const coord = cellCoord(index, columns);
+        const at = `${prefix}/${index + 1}`;
+        const isCovered = covered.has(index);
+        const cellNode = place(
+          {
+            class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}${isCovered ? ' gb-cell-occupied' : ''}`,
+            'data-coord': coord,
+            title: isCovered ? undefined : coord,
+          },
+          at,
+          ...(showCoords ? [element('span', { class: 'gb-cell-coord', 'aria-hidden': 'true' }, coord)] : []));
+        cellNode.style.gridColumn = String(col + 1);
+        cellNode.style.gridRow = String(row + 1);
+        grid.append(cellNode);
+      }
+
+      for (const { index, item, col, row, w, h } of placedItems) {
+        const coord = cellCoord(index, columns);
+        const at = `${prefix}/${index + 1}`;
+        const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
+        const tileNode = tile(item, at, quick, enabled, coord, { isEquipped: false, who });
+        tileNode.classList.add('gb-tile-grid');
+        if (w > 1 || h > 1) {
+          tileNode.classList.add('gb-tile-multi');
+        }
+        tileNode.dataset.drop = at;
+        tileNode.style.gridColumn = `${col + 1} / span ${w}`;
+        tileNode.style.gridRow = `${row + 1} / span ${h}`;
+        grid.append(tileNode);
+      }
+
+      packContent = grid;
     }
 
-    const scroller = element('div', { class: 'gb-pack-scroll', tabindex: '0', role: 'region', 'aria-label': shared ? 'Party pack' : `${who.name}'s pack` }, grid);
+    const scroller = element('div', { class: 'gb-pack-scroll', tabindex: '0', role: 'region', 'aria-label': shared ? 'Party pack' : `${who.name}'s pack` }, packContent);
+    scroller.scrollTop = scrollTop;
     scroller.addEventListener('scroll', () => {
       scrollTop = scroller.scrollTop;
     });
@@ -420,12 +534,14 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       : [];
     return element('div', { class: 'gb-inv-pack' },
       element('h3', {}, shared ? 'Party pack' : `${who.name}'s pack`, element('small', {}, ` ${occupiedCells}/${packs.spaces}`)),
+      filterBar.node,
       scroller,
+      compareHost,
       ...confirmRow,
       element('div', { class: 'gb-inv-foot' },
         bin,
         element('span', { class: 'gb-muted' }, enabled
-          ? (shared ? 'Drag or click to move; double-click to wear or use.' : 'Drag to a portrait to pass an item.')
+          ? (shared ? 'Drag or click to move; double-click to wear or use. Press / to search.' : 'Drag to a portrait to pass an item. Press / to search.')
           : 'Finish what the party is doing to change gear.')));
   };
 
@@ -443,8 +559,14 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       picked = null;
       confirm = null;
       shownMember = null;
+      inspected = null;
       return;
     }
+
+    const prevFocus = document.activeElement;
+    const prevFocusKey = node.contains(prevFocus) ? prevFocus?.getAttribute?.('data-focus-key') : null;
+    const prevSelStart = prevFocus === filterBar.searchInput ? filterBar.searchInput.selectionStart : null;
+    const prevSelEnd = prevFocus === filterBar.searchInput ? filterBar.searchInput.selectionEnd : null;
 
     node.hidden = false;
     if (member !== shownMember) {
@@ -452,6 +574,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       shownMember = member;
       picked = null;
       confirm = null;
+      inspected = null;
       scrollTop = 0;
     }
 
@@ -466,6 +589,15 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     body.replaceChildren(doll(view, member, who, enabled), stats(who), pack(view, member, who, enabled));
     if (picked) {
       markTargets(picked.item);
+    }
+
+    if (prevFocusKey) {
+      const target = [...node.querySelectorAll('[data-focus-key]')]
+        .find((candidate) => candidate.getAttribute('data-focus-key') === prevFocusKey);
+      target?.focus?.({ preventScroll: true });
+      if (target === filterBar.searchInput && typeof prevSelStart === 'number' && typeof target.setSelectionRange === 'function') {
+        target.setSelectionRange(prevSelStart, prevSelEnd ?? prevSelStart);
+      }
     }
   };
 

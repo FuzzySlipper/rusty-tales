@@ -49,6 +49,8 @@ public static class ManifestReader
 
     private static readonly string[] StateObjectFields = ["type", "default"];
 
+    private static readonly string[] ScriptStateObjectFields = ["type", "default", "private"];
+
     private static readonly string[] ExportsFields = ["queries", "actions", "events"];
 
     private static readonly string[] ExportQueryFields = ["description", "params", "returns"];
@@ -524,7 +526,7 @@ public static class ManifestReader
                             continue;
                         }
 
-                        if (ReadStateField(field.Name, field.Value, at) is ScriptStateField parsedField)
+                        if (ReadStateField(field.Name, field.Value, at, allowPrivate: true) is ScriptStateField parsedField)
                         {
                             state.Add(parsedField);
                         }
@@ -745,7 +747,7 @@ public static class ManifestReader
                 : new ScriptBehavior(name, description, owners, config, state);
         }
 
-        private ScriptStateField? ReadStateField(string name, JsonElement value, string at, string rule = "manifest.scripts.state")
+        private ScriptStateField? ReadStateField(string name, JsonElement value, string at, string rule = "manifest.scripts.state", bool allowPrivate = false)
         {
             if (ScriptSchema.InferScalar(value) is ScriptPrimitiveType primitive)
             {
@@ -755,16 +757,34 @@ public static class ManifestReader
 
             if (value.ValueKind != JsonValueKind.Object)
             {
-                Error(rule, at, "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value> }.");
+                Error(rule, at, allowPrivate
+                    ? "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value>, \"private\"?: boolean }."
+                    : "A state field is either a scalar default (number, true or false, or string) or an object { \"type\": <schema>, \"default\": <value> }.");
                 return null;
             }
 
+            string[] allowedFields = allowPrivate ? ScriptStateObjectFields : StateObjectFields;
             int before = diagnostics.Count;
             foreach (JsonProperty property in value.EnumerateObject())
             {
-                if (!StateObjectFields.Contains(property.Name))
+                if (!allowedFields.Contains(property.Name))
                 {
-                    Error(rule, $"{at}.{property.Name}", $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value> }}.");
+                    Error(rule, $"{at}.{property.Name}", allowPrivate
+                        ? $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value>, \"private\"?: boolean }}."
+                        : $"'{property.Name}' is not a typed state field key. Use {{ \"type\": <schema>, \"default\": <value> }}.");
+                }
+            }
+
+            bool isPrivate = false;
+            if (allowPrivate && value.TryGetProperty("private", out JsonElement privateEl))
+            {
+                if (privateEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    isPrivate = privateEl.GetBoolean();
+                }
+                else
+                {
+                    Error(rule, $"{at}.private", $"\"private\" must be true or false, but it is {JsonFiles.Describe(privateEl.ValueKind)}.");
                 }
             }
 
@@ -787,7 +807,7 @@ public static class ManifestReader
                 JsonElement? normalized = ScriptSchema.NormalizeJson(defaultEl, schema, $"{at}.default", (path, message) => Error(rule, path, message));
                 if (normalized is JsonElement ok && diagnostics.Count == before)
                 {
-                    return new ScriptStateField(name, schema, ok);
+                    return new ScriptStateField(name, schema, ok, isPrivate);
                 }
             }
 

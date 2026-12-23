@@ -25,7 +25,12 @@ public static class EventTypes
     public static DefinitionType Text { get; } = new(
         "text",
         "Shows text.",
-        [new("text", new TextKind(), true, "What the party sees or hears when no member-specific view is selected."), Next, Picture, Sound, Music, Views],
+        [
+            new("text", new TextKind(), true, "What the party sees or hears when no member-specific view is selected."),
+            new("message_id", new TextKind(), false, "Optional stable message identifier preserved on emitted TextFact and canonical traces."),
+            new("page_wait", new BooleanKind(), false, "Optional page-wait pause flag preserved on emitted TextFact and canonical traces (default false)."),
+            Next, Picture, Sound, Music, Views,
+        ],
         """{ "type": "event", "id": "gate", "kind": "text", "text": "A rusted gate bars the way.", "picture": "crypt-art:gate", "sound": "crypt-art:creak", "next": "gate_choice", "views": [ { "mode": "truth", "text": "The gate is real." }, { "mode": "glamour", "text": "The gate is an archway." } ] }""");
 
     public static DefinitionType Perception { get; } = new(

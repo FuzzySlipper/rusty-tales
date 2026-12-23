@@ -310,7 +310,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     private void PublishUiProjection()
     {
-        JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset));
+        JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset), ProjectionOptions.ForUi);
         _view.EnrichCameraProjection(projection["camera"] as JsonObject);
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();

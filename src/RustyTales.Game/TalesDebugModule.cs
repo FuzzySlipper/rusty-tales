@@ -49,6 +49,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         [
             "tales.state                            Show screen, position, party, areas and events as JSON",
             "tales.observe <sections>               Read SessionProjection JSON: 'summary' (compact), 'all' (full), or comma-separated keys (position,log,menu,fight,...)",
+            "tales.private_state [module]           Dev/debug: inspect script state fields marked \"private\": true (excluded from tales.observe)",
             "tales.act <json>                       Dispatch a tales.command.v1 JSON payload through GameCommands and return screen/notes/log delta",
             "tales.campaigns                        List available campaigns",
             "tales.workspace [status|clear|paths]   Show, clear, or hot-mount authoring workspace root(s) and reload modules without restarting the host",
@@ -232,10 +233,52 @@ public sealed class TalesDebugModule : IDebugCommandModule
     [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names; a domain's slice by its key, or slices.<key>).")]
     public DebugCommandResult Observe(string sections = "summary")
     {
-        JsonObject projection = SessionProjection.Build(_session);
+        JsonObject projection = SessionProjection.Build(_session, options: ProjectionOptions.ForObserveSections(sections));
         projection["hosting"] = _session.Hosting.Readout(_engine);
 
         return DebugCommandResult.Success(Sections(projection, sections).ToJsonString());
+    }
+
+    [DebugCommand("tales.private_state", Description = "Dev/debug: read script state fields marked private (strictly separate from tales.observe so blind playtests never see them). Optional argument: module ID.")]
+    public DebugCommandResult PrivateState(string module = "")
+    {
+        if (_session.Runner is not CampaignRunner runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "No campaign is running.");
+        }
+
+        JsonObject result = [];
+        if (runner.Rules.Scripts is RustyTales.Sdk.Scripts.ScriptSet scripts)
+        {
+            CampaignContext ctx = new(runner, null, []);
+            string filter = module.Trim();
+            foreach (RustyTales.Sdk.Scripts.ModuleScriptsLoaded loaded in scripts.Modules)
+            {
+                if (filter.Length > 0 && !string.Equals(loaded.Id, filter, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                JsonObject fields = [];
+                foreach (RustyTales.Kernel.Modules.ScriptStateField field in loaded.Declared.State)
+                {
+                    if (!field.Private)
+                    {
+                        continue;
+                    }
+
+                    JsonElement value = RustyTales.Sdk.Scripts.ScriptSet.Field(ctx, loaded, field.Name);
+                    fields[field.Name] = RustyTales.Kernel.Scripts.ScriptSchema.ToJsonNode(value);
+                }
+
+                if (fields.Count > 0 || filter.Length > 0)
+                {
+                    result[loaded.Id] = fields;
+                }
+            }
+        }
+
+        return DebugCommandResult.Success(result.ToJsonString());
     }
 
     /// <summary>
@@ -1380,7 +1423,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"No external seat named '{name}' is registered.");
         }
 
-        JsonObject projection = SessionProjection.Build(_session);
+        JsonObject projection = SessionProjection.Build(_session, options: ProjectionOptions.ForObserveSections(sections));
         foreach (string devKey in DevOnlyProjectionKeys)
         {
             projection.Remove(devKey);

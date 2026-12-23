@@ -27,18 +27,31 @@ internal static partial class SessionProjection
 {
     /// <param name="imageUrls">Where the panels can show an image asset of a module set, when it can be shown.</param>
     /// <param name="fontUrls">Where the panels can load a custom font asset of a module set via Engine UiFontRequest.</param>
-    public static JsonObject Build(GameSession session, Func<ModuleSet, Definition, string?>? imageUrls = null, Func<ModuleSet, Definition, string?>? fontUrls = null)
+    /// <param name="options">Optional controls omitting expensive agent-only text maps and local navigation for the live DOM UI.</param>
+    public static JsonObject Build(
+        GameSession session,
+        Func<ModuleSet, Definition, string?>? imageUrls = null,
+        Func<ModuleSet, Definition, string?>? fontUrls = null,
+        ProjectionOptions? options = null)
     {
-        imageUrls ??= (_, _) => null;
-        fontUrls ??= (_, _) => null;
+        ProjectionOptions opts = options ?? ProjectionOptions.Full;
+        imageUrls ??= NoAssetUrl;
+        fontUrls ??= NoAssetUrl;
+        SessionProjectionCache cache = session.ProjectionCache;
         Func<Definition, string?> imageUrl = asset => session.Set is ModuleSet set ? imageUrls(set, asset) : null;
         JsonObject projection = new()
         {
             ["screen"] = session.Screen.ToString().ToLowerInvariant(),
             ["status"] = Status(session),
             ["notes"] = Strings(session.Notes),
-            ["skin"] = session.ActiveSkin is var (skinSet, skin) ? Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset)) : null,
-            ["skins"] = new JsonArray(session.Skins.Select(choice => (JsonNode)new JsonObject { ["id"] = choice.Id, ["name"] = choice.Name }).ToArray()),
+            ["skin"] = cache.GetOrBuildSkin(
+                session.ActiveSkin,
+                imageUrls,
+                fontUrls,
+                (skinSet, skin) => Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset))),
+            ["skins"] = cache.GetOrBuildSkins(
+                session.Skins,
+                () => new JsonArray(session.Skins.Select(choice => (JsonNode)new JsonObject { ["id"] = choice.Id, ["name"] = choice.Name }).ToArray())),
             ["skinPicked"] = session.PickedSkin?.Choice.Id,
             ["volumes"] = new JsonObject
             {
@@ -58,8 +71,8 @@ internal static partial class SessionProjection
             ["movementModePicked"] = session.MovementModePicked,
             ["stepStride"] = session.EffectiveStepStride,
             ["turnStepDegrees"] = session.EffectiveTurnStepDegrees,
-            ["controls"] = ControlsProjection(session),
-            ["moduleOptions"] = new JsonArray(session.ResolvedModuleOptions().Select(entry =>
+            ["controls"] = cache.GetOrBuildControls(session, () => ControlsProjection(session)),
+            ["moduleOptions"] = cache.GetOrBuildModuleOptions(session, () => new JsonArray(session.ResolvedModuleOptions().Select(entry =>
             {
                 ModuleOption opt = entry.Option;
                 JsonObject item = new()
@@ -99,16 +112,10 @@ internal static partial class SessionProjection
                 }
 
                 return (JsonNode)item;
-            }).ToArray()),
-            ["layoutParts"] = new JsonArray(SkinLayout.Parts.Select(part => (JsonNode)new JsonObject
-            {
-                ["id"] = part.Name,
-                ["name"] = part.Label,
-                ["min"] = part.Minimum,
-                ["max"] = part.Maximum,
-            }).ToArray()),
-            ["modules"] = Modules(session.Installer),
-            ["stable"] = StableProjection(session, imageUrl),
+            }).ToArray())),
+            ["layoutParts"] = SessionProjectionCache.StaticLayoutParts.DeepClone(),
+            ["modules"] = cache.GetOrBuildModules(session.Installer, () => Modules(session.Installer)),
+            ["stable"] = cache.GetOrBuildStable(session, imageUrls, () => StableProjection(session, imageUrl)),
             ["workbench"] = Workbench(session),
             // Hosted / companion play: seats, who plays what and the leader, local table chat, and which member this player is.
             ["table"] = session.Table?.ToJson(),
@@ -125,21 +132,23 @@ internal static partial class SessionProjection
             ["you"] = session.Table is null ? null : session.LocalMember,
             ["waiting"] = session.Table?.Waiting(session),
             ["pendingTurn"] = session.Wake.Observe(session).ToJson(),
-            ["campaigns"] = new JsonArray(session.Campaigns.Select(campaign => (JsonNode)new JsonObject
-            {
-                ["bundle"] = campaign.Bundle,
-                ["id"] = campaign.Id,
-                ["title"] = campaign.Title,
-                ["version"] = campaign.Version.ToString(),
-                ["ruleset"] = campaign.Ruleset,
-                ["provenance"] = campaign.Provenance,
-                ["extensions"] = new JsonArray(campaign.Extensions.Select(extension => (JsonNode)new JsonObject
+            ["campaigns"] = cache.GetOrBuildCampaigns(
+                session.Campaigns,
+                () => new JsonArray(session.Campaigns.Select(campaign => (JsonNode)new JsonObject
                 {
-                    ["id"] = extension.Id,
-                    ["title"] = extension.Title,
-                    ["version"] = extension.Version.ToString(),
-                }).ToArray()),
-            }).ToArray()),
+                    ["bundle"] = campaign.Bundle,
+                    ["id"] = campaign.Id,
+                    ["title"] = campaign.Title,
+                    ["version"] = campaign.Version.ToString(),
+                    ["ruleset"] = campaign.Ruleset,
+                    ["provenance"] = campaign.Provenance,
+                    ["extensions"] = new JsonArray(campaign.Extensions.Select(extension => (JsonNode)new JsonObject
+                    {
+                        ["id"] = extension.Id,
+                        ["title"] = extension.Title,
+                        ["version"] = extension.Version.ToString(),
+                    }).ToArray()),
+                }).ToArray())),
         };
 
         if (session.Screen != Screen.Title)
@@ -221,6 +230,22 @@ internal static partial class SessionProjection
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
             RuleSet playRules = session.Rules!;
+            long gameplayEpoch = cache.ResolveGameplayEpoch(session, runner, out ulong partySig, out ulong inventorySig);
+            bool isDark = runner.Grid.IsDarkAtParty();
+            ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
+                ? cp
+                : null;
+            bool isContinuous = activeContPose is not null;
+            long contPoseHash = SessionProjectionCache.HashContinuousPose(activeContPose);
+            TacticsState? tacticsStateForCache = TacticsDomain.Find(state.Domains);
+            long tacticsVisualVersion = SessionProjectionCache.HashTactics(tacticsStateForCache, state.Area);
+            long activeTacticalTimerMs = SessionProjectionCache.ActiveTacticalTimerMs(tacticsStateForCache, state.Area, state.Clock.PresentMs);
+
+            AreaLighting? lazyLighting = null;
+            AreaMapVisibility? lazyMapVisibility = null;
+            AreaLighting GetLighting() => lazyLighting ??= runner.Lighting.EvaluateLighting();
+            AreaMapVisibility GetMapVisibility() => lazyMapVisibility ??= runner.Lighting.EvaluateMapVisibility(state.Area, GetLighting());
+
             Definition? partySprite = runner.Grid.ActivePartySprite();
             JsonObject positionObj = new()
             {
@@ -230,24 +255,24 @@ internal static partial class SessionProjection
                 ["x"] = state.X,
                 ["y"] = state.Y,
                 ["facing"] = Facings.Name(state.Facing),
-                ["dark"] = runner.Grid.IsDarkAtParty(),
+                ["dark"] = isDark,
                 ["antimagic"] = runner.Grid.IsAntiMagicAtParty(),
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
                 ["transport"] = state.Transport?.QualifiedId,
                 ["cutawayRoofs"] = new JsonArray(runner.Grid.ActiveCutawayRoofs(state.Area).Select(id => (JsonNode)id).ToArray()),
             };
-            if (ContinuousWorldDomain.Find(state.Domains) is { Active: true } contPose && contPose.Area == state.Area)
+            if (activeContPose is not null)
             {
                 positionObj["continuous"] = true;
-                positionObj["x"] = contPose.X;
-                positionObj["y"] = contPose.Y;
-                positionObj["z"] = contPose.Z;
-                positionObj["yaw"] = contPose.Yaw;
-                positionObj["pitch"] = contPose.Pitch;
-                positionObj["grounded"] = contPose.Grounded;
-                positionObj["flying"] = contPose.Flying;
-                positionObj["surface"] = contPose.SurfaceId;
+                positionObj["x"] = activeContPose.X;
+                positionObj["y"] = activeContPose.Y;
+                positionObj["z"] = activeContPose.Z;
+                positionObj["yaw"] = activeContPose.Yaw;
+                positionObj["pitch"] = activeContPose.Pitch;
+                positionObj["grounded"] = activeContPose.Grounded;
+                positionObj["flying"] = activeContPose.Flying;
+                positionObj["surface"] = activeContPose.SurfaceId;
                 positionObj["stepStride"] = ContinuousAreaConfig.ResolveStepStride(state.Area, state.Campaign);
             }
 
@@ -268,95 +293,130 @@ internal static partial class SessionProjection
                     }
                     : null,
             };
-            AreaLighting lighting = runner.Lighting.EvaluateLighting();
-            AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(state.Area, lighting);
-            AreaClock clock = runner.EvaluateClock(state.Area);
-            projection["map"] = runner.Lighting.RenderPlayerMap(mapVisibility);
-            projection["mapFog"] = MapFog(runner, mapVisibility);
-            if ((runner.Lighting.RenderPlayerTerrainMap(mapVisibility)
-                ?? runner.Lighting.RenderPlayerGridTerrainMap(mapVisibility)) is PlayerTerrainMap terrainMap)
-            {
-                JsonObject terrainObj = new()
-                {
-                    ["width"] = terrainMap.Width,
-                    ["height"] = terrainMap.Height,
-                    ["wrap"] = terrainMap.Wrap,
-                    ["party"] = new JsonObject
-                    {
-                        ["x"] = terrainMap.PartyX,
-                        ["y"] = terrainMap.PartyY,
-                        ["facing"] = Facings.Name(terrainMap.PartyFacing),
-                    },
-                    ["rows"] = new JsonArray(terrainMap.Rows.Select(r => (JsonNode)r).ToArray()),
-                    ["legend"] = new JsonObject(terrainMap.Legend.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
-                };
-                if (terrainMap.FullWidth > terrainMap.Width || terrainMap.FullHeight > terrainMap.Height)
-                {
-                    terrainObj["originX"] = terrainMap.OriginX;
-                    terrainObj["originY"] = terrainMap.OriginY;
-                    terrainObj["fullWidth"] = terrainMap.FullWidth;
-                    terrainObj["fullHeight"] = terrainMap.FullHeight;
-                }
 
-                if (terrainMap.EdgeMasks is not null)
+            (JsonObject lightingJson, string? mapStr, JsonObject? mapFogJson, JsonObject? terrainMapJson, JsonObject? localNavJson, JsonObject? skyJson) =
+                cache.GetOrBuildMapAndLighting(gameplayEpoch, runner, isDark, opts, () =>
                 {
-                    terrainObj["edgeMasks"] = new JsonArray(terrainMap.EdgeMasks.Select(r => (JsonNode)r).ToArray());
-                }
-
-                if (terrainMap.DoorMasks is not null)
-                {
-                    terrainObj["doorMasks"] = new JsonArray(terrainMap.DoorMasks.Select(r => (JsonNode)r).ToArray());
-                }
-
-                projection["terrainMap"] = terrainObj;
-            }
-            else
-            {
-                projection["terrainMap"] = null;
-            }
-
-            if (runner.Lighting.EvaluateLocalNav(mapVisibility, lighting) is PlayerLocalNav localNav)
-            {
-                projection["localNav"] = new JsonObject
-                {
-                    ["summary"] = localNav.FormatSummary(),
-                    ["exits"] = new JsonArray(localNav.Exits.Select(e => (JsonNode)new JsonObject
+                    AreaLighting lighting = GetLighting();
+                    JsonObject lJson = new()
                     {
-                        ["direction"] = e.Direction,
-                        ["kind"] = e.Kind,
-                        ["passable"] = e.Passable,
-                        ["runLength"] = e.RunLength,
-                        ["endsAt"] = e.EndsAt,
-                        ["nextTile"] = e.NextTile,
-                    }).ToArray()),
-                    ["frontiers"] = new JsonArray(localNav.Frontiers.Select(f => (JsonNode)new JsonObject
+                        ["hasLighting"] = lighting.HasLighting,
+                        ["ambient"] = Math.Round(lighting.Ambient, 3),
+                        ["tint"] = lighting.Tint,
+                        ["radius"] = lighting.EffectiveRadius,
+                        ["hasTorch"] = lighting.HasTorch,
+                        ["los"] = lighting.LineOfSight,
+                    };
+
+                    bool computeTextMap = opts.IncludeTextMap && (!isContinuous || opts.IncludeTextMapInContinuous);
+                    string? renderedMap = null;
+                    JsonObject? renderedFog = null;
+                    JsonObject? renderedTerrain = null;
+                    JsonObject? renderedLocalNav = null;
+                    if (computeTextMap || opts.IncludeTerrainMap || opts.IncludeLocalNav)
                     {
-                        ["firstStep"] = f.FirstStep,
-                        ["distance"] = f.Distance,
-                        ["x"] = f.FrontierX,
-                        ["y"] = f.FrontierY,
-                        ["count"] = f.FrontierCount,
-                    }).ToArray()),
-                    ["deadEndDirections"] = new JsonArray(localNav.DeadEndDirections.Select(d => (JsonNode)d).ToArray()),
-                    ["landmarks"] = new JsonArray(localNav.Landmarks.Select(l => (JsonNode)new JsonObject
-                    {
-                        ["kind"] = l.Kind,
-                        ["id"] = l.Id,
-                        ["name"] = l.Name,
-                        ["x"] = l.X,
-                        ["y"] = l.Y,
-                        ["dx"] = l.Dx,
-                        ["dy"] = l.Dy,
-                        ["distance"] = l.Distance,
-                        ["bearing"] = l.Bearing,
-                        ["hint"] = l.Hint,
-                    }).ToArray()),
-                };
-            }
-            else
-            {
-                projection["localNav"] = null;
-            }
+                        AreaMapVisibility mapVisibility = GetMapVisibility();
+                        if (computeTextMap)
+                        {
+                            renderedMap = runner.Lighting.RenderPlayerMap(mapVisibility);
+                            renderedFog = MapFog(runner, mapVisibility);
+                        }
+
+                        if (opts.IncludeTerrainMap
+                            && (runner.Lighting.RenderPlayerTerrainMap(mapVisibility)
+                                ?? runner.Lighting.RenderPlayerGridTerrainMap(mapVisibility)) is PlayerTerrainMap terrainMap)
+                        {
+                            JsonObject terrainObj = new()
+                            {
+                                ["width"] = terrainMap.Width,
+                                ["height"] = terrainMap.Height,
+                                ["wrap"] = terrainMap.Wrap,
+                                ["party"] = new JsonObject
+                                {
+                                    ["x"] = terrainMap.PartyX,
+                                    ["y"] = terrainMap.PartyY,
+                                    ["facing"] = Facings.Name(terrainMap.PartyFacing),
+                                },
+                                ["rows"] = new JsonArray(terrainMap.Rows.Select(r => (JsonNode)r).ToArray()),
+                                ["legend"] = new JsonObject(terrainMap.Legend.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+                            };
+                            if (terrainMap.FullWidth > terrainMap.Width || terrainMap.FullHeight > terrainMap.Height)
+                            {
+                                terrainObj["originX"] = terrainMap.OriginX;
+                                terrainObj["originY"] = terrainMap.OriginY;
+                                terrainObj["fullWidth"] = terrainMap.FullWidth;
+                                terrainObj["fullHeight"] = terrainMap.FullHeight;
+                            }
+
+                            if (terrainMap.EdgeMasks is not null)
+                            {
+                                terrainObj["edgeMasks"] = new JsonArray(terrainMap.EdgeMasks.Select(r => (JsonNode)r).ToArray());
+                            }
+
+                            if (terrainMap.DoorMasks is not null)
+                            {
+                                terrainObj["doorMasks"] = new JsonArray(terrainMap.DoorMasks.Select(r => (JsonNode)r).ToArray());
+                            }
+
+                            renderedTerrain = terrainObj;
+                        }
+
+                        if (opts.IncludeLocalNav && runner.Lighting.EvaluateLocalNav(mapVisibility, lighting) is PlayerLocalNav localNav)
+                        {
+                            renderedLocalNav = new JsonObject
+                            {
+                                ["summary"] = localNav.FormatSummary(),
+                                ["exits"] = new JsonArray(localNav.Exits.Select(e => (JsonNode)new JsonObject
+                                {
+                                    ["direction"] = e.Direction,
+                                    ["kind"] = e.Kind,
+                                    ["passable"] = e.Passable,
+                                    ["runLength"] = e.RunLength,
+                                    ["endsAt"] = e.EndsAt,
+                                    ["nextTile"] = e.NextTile,
+                                }).ToArray()),
+                                ["frontiers"] = new JsonArray(localNav.Frontiers.Select(f => (JsonNode)new JsonObject
+                                {
+                                    ["firstStep"] = f.FirstStep,
+                                    ["distance"] = f.Distance,
+                                    ["x"] = f.FrontierX,
+                                    ["y"] = f.FrontierY,
+                                    ["count"] = f.FrontierCount,
+                                }).ToArray()),
+                                ["deadEndDirections"] = new JsonArray(localNav.DeadEndDirections.Select(d => (JsonNode)d).ToArray()),
+                                ["landmarks"] = new JsonArray(localNav.Landmarks.Select(l => (JsonNode)new JsonObject
+                                {
+                                    ["kind"] = l.Kind,
+                                    ["id"] = l.Id,
+                                    ["name"] = l.Name,
+                                    ["x"] = l.X,
+                                    ["y"] = l.Y,
+                                    ["dx"] = l.Dx,
+                                    ["dy"] = l.Dy,
+                                    ["distance"] = l.Distance,
+                                    ["bearing"] = l.Bearing,
+                                    ["hint"] = l.Hint,
+                                }).ToArray()),
+                            };
+                        }
+                    }
+
+                    AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
+                    JsonObject? sJson = sky.HasSky
+                        ? new JsonObject
+                        {
+                            ["color"] = sky.Color,
+                            ["horizon"] = sky.Horizon,
+                        }
+                        : null;
+                    return (lJson, renderedMap, renderedFog, renderedTerrain, renderedLocalNav, sJson);
+                });
+
+            projection["map"] = mapStr;
+            projection["mapFog"] = mapFogJson;
+            projection["terrainMap"] = terrainMapJson;
+            projection["localNav"] = localNavJson;
+
             ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null);
             projection["clock"] = new JsonObject
             {
@@ -372,416 +432,564 @@ internal static partial class SessionProjection
                 ["advancing"] = clockStatus.Advancing,
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
             };
-            string cameraControls = ContinuousAreaConfig.ResolveControls(state.Area, state.Campaign);
+
             double cameraFov = session.FieldOfViewOverride is double fovOverride
                 ? Math.Clamp(fovOverride, 30.0, 130.0)
                 : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
-            string? primaryAction = ResolvePrimaryAction(runner, state);
-            bool primaryActionHoldWindup = TacticsDomain.IsActionHoldWindup(runner.Rules, state.Area, primaryAction);
-            (bool holdingWindup, double actionCharge) = TacticsDomain.LeaderHoldState(runner);
-            WorldCameraSpec worldCam = WorldCameraDomain.ResolveFor(runner);
+            (JsonObject cameraJson, JsonObject? viewmodelJson) = cache.GetOrBuildCameraAndViewmodel(
+                gameplayEpoch,
+                state.Area,
+                contPoseHash,
+                tacticsVisualVersion,
+                runner.HeldInputs,
+                cameraFov,
+                activeTacticalTimerMs,
+                imageUrls,
+                () =>
+                {
+                    string cameraControls = ContinuousAreaConfig.ResolveControls(state.Area, state.Campaign);
+                    string? primaryAction = ResolvePrimaryAction(runner, state);
+                    bool primaryActionHoldWindup = TacticsDomain.IsActionHoldWindup(runner.Rules, state.Area, primaryAction);
+                    (bool holdingWindup, double actionCharge) = TacticsDomain.LeaderHoldState(runner);
+                    WorldCameraSpec worldCam = WorldCameraDomain.ResolveFor(runner);
+                    string? activeHotbarSlot = TacticsDomain.ActiveLeader(state) is Character activeLeaderForSlot
+                        ? HotbarDomain.ResolveActiveSlot(runner.Rules, state, activeLeaderForSlot, out _)
+                        : null;
+                    JsonObject cam = new()
+                    {
+                        ["fov"] = cameraFov,
+                        ["controls"] = cameraControls,
+                        ["primaryAction"] = primaryAction,
+                        ["primaryActionHoldWindup"] = primaryActionHoldWindup,
+                        ["holdingWindup"] = holdingWindup,
+                        ["actionCharge"] = actionCharge,
+                        ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
+                        ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
+                        ["activeSlot"] = activeHotbarSlot,
+                        ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),
+                        ["preset"] = worldCam.Preset,
+                        ["projection"] = worldCam.Projection,
+                        ["yaw"] = Math.Round(worldCam.Yaw, 4),
+                        ["pitch"] = Math.Round(worldCam.Pitch, 4),
+                        ["orthoSize"] = worldCam.OrthoSize is double os ? Math.Round(os, 4) : null,
+                        ["zoom"] = Math.Round(worldCam.Zoom, 4),
+                        ["distance"] = Math.Round(worldCam.Distance, 4),
+                        ["clampBounds"] = worldCam.ClampBounds,
+                        ["inputMapping"] = worldCam.InputMapping,
+                        ["pan"] = new JsonArray(Math.Round(worldCam.PanX, 4), Math.Round(worldCam.PanZ, 4)),
+                        ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
+                    };
+                    return (cam, Viewmodel(runner, state, imageUrl));
+                });
 
-            string? activeHotbarSlot = TacticsDomain.ActiveLeader(state) is Character activeLeaderForSlot
-                ? HotbarDomain.ResolveActiveSlot(runner.Rules, state, activeLeaderForSlot, out _)
-                : null;
-            projection["camera"] = new JsonObject
-            {
-                ["fov"] = cameraFov,
-                ["controls"] = cameraControls,
-                ["primaryAction"] = primaryAction,
-                ["primaryActionHoldWindup"] = primaryActionHoldWindup,
-                ["holdingWindup"] = holdingWindup,
-                ["actionCharge"] = actionCharge,
-                ["mouseSensitivity"] = ContinuousAreaConfig.ResolveMouseSensitivity(state.Campaign),
-                ["invertY"] = ContinuousAreaConfig.ResolveInvertY(state.Campaign),
-                ["activeSlot"] = activeHotbarSlot,
-                ["hotbarItems"] = ProjectFpsHotbarItems(runner, state, imageUrl),
-                ["preset"] = worldCam.Preset,
-                ["projection"] = worldCam.Projection,
-                ["yaw"] = Math.Round(worldCam.Yaw, 4),
-                ["pitch"] = Math.Round(worldCam.Pitch, 4),
-                ["orthoSize"] = worldCam.OrthoSize is double os ? Math.Round(os, 4) : null,
-                ["zoom"] = Math.Round(worldCam.Zoom, 4),
-                ["distance"] = Math.Round(worldCam.Distance, 4),
-                ["clampBounds"] = worldCam.ClampBounds,
-                ["inputMapping"] = worldCam.InputMapping,
-                ["pan"] = new JsonArray(Math.Round(worldCam.PanX, 4), Math.Round(worldCam.PanZ, 4)),
-                ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
-            };
-            projection["viewmodel"] = Viewmodel(runner, state, imageUrl);
+            projection["camera"] = cameraJson;
+            projection["viewmodel"] = viewmodelJson;
             projection["combatFeedback"] = new JsonObject
             {
                 ["hitSeq"] = session.RealtimeHitSeq,
                 ["hitStopMs"] = session.RealtimeHitStopMs,
                 ["hitMarker"] = session.RealtimeHitMarker,
             };
-            TacticsState? squadTacticsState = TacticsDomain.Find(state.Domains);
             TacticsArea? squadTacticsSetup = TacticsArea.Find(runner.Rules, state.Area.QualifiedId);
             projection["squad"] = new JsonObject
             {
                 ["activeLeader"] = TacticsDomain.ActiveLeaderIndex(state),
-                ["stance"] = squadTacticsState?.SquadStance ?? "follow",
-                ["focusTarget"] = squadTacticsState?.SquadFocusTarget,
+                ["stance"] = tacticsStateForCache?.SquadStance ?? "follow",
+                ["focusTarget"] = tacticsStateForCache?.SquadFocusTarget,
                 ["companionsEnabled"] = squadTacticsSetup?.Companions?.Enabled == true,
             };
-            projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
-                .Where(stack => !runner.Grid.IsDarkAtParty()
-                    && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
-                    && mapVisibility.IsVisible(stack.X, stack.Y))
-                .Select(stack => (JsonNode)new JsonObject
+
+            string formattedDate = runner.CurrentDate.Formatted;
+            SessionProjectionCache.WorldUiBundle worldUi = cache.GetOrBuildWorldUi(
+                gameplayEpoch,
+                session.VerboseJournal,
+                formattedDate,
+                imageUrls,
+                () =>
                 {
-                    ["x"] = stack.X,
-                    ["y"] = stack.Y,
-                    ["itemId"] = stack.Copy.Item.Id,
-                    ["name"] = stack.Copy.DisplayName,
-                    ["count"] = stack.Count,
-                    ["atParty"] = stack.X == state.X && stack.Y == state.Y,
-                }).ToArray());
-            projection["pits"] = new JsonArray(runner.Puzzles.ActivePitsInArea(state.Area)
-                .Where(pit => !runner.Grid.IsDarkAtParty() && mapVisibility.IsExplored(pit.X, pit.Y))
-                .Select(pit => (JsonNode)new JsonObject
-                {
-                    ["x"] = pit.X,
-                    ["y"] = pit.Y,
-                    ["toArea"] = pit.TargetArea.Name,
-                }).ToArray());
-            projection["plates"] = new JsonArray(runner.Puzzles.ActiveWeightedPlates(state.Area)
-                .Where(plate => !runner.Grid.IsDarkAtParty() && mapVisibility.IsExplored(plate.X, plate.Y))
-                .Select(plate => (JsonNode)new JsonObject
-                {
-                    ["x"] = plate.X,
-                    ["y"] = plate.Y,
-                    ["pressed"] = plate.Pressed,
-                }).ToArray());
-            projection["menu"] = new JsonArray(runner.Choices.Options().Select(option => (JsonNode)new JsonObject
-            {
-                ["number"] = option.Number,
-                ["label"] = option.Label,
-            }).ToArray());
-            projection["ask"] = runner.Asking.AskPrompt() is AskFact ask ? new JsonObject
-            {
-                ["text"] = ask.Text,
-                ["speaker"] = ask.Speaker,
-                ["topics"] = Strings(ask.Topics),
-            } : null;
-            projection["prompt"] = runner.Choices.CurrentPrompt() is PromptFact prompt ? new JsonObject
-            {
-                ["text"] = prompt.Text,
-                ["allowCancel"] = prompt.AllowCancel,
-                ["mode"] = prompt.InputMode,
-                ["min"] = prompt.Min,
-                ["max"] = prompt.Max,
-                ["maxLength"] = prompt.MaxLength,
-                ["defaultValue"] = prompt.DefaultValue,
-            } : null;
-            projection["lighting"] = new JsonObject
-            {
-                ["hasLighting"] = lighting.HasLighting,
-                ["ambient"] = Math.Round(lighting.Ambient, 3),
-                ["tint"] = lighting.Tint,
-                ["radius"] = lighting.EffectiveRadius,
-                ["hasTorch"] = lighting.HasTorch,
-                ["los"] = lighting.LineOfSight,
-            };
-            Dictionary<string, Facing> adjacentDirections = runner.Actors.Adjacent()
-                .Where(entry => !runner.Grid.IsDarkAtParty()
-                    && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
-                    && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
-                .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
-            List<JsonNode> mapActors = runner.Actors.InArea()
-                .Where(actor => !actor.HasBody && !runner.Grid.IsDarkAtParty()
-                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
-                    && mapVisibility.IsVisible(actor.X, actor.Y))
-                .Select(actor =>
-                {
-                    bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
-                    int distance = Math.Abs(actor.X - state.X) + Math.Abs(actor.Y - state.Y);
-                    string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(actor.X, actor.Y)) : null;
-                    string disposition = actor.IsHostile ? "hostile" : actor.Event is not null ? "friendly" : "neutral";
-                    return (JsonNode)new JsonObject
+                    AreaLighting lighting = GetLighting();
+                    AreaMapVisibility mapVisibility = GetMapVisibility();
+                    JsonArray floorItems = new(runner.Puzzles.FloorItemsInArea(state.Area)
+                        .Where(stack => !isDark
+                            && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
+                            && mapVisibility.IsVisible(stack.X, stack.Y))
+                        .Select(stack => (JsonNode)new JsonObject
+                        {
+                            ["x"] = stack.X,
+                            ["y"] = stack.Y,
+                            ["itemId"] = stack.Copy.Item.Id,
+                            ["name"] = stack.Copy.DisplayName,
+                            ["count"] = stack.Count,
+                            ["atParty"] = stack.X == state.X && stack.Y == state.Y,
+                        }).ToArray());
+                    JsonArray pits = new(runner.Puzzles.ActivePitsInArea(state.Area)
+                        .Where(pit => !isDark && mapVisibility.IsExplored(pit.X, pit.Y))
+                        .Select(pit => (JsonNode)new JsonObject
+                        {
+                            ["x"] = pit.X,
+                            ["y"] = pit.Y,
+                            ["toArea"] = pit.TargetArea.Name,
+                        }).ToArray());
+                    JsonArray plates = new(runner.Puzzles.ActiveWeightedPlates(state.Area)
+                        .Where(plate => !isDark && mapVisibility.IsExplored(plate.X, plate.Y))
+                        .Select(plate => (JsonNode)new JsonObject
+                        {
+                            ["x"] = plate.X,
+                            ["y"] = plate.Y,
+                            ["pressed"] = plate.Pressed,
+                        }).ToArray());
+                    JsonArray menu = new(runner.Choices.Options().Select(option => (JsonNode)new JsonObject
                     {
-                        ["id"] = actor.Id,
-                        ["name"] = actor.Name,
-                        ["x"] = actor.X,
-                        ["y"] = actor.Y,
-                        ["distance"] = distance,
-                        ["adjacent"] = adjacent,
-                        ["direction"] = adjacent ? Facings.Name(dir) : null,
-                        ["bearing"] = bearing,
-                        ["talkable"] = actor.Event is not null,
-                        ["passable"] = actor.Passable,
-                        ["disposition"] = disposition,
-                        ["tags"] = Strings(actor.Tags ?? []),
-                        ["iconPicture"] = actor.Sprite is Definition drawn ? Picture(playRules, drawn, imageUrl) : null,
-                    };
-                }).ToList();
-            if (TacticsArea.Find(playRules, state.Area.QualifiedId) is TacticsArea tacticsSetup
-                && state.Domains.Find(TacticsDomain.Section) is TacticsState tacticsState
-                && tacticsState.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? tacticalBodies))
-            {
-                bool hasRadar = state.Party.Any(member =>
-                    member.Conditions.Any(condition => playRules.HasTag(condition, "radar"))
-                    || member.Equipment.Any(item => playRules.HasTag(item, "radar")));
-                ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
-                    ? cp
-                    : null;
-                Dictionary<string, ActiveActor> people = runner.Actors.InArea().Where(actor => actor.HasBody).ToDictionary(actor => actor.Id, StringComparer.Ordinal);
-                foreach (TacticalBody body in tacticalBodies.Values)
-                {
-                    BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, state);
-                    if (placement is null || placement.Party)
+                        ["number"] = option.Number,
+                        ["label"] = option.Label,
+                    }).ToArray());
+                    JsonObject? ask = runner.Asking.AskPrompt() is AskFact askFact ? new JsonObject
                     {
-                        continue;
+                        ["text"] = askFact.Text,
+                        ["speaker"] = askFact.Speaker,
+                        ["topics"] = Strings(askFact.Topics),
+                    } : null;
+                    JsonObject? prompt = runner.Choices.CurrentPrompt() is PromptFact promptFact ? new JsonObject
+                    {
+                        ["text"] = promptFact.Text,
+                        ["allowCancel"] = promptFact.AllowCancel,
+                        ["mode"] = promptFact.InputMode,
+                        ["min"] = promptFact.Min,
+                        ["max"] = promptFact.Max,
+                        ["maxLength"] = promptFact.MaxLength,
+                        ["defaultValue"] = promptFact.DefaultValue,
+                    } : null;
+                    JsonArray interactions = new(runner.Interactions.AvailableInteractions().Select(i => (JsonNode)new JsonObject
+                    {
+                        ["label"] = i.Label,
+                        ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
+                        ["command"] = i.Command,
+                    }).ToArray());
+                    JsonArray objects = new(runner.AreaObjects.VisibleObjects()
+                        .Where(obj => !isDark
+                            && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
+                            && mapVisibility.IsVisible(obj.X, obj.Y))
+                        .Select(obj =>
+                        {
+                            int distance = Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y);
+                            string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y)) : null;
+                            JsonArray objConditions = [];
+                            string objKey = StimulusEngine.ObjectKey(state.Area.QualifiedId, obj.Id);
+                            if (state.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os) && os.ActiveConditions.Count > 0)
+                            {
+                                foreach (RustyTales.Core.Conditions.ActiveCondition ac in os.ActiveConditions.Entries)
+                                {
+                                    objConditions.Add((JsonNode)new JsonObject
+                                    {
+                                        ["id"] = ac.Condition.QualifiedId,
+                                        ["name"] = ac.Condition.Name,
+                                        ["slot"] = ac.Slot,
+                                    });
+                                }
+                            }
+
+                            BoardObject? boardMeta = runner.Board.Find(state.Area, obj.Id);
+                            JsonObject objNode = new()
+                            {
+                                ["id"] = obj.Id,
+                                ["name"] = obj.Name,
+                                ["kind"] = boardMeta?.Kind ?? obj.Id,
+                                ["x"] = obj.X,
+                                ["y"] = obj.Y,
+                                ["width"] = boardMeta?.Width ?? 1,
+                                ["height"] = boardMeta?.Height ?? 1,
+                                ["dynamic"] = boardMeta?.Dynamic ?? false,
+                                ["attached"] = boardMeta?.Attached ?? false,
+                                ["distance"] = distance,
+                                ["adjacent"] = obj.InReach,
+                                ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
+                                ["bearing"] = bearing,
+                                ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
+                                {
+                                    ["verb"] = v.Verb,
+                                    ["label"] = v.Label,
+                                    ["command"] = v.Command,
+                                    ["available"] = v.Available,
+                                    ["hint"] = v.Hint,
+                                }).ToArray()),
+                            };
+                            if (objConditions.Count > 0)
+                            {
+                                objNode["conditions"] = objConditions;
+                            }
+
+                            return (JsonNode)objNode;
+                        }).ToArray());
+                    IReadOnlyList<RecipeSummary> recipesList = runner.Crafting.Recipes();
+                    JsonArray? recipes = recipesList.Count > 0
+                        ? new JsonArray(recipesList.Select(recipe => (JsonNode)new JsonObject
+                        {
+                            ["id"] = recipe.Id,
+                            ["qualifiedId"] = recipe.QualifiedId,
+                            ["name"] = recipe.Name,
+                            ["description"] = recipe.Description,
+                            ["available"] = recipe.Available,
+                            ["canCraft"] = recipe.CanCraft,
+                            ["canCraftByMember"] = new JsonArray(recipe.CanCraftByMember.Select(can => (JsonNode)can).ToArray()),
+                            ["hasCheck"] = recipe.HasCheck,
+                            ["inputs"] = Strings(recipe.Inputs),
+                            ["outputs"] = Strings(recipe.Outputs),
+                        }).ToArray())
+                        : null;
+                    JsonArray hud = new(runner.EvaluateHud().Select(entry => (JsonNode)new JsonObject
+                    {
+                        ["id"] = entry.Id,
+                        ["label"] = entry.Label,
+                        ["value"] = entry.Value,
+                        ["slot"] = entry.Slot,
+                    }).ToArray());
+                    JsonArray campaignActions = new(runner.AvailableCampaignActions().Select(action => (JsonNode)new JsonObject
+                    {
+                        ["id"] = action.Id,
+                        ["label"] = action.Label,
+                    }).ToArray());
+                    JsonArray codex = new(runner.EvaluateCodex().Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray());
+                    JsonObject journal = BuildJournal(runner);
+                    JsonObject? picture = state.Picture is Definition shown ? Picture(playRules, shown, imageUrl) : null;
+                    ResolvedView2D? activeView2D = AreaView2D.ResolveForParty(runner);
+                    JsonObject? view2d = activeView2D is not null
+                        ? new JsonObject
+                        {
+                            ["asset"] = activeView2D.Asset.QualifiedId,
+                            ["frameIndex"] = activeView2D.FrameIndex,
+                            ["overridden"] = state.Picture is not null,
+                            ["picture"] = Picture(playRules, activeView2D.Asset, imageUrl),
+                        }
+                        : null;
+                    JsonObject? vignette = null;
+                    JsonArray viewOptions = new(runner.CurrentViews().Select(view => (JsonNode)Presentation(playRules, view, imageUrl)).ToArray());
+                    JsonObject? view = state.ViewedCharacter is Character viewed
+                        ? runner.ViewFor(viewed) is ViewPresentation selected
+                            ? new JsonObject
+                            {
+                                ["member"] = state.Party.IndexOf(viewed) + 1,
+                                ["who"] = viewed.Name,
+                                ["mode"] = selected.Mode,
+                                ["text"] = selected.Text,
+                                ["picture"] = selected.Picture is Definition selectedPicture ? Picture(playRules, selectedPicture, imageUrl) : null,
+                            }
+                            : null
+                        : null;
+                    return new SessionProjectionCache.WorldUiBundle(
+                        floorItems, pits, plates, menu, ask, prompt, interactions, objects, recipes, hud, campaignActions, codex, journal, picture, view2d, vignette, viewOptions, view);
+                });
+
+            projection["floorItems"] = worldUi.FloorItems;
+            projection["pits"] = worldUi.Pits;
+            projection["plates"] = worldUi.Plates;
+            projection["menu"] = worldUi.Menu;
+            projection["ask"] = worldUi.Ask;
+            projection["prompt"] = worldUi.Prompt;
+            projection["lighting"] = lightingJson;
+
+            (JsonArray actorsJson, JsonObject? continuousMapJson) = cache.GetOrBuildActorsAndContinuousMap(
+                gameplayEpoch,
+                state.Area,
+                contPoseHash,
+                tacticsVisualVersion,
+                isDark,
+                imageUrls,
+                () =>
+                {
+                    IReadOnlyList<ActiveActor> areaActors = runner.Actors.InArea();
+                    bool hasNonBodyActors = areaActors.Any(actor => !actor.HasBody);
+                    bool needGridVis = hasNonBodyActors || !isContinuous;
+                    AreaLighting? actLighting = needGridVis ? GetLighting() : null;
+                    AreaMapVisibility? actVis = needGridVis ? GetMapVisibility() : null;
+
+                    Dictionary<string, Facing> adjacentDirections = needGridVis
+                        ? runner.Actors.Adjacent()
+                            .Where(entry => !isDark
+                                && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, actLighting!)
+                                && actVis!.IsVisible(entry.Actor.X, entry.Actor.Y))
+                            .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal)
+                        : [];
+
+                    List<JsonNode> mapActors = hasNonBodyActors
+                        ? areaActors
+                            .Where(actor => !actor.HasBody && !isDark
+                                && runner.Lighting.IsCellVisible(actor.X, actor.Y, actLighting!)
+                                && actVis!.IsVisible(actor.X, actor.Y))
+                            .Select(actor =>
+                            {
+                                bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
+                                int distance = Math.Abs(actor.X - state.X) + Math.Abs(actor.Y - state.Y);
+                                string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(actor.X, actor.Y)) : null;
+                                string disposition = actor.IsHostile ? "hostile" : actor.Event is not null ? "friendly" : "neutral";
+                                return (JsonNode)new JsonObject
+                                {
+                                    ["id"] = actor.Id,
+                                    ["name"] = actor.Name,
+                                    ["x"] = actor.X,
+                                    ["y"] = actor.Y,
+                                    ["distance"] = distance,
+                                    ["adjacent"] = adjacent,
+                                    ["direction"] = adjacent ? Facings.Name(dir) : null,
+                                    ["bearing"] = bearing,
+                                    ["talkable"] = actor.Event is not null,
+                                    ["passable"] = actor.Passable,
+                                    ["disposition"] = disposition,
+                                    ["tags"] = Strings(actor.Tags ?? []),
+                                    ["iconPicture"] = actor.Sprite is Definition drawn ? Picture(playRules, drawn, imageUrl) : null,
+                                };
+                            }).ToList()
+                        : [];
+
+                    if (squadTacticsSetup is TacticsArea tacticsSetup
+                        && tacticsStateForCache is TacticsState tacticsState
+                        && tacticsState.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? tacticalBodies))
+                    {
+                        bool hasRadar = state.Party.Any(member =>
+                            member.Conditions.Any(condition => playRules.HasTag(condition, "radar"))
+                            || member.Equipment.Any(item => playRules.HasTag(item, "radar")));
+                        Dictionary<string, ActiveActor> people = areaActors.Where(actor => actor.HasBody).ToDictionary(actor => actor.Id, StringComparer.Ordinal);
+                        foreach (TacticalBody body in tacticalBodies.Values)
+                        {
+                            BodyPlacement? placement = tacticsSetup.ResolvePlacement(body.Id, tacticsState, state);
+                            if (placement is null || placement.Party)
+                            {
+                                continue;
+                            }
+
+                            bool normallyVisible;
+                            bool radarVisible;
+                            int distance;
+                            string? bearing;
+                            bool isAdjacent = false;
+                            if (activeContPose is not null && body.HasWorldPose)
+                            {
+                                double dx = body.WorldX!.Value - activeContPose.X;
+                                double dy = body.WorldY!.Value - activeContPose.Y;
+                                double dz = body.WorldZ!.Value - activeContPose.Z;
+                                double dist3d = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+                                normallyVisible = !isDark && dist3d <= 40.0;
+                                radarVisible = hasRadar && dist3d <= 80.0;
+                                distance = (int)Math.Round(dist3d);
+                                isAdjacent = dist3d <= (placement.InteractReach ?? 3.5);
+                                if (dist3d > 0.05)
+                                {
+                                    double yawDeg = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
+                                    bearing = Facings.Name(ContinuousAreaConfig.NearestFacing(yawDeg));
+                                }
+                                else
+                                {
+                                    bearing = null;
+                                }
+                            }
+                            else
+                            {
+                                actLighting ??= GetLighting();
+                                actVis ??= GetMapVisibility();
+                                normallyVisible = !isDark
+                                    && runner.Lighting.IsCellVisible(body.X, body.Y, actLighting)
+                                    && actVis.IsVisible(body.X, body.Y);
+                                radarVisible = hasRadar && (actVis.IsVisible(body.X, body.Y) || actVis.IsExplored(body.X, body.Y));
+                                distance = Math.Abs(body.X - state.X) + Math.Abs(body.Y - state.Y);
+                                bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(body.X, body.Y)) : null;
+                            }
+
+                            if (!normallyVisible && !radarVisible)
+                            {
+                                continue;
+                            }
+
+                            string disposition = Attitudes.Name(tacticsSetup.TowardParty(body, placement, state));
+                            ActiveActor? person = body.IsPerson ? people.GetValueOrDefault(body.Id) : null;
+                            Facing? beside = person is not null && adjacentDirections.TryGetValue(body.Id, out Facing toward) ? toward : null;
+                            Definition? iconAsset = person?.Sprite;
+                            if (iconAsset is null && placement.Body is Definition bodyDef)
+                            {
+                                if (!playRules.Icons.TryGetValue(bodyDef, out iconAsset))
+                                {
+                                    playRules.Figures.TryGetValue(bodyDef, out iconAsset);
+                                }
+                            }
+
+                            if (iconAsset is null && placement.Members.Count > 0 && placement.Members[0].Template is Definition ownDefense)
+                            {
+                                if (!playRules.Icons.TryGetValue(ownDefense, out iconAsset))
+                                {
+                                    playRules.Figures.TryGetValue(ownDefense, out iconAsset);
+                                }
+                            }
+
+                            int standingCount = placement.Members.Count > 0
+                                ? body.Members.Values.Count(id => state.Characters.AllCharacters.Find(id) is Character member && !DefeatedRule.Holds(runner.Rules, member))
+                                : 1;
+                            string displayName = placement.Members.Count > 1
+                                ? $"{placement.Name} ({standingCount})"
+                                : placement.Name;
+                            JsonObject actorJson = new()
+                            {
+                                ["id"] = body.Id,
+                                ["name"] = displayName,
+                                ["x"] = body.X,
+                                ["y"] = body.Y,
+                                ["distance"] = distance,
+                                ["adjacent"] = isAdjacent || beside is not null,
+                                ["direction"] = beside is Facing way ? Facings.Name(way) : isAdjacent ? bearing : null,
+                                ["bearing"] = bearing,
+                                ["talkable"] = placement.InteractEvent is not null || (person?.Event is not null && disposition != "hostile"),
+                                ["hostile"] = disposition == "hostile",
+                                ["tactical"] = true,
+                                ["radar"] = !normallyVisible && radarVisible,
+                                ["faction"] = placement.Faction,
+                                ["disposition"] = disposition,
+                                ["iconPicture"] = iconAsset is not null ? Picture(playRules, iconAsset, imageUrl) : null,
+                            };
+                            if (body.HasWorldPose)
+                            {
+                                actorJson["worldX"] = Math.Round(body.WorldX!.Value, 2);
+                                actorJson["worldY"] = Math.Round(body.WorldY!.Value, 2);
+                            }
+
+                            mapActors.Add(actorJson);
+                        }
                     }
 
-                    bool normallyVisible;
-                    bool radarVisible;
-                    int distance;
-                    string? bearing;
-                    bool isAdjacent = false;
-                    if (activeContPose is not null && body.HasWorldPose)
+                    JsonObject? contMap = BuildContinuousMap(runner, playRules, state, mapActors);
+                    return (new JsonArray(mapActors.ToArray()), contMap);
+                });
+
+            projection["actors"] = actorsJson;
+            projection["continuousMap"] = continuousMapJson;
+            projection["sky"] = skyJson;
+            projection["interactions"] = worldUi.Interactions;
+            projection["objects"] = worldUi.Objects;
+            projection["recipes"] = worldUi.Recipes;
+            projection["hud"] = worldUi.Hud;
+            projection["campaignActions"] = worldUi.CampaignActions;
+            projection["codex"] = worldUi.Codex;
+            JsonObject journalJson = worldUi.Journal;
+            if (journalJson["location"] is JsonObject journalLoc)
+            {
+                journalLoc["elapsedDays"] = state.ElapsedDays;
+            }
+
+            projection["journal"] = journalJson;
+            projection["commands"] = cache.GetOrBuildCommands(playRules, () => CampaignRunner.CommandListFor(playRules.Domains, playRules.Scripts));
+            projection["elapsedDays"] = state.ElapsedDays;
+            projection["elapsedSteps"] = state.ElapsedSteps;
+
+            // Domain projection slices: separate static/gameplay slices from real-time motion slices so a body-motion clock step reuses unchanged slices (#12128).
+            CampaignContext? lazyDomainContext = null;
+            CampaignContext GetDomainContext() => lazyDomainContext ??= new CampaignContext(runner, null, []);
+
+            (Dictionary<string, JsonNode?> staticSlices, JsonObject? panelIcons) = cache.GetOrBuildStaticDomainSlices(
+                gameplayEpoch,
+                imageUrls,
+                () =>
+                {
+                    CampaignContext ctx = GetDomainContext();
+                    JsonObject tempSlices = [];
+                    foreach (ProjectionSlice slice in playRules.Domains.Slices)
                     {
-                        double dx = body.WorldX!.Value - activeContPose.X;
-                        double dy = body.WorldY!.Value - activeContPose.Y;
-                        double dz = body.WorldZ!.Value - activeContPose.Z;
-                        double dist3d = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-                        normallyVisible = !runner.Grid.IsDarkAtParty() && dist3d <= 40.0;
-                        radarVisible = hasRadar && dist3d <= 80.0;
-                        distance = (int)Math.Round(dist3d);
-                        isAdjacent = dist3d <= (placement.InteractReach ?? 3.5);
-                        if (dist3d > 0.05)
+                        if (slice.Key is "tactics" or "world_interaction" or "continuous" or "calendar" or "automap")
                         {
-                            double yawDeg = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * (180.0 / Math.PI));
-                            bearing = Facings.Name(ContinuousAreaConfig.NearestFacing(yawDeg));
+                            continue;
+                        }
+
+                        if (slice.Key == "panels")
+                        {
+                            tempSlices["panels"] = cache.GetOrBuildPanelsSlice(playRules, imageUrls, () => slice.Project(ctx));
                         }
                         else
                         {
-                            bearing = null;
-                        }
-                    }
-                    else
-                    {
-                        normallyVisible = !runner.Grid.IsDarkAtParty()
-                            && runner.Lighting.IsCellVisible(body.X, body.Y, lighting)
-                            && mapVisibility.IsVisible(body.X, body.Y);
-                        radarVisible = hasRadar && (mapVisibility.IsVisible(body.X, body.Y) || mapVisibility.IsExplored(body.X, body.Y));
-                        distance = Math.Abs(body.X - state.X) + Math.Abs(body.Y - state.Y);
-                        bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(body.X, body.Y)) : null;
-                    }
-
-                    if (!normallyVisible && !radarVisible)
-                    {
-                        continue;
-                    }
-
-                    string disposition = Attitudes.Name(tacticsSetup.TowardParty(body, placement, state));
-                    ActiveActor? person = body.IsPerson ? people.GetValueOrDefault(body.Id) : null;
-                    Facing? beside = person is not null && adjacentDirections.TryGetValue(body.Id, out Facing toward) ? toward : null;
-                    Definition? iconAsset = person?.Sprite;
-                    if (iconAsset is null && placement.Body is Definition bodyDef)
-                    {
-                        if (!playRules.Icons.TryGetValue(bodyDef, out iconAsset))
-                        {
-                            playRules.Figures.TryGetValue(bodyDef, out iconAsset);
+                            tempSlices[slice.Key] = slice.Project(ctx);
                         }
                     }
 
-                    if (iconAsset is null && placement.Members.Count > 0 && placement.Members[0].Template is Definition ownDefense)
+                    JsonObject? icons = EnrichPanelIcons(playRules, tempSlices, imageUrl);
+                    EnrichFormationProjection(runner, playRules, state, tempSlices, imageUrl);
+                    Dictionary<string, JsonNode?> map = new(tempSlices.Count, StringComparer.Ordinal);
+                    foreach (KeyValuePair<string, JsonNode?> kv in tempSlices.ToList())
                     {
-                        if (!playRules.Icons.TryGetValue(ownDefense, out iconAsset))
-                        {
-                            playRules.Figures.TryGetValue(ownDefense, out iconAsset);
-                        }
+                        tempSlices.Remove(kv.Key);
+                        map[kv.Key] = kv.Value;
                     }
 
-                    int standingCount = placement.Members.Count > 0
-                        ? body.Members.Values.Count(id => state.Characters.AllCharacters.Find(id) is Character member && !DefeatedRule.Holds(runner.Rules, member))
-                        : 1;
-                    string displayName = placement.Members.Count > 1
-                        ? $"{placement.Name} ({standingCount})"
-                        : placement.Name;
-                    JsonObject actorJson = new()
-                    {
-                        ["id"] = body.Id,
-                        ["name"] = displayName,
-                        ["x"] = body.X,
-                        ["y"] = body.Y,
-                        ["distance"] = distance,
-                        ["adjacent"] = isAdjacent || beside is not null,
-                        ["direction"] = beside is Facing way ? Facings.Name(way) : isAdjacent ? bearing : null,
-                        ["bearing"] = bearing,
-                        ["talkable"] = placement.InteractEvent is not null || (person?.Event is not null && disposition != "hostile"),
-                        ["hostile"] = disposition == "hostile",
-                        ["tactical"] = true,
-                        ["radar"] = !normallyVisible && radarVisible,
-                        ["faction"] = placement.Faction,
-                        ["disposition"] = disposition,
-                        ["iconPicture"] = iconAsset is not null ? Picture(playRules, iconAsset, imageUrl) : null,
-                    };
-                    if (body.HasWorldPose)
-                    {
-                        actorJson["worldX"] = Math.Round(body.WorldX!.Value, 2);
-                        actorJson["worldY"] = Math.Round(body.WorldY!.Value, 2);
-                    }
+                    return (map, icons);
+                });
 
-                    mapActors.Add(actorJson);
-                }
-            }
-
-            projection["actors"] = new JsonArray(mapActors.ToArray());
-            projection["continuousMap"] = BuildContinuousMap(runner, playRules, state, mapActors);
-            AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
-            projection["sky"] = sky.HasSky
-                ? new JsonObject
-                {
-                    ["color"] = sky.Color,
-                    ["horizon"] = sky.Horizon,
-                }
-                : null;
-            projection["interactions"] = new JsonArray(runner.Interactions.AvailableInteractions().Select(i => (JsonNode)new JsonObject
-            {
-                ["label"] = i.Label,
-                ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
-                ["command"] = i.Command,
-            }).ToArray());
-            projection["objects"] = new JsonArray(runner.AreaObjects.VisibleObjects()
-                .Where(obj => !runner.Grid.IsDarkAtParty()
-                    && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
-                    && mapVisibility.IsVisible(obj.X, obj.Y))
-                .Select(obj =>
-                {
-                    int distance = Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y);
-                    string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y)) : null;
-                    JsonArray objConditions = [];
-                    string objKey = StimulusEngine.ObjectKey(state.Area.QualifiedId, obj.Id);
-                    if (state.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os) && os.ActiveConditions.Count > 0)
-                    {
-                        foreach (RustyTales.Core.Conditions.ActiveCondition ac in os.ActiveConditions.Entries)
-                        {
-                            objConditions.Add((JsonNode)new JsonObject
-                            {
-                                ["id"] = ac.Condition.QualifiedId,
-                                ["name"] = ac.Condition.Name,
-                                ["slot"] = ac.Slot,
-                            });
-                        }
-                    }
-
-                    BoardObject? boardMeta = runner.Board.Find(state.Area, obj.Id);
-                    JsonObject objNode = new()
-                    {
-                        ["id"] = obj.Id,
-                        ["name"] = obj.Name,
-                        ["kind"] = boardMeta?.Kind ?? obj.Id,
-                        ["x"] = obj.X,
-                        ["y"] = obj.Y,
-                        ["width"] = boardMeta?.Width ?? 1,
-                        ["height"] = boardMeta?.Height ?? 1,
-                        ["dynamic"] = boardMeta?.Dynamic ?? false,
-                        ["attached"] = boardMeta?.Attached ?? false,
-                        ["distance"] = distance,
-                        ["adjacent"] = obj.InReach,
-                        ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
-                        ["bearing"] = bearing,
-                        ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
-                        {
-                            ["verb"] = v.Verb,
-                            ["label"] = v.Label,
-                            ["command"] = v.Command,
-                            ["available"] = v.Available,
-                            ["hint"] = v.Hint,
-                        }).ToArray()),
-                    };
-                    if (objConditions.Count > 0)
-                    {
-                        objNode["conditions"] = objConditions;
-                    }
-
-                    return (JsonNode)objNode;
-                }).ToArray());
-            IReadOnlyList<RecipeSummary> recipes = runner.Crafting.Recipes();
-            projection["recipes"] = recipes.Count > 0
-                ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject
-                {
-                    ["id"] = recipe.Id,
-                    ["qualifiedId"] = recipe.QualifiedId,
-                    ["name"] = recipe.Name,
-                    ["description"] = recipe.Description,
-                    ["available"] = recipe.Available,
-                    ["canCraft"] = recipe.CanCraft,
-                    ["canCraftByMember"] = new JsonArray(recipe.CanCraftByMember.Select(can => (JsonNode)can).ToArray()),
-                    ["hasCheck"] = recipe.HasCheck,
-                    ["inputs"] = Strings(recipe.Inputs),
-                    ["outputs"] = Strings(recipe.Outputs),
-                }).ToArray())
-                : null;
-            projection["hud"] = new JsonArray(runner.EvaluateHud().Select(entry => (JsonNode)new JsonObject
-            {
-                ["id"] = entry.Id,
-                ["label"] = entry.Label,
-                ["value"] = entry.Value,
-                ["slot"] = entry.Slot,
-            }).ToArray());
-            projection["campaignActions"] = new JsonArray(runner.AvailableCampaignActions().Select(action => (JsonNode)new JsonObject
-            {
-                ["id"] = action.Id,
-                ["label"] = action.Label,
-            }).ToArray());
-            projection["codex"] = new JsonArray(runner.EvaluateCodex().Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray());
-            projection["journal"] = BuildJournal(runner);
-            projection["commands"] = CampaignRunner.CommandListFor(runner.Rules.Domains, runner.Rules.Scripts);
-            projection["elapsedDays"] = state.ElapsedDays;
-            projection["elapsedSteps"] = state.ElapsedSteps;
-            // What the domains project, which module panels name as their source, apart from the fields the UI's own views read.
-            CampaignContext context = new(runner, null, []);
             JsonObject slices = [];
-            foreach (ProjectionSlice slice in runner.Rules.Domains.Slices)
+            int automapCellX = activeContPose is not null ? (int)Math.Floor(activeContPose.X) : state.X;
+            int automapCellY = activeContPose is not null ? (int)Math.Floor(activeContPose.Y) : state.Y;
+            foreach (ProjectionSlice slice in playRules.Domains.Slices)
             {
-                slices[slice.Key] = slice.Project(context);
+                slices[slice.Key] = slice.Key switch
+                {
+                    "tactics" => cache.GetOrBuildTacticsSlice(gameplayEpoch, state.Area, tacticsVisualVersion, activeTacticalTimerMs, () => slice.Project(GetDomainContext())),
+                    "world_interaction" => cache.GetOrBuildWorldInteractionSlice(gameplayEpoch, state.Area, contPoseHash, tacticsVisualVersion, () => slice.Project(GetDomainContext())),
+                    "continuous" => cache.GetOrBuildContinuousSlice(state.Area, contPoseHash, () => slice.Project(GetDomainContext())),
+                    "automap" => cache.GetOrBuildAutomapSlice(gameplayEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext())),
+                    "calendar" => slice.Project(GetDomainContext()),
+                    _ => staticSlices.TryGetValue(slice.Key, out JsonNode? cachedSlice) ? cachedSlice : null,
+                };
             }
 
-            projection["panelIcons"] = EnrichPanelIcons(runner.Rules, slices, imageUrl);
-            EnrichFormationProjection(runner, session.Rules!, state, slices, imageUrl);
+            projection["panelIcons"] = panelIcons;
             projection["slices"] = slices;
             // Whether something waits for an answer before the party can explore on (a fight has its own screen), and the place it is at
             // (a shop, a travel service), if one is open.
             projection["busy"] = session.Screen == Screen.Play && runner.IsAwaitingInput();
             projection["openPlace"] = runner.Rules.Domains.OpenGate(state.Domains)?.Gate.Kind;
-            projection["party"] = new JsonArray(state.Party.Select((character, index) =>
-            {
-                JsonObject m = Member(session.Rules!, character, imageUrl, runner);
-                if (runner.FormationRow(character) is int row)
+            projection["party"] = cache.GetOrBuildParty(
+                playRules,
+                runner,
+                partySig,
+                imageUrls,
+                () => new JsonArray(state.Party.Select((character, index) =>
                 {
-                    m["row"] = row == 0 ? "front" : "back";
-                    m["rank"] = row;
-                }
+                    JsonObject m = Member(playRules, character, imageUrl, runner);
+                    if (runner.FormationRow(character) is int row)
+                    {
+                        m["row"] = row == 0 ? "front" : "back";
+                        m["rank"] = row;
+                    }
 
-                return (JsonNode)m;
-            }).ToArray());
-            projection["inventory"] = new JsonArray(state.Inventory.Copies
-                .GroupBy(copy => (copy.Item.QualifiedId, copy.DisplayName, copy.Identified))
-                .Select(copies => (JsonNode)new JsonObject
+                    return (JsonNode)m;
+                }).ToArray()));
+            (JsonArray inventoryJson, JsonObject packsJson) = cache.GetOrBuildInventoryAndPacks(
+                playRules,
+                inventorySig,
+                session.InventoryMember,
+                runner.Packs.Shared,
+                imageUrls,
+                () =>
                 {
-                    ["id"] = copies.Key.QualifiedId,
-                    ["name"] = copies.Key.DisplayName,
-                    ["count"] = copies.Count(),
-                    ["identified"] = copies.Key.Identified,
-                    ["usable"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out _),
-                    ["useTarget"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out JsonElement invUseEl)
-                        ? (invUseEl.TryGetProperty("target", out JsonElement invTargetEl) ? invTargetEl.GetString() : "ally")
-                        : null,
-                }).ToArray());
-            projection["packs"] = new JsonObject
-            {
-                ["shared"] = runner.Packs.Shared,
-                ["spaces"] = runner.Packs.Spaces,
-                ["columns"] = runner.Packs.Columns,
-                ["showCoords"] = runner.Packs.ShowCoords,
-                ["fillPanel"] = runner.Packs.FillPanel,
-                ["occupied"] = state.Inventory.OccupiedCellCount(),
-                ["cells"] = Cells(session.Rules!, state.Inventory, imageUrl),
-                ["open"] = session.InventoryMember,
-            };
+                    JsonArray inv = new(state.Inventory.Copies
+                        .GroupBy(copy => (copy.Item.QualifiedId, copy.DisplayName, copy.Identified))
+                        .Select(copies => (JsonNode)new JsonObject
+                        {
+                            ["id"] = copies.Key.QualifiedId,
+                            ["name"] = copies.Key.DisplayName,
+                            ["count"] = copies.Count(),
+                            ["identified"] = copies.Key.Identified,
+                            ["usable"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out _),
+                            ["useTarget"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out JsonElement invUseEl)
+                                ? (invUseEl.TryGetProperty("target", out JsonElement invTargetEl) ? invTargetEl.GetString() : "ally")
+                                : null,
+                        }).ToArray());
+                    JsonObject pks = new()
+                    {
+                        ["shared"] = runner.Packs.Shared,
+                        ["spaces"] = runner.Packs.Spaces,
+                        ["columns"] = runner.Packs.Columns,
+                        ["showCoords"] = runner.Packs.ShowCoords,
+                        ["fillPanel"] = runner.Packs.FillPanel,
+                        ["occupied"] = state.Inventory.OccupiedCellCount(),
+                        ["cells"] = Cells(playRules, state.Inventory, imageUrl),
+                        ["open"] = session.InventoryMember,
+                    };
+                    return (inv, pks);
+                });
+            projection["inventory"] = inventoryJson;
+            projection["packs"] = packsJson;
             projection["ended"] = state.Ended;
             projection["endedText"] = state.EndedText;
             if (state.Ended)
@@ -790,39 +998,21 @@ internal static partial class SessionProjection
             }
 
             projection["log"] = Strings(session.Log);
-            projection["picture"] = state.Picture is Definition shown ? Picture(session.Rules!, shown, imageUrl) : null;
-            ResolvedView2D? activeView2D = AreaView2D.ResolveForParty(runner);
-            projection["view2d"] = activeView2D is not null
-                ? new JsonObject
-                {
-                    ["asset"] = activeView2D.Asset.QualifiedId,
-                    ["frameIndex"] = activeView2D.FrameIndex,
-                    ["overridden"] = state.Picture is not null,
-                    ["picture"] = Picture(session.Rules!, activeView2D.Asset, imageUrl),
-                }
-                : null;
+            projection["picture"] = worldUi.Picture;
+            projection["view2d"] = worldUi.View2d;
             projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
-                ? VignetteMetadata(session, session.Rules!, activeVignette)
+                ? VignetteMetadata(session, playRules, activeVignette)
                 : null;
             projection["music"] = state.Music?.QualifiedId;
             projection["viewEvent"] = state.ViewEvent?.QualifiedId;
-            projection["viewOptions"] = new JsonArray(runner.CurrentViews().Select(view => (JsonNode)Presentation(session.Rules!, view, imageUrl)).ToArray());
-            projection["view"] = state.ViewedCharacter is Character viewed
-                ? runner.ViewFor(viewed) is ViewPresentation selected
-                    ? new JsonObject
-                    {
-                        ["member"] = state.Party.IndexOf(viewed) + 1,
-                        ["who"] = viewed.Name,
-                        ["mode"] = selected.Mode,
-                        ["text"] = selected.Text,
-                        ["picture"] = selected.Picture is Definition selectedPicture ? Picture(session.Rules!, selectedPicture, imageUrl) : null,
-                    }
-                    : null
-                : null;
+            projection["viewOptions"] = worldUi.ViewOptions;
+            projection["view"] = worldUi.View;
         }
 
         return projection;
     }
+
+    private static readonly Func<ModuleSet, Definition, string?> NoAssetUrl = (_, _) => null;
 
     /// <summary>Copies a JSON value into the Engine's node, edge and UTF-8 arrays.</summary>
     public static UiValue ToUiValue(JsonNode root)
@@ -3031,6 +3221,7 @@ internal static partial class SessionProjection
         }
 
         string? valueText = null;
+        decimal? valueNumber = null;
         if (copy.Identified && item.Json.TryGetProperty("cost", out JsonElement itemCostEl) && itemCostEl.ValueKind == JsonValueKind.Object)
         {
             List<string> costParts = [];
@@ -3038,6 +3229,7 @@ internal static partial class SessionProjection
             {
                 if (cp.Value.ValueKind == JsonValueKind.Number && cp.Value.TryGetDecimal(out decimal amt))
                 {
+                    valueNumber ??= amt;
                     costParts.Add($"{Number(amt)} {cp.Name}");
                 }
             }
@@ -3051,6 +3243,9 @@ internal static partial class SessionProjection
         string? description = copy.Identified && item.Json.TryGetProperty("description", out JsonElement descEl) && descEl.ValueKind == JsonValueKind.String
             ? descEl.GetString()
             : null;
+        JsonArray tags = item.Json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array
+            ? Strings(tagsEl.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString()!).Order(StringComparer.Ordinal))
+            : [];
 
         (int itemW, int itemH) = PackRules.ItemSize(item);
         return new JsonObject
@@ -3062,6 +3257,9 @@ internal static partial class SessionProjection
             ["width"] = itemW,
             ["height"] = itemH,
             ["value"] = valueText,
+            ["valueNumber"] = valueNumber,
+            ["count"] = copy.Count,
+            ["tags"] = tags,
             ["description"] = description,
             ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),
             ["useTarget"] = copy.Identified && item.Json.TryGetProperty("use", out JsonElement useTargetEl)

@@ -45,7 +45,7 @@ public sealed class ScriptsDomain : ITalesDomain
         return context.Scripts?.ProjectAllViews(context);
     }
 
-    /// <summary>Each module's script state, by module, for the panels that read it (source "scripts").</summary>
+    /// <summary>Each module's non-private script state, by module, for the panels that read it (source "scripts").</summary>
     private static JsonNode? Project(DomainContext context)
     {
         if (context.Scripts is not ScriptSet scripts || scripts.Modules.Count == 0)
@@ -59,6 +59,11 @@ public sealed class ScriptsDomain : ITalesDomain
             JsonObject fields = [];
             foreach (ScriptStateField field in module.Declared.State)
             {
+                if (field.Private)
+                {
+                    continue;
+                }
+
                 JsonElement value = ScriptSet.Field(context, module, field.Name);
                 fields[field.Name] = ScriptSchema.ToJsonNode(value);
             }
