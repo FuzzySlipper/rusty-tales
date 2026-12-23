@@ -592,6 +592,8 @@ public sealed partial class CampaignRunner
             Separately(() => step.Run(context, tick));
         }
 
+        ItemMoves.Settle(dice, facts);
+
         RecordExploredCells();
         Domains.Tactics.PartyFormation.Settle(_rules, _state);
     }

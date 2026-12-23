@@ -1309,6 +1309,17 @@ shop does.
   other place is touched. `can_craft` answers the same question without doing
   it: whether, why not, and what it would use. A refusal changes nothing; a
   failed check is an outcome, and `craft.finished` reports it like a success.
+- **Following one item.** `find_items(item, state_key?, state_value?)` finds
+  every copy of an item in the campaign, in any area, with who or what has it;
+  an `item_state` such as a serial number tells one copy from another. What an
+  area's objects hold counts once someone has looked into them. `item.moved` is
+  raised once for each copy that has changed hands, after the command, clock
+  step or scheduled work that moved it, with both holders, their areas, who did
+  it where that is known, and a reason. A refused move, one that came back in
+  the same work, and what a new character came with raise nothing; what is in a
+  container is told of with it. Of a stack, `count` is how many went. The part
+  split off keeps the stack's state; a part that joins another stack becomes
+  part of that one, and only stacks with equal state join.
 - **Puzzle-room floor triggers (`triggers`) and sealed-room movement.** Both `area` and `encounter` may
   declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
   `event`?, plus `open` door / `open_cells` / `close_cells` / `toggle_cells`

@@ -601,7 +601,9 @@ public sealed partial class Shop(CampaignRunner runner)
             Till(session)?.Pay(currency.Id, price);
             for (int copy = 0; copy < perSale; copy++)
             {
-                runner.Packs.Stow(State, CopyOf(offer, line.Row, owner), recipient);
+                ItemCopy sold = CopyOf(offer, line.Row, owner);
+                runner.Packs.Stow(State, sold, recipient);
+                runner.ItemMoves.Note(sold, "bought", recipient);
                 decimal shown = decision?.TotalPrice is null ? unitPrice : copy == 0 ? price : 0m;
                 facts.Add(new TradeFact(true, offer.DisplayName ?? itemName, currency, shown));
             }
@@ -799,6 +801,7 @@ public sealed partial class Shop(CampaignRunner runner)
 
         held.Take();
         Stock(session)?.Put(held.Copy, runner);
+        runner.ItemMoves.Note(held.Copy, "sold", seller);
         facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, finalCurrency, finalPrice));
         Finish(session, decision, null, facts);
     }
@@ -1116,7 +1119,9 @@ public sealed partial class Shop(CampaignRunner runner)
             string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String
                 ? ownerEl.GetString()
                 : null;
-            runner.Packs.Stow(State, CopyOf(offer, dynamicRow, shopOwner), recipient);
+            ItemCopy stolen = CopyOf(offer, dynamicRow, shopOwner);
+            runner.Packs.Stow(State, stolen, recipient);
+            runner.ItemMoves.Note(stolen, "stolen", actor);
             TakeStock(offer, dynamicRow, stockVariable, 1);
 
             string summary = !string.IsNullOrWhiteSpace(txDecision?.Message)

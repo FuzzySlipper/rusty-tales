@@ -427,6 +427,17 @@ public sealed class WorldObjectState
 
     public List<Characters.ItemCopy>? Contents { get; set; }
 
+    /// <summary>What it held when it was first looked into, until <see cref="ItemMoves"/> has counted that as there all along. Not saved.</summary>
+    internal IReadOnlyList<Characters.ItemCopy>? FirstContents { get; set; }
+
+    /// <summary>Gives it what it holds before anyone has looked into it.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(Contents))]
+    internal void LookInto(List<Characters.ItemCopy> initial)
+    {
+        Contents = initial;
+        FirstContents = [.. initial];
+    }
+
     /// <summary>The money it holds, by currency ID, or null while that is what its area says.</summary>
     public Dictionary<string, decimal>? Balances { get; set; }
 

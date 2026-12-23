@@ -1538,34 +1538,14 @@ public static class StimulusEngine
             objState = new WorldObjectState();
             if (objJson.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
             {
-                List<ItemCopy> initial = [];
-                foreach (JsonElement el in itemsEl.EnumerateArray())
-                {
-                    if (el.ValueKind == JsonValueKind.String
-                        && rules.Find(DefinitionTypes.Item, el.GetString()!, out _, area.Module) is Definition itemDef)
-                    {
-                        initial.Add(ItemCopy.Default(itemDef));
-                    }
-                }
-
-                objState.Contents = initial;
+                objState.LookInto(ReadInitialObjectItems(area, itemsEl, rules));
             }
 
             state.Features.ObjectStates[key] = objState;
         }
         else if (objState.Contents is null && objJson.TryGetProperty("items", out JsonElement itemsEl2) && itemsEl2.ValueKind == JsonValueKind.Array)
         {
-            List<ItemCopy> initial = [];
-            foreach (JsonElement el in itemsEl2.EnumerateArray())
-            {
-                if (el.ValueKind == JsonValueKind.String
-                    && rules.Find(DefinitionTypes.Item, el.GetString()!, out _, area.Module) is Definition itemDef)
-                {
-                    initial.Add(ItemCopy.Default(itemDef));
-                }
-            }
-
-            objState.Contents = initial;
+            objState.LookInto(ReadInitialObjectItems(area, itemsEl2, rules));
         }
 
         return objState;

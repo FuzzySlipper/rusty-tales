@@ -513,6 +513,7 @@ public sealed class Equipment(CampaignRunner runner)
             return;
         }
 
+        runner.ItemMoves.Note(copy, "destroyed", null);
         if (place is CellPlace cell)
         {
             cell.Pack.RemoveAt(cell.Cell!.Value);

@@ -348,6 +348,9 @@ public sealed partial class CampaignRunner
     internal void PlayFightTime(decimal gameMs, ITalesRandom random, List<PlayFact> facts, Action<decimal> left, bool leaveDue = false)
     {
         DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
+
+        // What a turn moved is told of before its time passes.
+        ItemMoves.Settle(dice, facts);
         List<OwedTime> owed = _owedInFight ?? [];
         _owedInFight = null;
         foreach (OwedTime time in owed)
@@ -607,12 +610,18 @@ public sealed partial class CampaignRunner
             DomainContext scheduled = context.ForScheduledWork(FormattableString.Invariant($"tales.clock_work.{dueWork.Name}.{due.Basis}.{due.AtMs}"));
             if (throughPhase is null)
             {
-                InScope(context.Dice!.Random, context.FactSink, () => dueWork.Run(scheduled));
+                InScope(context.Dice!.Random, context.FactSink, Run);
             }
             else
             {
                 // What it begins waits for the clock step it is part of.
-                Separately(() => dueWork.Run(scheduled));
+                Separately(Run);
+            }
+
+            void Run()
+            {
+                dueWork.Run(scheduled);
+                ItemMoves.Settle(scheduled.Dice!, context.FactSink);
             }
         }
     }

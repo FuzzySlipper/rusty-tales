@@ -447,6 +447,7 @@ public sealed class VaultDomain : ITalesDomain
             }
 
             StateOf(context.State).Stored.Add(copy);
+            campaign.Runner.ItemMoves.Note(copy, "stored", who is null ? null : state.Party.FirstOrDefault(character => character.Name == who));
             context.State.Find(Domains.Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
             context.Emit(new VaultTransferFact("deposit", copy.DisplayName, who));
             context.Emit(Snapshot(campaign)!);

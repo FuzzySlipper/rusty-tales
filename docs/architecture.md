@@ -606,7 +606,14 @@ player's `craft`, `mix` and `recipes` commands. All of them go through
 can't, and `Craft` carries it out (`runner.Crafting.Recipes` is what the Game's
 crafting panel lists). `ItemPlaces` (`Domains/Items/`) reads the places that
 data and scripts name (`pack`, `character:`, `party:`, `object:`, `floor:`,
-`vault`) for both crafting and `transfer_item`. `RestDomain` (`Domains/Rest/`) owns the
+`vault`) for both crafting and `transfer_item`. `ItemMoves` (same folder,
+`runner.ItemMoves`) answers `find_items` and raises `item.moved`. It compares
+who has which copy before and after each piece of work (a command, a clock step,
+a scheduled wake, a fight's turn), so a new route that moves an item needs no
+call to it; `Note` only adds who did it and why. It compares nothing while no
+module listens. An object's first contents go through
+`WorldObjectState.LookInto`, so they don't count as having just appeared.
+`RestDomain` (`Domains/Rest/`) owns the
 `rest` event kind, the ruleset's `resting` policy type and their set check
 (`event.rest`, `resting.duration`), over `Resting`. A rest's camp ambush is
 an encounter fight, so the fight's end still reads the rest's `ambush`

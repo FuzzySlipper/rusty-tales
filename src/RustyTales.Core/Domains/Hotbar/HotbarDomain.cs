@@ -1479,6 +1479,7 @@ public sealed class HotbarDomain : ITalesDomain
                         || TryTakeFromPack(runner.State.Inventory, itemDef, out copy))
                     {
                         runner.Packs.Stow(runner.State, copy!, toChar);
+                        runner.ItemMoves.Note(copy!, "given", fromChar);
                         runner.State.Domains.Find(Systemic.SystemicDomain.Section)?.ClockIndex.MarkDirty();
                         facts.Add(new TextFact($"{fromChar.Name} hands {copy!.DisplayName} to {toChar.Name}."));
                         return "portrait";

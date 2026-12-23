@@ -182,6 +182,8 @@ public sealed partial class CampaignRunner
         {
             simulation.Open?.Invoke(new CampaignContext(this, null, []));
         }
+
+        ItemMoves.Begin();
     }
 
     public CampaignState State => _state;
@@ -192,6 +194,11 @@ public sealed partial class CampaignRunner
     /// than keeping the module set's.
     /// </summary>
     public RuleSet Rules => _rules;
+
+    /// <summary>Who has which item, and what tells modules when that changes.</summary>
+    internal ItemMoves ItemMoves => _itemMoves ??= new ItemMoves(this);
+
+    private ItemMoves? _itemMoves;
 
     /// <summary>How this campaign's party carries what it isn't wearing (reflects any runtime <c>set_pack_capacity</c> override).</summary>
     public PackRules Packs => PackRules.Of(_state.Campaign, _state.Domains);
@@ -982,14 +989,17 @@ public sealed partial class CampaignRunner
     /// <summary>
     /// Runs one of the campaign's own steps (beginning, a command, an event) on its dice
     /// scope, then stores the party formation's positions for whoever joined or left in it
-    /// (<see cref="Domains.Tactics.PartyFormation.Settle"/>), so no caller sees an unsettled party.
+    /// (<see cref="Domains.Tactics.PartyFormation.Settle"/>), so no caller sees an unsettled party. What changed
+    /// hands in it is told of first.
     /// </summary>
-    private T WithDice<T>(ITalesRandom random, Func<DiceRoller, T> step)
+    private List<PlayFact> WithDice(ITalesRandom random, Func<DiceRoller, List<PlayFact>> step)
     {
         using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.play.{_state.Commands}");
-        T result = step(new DiceRoller(random, stream));
+        DiceRoller dice = new(random, stream);
+        List<PlayFact> facts = step(dice);
+        ItemMoves.Settle(dice, facts);
         Domains.Tactics.PartyFormation.Settle(_rules, _state);
-        return result;
+        return facts;
     }
 
     private List<PlayFact> Begin(DiceRoller dice)

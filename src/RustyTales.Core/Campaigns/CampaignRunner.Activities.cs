@@ -179,7 +179,11 @@ public sealed partial class CampaignRunner
         _answersLater++;
         try
         {
-            InScope(random, facts, call);
+            InScope(random, facts, () =>
+            {
+                call();
+                ItemMoves.Settle(new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts);
+            });
             Domains.Tactics.TacticsRounds.Meet(new CampaignContext(this, null, facts));
         }
         finally
@@ -334,7 +338,12 @@ public sealed partial class CampaignRunner
             OwedTime next = begun[0];
             begun.RemoveAt(0);
             bool suspended = false;
-            List<OwedTime> first = Collect(() => suspended = Start(next, new DiceRoller(random, _state.Seed, "tales.clock.advance"), facts, paced));
+            DiceRoller dice = new(random, _state.Seed, "tales.clock.advance");
+            List<OwedTime> first = Collect(() =>
+            {
+                suspended = Start(next, dice, facts, paced);
+                ItemMoves.Settle(dice, facts);
+            });
             if (suspended)
             {
                 interrupted = KeepWithSuspended(begun, OwedWithin.Nothing);

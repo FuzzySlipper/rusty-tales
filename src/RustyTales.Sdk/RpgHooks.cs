@@ -116,6 +116,42 @@ public static class RpgHooks
     private static ScriptArg Amounts(IReadOnlyList<(string Id, decimal Amount)> amounts) =>
         ScriptArg.Records(amounts.Select(entry => (IReadOnlyList<(string, ScriptArg)>)[("id", ScriptArg.Of(entry.Id)), ("amount", ScriptArg.Of(entry.Amount))]));
 
+    /// <summary>Raised when an item has changed hands.</summary>
+    public static EventPoint<ItemMovedRaised> ItemMoved { get; } = new(
+        "item.moved",
+        "An item copy is with someone or something else than before: a character, what a party carries in common, an object, a place on the ground, or the vault. It is raised once for each copy after the command, clock step or scheduled work that moved it, whatever moved it; one that was moved twice in that time went from the first holder to the last, and a refused move raises nothing. What is inside a container moves with it and is told of too. Putting something on, or into a bag its holder carries, is no move while members have packs of their own. Of a stack, count is how many moved: a stack that is split leaves the rest where it was, and one that joins another takes on that one's place and state. What a new character or party came with, or an object held before anyone looked into it, isn't told of.",
+        [
+            new("item", ExprType.Text, "Qualified item ID.", "item"),
+            new("count", ExprType.Number, "How many moved."),
+            ScriptField.ScalarMap("state", "Its item_state now, or as it was when it is gone."),
+            new("owner", ExprType.Text, "Its owner stamp, or null.", Nullable: true),
+            new("from", ExprType.Text, "Who or what had it, as transfer_item names it: \"character:<id>\", \"party:<id>\" (what a party carries in common, the player's shared pack included), \"object:<area>@<id>\", \"floor:<x>,<y>\", \"pickup:<area>@<id>\" or \"vault\"; null when it is new.", Nullable: true),
+            new("from_area", ExprType.Text, "The area that holder is in, or null for none.", Nullable: true),
+            new("to", ExprType.Text, "Who or what has it now, in the same words; null when it is gone.", Nullable: true),
+            new("to_area", ExprType.Text, "The area that holder is in, or null for none.", Nullable: true),
+            new("place", ExprType.Text, "Its place now, for item_at and transfer_item, or null when it is gone.", Nullable: true),
+            new("by", ExprType.Text, "ID of the character whose doing it was, or null when it was nobody's or isn't known, as for a script's transfer_item.", Nullable: true),
+            new("reason", ExprType.Text, "\"dropped\", \"taken\", \"given\", \"stored\", \"stolen\", \"bought\", \"sold\", \"consumed\" (used up), \"destroyed\" or \"made\"."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("item", ScriptArg.Of(raised.Item)),
+            ("count", ScriptArg.Of(raised.Count)),
+            ("state", ScriptArg.Map(raised.State)),
+            ("owner", TextOrNull(raised.Owner)),
+            ("from", TextOrNull(raised.From)),
+            ("from_area", TextOrNull(raised.FromArea)),
+            ("to", TextOrNull(raised.To)),
+            ("to_area", TextOrNull(raised.ToArea)),
+            ("place", TextOrNull(raised.Place)),
+            ("by", TextOrNull(raised.By)),
+            ("reason", ScriptArg.Of(raised.Reason)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    private static ScriptArg TextOrNull(string? text) => text is null ? ScriptArg.Null : ScriptArg.Of(text);
+
     /// <summary>Raised when a character is about to leave the campaign for good.</summary>
     public static EventPoint<CharacterRemovedRaised> CharacterRemoved { get; } = new(
         "character.removed",
@@ -1699,6 +1735,21 @@ public sealed record CraftFinishedRaised(
     IReadOnlyList<(string Id, decimal Amount)> TracksSpent,
     IReadOnlyList<(string Id, decimal Amount)> ItemsMade,
     IReadOnlyList<(string Id, decimal Amount)> TracksRestored,
+    long NowMs);
+
+/// <summary><paramref name="Count"/> of <paramref name="Item"/> went from one holder to another: null for one that is new or gone.</summary>
+public sealed record ItemMovedRaised(
+    string Item,
+    int Count,
+    IReadOnlyDictionary<string, Value> State,
+    string? Owner,
+    string? From,
+    string? FromArea,
+    string? To,
+    string? ToArea,
+    string? Place,
+    string? By,
+    string Reason,
     long NowMs);
 
 /// <summary><paramref name="Character"/>, made from <paramref name="Definition"/> and bound to <paramref name="BoundTo"/>, leaves the campaign at <paramref name="NowMs"/>.</summary>

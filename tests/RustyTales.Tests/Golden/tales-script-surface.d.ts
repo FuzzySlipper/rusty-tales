@@ -822,6 +822,56 @@ interface ItemStateEntry {
     readonly text: string;
 }
 
+/** One item copy and who or what has it. */
+interface FoundItemInfo {
+    /** Who or what has it, as items_in and transfer_item name it: "character:<id>", "party:<id>" (what a party carries in common), "object:<area>@<id>", "floor:<x>,<y>" or "vault"; "pickup:<area>@<id>" for something dropped in a 3D area. */
+    readonly holder: string;
+    /** The area that holder is in, or null for none. */
+    readonly area: string | null;
+    /** Opaque EntityPlace handle naming this copy's current location (pass unchanged to take_item, transfer_item, set_item_state, sell_item; re-read after moving). */
+    readonly place: string;
+    /** 1-based display cell, vault withdraw number, or container slot position (matching pack/N), or null for equipped items. */
+    readonly cell: number | null;
+    /** Holding party member's name, or null for shared pack, world containers, floor, actors, and vault. */
+    readonly member: string | null;
+    /** Equipment slot ID for worn items, or null otherwise. */
+    readonly slot: string | null;
+    /** 1-based position within the equipment slot for worn items (distinguishing e.g. two rings in one slot), or null otherwise. */
+    readonly slot_position: number | null;
+    /** Item qualified ID (module:id). */
+    readonly id: string;
+    /** Item local ID. */
+    readonly local_id: string;
+    /** Copy display name (respects identified state). */
+    readonly name: string;
+    /** Whether this copy is identified. */
+    readonly identified: boolean;
+    /** Whether this copy is cursed. */
+    readonly cursed: boolean;
+    /** Remaining charges when the item carries charges, or null. */
+    readonly charges: number | null;
+    /** Stack count of this copy (1 for non-stackable items). */
+    readonly count: number;
+    /** Per-copy numeric level state, or null when not declared. */
+    readonly level: number | null;
+    /** Owner stamp on this copy (for example "party", "character:camp.hall.smith"), or null. */
+    readonly owner: string | null;
+    /** True when this copy is an item container whose nested copies can be queried with items_in("inside:" + place) or items_in(place). */
+    readonly is_container: boolean;
+    /** Number of nested item copies currently inside this container copy (0 for non-containers). */
+    readonly contents_count: number;
+    /** Tags declared on the item. */
+    readonly tags: readonly (string)[];
+    /** Active condition qualified IDs on this copy. */
+    readonly conditions: readonly (string)[];
+    /** Spell qualified IDs inscribed on this copy. */
+    readonly inscribed_spells: readonly (string)[];
+    /** Full per-copy item_state map (built-in and declared item_state keys). */
+    readonly state: Readonly<Record<string, number | boolean | string>>;
+    /** Per-copy item_state entries with explicit value types. */
+    readonly states: readonly (ItemStateEntry)[];
+}
+
 /** Current combat timeline clock state (round, tick, schedule mode, active actor, active slot). */
 interface CombatClockInfo {
     /** True when a turn-based combat is currently active. */
@@ -1348,6 +1398,8 @@ interface Events {
     "character.died": { readonly character: string; readonly definition: Ids["character"]; readonly in_party: boolean; readonly now_ms: number; };
     /** Someone attacked this character, or an ally near it, on the map, and it is now hostile to them. It has an attitude of its own, "character:<by>", which goes when it gives up the chase and is home again; set_attitude changes it at once. Not raised for one who was hostile already or has an attitude of its own to the attacker. */
     "character.provoked": { readonly character: string; readonly by: string | null; readonly by_body: string; readonly area: string; readonly now_ms: number; };
+    /** An item copy is with someone or something else than before: a character, what a party carries in common, an object, a place on the ground, or the vault. It is raised once for each copy after the command, clock step or scheduled work that moved it, whatever moved it; one that was moved twice in that time went from the first holder to the last, and a refused move raises nothing. What is inside a container moves with it and is told of too. Putting something on, or into a bag its holder carries, is no move while members have packs of their own. Of a stack, count is how many moved: a stack that is split leaves the rest where it was, and one that joins another takes on that one's place and state. What a new character or party came with, or an object held before anyone looked into it, isn't told of. */
+    "item.moved": { readonly item: Ids["item"]; readonly count: number; readonly state: Readonly<Record<string, number | boolean | string>>; readonly owner: string | null; readonly from: string | null; readonly from_area: string | null; readonly to: string | null; readonly to_area: string | null; readonly place: string | null; readonly by: string | null; readonly reason: string; readonly now_ms: number; };
     /** Raised after a shop theft attempt resolves (whether decided by shop.theft or by the shop's declared theft.check). Use this to apply reputation penalties, fines, or guard alerts when caught without replacing the stealing check. */
     "shop.theft_resolved": { readonly shop: Ids["event"]; readonly member_id: string; readonly member_name: string; readonly item: Ids["item"]; readonly cost: number; readonly succeeded: boolean; };
     /** Raised once per earned character level immediately before the class level HP expression (or advancement.level_hp) is evaluated, in deterministic member and ascending level order. Handlers have full dice and write access (roll(), op()) so random stat gains or pre-level adjustments run and consume RNG before the HP roll, and updated attributes/modifiers are already live when HP and track maxima are computed. */
@@ -2122,6 +2174,8 @@ declare function doors(area?: string): readonly (DoorInfo)[];
 declare function lights(area?: string): readonly (AreaLightInfo)[];
 /** Returns every existing item copy in a holder with its opaque place handle (re-read after moving), 1-based display cell/member/slot/slot_position, and full per-copy item_state. holder: "pack" (shared or active party packs), "shared", "member:<character id>", "equipment:<character id>", "object:<id>" or "object:<area>@<id>", "character:<id>" (what it wears and carries), "party:<id>" (what a party carries in common), "floor:<x>,<y>", "vault", or "inside:<container_place>" (or a container item copy's opaque place handle directly) for nested bag/container contents. area defaults to the current area. */
 declare function items_in(holder: string, area?: string): readonly (ItemCopyInfo)[];
+/** Finds every copy of an item, wherever it is: worn, carried, inside something, in an object, on the ground of any area, or in the vault, each with its holder and area. With state_key and state_value, only copies whose item_state has that value: find_items("tale:gate", "serial", "g1"). What an object in an area holds counts once someone has looked into it. */
+declare function find_items(item: string, state_key?: string, state_value?: string | number | boolean): readonly (FoundItemInfo)[];
 /** Inspects one existing item copy by its opaque place handle (returned by items_in, shop_offers, slice("pack") or a character's belongings), or returns null if nothing is currently at that place. */
 declare function item_at(place: string): ItemCopyInfo | null;
 /** Returns the active combat's schedule clock state (round, tick, ticks_per_round, direction, schedule_mode, active_actor, active_slot_id, active_slot_index). */

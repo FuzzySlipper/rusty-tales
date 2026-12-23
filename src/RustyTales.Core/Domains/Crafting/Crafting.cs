@@ -378,7 +378,7 @@ public sealed class Crafting(CampaignRunner runner)
         {
             foreach (Supply supply in used)
             {
-                UseUp(supply);
+                UseUp(supply, crafter);
             }
 
             foreach (CraftTrack cost in plan.Tracks)
@@ -462,8 +462,9 @@ public sealed class Crafting(CampaignRunner runner)
     }
 
     /// <summary>Takes <paramref name="supply"/> away. The rest of a stack stays where it was.</summary>
-    private static void UseUp(Supply supply)
+    private void UseUp(Supply supply, Character crafter)
     {
+        runner.ItemMoves.Note(supply.Copy, "consumed", crafter);
         int left = supply.Copy.Count - supply.Count;
         supply.Source.Swap(supply.Copy, left > 0 ? supply.Copy.WithCount(left) : null);
     }

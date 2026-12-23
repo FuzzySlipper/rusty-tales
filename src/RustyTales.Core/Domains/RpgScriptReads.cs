@@ -59,6 +59,15 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("states", ItemStateEntry, "Per-copy item_state entries with explicit value types.", list: true),
         ]);
 
+    public static ScriptRecord FoundItemInfo { get; } = new(
+        "FoundItemInfo",
+        "One item copy and who or what has it.",
+        [
+            new("holder", ExprType.Text, "Who or what has it, as items_in and transfer_item name it: \"character:<id>\", \"party:<id>\" (what a party carries in common), \"object:<area>@<id>\", \"floor:<x>,<y>\" or \"vault\"; \"pickup:<area>@<id>\" for something dropped in a 3D area."),
+            new("area", ExprType.Text, "The area that holder is in, or null for none.", Nullable: true),
+            .. ItemCopyInfo.Fields,
+        ]);
+
     public static ScriptRecord BoardGroupInfo { get; } = new(
         "BoardGroupInfo",
         "One deterministic 4-connected component of active board objects in the current area (multi-cell footprints count once).",
@@ -271,6 +280,15 @@ internal static class RpgScriptReads
             ScriptField.RecordOf("items", ItemCopyInfo, "Existing item copies in the requested holder.", list: true),
             (context, args) => QueryItemsIn(CampaignContext.Of(context), args),
             OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "find_items",
+            "Finds every copy of an item, wherever it is: worn, carried, inside something, in an object, on the ground of any area, or in the vault, each with its holder and area. With state_key and state_value, only copies whose item_state has that value: find_items(\"tale:gate\", \"serial\", \"g1\"). What an object in an area holds counts once someone has looked into it.",
+            [("item", ExprType.Text), ("state_key", ExprType.Text), ("state_value", ExprType.Text)],
+            ScriptField.RecordOf("items", FoundItemInfo, "The copies found: characters' in ID order, then parties', the vault's, objects' and those on the ground.", list: true),
+            (context, args) => QueryFindItems(CampaignContext.Of(context), args),
+            OptionalCount: 2,
+            AnyScalarParameters: new HashSet<int> { 2 }));
 
         domain.ScriptQuery(new ScriptQuery(
             "item_at",
@@ -728,6 +746,33 @@ internal static class RpgScriptReads
         }
 
         return ItemCopies(campaign, copies);
+    }
+
+    private static ScriptArg QueryFindItems(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition item = campaign.Rules.Find(DefinitionTypes.Item, args[0].Text.Trim(), out _)
+            ?? throw new Kernel.Scripts.ScriptValueException($"find_items(\"{args[0].Text}\"): there is no item with that ID.");
+        string? key = args.Count > 1 && args[1].Text.Length > 0 ? args[1].Text : null;
+        if (key is not null)
+        {
+            if (args.Count < 3)
+            {
+                throw new Kernel.Scripts.ScriptValueException($"find_items(\"{args[0].Text}\", \"{key}\") needs the value to look for.");
+            }
+
+            if (!ItemStates.StartOf(item).TryGetValue(key, out Value start) || start.Type != args[2].Type)
+            {
+                throw new Kernel.Scripts.ScriptValueException($"find_items(\"{args[0].Text}\", \"{key}\", {args[2]}): {item.QualifiedId} carries no {ExprTypes.Name(args[2].Type)} item_state '{key}'.");
+            }
+        }
+
+        return ScriptArg.Records(ItemMoves.Find(campaign.Runner, copy => copy.Item == item && (key is null || copy.State[key].Equals(args[2])))
+            .Select(entry => (IReadOnlyList<(string, ScriptArg)>)
+            [
+                ("holder", ScriptArg.Of(entry.With.Name)),
+                ("area", ItemMoves.AreaOf(campaign.Runner, entry.With) is string area ? ScriptArg.Of(area) : ScriptArg.Null),
+                .. BuildItemCopyRecord(campaign.Rules, entry.Found.Copy, entry.Found.Place.Key, entry.Found.DisplayCell, entry.Found.DisplayMember, entry.Found.DisplaySlot, entry.Found.DisplaySlotPosition),
+            ]));
     }
 
     /// <summary>A list of <see cref="ItemCopyInfo"/>.</summary>

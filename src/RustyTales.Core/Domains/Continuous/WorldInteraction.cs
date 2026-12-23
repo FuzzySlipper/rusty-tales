@@ -2278,6 +2278,7 @@ public static class WorldInteraction
             }
 
             state.Inventory.Put(free, copy);
+            runner.ItemMoves.Note(copy, "taken", recipient);
             return true;
         }
 
@@ -2305,6 +2306,7 @@ public static class WorldInteraction
 
             chosen.Pack.Put(free, copy);
             recipient = chosen;
+            runner.ItemMoves.Note(copy, "taken", chosen);
             return true;
         }
 
@@ -2325,6 +2327,7 @@ public static class WorldInteraction
 
             candidate.Pack.Put(free, copy);
             recipient = candidate;
+            runner.ItemMoves.Note(copy, "taken", candidate);
             return true;
         }
 

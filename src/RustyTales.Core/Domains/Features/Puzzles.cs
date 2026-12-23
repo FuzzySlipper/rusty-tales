@@ -338,6 +338,7 @@ public sealed class Puzzles(CampaignRunner runner)
                     ? State.Party[m - 1].Name
                     : (State.Party.Count > 0 ? State.Party[0].Name : "The party"));
             ItemCopy exactCopy = resolved.Copy;
+            runner.ItemMoves.Note(exactCopy, "dropped", State.Party.FirstOrDefault(character => character.Name == who));
             resolved.Take();
             DropCopyIntoWorld(exactCopy, who, facts);
             SyncWeightedTriggers(State.Area, dice, facts);
@@ -349,6 +350,7 @@ public sealed class Puzzles(CampaignRunner runner)
             return;
         }
 
+        runner.ItemMoves.Note(copy, "dropped", actor);
         pack.RemoveAt(cellIndex);
         DropCopyIntoWorld(copy, actor.Name, facts);
         SyncWeightedTriggers(State.Area, dice, facts);

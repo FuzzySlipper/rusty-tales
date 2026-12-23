@@ -273,6 +273,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     void IFightWorld.Stow(ItemCopy item, Character taker)
     {
+        runner.ItemMoves.Note(item, "stolen", taker);
         if (State.Party.Contains(taker))
         {
             runner.Packs.Stow(State, item, taker);

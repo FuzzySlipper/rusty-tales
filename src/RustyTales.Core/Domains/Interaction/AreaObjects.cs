@@ -343,7 +343,7 @@ public sealed class AreaObjects(CampaignRunner runner)
                 }
             }
 
-            state.Contents = initial;
+            state.LookInto(initial);
         }
 
         state.Balances ??= obj.TryGetProperty("balances", out JsonElement balances)

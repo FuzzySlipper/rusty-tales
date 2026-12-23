@@ -386,6 +386,11 @@ public sealed class ItemUse(CampaignRunner runner)
         ItemCopy? remaining,
         Definition? decayedTo)
     {
+        if ((fromEquipment ? character.Equipment.CopyAt(equipmentIndex) : pack.CopyAt(inventoryIndex)) is ItemCopy used)
+        {
+            runner.ItemMoves.Note(used, "consumed", character);
+        }
+
         if (fromEquipment)
         {
             if (remaining is null)
