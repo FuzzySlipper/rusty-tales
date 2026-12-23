@@ -340,6 +340,34 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         return occupants;
     }
 
+    /// <summary>The capsules (Engine axes, by their centers) of the party and the tactical bodies that stand in <paramref name="area"/>.</summary>
+    internal List<(SpatialVec3 Center, double Radius, double Height)> BodyCapsules(Definition area)
+    {
+        List<(SpatialVec3 Center, double Radius, double Height)> capsules = [];
+        CampaignState state = runner.State;
+        if (ContinuousWorldDomain.Find(state.Domains) is { Active: true } pose && pose.Area == area && state.Party.Count > 0)
+        {
+            ContinuousAreaConfig config = ConfigOf(area);
+            capsules.Add((ToEngineBodyCenter(pose.Pose.Point, config.BodyCenterHeight), config.BodyRadius, config.BodyHeight));
+        }
+
+        if (Tactics.TacticsDomain.Find(state.Domains) is Tactics.TacticsState tactics
+            && tactics.Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, Tactics.TacticalBody>? bodies)
+            && Tactics.TacticsArea.Find(runner.Rules, area.QualifiedId) is Tactics.TacticsArea tacticsArea)
+        {
+            foreach (Tactics.TacticalBody body in bodies.Values.Where(body => body.HasWorldPose))
+            {
+                if (tacticsArea.ResolvePlacement(body.Id, tactics, state) is Tactics.BodyPlacement { Party: false } placement)
+                {
+                    WorldPoint feet = new(area.QualifiedId, body.WorldX!.Value, body.WorldY!.Value, body.WorldZ!.Value);
+                    capsules.Add((ToEngineBodyCenter(feet, placement.Height * 0.5), placement.Radius, placement.Height));
+                }
+            }
+        }
+
+        return capsules;
+    }
+
     public double Ground(WorldPoint point)
     {
         if (Area(point.Space) is not Definition area || !ContinuousAreaConfig.IsContinuous(area))

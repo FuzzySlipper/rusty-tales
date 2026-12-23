@@ -88,6 +88,9 @@ public sealed record CompiledPlaceMeshPart(
 
         return sum / Travel.Length;
     }
+
+    /// <summary>The longest vertex travel, which is how far this part's leading edge goes (a stretching door keeps its other edge still).</summary>
+    public Vector3 LeadingTravel() => Travel.Length == 0 ? Vector3.Zero : Travel.MaxBy(travel => travel.LengthSquared());
 }
 
 /// <summary>Authored door metadata for a place mesh.</summary>

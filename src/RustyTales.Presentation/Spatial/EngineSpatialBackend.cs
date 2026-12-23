@@ -269,15 +269,35 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                     new Vector3((float)m.AngularVelocity.X, (float)m.AngularVelocity.Y, (float)m.AngularVelocity.Z))).ToArray()
                 : [];
 
-            CharacterStepReceipt receipt = spatial.ProposeCharacterStep(new CharacterStepRequest(
-                session,
-                new Vector3((float)bodyCenter.X, (float)bodyCenter.Y, (float)bodyCenter.Z),
-                motion,
-                default,
-                ReadOnlyMemory<CharacterObstacle>.Empty,
-                movingMeshes,
-                controller,
-                ctrlCmd));
+            CharacterStepReceipt receipt;
+            try
+            {
+                receipt = spatial.ProposeCharacterStep(new CharacterStepRequest(
+                    session,
+                    new Vector3((float)bodyCenter.X, (float)bodyCenter.Y, (float)bodyCenter.Z),
+                    motion,
+                    default,
+                    ReadOnlyMemory<CharacterObstacle>.Empty,
+                    movingMeshes,
+                    controller,
+                    ctrlCmd));
+            }
+            catch (EngineCallException error) when (StepRefusal(error) is not null)
+            {
+                return new SpatialStepResult(
+                    PositionBefore: bodyCenter,
+                    PositionAfter: bodyCenter,
+                    Displacement: default,
+                    Grounded: continuation.Grounded,
+                    GroundContact: false,
+                    StepUp: false,
+                    BlockedHorizontal: true,
+                    BlockedCeiling: false,
+                    GroundPoint: null,
+                    SurfaceId: null,
+                    Continuation: continuation,
+                    Refusal: StepRefusal(error));
+            }
 
             string? surfaceId = null;
             SpatialVec3? groundPoint = null;
@@ -336,6 +356,47 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 GroundPoint: groundPoint,
                 SurfaceId: surfaceId,
                 Continuation: nextCont);
+        }
+
+        /// <summary>
+        /// Why the Engine can't step a body from where it stands, or null for any other error. The Engine leaves what to
+        /// do about a body its bounded recovery can't free to the product (its C# lifecycle guide).
+        /// </summary>
+        private static string? StepRefusal(EngineCallException error)
+        {
+            foreach (EngineDiagnostic diagnostic in error.Diagnostics.Span)
+            {
+                switch (diagnostic.Code)
+                {
+                    case "unresolved-character-controller-penetration":
+                        return "stuck inside solid geometry";
+                    case "character-controller-platform-crush":
+                        return "caught between something moving and solid geometry";
+                }
+            }
+
+            return null;
+        }
+
+        public IReadOnlyList<SpatialPartContact> SweepCapsule(SpatialVec3 from, SpatialVec3 to, double radius, double height)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            Vector3 toCap = new(0f, (float)Math.Max(0.0, (height * 0.5) - radius), 0f);
+            SpatialContactResult result = spatial.SweepContacts(SpatialContactQueryRequest.Sweep(
+                session,
+                SpatialShape.Capsule(-toCap, toCap, radius),
+                SpatialPose.At(new Vector3((float)from.X, (float)from.Y, (float)from.Z)),
+                SpatialPose.At(new Vector3((float)to.X, (float)to.Y, (float)to.Z))));
+            List<SpatialPartContact> parts = [];
+            foreach (SpatialContact contact in result.Contacts.Span)
+            {
+                if (contact.Kind == SpatialHitKind.StaticMesh)
+                {
+                    parts.Add(new SpatialPartContact(contact.Instance, contact.StartSolid));
+                }
+            }
+
+            return parts;
         }
 
         public SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to)

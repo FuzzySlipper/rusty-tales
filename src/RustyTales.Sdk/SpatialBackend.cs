@@ -89,7 +89,10 @@ public readonly record struct SpatialContinuation(
     bool HasData = false,
     object? HostState = null);
 
-/// <summary>Resolved result of one <see cref="ISpatialSession.ProposeCharacterStep"/> call.</summary>
+/// <summary>
+/// Resolved result of one <see cref="ISpatialSession.ProposeCharacterStep"/> call. When <paramref name="Refusal"/> is
+/// set the body can't step from where it is (it is stuck inside solid geometry): it hasn't moved, and this says why.
+/// </summary>
 public sealed record SpatialStepResult(
     SpatialVec3 PositionBefore,
     SpatialVec3 PositionAfter,
@@ -101,7 +104,13 @@ public sealed record SpatialStepResult(
     bool BlockedCeiling,
     SpatialVec3? GroundPoint,
     string? SurfaceId,
-    SpatialContinuation Continuation);
+    SpatialContinuation Continuation,
+    string? Refusal = null);
+
+/// <summary>One collision part a capsule meets in <see cref="ISpatialSession.SweepCapsule"/>.</summary>
+/// <param name="PartId">The <see cref="SpatialCollisionPart.PartId"/> it meets.</param>
+/// <param name="StartsInside">Whether the capsule was already inside the part before it moved.</param>
+public readonly record struct SpatialPartContact(ulong PartId, bool StartsInside);
 
 /// <summary>Result of a 3D line-segment collision cast through <see cref="ISpatialSession.CastSegment"/>.</summary>
 public readonly record struct SpatialSegmentHit(
@@ -142,6 +151,12 @@ public interface ISpatialSession : IDisposable
 
     /// <summary>Casts a segment from <paramref name="from"/> to <paramref name="to"/> against static collision geometry.</summary>
     SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to);
+
+    /// <summary>
+    /// Lists the collision parts an upright capsule meets as its center moves from <paramref name="from"/> to
+    /// <paramref name="to"/>, in order of impact.
+    /// </summary>
+    IReadOnlyList<SpatialPartContact> SweepCapsule(SpatialVec3 from, SpatialVec3 to, double radius, double height);
 
     /// <summary>Derives walkable ground navigation from this session's admitted collision mesh. Returns true if walkable cells were built.</summary>
     bool BuildNavigation(SpatialNavConfig config, SpatialSessionOptions bodyOptions);

@@ -1209,6 +1209,25 @@ internal sealed partial class TacticalWorld
             MovingMeshes: movingMeshes);
 
         SpatialStepResult result = session.ProposeCharacterStep(bodyCenter, body.NavContinuation, cmd, opts);
+        if (result.Refusal is string refusal)
+        {
+            if (!body.Stuck)
+            {
+                body.Stuck = true;
+                _context.Emit(new BodyBlockedFact(
+                    Area.QualifiedId,
+                    body.Id,
+                    placement.Name,
+                    (int)Math.Floor(targetPoint.X),
+                    (int)Math.Floor(targetPoint.Y),
+                    refusal,
+                    NowMs));
+            }
+
+            return false;
+        }
+
+        body.Stuck = false;
         WorldPoint after = ContinuousWorld.FromEngineBodyCenter(Area.QualifiedId, result.PositionAfter, bodyHalfHeight);
         double clampedX = Math.Clamp(after.X, areaCfg.BoundsMin.X, areaCfg.BoundsMax.X);
         double clampedY = Math.Clamp(after.Y, areaCfg.BoundsMin.Y, areaCfg.BoundsMax.Y);

@@ -418,7 +418,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback, or is displaced (moved aside at once from the cell the party takes): from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
         domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
         domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved, displaced); it stays where it started.");
-        domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds.");
+        domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds, or a body in a continuous 3D area can't step because it is stuck inside solid geometry (reason says which); it stays where it is.");
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
         domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
         domain.Fact("action_released", "An actor released a held windup at at_ms with its held duration and charge fraction (0 to 1).");

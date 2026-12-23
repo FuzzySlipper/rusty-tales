@@ -187,6 +187,9 @@ public sealed class TacticalBody(string id)
 
     internal ulong NavSequence { get; set; }
 
+    /// <summary>Whether its last step was refused because it is stuck, which is reported once (not saved).</summary>
+    internal bool Stuck { get; set; }
+
     /// <summary>Transient stop/resume hysteresis flag so settled follow_party companions stay rock-steady (#11878).</summary>
     internal bool FollowSettled { get; set; }
 

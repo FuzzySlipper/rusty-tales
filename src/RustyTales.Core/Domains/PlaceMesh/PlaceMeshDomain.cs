@@ -182,7 +182,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("id", new TextKind(), true, "Unique door ID within this area."),
         new("part_index", new IntegerKind(), false, "Optional binary PRMESH02 door index mapped to this ID."),
         new("travel", new ListKind(new NumberKind(), 3), false, "Uniform [dx, dy, dz] travel vector in Tales axes when part has no per-vertex travel."),
-        new("duration_ms", new IntegerKind(), false, "Slide travel duration in milliseconds (default 500; 0 = instant)."),
+        new("duration_ms", new IntegerKind(), false, "Slide travel duration in milliseconds (default 500; 0 = instant). A door about to move onto the party or a tactical body waits until they are out of the way, unless it rises from under them, as a lift does."),
         new("starts_open", new BooleanKind(), false, "Whether the door starts open (default false)."),
         new("rest_state", new EnumKind(["closed", "open"]), false, "Which state the authored rest vertices represent (default closed for inline parts, open for PRMESH02)."),
         new("auto_close_ms", new IntegerKind(), false, "Optional delay in milliseconds before an opened door closes automatically (0 = stay open)."),
@@ -610,7 +610,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
         }
 
         live.TargetOpen = nextTarget;
-        if (instant || def.DurationMs <= 0)
+        // With someone in the way even an instant door waits for them, and then slides.
+        if ((instant || def.DurationMs <= 0)
+            && !MeetsSomeone(runner, area, mesh, areaState, doorId, live.Progress, nextTarget ? 1.0 : 0.0))
         {
             live.Progress = nextTarget ? 1.0 : 0.0;
             live.NextMotionAtMs = null;
@@ -1305,9 +1307,14 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
                 double before = live.Progress;
                 double delta = def.DurationMs <= 0 ? 1.0 : (double)stepMs / def.DurationMs;
-                live.Progress = target > live.Progress
-                    ? Math.Min(1.0, live.Progress + delta)
-                    : Math.Max(0.0, live.Progress - delta);
+                double next = target > before ? Math.Min(1.0, before + delta) : Math.Max(0.0, before - delta);
+                if (MeetsSomeone(runner, area, mesh, areaState, doorId, before, next))
+                {
+                    live.NextMotionAtMs = checked(nowMs + stepMs);
+                    continue;
+                }
+
+                live.Progress = next;
                 if (Math.Abs(live.Progress - target) < 1e-6)
                 {
                     live.Progress = target;
@@ -1333,6 +1340,60 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 areaState.VisualRevision++;
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a door's next move, from one open progress to another, would run into the party or a tactical body, so that
+    /// it has to wait. A part that rises, such as a lift with somebody on it, doesn't wait, and neither does one that
+    /// somebody is already inside of.
+    /// </summary>
+    private static bool MeetsSomeone(
+        CampaignRunner runner,
+        Definition area,
+        CompiledPlaceMesh mesh,
+        PlaceMeshAreaState areaState,
+        string doorId,
+        double from,
+        double to)
+    {
+        // Only the area being played has a collision session, and only there do bodies move.
+        if (runner.SpatialBackend is null || runner.State.Area != area || !ContinuousAreaConfig.IsContinuous(area))
+        {
+            return false;
+        }
+
+        List<(SpatialVec3 Center, double Radius, double Height)> bodies = runner.Continuous.BodyCapsules(area);
+        if (bodies.Count == 0)
+        {
+            return false;
+        }
+
+        ISpatialSession session = runner.Continuous.SyncPlaceCollision(area, out _);
+        foreach (CompiledPlaceMeshPart part in mesh.Parts)
+        {
+            if (part.DoorId != doorId || !mesh.IsPartSolid(part, areaState))
+            {
+                continue;
+            }
+
+            Vector3 move = part.LeadingTravel() * (float)(part.RestOpen ? from - to : to - from);
+            if (move.Y > 1e-6f || move.LengthSquared() < 1e-12f)
+            {
+                continue;
+            }
+
+            // The part moving onto a body is the body moving the other way onto the part.
+            foreach ((SpatialVec3 center, double radius, double height) in bodies)
+            {
+                SpatialVec3 end = new(center.X - move.X, center.Y - move.Y, center.Z - move.Z);
+                if (session.SweepCapsule(center, end, radius, height).Any(c => c.PartId == part.CollisionPartId && !c.StartsInside))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static long NextDoorStep(long nowMs, int stepMs) => checked(((nowMs / stepMs) + 1) * stepMs);

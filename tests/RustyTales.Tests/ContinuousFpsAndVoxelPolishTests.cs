@@ -59,6 +59,9 @@ public sealed class ContinuousFpsAndVoxelPolishTests
 
             public SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to) => inner.CastSegment(from, to);
 
+            public IReadOnlyList<SpatialPartContact> SweepCapsule(SpatialVec3 from, SpatialVec3 to, double radius, double height) =>
+                inner.SweepCapsule(from, to, radius, height);
+
             public bool BuildNavigation(SpatialNavConfig config, SpatialSessionOptions bodyOptions) => inner.BuildNavigation(config, bodyOptions);
 
             public SpatialNavStep EvaluateNavigationStep(SpatialVec3 fromGround, SpatialVec3 toGround, double steeringStep = 1.0, uint steeringBudget = 256) =>
