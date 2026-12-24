@@ -257,10 +257,11 @@ public sealed class FireAndBlastTests
         JsonNode damaged = JsonNode.Parse(saved)!;
         JsonObject here = Assert.Single(Within(damaged), node => node.ContainsKey("burning"));
         here["burning"]!.AsArray()[0] = new JsonArray(1, 2, 3);
+        here["burning"]!.AsArray().Add(new JsonArray(1, 2, 3, 4, 0, 4));
         here["fire"]!.AsArray().Single(source => (string?)source!["id"] == "lamp")!["heat"] = "hot";
         List<ModuleDiagnostic> warnings = [];
         again = Read(damaged.ToJsonString(), warnings);
-        Assert.Equal(2, warnings.Count);
+        Assert.Equal(3, warnings.Count);
         Assert.Equal([burning[1]], again.For(area).Burning);
         Assert.Equal(["hearth"], again.FireIn(area).Select(source => source.Id));
 

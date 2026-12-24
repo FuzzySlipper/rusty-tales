@@ -273,7 +273,7 @@ public static class FlowSaves
                 flows.Fire[read.Id] = read;
             }
 
-            flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context).Select(BoxOf)];
+            flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context, SizeError).Select(BoxOf)];
             flows.Pours.AddRange(Fitting(entry.Value, "pours", FlowsDomain.PourKind, path, context).Select(WaterPour.Of));
             if (entry.Value.TryGetProperty("standing", out JsonElement standing))
             {
@@ -290,7 +290,14 @@ public static class FlowSaves
     }
 
     /// <summary>The entries of a saved list that have the shape of <paramref name="kind"/>. The others are reported and left out.</summary>
-    private static IEnumerable<JsonElement> Fitting(JsonElement json, string field, FieldKind kind, string path, StateReadContext context)
+    /// <param name="error">What else is wrong with an entry of that shape, or null.</param>
+    private static IEnumerable<JsonElement> Fitting(
+        JsonElement json,
+        string field,
+        FieldKind kind,
+        string path,
+        StateReadContext context,
+        Func<JsonElement, string?>? error = null)
     {
         if (!json.TryGetProperty(field, out JsonElement list))
         {
@@ -307,7 +314,7 @@ public static class FlowSaves
         foreach (JsonElement entry in list.EnumerateArray())
         {
             string at = $"{path}.{field}[{index++}]";
-            if (kind.ShapeError(entry, field) is string problem)
+            if ((kind.ShapeError(entry, field) ?? error?.Invoke(entry)) is string problem)
             {
                 context.Dropped(at, $"{problem}.");
                 continue;
@@ -316,6 +323,9 @@ public static class FlowSaves
             yield return entry;
         }
     }
+
+    private static string? SizeError(JsonElement numbers) =>
+        numbers.EnumerateArray().Skip(3).All(size => size.GetInt32() > 0) ? null : "A box that burned is at least a voxel wide, high and deep";
 
     private static VoxelBox BoxOf(JsonElement numbers) =>
         new(numbers[0].GetInt32(), numbers[1].GetInt32(), numbers[2].GetInt32(), numbers[3].GetInt32(), numbers[4].GetInt32(), numbers[5].GetInt32());
