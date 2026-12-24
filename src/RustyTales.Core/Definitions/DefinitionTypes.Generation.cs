@@ -155,6 +155,8 @@ public static partial class DefinitionTypes
             new("floor_offset", new IntegerKind(), false, "Base voxel offset added to floor_channel * floor_scale (default 0)."),
             new("ceiling_offset", new IntegerKind(), false, "Base voxel offset added to ceiling_channel * ceiling_scale (defaults to area.voxels.ceiling or resolution)."),
             new("terrain_profiles", new MapKind(new TextKind(), new TextKind()), false, "Terrain names to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
+            new("feature_props", new MapKind(new TextKind(), new TextKind()), false, "Feature names to the emit.area.voxels.prop_shapes entry that stands at every feature of that kind."),
+            new("feature_breaks", new MapKind(new TextKind(), new ReferenceKind("event")), false, "Feature names to the event that runs when their prop breaks (the prop's on_break)."),
             new("feature_profiles", new MapKind(new TextKind(), new TextKind()), false, "Feature kinds to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
             new("solid_profile", new TextKind(), false, "Optional single-character profile key for solid terrains (default: auto-synthesized { \"shape\": \"solid\" } profile)."),
         ]);

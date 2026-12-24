@@ -403,7 +403,7 @@ public sealed class AutomapDomain : ITalesDomain
     }
 
     /// <summary>One look around: the cells known before it, where from, and what stood in the way.</summary>
-    internal sealed record Look(AreaAutomapBits Bits, int Explored, SpatialVec3 Eye, (ISpatialSession? Session, int Rebuilds, int Doors, long Place) Collision);
+    internal sealed record Look(AreaAutomapBits Bits, int Explored, SpatialVec3 Eye, (ISpatialSession? Session, int Rebuilds, int Doors, long Place, int Voxels) Collision);
 
     private static (double X, double Y, double Z, double EyeHeight) PartyPosition(CampaignRunner runner, Definition area)
     {

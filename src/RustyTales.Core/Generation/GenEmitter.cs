@@ -222,6 +222,32 @@ public static class GenEmitter
             }
         }
 
+        if (hasEmitVoxels && emitVoxels.TryGetProperty("feature_props", out JsonElement featureProps))
+        {
+            JsonArray props = voxelsObj["props"] as JsonArray ?? [];
+            foreach (GenFeature feature in canvas.Features)
+            {
+                if (featureProps.TryGetProperty(feature.Kind, out JsonElement shape))
+                {
+                    bool acrossEast = FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west";
+                    JsonObject prop = new()
+                    {
+                        ["shape"] = shape.GetString(),
+                        ["at"] = new JsonArray(feature.X, feature.Y),
+                        ["turn"] = acrossEast ? 1 : 0,
+                    };
+                    if (emitVoxels.TryGetProperty("feature_breaks", out JsonElement breaks) && breaks.TryGetProperty(feature.Kind, out JsonElement onBreak))
+                    {
+                        prop["on_break"] = onBreak.GetString();
+                    }
+
+                    props.Add((JsonNode?)prop);
+                }
+            }
+
+            voxelsObj["props"] = props;
+        }
+
         Dictionary<(int X, int Y), char> featureAtCell = [];
         if (featureProfiles.Count > 0)
         {

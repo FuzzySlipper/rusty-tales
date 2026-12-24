@@ -24,6 +24,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private EdgeKnowledge? _syncedEdges;
     private (int X, int Y)? _terrainPatchCenter;
     private int _terrainPatchHalfExtent;
+    private int _voxelChanges;
     private bool _navBuilt;
     private bool _navAvailable;
 
@@ -34,17 +35,54 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     public int DoorResidencyUpdateCount { get; private set; }
 
     /// <summary>Changes whenever what blocks a sight line in the current session does.</summary>
-    internal (ISpatialSession? Session, int Rebuilds, int Doors, long Place) CollisionVersion =>
-        (_session, FullCollisionRebuildCount, DoorResidencyUpdateCount, _syncedPlaceRevision);
+    internal (ISpatialSession? Session, int Rebuilds, int Doors, long Place, int Voxels) CollisionVersion =>
+        (_session, FullCollisionRebuildCount, DoorResidencyUpdateCount, _syncedPlaceRevision, _voxelChanges);
 
     /// <summary>What the automap's last sweep looked from and through: the same look again finds nothing new.</summary>
     internal AutomapDomain.Look? LastSweep { get; set; }
+
+    /// <summary>
+    /// Whether the host puts a breakable area's voxels into its collision session. Only the game does: headless play has no
+    /// voxels, so there the area's map stands for them and nothing breaks.
+    /// </summary>
+    public bool HostFillsVoxels => runner.HostFillsVoxels;
+
+    /// <summary>Reads each area's settings again when next asked.</summary>
+    public void ForgetConfigs() => _configs.Clear();
+
+    /// <summary>How long the last ground navigation build held its caller, in milliseconds.</summary>
+    public double NavigationBuildMilliseconds { get; private set; }
+
+    /// <summary>What every ground navigation build so far cost, in milliseconds; after the first, only what changed is built.</summary>
+    public List<double> NavigationBuilds { get; } = [];
+
+    /// <summary>The area's voxels changed: the way round them and what is seen past them are worked out again when next asked for.</summary>
+    public void VoxelsChanged()
+    {
+        _navBuilt = false;
+        _voxelChanges++;
+    }
+
+    private AreaVoxels? VoxelsOf(Definition area)
+    {
+        AreaMap? map = runner.Grid.Map(area);
+        return map is not null
+            && area.Json.TryGetProperty("voxels", out _)
+            && runner.Rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfaces)
+                ? AreaVoxels.Read(area, surfaces.QualifiedId, map.Width, map.Height)
+                : null;
+    }
 
     public ContinuousAreaConfig ConfigOf(Definition area)
     {
         if (!_configs.TryGetValue(area, out ContinuousAreaConfig? config))
         {
             config = ContinuousAreaConfig.Read(area);
+            if (HostFillsVoxels && VoxelsOf(area) is { Breakable: true } voxels)
+            {
+                config = config with { VoxelWalls = voxels.Resolution };
+            }
+
             _configs[area] = config;
         }
 
@@ -179,6 +217,28 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             .ToHashSet(StringComparer.Ordinal);
     }
 
+    /// <summary>Where walls break, bodies go through holes that lie across the map's cells, so navigation there is finer than a cell.</summary>
+    private static double NavigationCell(ContinuousAreaConfig config)
+    {
+        const double Finest = 0.3;
+        if (config.VoxelWalls <= 0)
+        {
+            return 1.0;
+        }
+
+        // An odd number of voxels, so the Engine's probe at a cell's middle runs down the middle of voxels, not along their sides.
+        double pairs = Math.Round(((Finest * config.VoxelWalls) - 1) / 2);
+        return ((pairs * 2) + 1) / config.VoxelWalls;
+    }
+
+    /// <summary>How many navigation cells one body may search in a step: the same ground at every cell size.</summary>
+    internal static uint NavigationBudget(ContinuousAreaConfig config)
+    {
+        const double Cells = 256;
+        double cell = NavigationCell(config);
+        return (uint)(Cells / (cell * cell));
+    }
+
     /// <summary>Lazily builds Engine collision-derived ground navigation for <paramref name="area"/> once per session.</summary>
     public bool EnsureNavigation(Definition area)
     {
@@ -194,10 +254,46 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         SpatialNavConfig navCfg = new(
             Min: new SpatialVec3(cfg.BoundsMin.X, cfg.BoundsMin.Z, cfg.BoundsMin.Y),
             Max: new SpatialVec3(cfg.BoundsMax.X, cfg.BoundsMax.Z, cfg.BoundsMax.Y),
-            CellSize: 1.0,
+            CellSize: NavigationCell(cfg),
             MaxCells: 65536);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         _navAvailable = session.BuildNavigation(navCfg, cfg.ToSessionOptions());
+        NavigationBuildMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        NavigationBuilds.Add(NavigationBuildMilliseconds);
         return _navAvailable;
+    }
+
+    /// <summary>Follows ground navigation from one place to another as a body would, for the console: where it went and how it ended.</summary>
+    internal (List<WorldPoint> Way, string Outcome, double WorstMilliseconds) Route(Definition area, WorldPoint from, WorldPoint to, uint budget)
+    {
+        const int MostSteps = 400;
+        const double Near = 0.75;
+        List<WorldPoint> way = [from];
+        if (!EnsureNavigation(area))
+        {
+            return (way, "no navigation", 0);
+        }
+
+        ISpatialSession session = SyncPlaceCollision(area, out _);
+        double worst = 0;
+        for (int i = 0; i < MostSteps; i++)
+        {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            SpatialNavStep step = session.EvaluateNavigationStep(ToEnginePoint(way[^1]), ToEnginePoint(to), steeringStep: 1.0, steeringBudget: budget);
+            worst = Math.Max(worst, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if (!step.Reached)
+            {
+                return (way, step.Outcome, worst);
+            }
+
+            way.Add(FromEnginePoint(area.QualifiedId, step.NextWaypoint));
+            if (Distance(way[^1], to) < Near)
+            {
+                return (way, "arrived", worst);
+            }
+        }
+
+        return (way, "too many steps", worst);
     }
 
     public bool Contains(WorldPoint point)

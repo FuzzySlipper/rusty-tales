@@ -2312,6 +2312,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed, roster: _pendingReserves.Count > 0 ? _pendingReserves : null))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                HostFillsVoxels = true,
                 VerboseFeedbackOverride = VerboseJournalPicked,
             };
             KeepStableLinks(Party, Runner.State.Party);
@@ -2893,6 +2894,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner = new CampaignRunner(set.Rules!, state)
         {
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            HostFillsVoxels = true,
             VerboseFeedbackOverride = VerboseJournalPicked,
         };
         Runner.DefaultCombatControl = CombatControlMode.Manual;
@@ -3238,6 +3240,7 @@ internal sealed class GameSession(ModuleLibrary library)
         state.X = x;
         state.Y = y;
         state.Facing = facing;
+        ContinuousWorldDomain.SyncOnPlace(state, area, config => new WorldPose(config.CellPoint(area, x, y), (int)facing * 90.0));
         state.Picture = null;
         state.ViewEvent = null;
         state.ViewedCharacter = null;

@@ -2574,6 +2574,41 @@ public sealed partial class CampaignRunner
             ? Continuous.SyncPlaceCollision(area, out _)
             : null;
 
+    /// <summary>Whether the host fills a breakable area's collision session with its voxels (<see cref="VoxelSession"/>).</summary>
+    public bool HostFillsVoxels
+    {
+        get;
+        init
+        {
+            field = value;
+
+            // A loaded state opens the world in the constructor, before this is known.
+            _continuous?.ForgetConfigs();
+        }
+    }
+
+    /// <summary>The collision session a breakable area's voxels stand in, for the host to fill and draw; null when the area draws its own.</summary>
+    public ISpatialSession? VoxelSession(Definition area) =>
+        SpatialBackend is not null && ContinuousAreaConfig.IsContinuous(area) && Continuous.ConfigOf(area).VoxelWalls > 0
+            ? Continuous.SessionFor(area)
+            : null;
+
+    /// <summary>The voxels in <see cref="VoxelSession"/> changed, so ground navigation is out of date.</summary>
+    public void VoxelsChanged() => Continuous.VoxelsChanged();
+
+    /// <summary>The way ground navigation takes between two places of the current area, for the console.</summary>
+    public (List<WorldPoint> Way, string Outcome, double WorstMilliseconds) Route(double fromX, double fromY, double toX, double toY, uint budget) =>
+        Continuous.Route(
+            _state.Area,
+            new WorldPoint(_state.Area.QualifiedId, fromX, fromY, Grid.GroundAt(_state.Area, fromX, fromY)),
+            new WorldPoint(_state.Area.QualifiedId, toX, toY, Grid.GroundAt(_state.Area, toX, toY)),
+            budget);
+
+    /// <summary>How long the last ground navigation build held the update, in milliseconds.</summary>
+    public double NavigationBuildMilliseconds => Continuous.NavigationBuildMilliseconds;
+
+    public IReadOnlyList<double> NavigationBuilds => Continuous.NavigationBuilds;
+
     /// <summary>Releases any Engine-backed spatial collision session held by this runner.</summary>
     public void DisposeSpatial()
     {

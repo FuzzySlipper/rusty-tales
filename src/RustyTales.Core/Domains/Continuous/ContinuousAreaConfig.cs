@@ -245,9 +245,15 @@ public sealed record ContinuousAreaConfig(
         return 22.5;
     }
 
+    /// <summary>
+    /// The voxels to a cell's width of the area's own voxels when they stand in its collision session, so its walls and
+    /// props are left out of the collision mesh; 0 when the mesh stands for them.
+    /// </summary>
+    public int VoxelWalls { get; init; }
+
     public SpatialSessionOptions ToSessionOptions() => new(
         ChunkSize: 32f,
-        VoxelSize: 0.25f,
+        VoxelSize: VoxelWalls > 0 ? 1f / VoxelWalls : 0.25f,
         Radius: (float)BodyRadius,
         Height: (float)BodyHeight,
         MaxSlopeDegrees: (float)MaxSlopeDegrees,
@@ -1050,6 +1056,11 @@ public sealed record ContinuousAreaConfig(
                 string? floorSurface = p?.FloorSurface;
                 string? wallSurface = p?.WallSurface;
 
+                if (p is { Shape: VoxelShape.Solid } && VoxelWalls > 0)
+                {
+                    continue;
+                }
+
                 if (p is { Shape: VoxelShape.Solid })
                 {
                     addPart(wallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
@@ -1096,7 +1107,7 @@ public sealed record ContinuousAreaConfig(
                 }
 
                 // Diagonal solid half-cell prism.
-                if (p is { Shape: VoxelShape.Diagonal })
+                if (p is { Shape: VoxelShape.Diagonal } && VoxelWalls == 0)
                 {
                     EmitDiagonalSolid(x, y, fz, cz, p.Open, wallSurface, addPart);
                 }
@@ -1207,7 +1218,7 @@ public sealed record ContinuousAreaConfig(
             if (isDoor)
             {
                 // Always keep doorway lintel as a static part so toggling the door slab never rebuilds static walls (#11874).
-                if (doorTop < cellCeil - 0.05 && doorTop >= cellFloor + BodyHeight + 0.05)
+                if (VoxelWalls == 0 && doorTop < cellCeil - 0.05 && doorTop >= cellFloor + BodyHeight + 0.05)
                 {
                     addPart(voxels?.At(cx, cy).WallSurface, (v, t) => EmitBox(v, t, new ContinuousBox(
                         new SpatialVec3(x0, y0, doorTop),
@@ -1224,7 +1235,7 @@ public sealed record ContinuousAreaConfig(
                         surf, null)));
                 }
             }
-            else
+            else if (VoxelWalls == 0)
             {
                 addPart(surf, (v, t) => EmitBox(v, t, new ContinuousBox(
                     new SpatialVec3(x0, y0, minFloor - 0.5),

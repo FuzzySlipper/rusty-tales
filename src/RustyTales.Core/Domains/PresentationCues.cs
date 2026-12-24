@@ -1054,6 +1054,8 @@ public static class PresentationCues
         AreaMap map = campaign.Runner.Grid.Map(area);
         AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         int r = voxels.Resolution;
+        radius *= voxels.Detail;
+        minZVoxel *= voxels.Detail;
         FeatureState features = campaign.Campaign.Features;
 
         bool smooth = json.OptionalBoolean("smooth") == true;
@@ -1087,6 +1089,13 @@ public static class PresentationCues
             features.VoxelDensityRevision++;
             features.PresentationRevision++;
             return;
+        }
+
+        if (voxels.Breakable && campaign.Runner.HostFillsVoxels)
+        {
+            features.VoxelCarves.Add(new VoxelCarve(area.QualifiedId, wx, wy, wz, radius / r));
+            features.VoxelEditRevision++;
+            features.PresentationRevision++;
         }
 
         int wallT = voxels.WallThickness;
@@ -1127,6 +1136,12 @@ public static class PresentationCues
                 bool isPerimeter = vx < wallT || vx > maxVx - wallT || vz < wallT || vz > maxVz - wallT;
                 VoxelProfile profile = voxels.At(cellX, cellY);
                 int floorTop = (int)Math.Round(profile.FloorAt(uFrac, vFrac));
+                if (voxels.Breakable)
+                {
+                    // A hole is level with the floor beside it, so what walks can go through.
+                    floorTop--;
+                }
+
 
                 double dx = (vx + 0.5) - cx;
                 double dz = (vz + 0.5) - cz;
@@ -1344,7 +1359,7 @@ public static class PresentationCues
         FeatureState features = campaign.Campaign.Features;
         bool reset = json.OptionalBoolean("reset") == true;
         bool changed = false;
-        if (reset && features.VoxelEdits.Remove(area.QualifiedId))
+        if (reset && (features.VoxelFalls.Remove(area.QualifiedId) | features.FallenPieces.Remove(area.QualifiedId) | features.VoxelEdits.Remove(area.QualifiedId)))
         {
             changed = true;
         }

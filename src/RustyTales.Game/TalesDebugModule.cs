@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
+using RustyTales.Presentation.Spatial;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -1906,6 +1907,93 @@ public sealed class TalesDebugModule : IDebugCommandModule
         _view?.EnrichCameraProjection(readout);
         return DebugCommandResult.Success(readout.ToJsonString());
     }
+
+    [DebugCommand("tales.route", Description = "The way ground navigation takes from cell point (x, y) to (x, y) in the current continuous area, searching at most this many cells a step.")]
+    public DebugCommandResult Route(double fromX, double fromY, double toX, double toY, int budget)
+    {
+        if (_session.Runner is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.route.");
+        }
+
+        (List<WorldPoint> way, string outcome, double worst) = _session.Runner.Route(fromX, fromY, toX, toY, (uint)budget);
+        return DebugCommandResult.Success(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{outcome} in {way.Count - 1} steps, slowest {worst:0.00} ms: ")
+            + string.Join(" ", way.Select(at => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{at.X:0.0},{at.Y:0.0}"))));
+    }
+
+    [DebugCommand("tales.stand", Description = "Stand the party exactly at (x, y) in the current continuous area, looking along a yaw (0 north, 90 east) and pitch in degrees.")]
+    public DebugCommandResult Stand(double x, double y, double yaw, double pitch)
+    {
+        if (_session.Runner is not { } runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.stand.");
+        }
+
+        Definition area = runner.State.Area;
+        WorldPoint at = new(area.QualifiedId, x, y, runner.Grid.GroundAt(area, x, y));
+        RustyTales.Core.Domains.ContinuousWorldDomain.SyncOnPlace(runner.State, area, _ => new WorldPose(at, yaw, pitch));
+        return DebugCommandResult.Success($"At {at.X}, {at.Y}, {at.Z}.");
+    }
+
+    [DebugCommand("tales.body", Description = "Exactly where a body of the current area stands, and what it is about.")]
+    public DebugCommandResult Body(string id)
+    {
+        if (_session.Runner?.State is not { } state
+            || RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(state.Domains).Areas.GetValueOrDefault(state.Area.QualifiedId)?.GetValueOrDefault(id) is not { } body)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"No body {id} in the current area.");
+        }
+
+        return DebugCommandResult.Success(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"{id} at {body.WorldX:0.00},{body.WorldY:0.00},{body.WorldZ:0.00} yaw {body.Yaw:0} {body.Mind?.State} after {body.Mind?.Target}, which it saw at {body.Mind?.Seen}, {body.Mind?.SeenMs}"));
+    }
+
+    [DebugCommand("tales.route-why", Description = "Why ground navigation does or does not stand at (x, y) and pass from there to (x2, y2), a neighbouring navigation cell.")]
+    public DebugCommandResult RouteWhy(double x, double y, double x2, double y2, double cell)
+    {
+        if (_session.Runner is not { } runner
+            || EngineSpatialBackend.NativeSessionOf(runner.VoxelSession(runner.State.Area)) is not { } session)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "The current area has no breakable voxels.");
+        }
+
+        List<string> lines = [];
+        PlanarNavCell? Stand(double atX, double atY)
+        {
+            CollisionNavigationColumnResult column = _engine.Spatial.ExplainCollisionNavigationColumn(
+                new CollisionNavigationColumnRequest(session, (long)Math.Floor(atX / cell), (long)Math.Floor(atY / cell)));
+            PlanarNavCell? found = null;
+            foreach (CollisionNavigationSample sample in column.Samples.ToArray())
+            {
+                lines.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"{atX:0.00},{atY:0.00}: {sample.Outcome} surface {sample.SurfaceY:0.000} standing {sample.StandingY:0.000} overlap {sample.OverlapPoint}"));
+                if (sample.Outcome == CollisionNavigationSampleOutcome.Support)
+                {
+                    found ??= sample.Cell;
+                }
+            }
+
+            return found;
+        }
+
+        if (Stand(x, y) is { } from && Stand(x2, y2) is { } to)
+        {
+            CollisionNavigationEdgeReadout edge = _engine.Spatial.ExplainCollisionNavigationEdge(new CollisionNavigationEdgeRequest(session, from, to));
+            lines.Add($"edge {edge.Outcome} admitted {edge.Admitted} from {edge.FromY:0.000} to {edge.ToY:0.000}");
+        }
+
+        return DebugCommandResult.Success(string.Join('\n', lines));
+    }
+
+    [DebugCommand("tales.voxel-sweep", Description = "Sweep falling voxel pieces along their path within a step (true or false); affects pieces that start to fall from now on.")]
+    public DebugCommandResult VoxelSweep(bool on)
+    {
+        VoxelBreaks.Swept = on;
+        return DebugCommandResult.Success($"Falling pieces are {(on ? "swept" : "not swept")}.");
+    }
+
+    [DebugCommand("tales.voxels", Description = "What the shown voxel area cost to load, and what its edits have cost since.")]
+    public DebugCommandResult Voxels() => DebugCommandResult.Success(VoxelAreaRenderer.CostReport());
 
     [DebugCommand("tales.camera.project", Description = "Project world point (x, y, z) through the live camera via Engine CameraQueries.Project.")]
     public DebugCommandResult CameraProject(double x, double y, double z)
