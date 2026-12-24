@@ -56,7 +56,7 @@ public sealed class FireAndBlastTests
 
     private const string Flows = """
         { "fire": { "hurts": { "from": 5, "every": 0.5, "operations": [{ "op": "damage", "track": "foundry-rules:hp", "amount": "3", "damage_type": "fire" }] },
-                    "sources": [{ "id": "hearth", "pos": [0.5, 0.5, 0.5], "heat": 20, "on": false }] },
+                    "sources": [{ "id": "hearth", "pos": [0.5, 0.5, 0.5], "heat": 20, "on": false, "fx": "jet" }] },
           "blasts": { "throws": 3, "hurts": { "from": 10, "full": 60 } } }
         """;
 
@@ -83,6 +83,7 @@ public sealed class FireAndBlastTests
         scratch.Write("foundry/all.json", $$"""
             [
               { "type": "asset", "id": "brick", "media": "image", "file": "brick.png" },
+              { "type": "fx", "id": "jet", "name": "Jet", "particles": [{ "sprite": "brick" }] },
               { "type": "surface_set", "id": "set", "surfaces": {{surfaces}} },
               { "type": "character", "id": "ada", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } }, "stats": { "aim": 10 },
                 "progression": { "creation": "foundry-rules:standard", "levels": [{ "class": "foundry-rules:smith", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
@@ -363,6 +364,10 @@ public sealed class FireAndBlastTests
             Assert.Empty(here.Douses);
             Assert.Empty(here.Charges);
             Assert.InRange(flows.Fire(new WorldPoint(Forge, 7.5, 0.5, 1)).Heat, 0, 1);
+            uint emitters = engine.Presentation.Read().ActiveEmitters;
+            using EnvironmentalFx fx = new(engine, new SceneIds());
+            fx.Show(packed.Rules!, packed, runner, area, Forge, art.TextureFor, false, runner.Lighting.EvaluateLighting(area), []);
+            Assert.Equal(emitters + 1, engine.Presentation.Read().ActiveEmitters);
             Assert.Equal([null], flows.Shock(new WorldPoint(Forge, 7.5, 0.5, 1), 1, [new WorldPoint(Forge, 0.5, 0.5, 0)]));
 
             // A load and a way to another area close the rooms first, and the renderer leaves them after.
