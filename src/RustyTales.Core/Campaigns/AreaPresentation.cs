@@ -33,6 +33,25 @@ public static class AreaPresentation
         return area;
     }
 
+    /// <summary>
+    /// Returns the effective tilemap for <paramref name="area"/>, following any <c>map_area</c>
+    /// swap to another tilemap area before falling back to <paramref name="area"/>'s own tilemap.
+    /// </summary>
+    public static ResolvedTilemap? EffectiveTilemap(RuleSet rules, CampaignState state, Definition area)
+    {
+        Definition mapSource = EffectiveMapSource(rules, state, area);
+        if (rules.AreaTilemaps.TryGetValue(mapSource, out ResolvedTilemap? swapped))
+        {
+            return swapped;
+        }
+
+        return rules.AreaTilemaps.GetValueOrDefault(area);
+    }
+
+    /// <summary>Returns any saved <c>wall_slots</c> region overrides for <paramref name="area"/>, or null when none.</summary>
+    public static IReadOnlyDictionary<string, string>? EffectiveWallSlots(CampaignState state, Definition area) =>
+        OverrideOf(state, area)?.WallSlots is { Count: > 0 } slots ? slots : null;
+
     /// <summary>Returns the effective <c>wall_set</c> asset for <paramref name="area"/>, or null when none.</summary>
     public static Definition? EffectiveWallSet(RuleSet rules, CampaignState state, Definition area)
     {

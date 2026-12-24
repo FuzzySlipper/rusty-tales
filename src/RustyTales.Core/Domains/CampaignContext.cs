@@ -147,7 +147,7 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
         if (runner.IsWorldHeld())
         {
-            Campaign.PendingEvents.Add(start);
+            Campaign.PendingEvents.Add(new PendingEvent(start));
         }
         else
         {

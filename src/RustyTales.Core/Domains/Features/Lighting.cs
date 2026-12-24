@@ -673,7 +673,7 @@ public sealed class Lighting(CampaignRunner runner)
     /// </summary>
     public PlayerTerrainMap? RenderPlayerGridTerrainMap(AreaMapVisibility? visibility = null)
     {
-        if (runner.Grid.IsDarkAtParty() || Rules.AreaTilemaps.ContainsKey(State.Area))
+        if (runner.Grid.IsDarkAtParty() || AreaPresentation.EffectiveTilemap(Rules, State, State.Area) is not null)
         {
             return null;
         }
@@ -795,7 +795,7 @@ public sealed class Lighting(CampaignRunner runner)
     /// </summary>
     public PlayerTerrainMap? RenderPlayerTerrainMap(AreaMapVisibility? visibility = null)
     {
-        if (runner.Grid.IsDarkAtParty() || !Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap))
+        if (runner.Grid.IsDarkAtParty() || AreaPresentation.EffectiveTilemap(Rules, State, State.Area) is not ResolvedTilemap tilemap)
         {
             return null;
         }

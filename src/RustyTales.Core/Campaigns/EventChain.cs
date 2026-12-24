@@ -40,25 +40,29 @@ public sealed class EventChain(CampaignRunner runner)
     {
         while (!State.Ended && !runner.NeedsPlayer() && HasContinuations)
         {
-            Definition next;
             if (State.PendingEvents.Count > 0)
             {
-                next = State.PendingEvents[0];
+                PendingEvent queued = State.PendingEvents[0];
                 State.PendingEvents.RemoveAt(0);
+                if (queued.ReturnNext is Definition returnNext)
+                {
+                    State.CallStack.Add(returnNext);
+                }
+
+                runner.Separately(() => Run(queued.Event, dice, facts, drainQueueBeforeUnwind: queued.ReturnNext is null));
             }
             else
             {
                 int top = State.CallStack.Count - 1;
-                next = State.CallStack[top];
+                Definition next = State.CallStack[top];
                 State.CallStack.RemoveAt(top);
+                runner.Separately(() => Run(next, dice, facts));
             }
-
-            runner.Separately(() => Run(next, dice, facts));
         }
     }
 
     /// <summary>Runs events from <paramref name="start"/> until one waits for a choice, the chain ends, or the adventure does.</summary>
-    internal void Run(Definition start, DiceRoller dice, List<PlayFact> facts)
+    internal void Run(Definition start, DiceRoller dice, List<PlayFact> facts, bool drainQueueBeforeUnwind = false)
     {
         if (_activeRunDepth == 0)
         {
@@ -81,9 +85,9 @@ public sealed class EventChain(CampaignRunner runner)
                 if (runner.Fights.Playing && current.Json.GetProperty("kind").GetString() != "effect")
                 {
                     // The party is in a fight: what the world does to it lands now, and what it has to say waits for the end.
-                    if (!State.PendingEvents.Contains(current))
+                    if (!State.PendingEvents.Any(entry => entry.Event == current && entry.ReturnNext is null))
                     {
-                        State.PendingEvents.Add(current);
+                        State.PendingEvents.Add(new PendingEvent(current));
                     }
 
                     return;
@@ -95,7 +99,7 @@ public sealed class EventChain(CampaignRunner runner)
                 }
 
                 current = Step(current, dice, facts);
-                if (current is null && !State.Ended && !runner.NeedsPlayer() && State.PendingEvents.Count == 0 && State.CallStack.Count > _unwindFloor)
+                if (current is null && !State.Ended && !runner.NeedsPlayer() && (!drainQueueBeforeUnwind || State.PendingEvents.Count == 0) && State.CallStack.Count > _unwindFloor)
                 {
                     int top = State.CallStack.Count - 1;
                     current = State.CallStack[top];

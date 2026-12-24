@@ -1,14 +1,25 @@
 using System.Text;
+using System.Text.Json;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Game;
+using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
+using RustyTales.Sdk.Presentation;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Tests;
 
@@ -64,16 +75,47 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Empty(resumed.State.CallStack);
         Assert.Equal(Value.Of("C>B>A"), resumed.State.Variables["trace"]);
 
-        // Also verify direct script op `call_event` + `return_event` across a menu wait.
+        // Also verify two successive script `call_event`s across a wait + mid-wait save/load:
+        // the second call's continuation must stay queued with its callee instead of pushing onto CallStack early (R12266-1)!
         resumed.State.Variables["trace"] = Value.Of("");
-        List<PlayFact> scriptStart = resumed.Execute("script-call", Random);
+        List<PlayFact> scriptStart = resumed.Execute("script-call-pair", Random);
         Assert.NotNull(resumed.State.PendingMenu);
         Assert.Equal(["camp:after_a"], resumed.State.CallStack.Select(e => e.QualifiedId).ToArray());
-        List<PlayFact> scriptResume = resumed.Execute("choose 1", Random);
-        string scriptText = Describe(scriptResume);
-        Assert.Contains("C-done", scriptText, StringComparison.Ordinal);
-        Assert.Contains("A-after", scriptText, StringComparison.Ordinal);
-        Assert.Empty(resumed.State.CallStack);
+        Assert.Single(resumed.State.PendingEvents);
+        Assert.Equal("camp:sub_c", resumed.State.PendingEvents[0].Event.QualifiedId);
+        Assert.Equal("camp:after_b", resumed.State.PendingEvents[0].ReturnNext?.QualifiedId);
+
+        // Save and reload across the first menu wait: CallStack and queued call pairing both survive!
+        byte[] pairSaved = Encoding.UTF8.GetBytes(SaveFile.ToJson(resumed.State, set));
+        List<ModuleDiagnostic> pairProblems = [];
+        CampaignState? pairReloaded = SaveFile.Read(pairSaved, "sub_pair.json", set, pairProblems);
+        Assert.Empty(pairProblems);
+        Assert.NotNull(pairReloaded);
+        Assert.Equal(["camp:after_a"], pairReloaded!.CallStack.Select(e => e.QualifiedId).ToArray());
+        Assert.Single(pairReloaded.PendingEvents);
+        Assert.Equal("camp:sub_c", pairReloaded.PendingEvents[0].Event.QualifiedId);
+        Assert.Equal("camp:after_b", pairReloaded.PendingEvents[0].ReturnNext?.QualifiedId);
+
+        CampaignRunner pairRunner = new(rules, pairReloaded);
+        // First answer unwinds ONLY call 1 (prints A-after, NOT B-after), then activates call 2 (opens menu 2 with after_b on CallStack).
+        List<PlayFact> firstAnswer = pairRunner.Execute("choose 1", Random);
+        string firstText = Describe(firstAnswer);
+        Assert.Contains("C-done", firstText, StringComparison.Ordinal);
+        Assert.Contains("A-after", firstText, StringComparison.Ordinal);
+        Assert.DoesNotContain("B-after", firstText, StringComparison.Ordinal);
+        Assert.NotNull(pairRunner.State.PendingMenu);
+        Assert.Equal(["camp:after_b"], pairRunner.State.CallStack.Select(e => e.QualifiedId).ToArray());
+        Assert.Empty(pairRunner.State.PendingEvents);
+
+        // Second answer unwinds call 2 (prints B-after, NOT A-after) and empties both CallStack and PendingEvents.
+        List<PlayFact> secondAnswer = pairRunner.Execute("choose 1", Random);
+        string secondText = Describe(secondAnswer);
+        Assert.Contains("C-done", secondText, StringComparison.Ordinal);
+        Assert.Contains("B-after", secondText, StringComparison.Ordinal);
+        Assert.DoesNotContain("A-after", secondText, StringComparison.Ordinal);
+        Assert.Null(pairRunner.State.PendingMenu);
+        Assert.Empty(pairRunner.State.CallStack);
+        Assert.Empty(pairRunner.State.PendingEvents);
     }
 
     [Fact]
@@ -135,16 +177,99 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Equal("art:pic_a", reloaded!.Picture?.QualifiedId);
 
         CampaignRunner resumed = new(rules, reloaded);
-        List<PlayFact> cleared = resumed.Execute("clear-pic-event", Random);
+        // R12267-3: Route resumed clear through a branch on the saved flag -> pic_clear with zero text/wait, then verify movement succeeds!
+        List<PlayFact> cleared = resumed.Execute("clear-pic-branch", Random);
         Assert.DoesNotContain(cleared, f => f is TextFact);
+        Assert.Null(resumed.State.PendingMenu);
+        Assert.Null(resumed.State.PendingPrompt);
+        Assert.Null(resumed.State.PendingCombat);
         Assert.Null(resumed.State.Picture);
         Assert.Contains(cleared, f => f is MediaFact m && m.ClearPicture && m.Describe().Contains("[picture cleared]", StringComparison.Ordinal));
+        List<PlayFact> moved = resumed.Execute("east", Random);
+        Assert.DoesNotContain(moved, f => f is RefusedFact);
+        Assert.Equal((1, 0), (resumed.State.X, resumed.State.Y));
 
         // Direct script op `set_picture` and inline `apply` op `set_picture` both work cleanly.
         resumed.Execute("script-pic-on", Random);
         Assert.Equal("art:pic_b", resumed.State.Picture?.QualifiedId);
+
+        // R12267-2: Invalid inline set_picture and inline picture event shapes emit script diagnostics and leave State.Picture unchanged!
+        List<PlayFact> badInlineEmpty = resumed.Execute("bad-inline-empty", Random);
+        Assert.Contains(badInlineEmpty, f => f is ScriptFailedFact);
+        Assert.Equal("art:pic_b", resumed.State.Picture?.QualifiedId);
+
+        List<PlayFact> badInlineBoth = resumed.Execute("bad-inline-both", Random);
+        Assert.Contains(badInlineBoth, f => f is ScriptFailedFact);
+        Assert.Equal("art:pic_b", resumed.State.Picture?.QualifiedId);
+
+        List<PlayFact> badInlineEventBoth = resumed.Execute("bad-inline-event-both", Random);
+        Assert.Contains(badInlineEventBoth, f => f is ScriptFailedFact);
+        Assert.Equal("art:pic_b", resumed.State.Picture?.QualifiedId);
+
         resumed.Execute("script-pic-off", Random);
         Assert.Null(resumed.State.Picture);
+    }
+
+    [Fact]
+    public void PictureClear_CancelsQueuedVideoAndStopsActiveVideo_WhileSubsequentVideoPlays()
+    {
+        // R12267-1: Video picture -> branch -> picture clear must cancel queued video, clear must stop active video,
+        // and a subsequent video picture must still play cleanly.
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WritePictureAndPresentationFixture(scratch);
+        string artDir = Path.Combine(scratch.Root, "art");
+        _ = LoadCompiled(scratch, campDir, rulesDir);
+
+        string packedDir = Path.Combine(scratch.Root, "packed");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, campDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using GameVideo video = new(engine, library);
+
+            string campaignBundle = Assert.Single(session.Campaigns).Bundle;
+            RunGameCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
+            RunGameCommand(session, engine, """{ "action": "begin" }""");
+            Assert.Equal(Screen.Play, session.Screen);
+
+            // 1. Chain video picture -> set flag -> branch -> picture clear in ONE command: queued video is cancelled!
+            RunGameCommand(session, engine, """{ "action": "play", "command": "video-then-clear" }""");
+            Assert.Null(session.Runner!.State.Picture);
+            video.Update(session);
+            Assert.False(video.Active);
+            Assert.False(engine.Video.Read().Active);
+
+            // 2. Subsequent video picture plays cleanly!
+            RunGameCommand(session, engine, """{ "action": "play", "command": "video-only" }""");
+            Assert.Equal("art:vid_a", session.Runner.State.Picture?.QualifiedId);
+            Assert.True(video.Update(session));
+            Assert.True(video.Active);
+            Assert.True(engine.Video.Read().Active);
+
+            // 3. Clearing the picture while the video is actively playing stops it immediately!
+            RunGameCommand(session, engine, """{ "action": "play", "command": "clear-pic-branch" }""");
+            Assert.Null(session.Runner.State.Picture);
+            Assert.True(video.Update(session));
+            Assert.False(video.Active);
+            Assert.False(engine.Video.Read().Active);
+
+            // 4. Another subsequent video set still plays after the stop!
+            RunGameCommand(session, engine, """{ "action": "play", "command": "video-only" }""");
+            Assert.True(video.Update(session));
+            Assert.True(video.Active);
+            Assert.True(engine.Video.Read().Active);
+        });
     }
 
     [Fact]
@@ -179,17 +304,28 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
 
         List<PlayFact> queried = runner.Execute("query-presentation", Random);
         string queryOut = Describe(queried);
-        Assert.Contains("ws=art:walls_b|sheet=art:sheet_b|map=camp:alt_hall|ov=true", queryOut, StringComparison.Ordinal);
+        Assert.Contains("ws=art:walls_b|sheet=art:sheet_b|map=camp:alt_hall|ov=true|slot=wall_alt", queryOut, StringComparison.Ordinal);
 
-        // Save/load preserves every override field!
+        // R12268-2: Move east twice onto the added 3rd column [2, 0] of swapped alt_hall, then save and reload cleanly!
+        Assert.DoesNotContain(runner.Execute("east", Random), f => f is RefusedFact);
+        Assert.DoesNotContain(runner.Execute("east", Random), f => f is RefusedFact);
+        Assert.Equal((2, 0), (runner.State.X, runner.State.Y));
+
+        // Save/load preserves every override field AND reloads cleanly at [2, 0] on the swapped 3-wide map!
         byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set));
         List<ModuleDiagnostic> problems = [];
         CampaignState? reloadedState = SaveFile.Read(saved, "pres.json", set, problems);
         Assert.Empty(problems);
-        CampaignRunner reloaded = new(rules, reloadedState!);
+        Assert.NotNull(reloadedState);
+        Assert.Equal((2, 0), (reloadedState!.X, reloadedState.Y));
+        CampaignRunner reloaded = new(rules, reloadedState);
         Assert.Equal("art:walls_b", AreaPresentation.EffectiveWallSet(rules, reloaded.State, reloaded.State.Area)?.QualifiedId);
         Assert.Equal("art:sheet_b", AreaView2D.ResolveForParty(reloaded)?.Asset.QualifiedId);
         Assert.Equal(3, reloaded.Grid.Map(reloaded.State.Area).Width);
+
+        // Step back into [0, 0] before clearing map_area/resetting.
+        reloaded.Execute("west", Random);
+        reloaded.Execute("west", Random);
 
         // Clear only wall_set -> wall_set reverts to authored walls_a while view_2d_sheet stays sheet_b.
         reloaded.Execute("clear-wall-set", Random);
@@ -202,6 +338,97 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Equal("art:sheet_a", AreaView2D.ResolveForParty(reloaded)?.Asset.QualifiedId);
         Assert.Equal(2, reloaded.Grid.Map(reloaded.State.Area).Width);
         Assert.Null(AreaPresentation.OverrideOf(reloaded.State, reloaded.State.Area));
+    }
+
+    [Fact]
+    public void WallSlotsOnlyOverride_AndTilemapToTilemapSwap_UpdateRenderedOutputAcrossReloadAndReset()
+    {
+        // R12268-1 & R12268-3: Verify slot-only wall_slots region remapping in EdgeWallAreaRenderer
+        // AND tilemap-to-tilemap map_area swapping in TilemapAreaRenderer + RenderPlayerTerrainMap!
+        using TempModules scratch = new();
+        (string campDir, string rulesDir) = WritePictureAndPresentationFixture(scratch);
+        string artDir = Path.Combine(scratch.Root, "art");
+        ModuleSet set = LoadCompiled(scratch, campDir, rulesDir);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
+        runner.Begin(Random);
+
+        string packedDir = Path.Combine(scratch.Root, "packed_slots");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, campDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            string campaignBundle = Assert.Single(session.Campaigns).Bundle;
+            RunGameCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
+            RunGameCommand(session, engine, """{ "action": "begin" }""");
+            ModuleSet hostSet = session.Set!;
+            RuleSet hostRules = hostSet.Rules!;
+            CampaignRunner hostRunner = session.Runner!;
+            SceneServices services = new(engine, new SceneIds(), new SceneArt(engine, library));
+            using EdgeWallAreaRenderer edgeRenderer = new(services);
+            using TilemapAreaRenderer tilemapRenderer = new(services);
+
+            // 1. Baseline EdgeWallAreaRenderer: wall_set is art:walls_a with wall=(0,0,8,8), wall_alt=(8,0,8,8).
+            SceneFacts facts = new([], []);
+            AreaLighting lighting = hostRunner.Lighting.EvaluateLighting();
+            edgeRenderer.Show(GameAreaScene.Create(hostRules, hostSet, hostRunner, hostRunner.State.Area, AreaViewMode.FirstPerson, false, lighting), facts);
+            UvRect baseWall = edgeRenderer.LastWallFrames!["wall"];
+            UvRect altWall = edgeRenderer.LastWallFrames!["wall_alt"];
+            Assert.NotEqual(baseWall, altWall);
+
+            // Slot-only swap (wall_set UNCHANGED, only wall_slots: { "wall": "wall_alt" }):
+            hostRunner.Execute("slot-only-swap", Random);
+            Assert.Equal("art:walls_a", AreaPresentation.EffectiveWallSet(hostRules, hostRunner.State, hostRunner.State.Area)?.QualifiedId);
+            string slotQuery = Describe(hostRunner.Execute("query-presentation", Random));
+            Assert.Contains("slot=wall_alt", slotQuery, StringComparison.Ordinal);
+            edgeRenderer.Show(GameAreaScene.Create(hostRules, hostSet, hostRunner, hostRunner.State.Area, AreaViewMode.FirstPerson, false, lighting), facts);
+            Assert.Equal(altWall, edgeRenderer.LastWallFrames!["wall"]);
+
+            // Reload preserves slot-only wall_slots rendering, and reset restores baseWall!
+            byte[] slotSaved = Encoding.UTF8.GetBytes(SaveFile.ToJson(hostRunner.State, hostSet));
+            List<ModuleDiagnostic> slotProblems = [];
+            CampaignState? slotReloadedState = SaveFile.Read(slotSaved, "slot.json", hostSet, slotProblems);
+            Assert.Empty(slotProblems);
+            CampaignRunner slotReloaded = new(hostRules, slotReloadedState!);
+            edgeRenderer.Show(GameAreaScene.Create(hostRules, hostSet, slotReloaded, slotReloaded.State.Area, AreaViewMode.FirstPerson, false, slotReloaded.Lighting.EvaluateLighting()), facts);
+            Assert.Equal(altWall, edgeRenderer.LastWallFrames!["wall"]);
+
+            slotReloaded.Execute("reset-presentation", Random);
+            edgeRenderer.Show(GameAreaScene.Create(hostRules, hostSet, slotReloaded, slotReloaded.State.Area, AreaViewMode.FirstPerson, false, slotReloaded.Lighting.EvaluateLighting()), facts);
+            Assert.Equal(baseWall, edgeRenderer.LastWallFrames!["wall"]);
+
+            // 2. R12268-3: Tilemap-to-tilemap map_area swap updates TilemapAreaRenderer layout & rendered tilemap while State.Area stays tile_a!
+            slotReloaded.Execute("go-tile-a", Random);
+            Assert.Equal("camp:tile_a", slotReloaded.State.Area.QualifiedId);
+            AreaLayout beforeLayout = tilemapRenderer.Show(GameAreaScene.Create(hostRules, hostSet, slotReloaded, slotReloaded.State.Area, AreaViewMode.Overhead, false, slotReloaded.Lighting.EvaluateLighting()), facts);
+            Assert.Equal(2, beforeLayout.Width);
+            Assert.Equal('.', tilemapRenderer.LastRenderedTilemap!.Layers[0].At(0, 0).Glyph);
+            Assert.Equal("@.", slotReloaded.Lighting.RenderPlayerTerrainMap()!.Rows[0]);
+
+            slotReloaded.Execute("swap-tile-b", Random);
+            Assert.Equal("camp:tile_a", slotReloaded.State.Area.QualifiedId); // party stays in tile_a!
+            AreaLayout swappedLayout = tilemapRenderer.Show(GameAreaScene.Create(hostRules, hostSet, slotReloaded, slotReloaded.State.Area, AreaViewMode.Overhead, false, slotReloaded.Lighting.EvaluateLighting()), facts);
+            Assert.Equal(3, swappedLayout.Width);
+            Assert.Equal('~', tilemapRenderer.LastRenderedTilemap!.Layers[0].At(0, 0).Glyph);
+            Assert.Equal("@~~", slotReloaded.Lighting.RenderPlayerTerrainMap()!.Rows[0]);
+
+            slotReloaded.Execute("reset-presentation", Random);
+            AreaLayout resetLayout = tilemapRenderer.Show(GameAreaScene.Create(hostRules, hostSet, slotReloaded, slotReloaded.State.Area, AreaViewMode.Overhead, false, slotReloaded.Lighting.EvaluateLighting()), facts);
+            Assert.Equal(2, resetLayout.Width);
+            Assert.Equal('.', tilemapRenderer.LastRenderedTilemap!.Layers[0].At(0, 0).Glyph);
+        });
     }
 
     [Fact]
@@ -263,8 +490,138 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Equal(0m, pooled.State.Party[0].Balances["cp"] + pooled.State.Party[1].Balances["cp"]); // 50 + 15 = 65 cp paid in full from pool!
     }
 
+    [Fact]
+    public void RemoveRandomItems_EquipmentReplace_PreservesRunningWeaponAction_AndCancelsWhenWeaponRemoved()
+    {
+        // R12270-1: Removing another equipped item (shifting the bound weapon's slot) must NOT cancel a running
+        // timed_action bound to the kept weapon, while removing the weapon itself MUST cancel it!
+        using TempModules scratch = new();
+        WriteArtModule(scratch);
+        string rulesDir = WriteModule(
+            scratch,
+            "rules",
+            """
+            { "format": 1, "id": "rules", "title": "Tactics Equip Rules", "version": "1.0.0", "kind": "ruleset", "requires": [], "provenance": "Test." }
+            """,
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "item", "id": "cloak", "name": "Cloak", "kind": "armor", "cost": 10, "currency": "gp", "weight": 1 },
+              { "type": "item", "id": "blade", "name": "Blade", "kind": "weapon", "cost": 20, "currency": "gp", "weight": 2, "tags": ["blade_tag"] },
+              {
+                "type": "timed_action", "id": "slash", "name": "Slash", "uses": "blade_tag",
+                "windup_ms": "200", "commit_ms": "100", "effect_ms": "50", "recovery_ms": "100",
+                "target": { "shape": "line", "range": 1 },
+                "hit": [{ "op": "damage", "track": "rules:hp", "amount": "5" }]
+              },
+              { "type": "body", "id": "hero_body", "name": "Hero Body", "faction": "party", "step_ms": 200, "actions": ["slash"] },
+              { "type": "body", "id": "foe_body", "name": "Foe Body", "faction": "foes", "step_ms": 200 }
+            ]
+            """));
+        string campDir = WriteModule(
+            scratch,
+            "camp",
+            """
+            {
+              "format": 1, "id": "camp", "title": "Equip Windup Camp", "version": "1.0.0", "kind": "campaign",
+              "requires": [{ "id": "rules", "version": "^1.0.0" }, { "id": "art", "version": "^1.0.0" }],
+              "provenance": "Test.",
+              "scripts": { "files": ["scripts/strip.ts"] }
+            }
+            """,
+            ("camp.json", """
+            [
+              {
+                "type": "character", "id": "alice", "name": "Alice", "race": "rules:human",
+                "stats": { "might": "12" },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "rules:vanguard", "gain": 20 }] },
+                "belongings": { "equipment": ["rules:cloak", "rules:blade"] }
+              },
+              {
+                "type": "character", "id": "dummy", "name": "Dummy", "race": "rules:human",
+                "stats": { "might": "8" },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "rules:vanguard", "gain": 20 }] }
+              },
+              {
+                "type": "event", "id": "strip_non_blade", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "remove_random_items", "scope": "equipment", "chance": "100", "keep_items": ["rules:blade"] }
+                ]
+              },
+              {
+                "type": "event", "id": "strip_all_equip", "kind": "effect", "member": 1,
+                "operations": [
+                  { "op": "remove_random_items", "scope": "equipment", "chance": "100" }
+                ]
+              },
+              {
+                "type": "area", "id": "arena", "name": "Arena",
+                "clock": { "mode": "real_time" },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics", "id": "arena_tactics", "area": "arena",
+                "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "rules:hero_body", "party": true },
+                  { "id": "foe", "body": "rules:foe_body", "at": [1, 0], "facing": "west", "members": [{ "character": "dummy" }] }
+                ]
+              },
+              { "type": "campaign", "id": "main", "name": "Equip Windup", "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 1 }, "starting_party": ["alice"] }
+            ]
+            """),
+            ("scripts/strip.ts", """
+            command("strip-cloak", () => { op({ op: "run_event", event: "camp:strip_non_blade" }); });
+            command("strip-blade", () => { op({ op: "run_event", event: "camp:strip_all_equip" }); });
+            """));
+
+        ModuleSet set = LoadCompiled(scratch, campDir, rulesDir);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 3));
+        runner.Begin(Random);
+
+        // Start slash (uses rules:blade, currently at equipment slot 1 after rules:cloak at slot 0).
+        List<PlayFact> startSlash = runner.Execute("act slash", Random);
+        Assert.DoesNotContain(startSlash, f => f is RefusedFact);
+        Assert.Equal(2, runner.State.Party[0].Equipment.Count);
+
+        // Advance partway through windup (100ms < 200ms windup_ms), then remove rules:cloak while keeping rules:blade!
+        runner.Advance(100, Random);
+        List<PlayFact> stripCloak = runner.Execute("strip-cloak", Random);
+        Assert.DoesNotContain(stripCloak, f => f is RefusedFact);
+        Assert.Single(runner.State.Party[0].Equipment.Copies);
+        Assert.Equal("rules:blade", runner.State.Party[0].Equipment.CopyAt(0).Item.QualifiedId);
+
+        // Advance past commit + effect + recovery: the kept weapon's action MUST complete and strike the dummy!
+        List<PlayFact> afterKeep = runner.Advance(400, Random);
+        Assert.Contains(afterKeep, f => f is BodyHitFact);
+
+        // Now start a second slash and strip the blade itself during windup: the running action MUST cancel cleanly!
+        List<PlayFact> startSecond = runner.Execute("act slash", Random);
+        Assert.DoesNotContain(startSecond, f => f is RefusedFact);
+        runner.Advance(100, Random);
+        runner.Execute("strip-blade", Random);
+        Assert.Empty(runner.State.Party[0].Equipment.Copies);
+        List<PlayFact> afterStripBlade = runner.Advance(400, Random);
+        Assert.DoesNotContain(afterStripBlade, f => f is BodyHitFact);
+    }
+
     private static string Describe(IEnumerable<PlayFact> facts) =>
         string.Join("\n", facts.Select(f => f.Describe()));
+
+    private static void RunGameCommand(GameSession session, IEngineContext engine, string payload)
+    {
+        using JsonDocument doc = JsonDocument.Parse(payload);
+        GameCommands.Run(session, engine, doc.RootElement);
+    }
 
     private static ModuleSet LoadCompiled(TempModules scratch, string entryDir, params string[] extraDirs)
     {
@@ -309,10 +666,11 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
             [
               { "type": "asset", "id": "pic_a", "media": "image", "file": "pic_a.png" },
               { "type": "asset", "id": "pic_b", "media": "image", "file": "pic_b.png" },
+              { "type": "asset", "id": "vid_a", "media": "video", "file": "vid_a.webm", "fallback": "pic_a" },
               { "type": "asset", "id": "sheet_a", "media": "sheet", "file": "sheet_a.png", "frame_size": [16, 16] },
               { "type": "asset", "id": "sheet_b", "media": "sheet", "file": "sheet_b.png", "frame_size": [16, 16] },
-              { "type": "asset", "id": "walls_a", "media": "image", "file": "walls_a.png", "regions": { "wall": [0, 0, 16, 16], "door": [0, 0, 16, 16], "floor": [0, 0, 16, 16], "ceiling": [0, 0, 16, 16] } },
-              { "type": "asset", "id": "walls_b", "media": "image", "file": "walls_b.png", "regions": { "wall": [0, 0, 16, 16], "door": [0, 0, 16, 16], "floor": [0, 0, 16, 16], "ceiling": [0, 0, 16, 16] } }
+              { "type": "asset", "id": "walls_a", "media": "image", "file": "walls_a.png", "regions": { "wall": [0, 0, 8, 8], "wall_alt": [8, 0, 8, 8], "door": [0, 8, 8, 8], "floor": [8, 8, 8, 8], "ceiling": [8, 8, 8, 8] } },
+              { "type": "asset", "id": "walls_b", "media": "image", "file": "walls_b.png", "regions": { "wall": [0, 0, 8, 8], "wall_alt": [8, 0, 8, 8], "door": [0, 8, 8, 8], "floor": [8, 8, 8, 8], "ceiling": [8, 8, 8, 8] } }
             ]
             """));
         byte[] png = TestFiles.SolidPng(16, 16, 180, 140, 100);
@@ -320,6 +678,9 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         {
             File.WriteAllBytes(Path.Combine(dir, name), png);
         }
+
+        string sampleWebm = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "videos", "sample.webm");
+        File.Copy(sampleWebm, Path.Combine(dir, "vid_a.webm"));
     }
 
     private static string WriteBasicRuleset(TempModules scratch) => WriteModule(
@@ -386,7 +747,10 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
             """),
             ("scripts/sub.ts", """
             command("run-outer", () => { op({ op: "run_event", event: "camp:outer" }); });
-            command("script-call", () => { op({ op: "call_event", event: "camp:sub_c", next: "camp:after_a" }); });
+            command("script-call-pair", () => {
+              op({ op: "call_event", event: "camp:sub_c", next: "camp:after_a" });
+              op({ op: "call_event", event: "camp:sub_c", next: "camp:after_b" });
+            });
             """));
         return (campDir, rulesDir);
     }
@@ -412,7 +776,11 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
               { "type": "character", "id": "hero", "name": "Hero", "race": "rules:human", "stats": { "might": "12" }, "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "progression": { "levels": [{ "class": "rules:vanguard", "gain": 10 }] } },
               { "type": "event", "id": "pic_show", "kind": "picture", "picture": "art:pic_a", "next": "set_flag" },
               { "type": "event", "id": "set_flag", "kind": "set", "variable": "flag", "value": "1" },
+              { "type": "event", "id": "pic_clear_branch", "kind": "branch", "branches": [{ "when": "campaign.var.flag == 1", "next": "pic_clear" }] },
               { "type": "event", "id": "pic_clear", "kind": "picture", "clear": true },
+              { "type": "event", "id": "vid_show_clear", "kind": "picture", "picture": "art:vid_a", "next": "set_flag_then_branch" },
+              { "type": "event", "id": "set_flag_then_branch", "kind": "set", "variable": "flag", "value": "1", "next": "pic_clear_branch" },
+              { "type": "event", "id": "vid_show", "kind": "picture", "picture": "art:vid_a" },
               {
                 "type": "area", "id": "hall", "name": "Hall",
                 "wall_set": "art:walls_a",
@@ -426,27 +794,57 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
                 "map": ["+--+--+--+", "|        |", "+--+--+--+"],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
+              {
+                "type": "tileset", "id": "tiles_basic", "name": "Basic Tiles", "sheet": "art:sheet_a",
+                "tiles": {
+                  ".": { "name": "Floor", "tile": 0, "passable": true },
+                  "~": { "name": "Water", "tile": 0, "passable": true }
+                }
+              },
+              {
+                "type": "area", "id": "tile_a", "name": "Tile A",
+                "view": "overhead",
+                "tilemap": { "tileset": "tiles_basic", "layers": [["..", ".."]] },
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "area", "id": "tile_b", "name": "Tile B",
+                "view": "overhead",
+                "tilemap": { "tileset": "tiles_basic", "layers": [["~~~", "~~~"]] },
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              { "type": "event", "id": "tp_tile_a", "kind": "teleport", "area": "tile_a", "entry": "start" },
               { "type": "campaign", "id": "main", "name": "Pres Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """),
             ("scripts/pres.ts", """
             command("show-pic-chain", () => { op({ op: "run_event", event: "camp:pic_show" }); });
-            command("clear-pic-event", () => { op({ op: "run_event", event: "camp:pic_clear" }); });
+            command("clear-pic-branch", () => { op({ op: "run_event", event: "camp:pic_clear_branch" }); });
+            command("video-then-clear", () => { op({ op: "run_event", event: "camp:vid_show_clear" }); });
+            command("video-only", () => { op({ op: "run_event", event: "camp:vid_show" }); });
             command("script-pic-on", () => { op({ op: "set_picture", picture: "art:pic_b" }); });
             command("script-pic-off", () => { op({ op: "apply", do: { op: "set_picture", clear: true } }); });
+            command("bad-inline-empty", () => { op({ op: "apply", do: { op: "set_picture" } } as any); });
+            command("bad-inline-both", () => { op({ op: "apply", do: { op: "set_picture", picture: "art:pic_a", clear: true } } as any); });
+            command("bad-inline-event-both", () => { op({ op: "event", event: { kind: "picture", picture: "art:pic_a", clear: true } } as any); });
             command("swap-presentation", () => {
               op({
                 op: "set_area_presentation",
                 wall_set: "art:walls_b",
                 wall_style: "sprite_quads",
-                wall_slots: { "1": "art:walls_b" },
+                wall_slots: { "wall": "wall_alt" },
                 view_2d_sheet: "art:sheet_b",
                 map_area: "camp:alt_hall",
               });
             });
+            command("slot-only-swap", () => {
+              op({ op: "set_area_presentation", wall_slots: { "wall": "wall_alt" } });
+            });
+            command("go-tile-a", () => { op({ op: "run_event", event: "camp:tp_tile_a" }); });
+            command("swap-tile-b", () => { op({ op: "set_area_presentation", map_area: "camp:tile_b" }); });
             command("query-presentation", () => {
               const p = world.area_presentation();
-              say(`ws=${p.wall_set}|sheet=${p.view_2d_sheet}|map=${p.map_area}|ov=${p.overridden}`);
+              say(`ws=${p.wall_set}|sheet=${p.view_2d_sheet}|map=${p.map_area}|ov=${p.overridden}|slot=${p.wall_slots["wall"] ?? ""}`);
             });
             command("clear-wall-set", () => { op({ op: "set_area_presentation", clear: ["wall_set", "map_area"] }); });
             command("reset-presentation", () => { op({ op: "set_area_presentation", reset: true }); });

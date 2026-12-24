@@ -431,6 +431,12 @@ public sealed class RuleSet : IDefinitionLookup
             return null!;
         }
 
+        if (ValidateInlinePictureRules(definition) is string pictureError)
+        {
+            error = pictureError;
+            return null!;
+        }
+
         Dictionary<(Definition, string), Definition> resolvedRefs = [];
         Dictionary<(Definition, string), Definition> resolvedValueRefs = [];
         foreach (ReferenceSite site in definition.References)
@@ -492,6 +498,74 @@ public sealed class RuleSet : IDefinitionLookup
         _inlineDefinitions[cacheKey] = definition;
         error = null;
         return definition;
+    }
+
+    private static string? ValidateInlinePictureRules(Definition definition)
+    {
+        if (definition.Type == DefinitionTypes.Event
+            && definition.Json.TryGetProperty("kind", out JsonElement kindEl)
+            && string.Equals(kindEl.GetString(), "picture", StringComparison.Ordinal))
+        {
+            bool hasPicture = definition.Json.TryGetProperty("picture", out _);
+            bool clear = definition.Json.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+            if (!hasPicture && !clear)
+            {
+                return "$: A picture event needs either \"picture\" (asset ID) or \"clear\": true.";
+            }
+
+            if (hasPicture && clear)
+            {
+                return "$.clear: A picture event cannot specify both \"picture\" and \"clear\": true.";
+            }
+        }
+
+        return ValidateInlineSetPictureOps(definition.Json, "$");
+    }
+
+    private static string? ValidateInlineSetPictureOps(JsonElement node, string path)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            if (node.TryGetProperty("op", out JsonElement opEl)
+                && opEl.ValueKind == JsonValueKind.String
+                && string.Equals(opEl.GetString(), "set_picture", StringComparison.Ordinal))
+            {
+                bool hasPicture = node.TryGetProperty("picture", out _);
+                bool clear = node.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+                if (!hasPicture && !clear)
+                {
+                    return $"{path}: set_picture needs either \"picture\" (asset ID) or \"clear\": true.";
+                }
+
+                if (hasPicture && clear)
+                {
+                    return $"{path}.clear: set_picture cannot specify both \"picture\" and \"clear\": true.";
+                }
+            }
+
+            foreach (JsonProperty prop in node.EnumerateObject())
+            {
+                if (ValidateInlineSetPictureOps(prop.Value, $"{path}.{prop.Name}") is string nestedError)
+                {
+                    return nestedError;
+                }
+            }
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement item in node.EnumerateArray())
+            {
+                if (ValidateInlineSetPictureOps(item, $"{path}[{index}]") is string nestedError)
+                {
+                    return nestedError;
+                }
+
+                index++;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Parses and type-checks a standalone expression against this loaded ruleset (for <c>expr(...)</c> and inline script ops/events).</summary>

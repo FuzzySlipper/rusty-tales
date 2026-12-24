@@ -99,10 +99,13 @@ public sealed class PositionSection : StateSection<GridPosition>
             return position;
         }
 
-        AreaMap map = AutoTiler.MapOf(rules, placed);
-        if (!map.Contains(cellX, cellY))
+        if (cellX < 0)
         {
-            context.Error(cellX < 0 || cellX >= map.Width ? "$.x" : "$.y", $"[{cellX}, {cellY}] is outside {placed.QualifiedId}, which is {map.Width} wide and {map.Height} high.");
+            context.Error("$.x", $"[{cellX}, {cellY}] is outside {placed.QualifiedId}: x must be 0 or more.");
+        }
+        else if (cellY < 0)
+        {
+            context.Error("$.y", $"[{cellX}, {cellY}] is outside {placed.QualifiedId}: y must be 0 or more.");
         }
 
         position.X = cellX;

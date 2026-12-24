@@ -6,6 +6,9 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
+/// <summary>An event queued while something waited, paired with an optional subroutine return frame to activate when it starts (#12266).</summary>
+public sealed record PendingEvent(Definition Event, Definition? ReturnNext = null);
+
 /// <summary>What an event chain keeps between commands.</summary>
 public sealed class ChainState
 {
@@ -13,7 +16,7 @@ public sealed class ChainState
     public HashSet<string> Fired { get; } = [];
 
     /// <summary>Events queued while something waited, run in order once nothing does.</summary>
-    public List<Definition> Pending { get; } = [];
+    public List<PendingEvent> Pending { get; } = [];
 
     /// <summary>LIFO stack of saved caller continuation events pushed by <c>call</c>/<c>call_event</c> (#12266).</summary>
     public List<Definition> CallStack { get; } = [];
@@ -123,9 +126,19 @@ public sealed class EventsSection : StateSection<ChainState>
         if (state.Pending.Count > 0)
         {
             writer.WriteStartArray("pending");
-            foreach (Definition queued in state.Pending)
+            foreach (PendingEvent queued in state.Pending)
             {
-                writer.WriteStringValue(queued.QualifiedId);
+                if (queued.ReturnNext is Definition returnNext)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("event", queued.Event.QualifiedId);
+                    writer.WriteString("next", returnNext.QualifiedId);
+                    writer.WriteEndObject();
+                }
+                else
+                {
+                    writer.WriteStringValue(queued.Event.QualifiedId);
+                }
             }
 
             writer.WriteEndArray();
@@ -206,17 +219,58 @@ public sealed class EventsSection : StateSection<ChainState>
                 int index = 0;
                 foreach (JsonElement entry in pending.EnumerateArray())
                 {
-                    if (entry.ValueKind != JsonValueKind.String)
+                    if (entry.ValueKind == JsonValueKind.String)
                     {
-                        context.Error($"$.pending[{index}]", "Each pending entry must be an event ID.");
+                        if (rules.Find(DefinitionTypes.Event, entry.GetString()!, out string? problem) is not Definition queued)
+                        {
+                            context.Dropped($"$.pending[{index}]", problem!);
+                        }
+                        else
+                        {
+                            chain.Pending.Add(new PendingEvent(queued));
+                        }
                     }
-                    else if (rules.Find(DefinitionTypes.Event, entry.GetString()!, out string? problem) is not Definition queued)
+                    else if (entry.ValueKind == JsonValueKind.Object)
                     {
-                        context.Dropped($"$.pending[{index}]", problem!);
+                        if (!entry.TryGetProperty("event", out JsonElement eventEl) || eventEl.ValueKind != JsonValueKind.String)
+                        {
+                            context.Error($"$.pending[{index}].event", "A queued call entry needs a string event ID.");
+                        }
+                        else if (rules.Find(DefinitionTypes.Event, eventEl.GetString()!, out string? problem) is not Definition callee)
+                        {
+                            context.Dropped($"$.pending[{index}].event", problem!);
+                        }
+                        else
+                        {
+                            Definition? returnNext = null;
+                            bool validNext = true;
+                            if (entry.TryGetProperty("next", out JsonElement nextEl) && nextEl.ValueKind != JsonValueKind.Null)
+                            {
+                                if (nextEl.ValueKind != JsonValueKind.String)
+                                {
+                                    context.Error($"$.pending[{index}].next", "A queued call's next must be an event ID.");
+                                    validNext = false;
+                                }
+                                else if (rules.Find(DefinitionTypes.Event, nextEl.GetString()!, out string? nextProblem) is not Definition foundNext)
+                                {
+                                    context.Dropped($"$.pending[{index}].next", nextProblem!);
+                                    validNext = false;
+                                }
+                                else
+                                {
+                                    returnNext = foundNext;
+                                }
+                            }
+
+                            if (validNext)
+                            {
+                                chain.Pending.Add(new PendingEvent(callee, returnNext));
+                            }
+                        }
                     }
                     else
                     {
-                        chain.Pending.Add(queued);
+                        context.Error($"$.pending[{index}]", "Each pending entry must be an event ID or a queued call object { \"event\", \"next\"? }.");
                     }
 
                     index++;

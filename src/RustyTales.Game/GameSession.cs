@@ -1353,6 +1353,7 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private Definition? _pendingVideo;
     private bool _skipVideoRequested;
+    private bool _stopVideoRequested;
     private int _vignetteNextRequested;
     private bool _vignetteSkipRequested;
 
@@ -1378,6 +1379,14 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         bool requested = _skipVideoRequested;
         _skipVideoRequested = false;
+        return requested;
+    }
+
+    /// <summary>Whether a picture clear or non-video picture replacement requested stopping any active video since the last call.</summary>
+    public bool TakeStopVideoRequested()
+    {
+        bool requested = _stopVideoRequested;
+        _stopVideoRequested = false;
         return requested;
     }
 
@@ -1657,6 +1666,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _inventoryMember = null;
         _pendingVideo = null;
         _skipVideoRequested = false;
+        _stopVideoRequested = false;
         SetOverlayOpen(false);
         Runner?.DisposeSpatial();
         Runner = null;
@@ -3134,6 +3144,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _inventoryMember = null;
         _pendingVideo = null;
         _skipVideoRequested = false;
+        _stopVideoRequested = false;
         SetOverlayOpen(false);
         Screen = Screen.Title;
         Runner?.DisposeSpatial();
@@ -3341,23 +3352,33 @@ internal sealed class GameSession(ModuleLibrary library)
                 QueuePlayFactSound(fact);
             }
 
-            if (fact is MediaFact { Picture: Definition picture } && Media.MediaOf(picture) == "video")
+            if (fact is MediaFact { ClearPicture: true })
+            {
+                _pendingVideo = null;
+                _stopVideoRequested = true;
+            }
+            else if (fact is MediaFact { Picture: Definition picture } && Media.MediaOf(picture) == "video")
             {
                 _pendingVideo = picture;
+                _stopVideoRequested = false;
             }
-            else if (fact is MediaFact { Picture: Definition vignette }
-                && vignette.Type == DefinitionTypes.Vignette
-                && Set is ModuleSet vignetteSet
-                && vignetteSet.Rules is RuleSet vignetteRules)
+            else if (fact is MediaFact { Picture: Definition nonVideoPicture })
             {
-                if (vignetteRules.TryReference(vignette, "$.sound") is Definition vignetteSound)
+                _pendingVideo = null;
+                _stopVideoRequested = true;
+                if (nonVideoPicture.Type == DefinitionTypes.Vignette
+                    && Set is ModuleSet vignetteSet
+                    && vignetteSet.Rules is RuleSet vignetteRules)
                 {
-                    _sounds.Add(new QueuedSound(vignetteSound, vignetteSet, AudioBus.Sfx));
-                }
+                    if (vignetteRules.TryReference(nonVideoPicture, "$.sound") is Definition vignetteSound)
+                    {
+                        _sounds.Add(new QueuedSound(vignetteSound, vignetteSet, AudioBus.Sfx));
+                    }
 
-                if (vignetteRules.TryReference(vignette, "$.music") is Definition vignetteMusic && Runner is CampaignRunner vignetteRunner)
-                {
-                    vignetteRunner.State.Music = vignetteMusic;
+                    if (vignetteRules.TryReference(nonVideoPicture, "$.music") is Definition vignetteMusic && Runner is CampaignRunner vignetteRunner)
+                    {
+                        vignetteRunner.State.Music = vignetteMusic;
+                    }
                 }
             }
 

@@ -224,6 +224,7 @@ internal static class WorldScriptQueries
             new("view_2d_fallback", ExprType.Text, "Effective view_2d fallback picture asset ID, or null.", Nullable: true),
             new("view_2d_fallback_frame", ExprType.Number, "Effective view_2d fallback frame index, or null.", Nullable: true),
             new("map_area", ExprType.Text, "Swapped presentation map area ID, or null when using the area's own map.", Nullable: true),
+            new("wall_slots", ExprType.Text, "Runtime wall_slots overrides mapping slot keys to replacement region names.", Map: true),
             new("overridden", ExprType.Boolean, "True when the area currently has a saved runtime presentation override."),
         ]);
 
@@ -248,6 +249,9 @@ internal static class WorldScriptQueries
                 && ff.ValueKind == JsonValueKind.Number
                     ? ff.GetInt32()
                     : null);
+        Dictionary<string, Value> wallSlots = ov?.WallSlots is { Count: > 0 }
+            ? ov.WallSlots.ToDictionary(kv => kv.Key, kv => Value.Of(kv.Value), StringComparer.Ordinal)
+            : new Dictionary<string, Value>(StringComparer.Ordinal);
         return ScriptArg.Record(
             ("area", ScriptArg.Of(area.QualifiedId)),
             ("wall_set", wallSet is null ? ScriptArg.Null : ScriptArg.Of(wallSet.QualifiedId)),
@@ -256,6 +260,7 @@ internal static class WorldScriptQueries
             ("view_2d_fallback", fallbackId is null ? ScriptArg.Null : ScriptArg.Of(fallbackId)),
             ("view_2d_fallback_frame", fallbackFrame is int f ? ScriptArg.Of(f) : ScriptArg.Null),
             ("map_area", ov?.MapAreaId is null ? ScriptArg.Null : ScriptArg.Of(ov.MapAreaId)),
+            ("wall_slots", ScriptArg.Map(wallSlots)),
             ("overridden", ScriptArg.Of(ov is not null && !ov.IsEmpty)));
     }
 

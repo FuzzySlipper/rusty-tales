@@ -574,17 +574,17 @@ public sealed class RpgScriptsDomain : ITalesDomain
             returnNext = foundNext;
         }
 
-        if (returnNext is not null)
-        {
-            campaign.Campaign.CallStack.Add(returnNext);
-        }
-
         if (campaign.Runner.IsWorldHeld())
         {
-            campaign.Campaign.PendingEvents.Add(callee);
+            campaign.Campaign.PendingEvents.Add(new PendingEvent(callee, returnNext));
         }
         else
         {
+            if (returnNext is not null)
+            {
+                campaign.Campaign.CallStack.Add(returnNext);
+            }
+
             campaign.RunChain(callee);
         }
     }
@@ -603,7 +603,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         stack.RemoveAt(top);
         if (campaign.Runner.IsWorldHeld())
         {
-            campaign.Campaign.PendingEvents.Add(resumed);
+            campaign.Campaign.PendingEvents.Add(new PendingEvent(resumed));
         }
         else
         {
@@ -819,7 +819,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         if (campaign.Runner.IsAwaitingInput())
         {
-            campaign.Campaign.PendingEvents.Add(synthetic);
+            campaign.Campaign.PendingEvents.Add(new PendingEvent(synthetic));
         }
         else
         {

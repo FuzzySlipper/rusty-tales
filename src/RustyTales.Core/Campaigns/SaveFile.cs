@@ -319,10 +319,16 @@ public static class SaveFile
 
             if (StateSections.ReadAll(sections, "$.sections", _rules.Domains, _rules, path, problems, warnings) is not DomainState domains)
             {
+                CheckSavedPositionBounds(sections);
                 return;
             }
 
             state.Domains = domains;
+            if (GridWorldDomain.Find(domains) is GridPosition position && position.Area is Definition placed)
+            {
+                ValidatePositionInEffectiveMap(placed, position.X, position.Y, AreaPresentation.EffectiveMapSource(_rules, state, placed));
+            }
+
             ClockDomain.Restore(state.Time, CampaignRunner.StepMsOf(state.Campaign), (field, message) => Error($"$.sections.clock.state.{field}", message));
             if (PartyDomain.Find(domains) is CampaignParty party)
             {
@@ -339,6 +345,59 @@ public static class SaveFile
                 && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingPrompt is not null || state.PendingCombat is not null))
             {
                 Error($"$.sections.{gate.Kind}", "A save can wait at only one interactive event or combat.");
+            }
+        }
+
+        private void CheckSavedPositionBounds(JsonElement sections)
+        {
+            if (sections.ValueKind != JsonValueKind.Object
+                || !sections.TryGetProperty("position", out JsonElement posSection)
+                || posSection.ValueKind != JsonValueKind.Object
+                || !posSection.TryGetProperty("state", out JsonElement posState)
+                || posState.ValueKind != JsonValueKind.Object
+                || !posState.TryGetProperty("area", out JsonElement areaEl)
+                || areaEl.ValueKind != JsonValueKind.String
+                || !posState.TryGetProperty("x", out JsonElement xEl)
+                || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int x) || x < 0
+                || !posState.TryGetProperty("y", out JsonElement yEl)
+                || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int y) || y < 0
+                || _rules.Find(DefinitionTypes.Area, areaEl.GetString()!, out _) is not Definition placed)
+            {
+                return;
+            }
+
+            Definition mapSource = placed;
+            if (sections.TryGetProperty("features", out JsonElement featSection)
+                && featSection.ValueKind == JsonValueKind.Object
+                && featSection.TryGetProperty("state", out JsonElement featState)
+                && featState.ValueKind == JsonValueKind.Object
+                && featState.TryGetProperty("area_presentation_overrides", out JsonElement overrides)
+                && overrides.ValueKind == JsonValueKind.Object
+                && overrides.TryGetProperty(placed.QualifiedId, out JsonElement areaOv)
+                && areaOv.ValueKind == JsonValueKind.Object
+                && areaOv.TryGetProperty("map_area", out JsonElement mapAreaEl)
+                && mapAreaEl.ValueKind == JsonValueKind.String
+                && _rules.Find(DefinitionTypes.Area, mapAreaEl.GetString()!, out _) is Definition swapped
+                && (swapped.Json.TryGetProperty("map", out _) || _rules.AreaTilemaps.ContainsKey(swapped)))
+            {
+                mapSource = swapped;
+            }
+
+            ValidatePositionInEffectiveMap(placed, x, y, mapSource);
+        }
+
+        private void ValidatePositionInEffectiveMap(Definition placed, int x, int y, Definition mapSource)
+        {
+            if (x < 0 || y < 0)
+            {
+                return;
+            }
+
+            AreaMap effectiveMap = AutoTiler.MapOf(_rules, mapSource);
+            if (!effectiveMap.Contains(x, y))
+            {
+                string axis = x >= effectiveMap.Width ? "x" : "y";
+                Error($"$.sections.position.state.{axis}", $"[{x}, {y}] is outside {mapSource.QualifiedId}, which is {effectiveMap.Width} wide and {effectiveMap.Height} high.");
             }
         }
 

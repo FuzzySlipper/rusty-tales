@@ -342,6 +342,8 @@ interface WorldAreaPresentation {
     readonly view_2d_fallback_frame: number | null;
     /** Swapped presentation map area ID, or null when using the area's own map. */
     readonly map_area: string | null;
+    /** Runtime wall_slots overrides mapping slot keys to replacement region names. */
+    readonly wall_slots: Readonly<Record<string, string>>;
     /** True when the area currently has a saved runtime presentation override. */
     readonly overridden: boolean;
 }

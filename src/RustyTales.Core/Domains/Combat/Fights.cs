@@ -1032,7 +1032,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
             if (queued.Count > 0)
             {
-                State.PendingEvents.InsertRange(0, queued);
+                State.PendingEvents.InsertRange(0, queued.Select(evt => new PendingEvent(evt)));
                 runner.Chain.RunQueued(dice, facts);
             }
         }

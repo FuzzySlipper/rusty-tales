@@ -98,6 +98,8 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
         Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, ctx.Runner.State, area);
         SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(ctx.Set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+        ApplyWallSlotFrames(frames, AreaPresentation.EffectiveWallSlots(ctx.Runner.State, area));
+        LastWallFrames = frames;
         bool hasSky = area.Json.TryGetProperty("sky", out _);
         bool includeCeiling = !hasSky && scene.View == AreaViewMode.FirstPerson;
         AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet, AreaPresentation.EffectiveWallStyleName(ctx.Runner.State, area));
@@ -122,6 +124,25 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
             _ => _plain,
         });
         _appearance = _engine.Graphics.CreateMeshAppearance(_mesh);
+    }
+
+    internal IReadOnlyDictionary<string, UvRect>? LastWallFrames { get; private set; }
+
+    internal static void ApplyWallSlotFrames(Dictionary<string, UvRect> frames, IReadOnlyDictionary<string, string>? slots)
+    {
+        if (slots is null || slots.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<string, UvRect> original = new(frames, StringComparer.Ordinal);
+        foreach ((string slot, string target) in slots)
+        {
+            if (original.TryGetValue(target, out UvRect replacement))
+            {
+                frames[slot] = replacement;
+            }
+        }
     }
 }
 
@@ -198,10 +219,16 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 
     internal bool LastWallDoubleSided { get; private set; }
 
+    internal IReadOnlyDictionary<string, UvRect>? LastWallFrames { get; private set; }
+
+    internal ResolvedTilemap? LastRenderedTilemap { get; private set; }
+
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         GameAreaContext ctx = scene.Game();
-        ResolvedTilemap tilemap = ctx.Rules.AreaTilemaps[ctx.Area];
+        ResolvedTilemap tilemap = AreaPresentation.EffectiveTilemap(ctx.Rules, ctx.Runner.State, ctx.Area)
+            ?? ctx.Rules.AreaTilemaps[ctx.Area];
+        LastRenderedTilemap = tilemap;
         bool chunked = tilemap.Width > ChunkThreshold || tilemap.Height > ChunkThreshold;
         if (chunked)
         {
@@ -357,6 +384,12 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
                 Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, runner.State, area);
                 SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
                 _chunkWallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+                if (_chunkWallFrames is not null)
+                {
+                    EdgeWallAreaRenderer.ApplyWallSlotFrames(_chunkWallFrames, AreaPresentation.EffectiveWallSlots(runner.State, area));
+                }
+
+                LastWallFrames = _chunkWallFrames;
                 _chunkWallMaterial = wallArt?.Material ?? _chunkTileMaterial;
             }
         }
@@ -604,6 +637,12 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, runner.State, area);
         SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
         Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+        if (wallFrames is not null)
+        {
+            EdgeWallAreaRenderer.ApplyWallSlotFrames(wallFrames, AreaPresentation.EffectiveWallSlots(runner.State, area));
+        }
+
+        LastWallFrames = wallFrames;
         Definition mapSource = AreaPresentation.EffectiveMapSource(rules, runner.State, area);
         bool hasMap = mapSource.Json.TryGetProperty("map", out _);
         bool hasSky = area.Json.TryGetProperty("sky", out _);

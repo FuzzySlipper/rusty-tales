@@ -305,7 +305,7 @@ public sealed partial class AreaActors
 
         if (runner.IsWorldHeld())
         {
-            State.PendingEvents.Add(evt);
+            State.PendingEvents.Add(new PendingEvent(evt));
         }
         else
         {

@@ -52,6 +52,7 @@ internal sealed class GameVideo(IEngineContext engine, ModuleLibrary library) : 
         {
             _ = session.TakeVideo();
             _ = session.TakeSkipVideoRequested();
+            _ = session.TakeStopVideoRequested();
             if (_active.HasValue)
             {
                 Stop();
@@ -59,6 +60,12 @@ internal sealed class GameVideo(IEngineContext engine, ModuleLibrary library) : 
             }
 
             return changed;
+        }
+
+        if (session.TakeStopVideoRequested() && _active.HasValue)
+        {
+            Stop();
+            changed = true;
         }
 
         if (session.TakeSkipVideoRequested())

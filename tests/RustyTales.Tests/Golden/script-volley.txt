@@ -381,7 +381,7 @@ Records (fields above that are records, or lists of them):
   WorldPath { cost: number, steps: BoardPoint[] }: The cheapest path between two cells.
   WorldRay { blocked: boolean, points: Point3D[] }: What a straight line from one point toward another passes.
   WorldThing { kind: string, id: string, name: string, place: string | null, x: number, y: number, z: number, distance: number, anchor_distance: number, visible: boolean }: Something near a point.
-  WorldAreaPresentation { area: string, wall_set: string | null, wall_style: string | null, view_2d_sheet: string | null, view_2d_fallback: string | null, view_2d_fallback_frame: number | null, map_area: string | null, overridden: boolean }: An area's effective presentation (authored defaults overlaid with any runtime set_area_presentation override).
+  WorldAreaPresentation { area: string, wall_set: string | null, wall_style: string | null, view_2d_sheet: string | null, view_2d_fallback: string | null, view_2d_fallback_frame: number | null, map_area: string | null, wall_slots: Record<string, string>, overridden: boolean }: An area's effective presentation (authored defaults overlaid with any runtime set_area_presentation override).
   KeyedMapEntry { key: string, value: number }: One deterministic key-value entry from a persistent keyed numeric map.
   SystemicConditionInfo { id: string, slot: string | null, expiry_kind: string, expiry_ms: number }: An active systemic condition on a creature, object, item, actor, or tile.
   SystemicVerbInfo { rule: string, verb: string, label: string }: An authored interaction verb rule currently applicable to a target entity.

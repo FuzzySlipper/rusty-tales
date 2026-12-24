@@ -633,7 +633,7 @@ internal sealed class SceneView : IDisposable
                 WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
                 bool isOverhead = cameraSpec.IsOrthographic;
                 bool isClassicOverhead = cameraSpec.IsClassicOverhead;
-                bool isTilemap = rules.AreaTilemaps.ContainsKey(state.Area);
+                bool isTilemap = AreaPresentation.EffectiveTilemap(rules, state, state.Area) is not null;
                 AreaViewMode areaViewMode = !isOverhead
                     ? AreaViewMode.FirstPerson
                     : (isClassicOverhead ? AreaViewMode.Overhead : AreaViewMode.Isometric);

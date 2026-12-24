@@ -152,7 +152,7 @@ public sealed partial class CampaignRunner
 
             if (IsWorldHeld())
             {
-                _state.PendingEvents.Add(evt);
+                _state.PendingEvents.Add(new PendingEvent(evt));
             }
             else
             {

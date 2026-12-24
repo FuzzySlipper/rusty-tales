@@ -1265,8 +1265,7 @@ public sealed class SceneOperations(CampaignRunner runner)
                     if (clearEquipment && recipient is not null)
                     {
                         List<ItemCopy> keptEquip = recipient.Equipment.Copies.Where(ShouldKeep).ToList();
-                        recipient.Equipment.Clear();
-                        recipient.Equipment.AddCopies(keptEquip);
+                        recipient.Equipment.Replace(keptEquip);
                     }
 
                     if (clearPack)
@@ -1426,8 +1425,7 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                         if (keptEquip.Count != recipient.Equipment.Copies.Count)
                         {
-                            recipient.Equipment.Clear();
-                            recipient.Equipment.AddCopies(keptEquip);
+                            recipient.Equipment.Replace(keptEquip);
                         }
                     }
 
@@ -1624,17 +1622,21 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "set_picture":
                 {
+                    bool hasPicture = operation.TryGetProperty("picture", out _);
                     bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
-                    if (clear)
+                    if (clear && !hasPicture)
                     {
                         State.Picture = null;
                         facts.Add(new MediaFact(null, null, null, ClearPicture: true));
                     }
-                    else
+                    else if (hasPicture && !clear && Rules.TryReference(owner, $"{path}.picture") is Definition pic)
                     {
-                        Definition pic = Rules.Reference(owner, $"{path}.picture");
                         State.Picture = pic;
                         facts.Add(new MediaFact(pic, null, null));
+                    }
+                    else
+                    {
+                        facts.Add(new RefusedFact("set_picture needs either \"picture\" (asset ID) or \"clear\": true, not both."));
                     }
 
                     break;
