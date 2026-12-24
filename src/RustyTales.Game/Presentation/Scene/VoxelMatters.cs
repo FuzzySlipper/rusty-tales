@@ -34,6 +34,9 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
 
     public List<uint> Conducting { get; } = [];
 
+    /// <summary>The surface that says what a block is of.</summary>
+    public static string SurfaceOf(VoxelBlock block) => block.Top ?? block.Bottom ?? block.Sides;
+
     /// <summary>Takes in the slots that came into use since, and those their voxels turn to.</summary>
     public void Follow()
     {
@@ -42,7 +45,7 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
         {
             uint slot = ++_known;
             VoxelBlock block = slots.First(entry => entry.Value == slot).Key;
-            SurfaceMatter matter = SurfaceMatter.Of(surfaces.GetProperty(block.Top ?? block.Bottom ?? block.Sides));
+            SurfaceMatter matter = SurfaceMatter.Of(surfaces.GetProperty(SurfaceOf(block)));
 
             // The Engine takes away at once what it breaks, so a floor it thought weak would take the front with it.
             bool goes = breakable && block is { Top: null, Bottom: null };

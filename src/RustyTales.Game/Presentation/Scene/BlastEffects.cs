@@ -4,8 +4,9 @@ using Rusty.Engine;
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>Voxels of one kind side by side that a blast broke, and how they leave.</summary>
+/// <param name="Slot">What they are of, by material slot.</param>
 /// <param name="Middle">In the Engine's frame.</param>
-internal sealed record VoxelLump(VoxelAddress[] Voxels, Vector3 Middle, Vector3 Velocity);
+internal sealed record VoxelLump(VoxelAddress[] Voxels, uint Slot, Vector3 Middle, Vector3 Velocity);
 
 /// <summary>What is seen of a charge as it goes off, of what it breaks, and of a current.</summary>
 internal sealed class BlastEffects : IDisposable

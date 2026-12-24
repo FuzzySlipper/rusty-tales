@@ -48,6 +48,7 @@ internal sealed class SceneView : IDisposable
     private ModuleSet? _previewSet;
     private readonly SceneIds _ids = new();
     private readonly SceneArt _art;
+    private readonly ImpactSounds _sounds;
     private readonly SceneRenderers _renderers;
     private readonly ulong _backdropObject;
     // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
@@ -313,6 +314,7 @@ internal sealed class SceneView : IDisposable
         _library = library;
         _art = new SceneArt(engine, library);
         SceneServices services = new(engine, _ids, _art);
+        _sounds = services.Sounds;
         _sceneEye = services.Eye;
         _renderers = renderers.Open(services);
         _backdropObject = _ids.Objects.Take();
@@ -709,6 +711,11 @@ internal sealed class SceneView : IDisposable
                     ? Math.Clamp(fovOverride, 30.0, 130.0)
                     : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
 
+                foreach (StrikeFact strike in news.OfType<StrikeFact>().Where(strike => strike.Area == state.Area.QualifiedId))
+                {
+                    _sounds.Play(rules, session.Set, state.Area, strike);
+                }
+
                 foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
                 {
                     ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
@@ -1045,6 +1052,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
+        _sounds.Step((float)_admittedSeconds);
         bool changed = false;
         bool rebuildCombat = false;
         if (_showingCombat)
@@ -2430,6 +2438,7 @@ internal sealed class SceneView : IDisposable
         RetireAreaFigures();
         ReleaseRetired();
         _renderers.Dispose();
+        _sounds.Dispose();
         _art.Dispose();
         _lights.Dispose();
         _partyProjectileAppearance.Dispose();

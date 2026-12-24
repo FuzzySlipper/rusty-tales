@@ -137,6 +137,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
         _flashId = services.Ids.Lights.Reserve(1)[0];
+        _sounds = services.Sounds;
     }
 
     public string Kind => VoxelDomain.Kind;
@@ -196,6 +197,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             _sky = openTop;
             Open(ctx);
         }
+
+        _shown = ctx;
 
         // Static voxel key intentionally omits OpenedDoors so opening/closing a door triggers ZERO voxel edits (#11874).
         string key = AreaBuildKey.OfStaticVoxels(ctx.Set, ctx.Runner, area);
@@ -258,6 +261,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             Costs["navigation_worst_after_ms"] = _runner.NavigationBuilds.Skip(1).DefaultIfEmpty().Max();
             Costs["falling"] = _breaks?.FallingCount ?? 0;
             Costs["lying"] = _breaks?.LyingCount ?? 0;
+            Costs["sounds"] = _sounds.Materials;
         }
     }
 
@@ -285,6 +289,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _shown = null;
         _breaks?.Dispose();
         _breaks = null;
+        _sounding.Clear();
+        _sounds.Clear();
         _scene?.Dispose();
         _scene = null;
         if (_ownsSession)
@@ -772,13 +778,20 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         long started = Stopwatch.GetTimestamp();
         List<VoxelEdit> delta = [];
+        List<(VoxelAddress At, uint Slot)> gone = [];
         BreakDoors(ctx, cuts, delta);
 
         void Write((int x, int y, int z) at, uint slot)
         {
-            if (_field![at.x, at.y, at.z] != slot && !(slot == 0 && _breaks?.Stays(at.x, at.y, at.z) == true))
+            uint before = _field![at.x, at.y, at.z];
+            if (before != slot && !(slot == 0 && _breaks?.Stays(at.x, at.y, at.z) == true))
             {
                 _field[at.x, at.y, at.z] = slot;
+                if (slot == 0 && cuts.Count > 0)
+                {
+                    gone.Add((new VoxelAddress(at.x, at.y, at.z), before));
+                }
+
                 if (_falls?.ContainsKey(at) == true)
                 {
                     _falls[at] = slot == 0 ? null : _breaks!.NameOf(slot);
@@ -851,6 +864,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
             IncrementalVoxelEditCount++;
+            SoundCut(gone);
             LetGo([.. delta.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)], apart: true);
             ShowEdits();
             lock (CostsLock)
@@ -1105,6 +1119,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             .SelectMany(block => FaceBindings(block))
             .ToArray();
         _breaks?.SetLook(materials, faces, _voxels.VertexOcclusion);
+        SyncSounds();
         if (_scene is null)
         {
             _scene = Timed("load.present_ms", () => _engine.VoxelScenePresentation.ProjectSceneDirectional(new ProjectVoxelSceneDirectionalRequest(_session, materials, faces)));

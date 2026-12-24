@@ -1118,6 +1118,7 @@ public static class OperationTypes
         (LearnSpell, OperationScope.Creature),
         (SetPicture, OperationScope.World),
         (SetAreaPresentation, OperationScope.World),
+        (Domains.SurfaceSounds.StrikeOp, OperationScope.World),
         (SetVariable, OperationScope.World),
         (MapSet, OperationScope.World),
         (MapAdd, OperationScope.World),

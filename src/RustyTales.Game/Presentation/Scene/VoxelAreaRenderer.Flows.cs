@@ -23,7 +23,6 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>Runs the area's flows, when it has them, through the voxels as they now stand and past the doors that are open.</summary>
     private void RunFlows(GameAreaContext ctx)
     {
-        _shown = ctx;
         if (_field is null || _session is null || AreaFlows.Of(ctx.Area) is null)
         {
             return;
@@ -131,7 +130,11 @@ public sealed partial class VoxelAreaRenderer
             }
         }
 
-        lumps.AddRange(parts.Values.Select(part => new VoxelLump([.. part.Voxels], part.At / part.Voxels.Count, part.Velocity / part.Voxels.Count)));
+        lumps.AddRange(parts.Select(part => new VoxelLump(
+            [.. part.Value.Voxels],
+            part.Key.Item4,
+            part.Value.At / part.Value.Voxels.Count,
+            part.Value.Velocity / part.Value.Voxels.Count)));
         if (lumps.Count == 0)
         {
             return;
@@ -143,6 +146,7 @@ public sealed partial class VoxelAreaRenderer
             TellDoors(ctx);
         }
 
+        SoundCut(lumps.SelectMany(lump => lump.Voxels.Select(at => (at, lump.Slot))));
         _flows!.Shatter(lumps);
         VoxelEdit[] dust = [.. _breaks.Throw(lumps).SelectMany(lump => lump.Voxels).Select(at => new VoxelEdit(VoxelEditKind.Clear, at, 0))];
         if (dust.Length > 0)
@@ -181,7 +185,7 @@ public sealed partial class VoxelAreaRenderer
         {
             float speed = broken.Velocity.Length();
             Vector3 velocity = speed is > 0 and < SlowestDoor ? broken.Velocity * (SlowestDoor / speed) : broken.Velocity;
-            lumps.Add(new VoxelLump([.. voxels], broken.Position, velocity));
+            lumps.Add(new VoxelLump([.. voxels], SlotOf(doors[at]), broken.Position, velocity));
         }
 
         ctx.Runner.State.Features.PresentationRevision++;
