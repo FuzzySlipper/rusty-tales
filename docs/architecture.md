@@ -186,7 +186,24 @@ a `surface_set`'s surfaces repeating every `size` metres. The area is laid out
 one world unit a cell like every other; `cell_size` turns its metre-valued
 fields (eye height, surface sizes) into cells. The voxels are presentation:
 the map still says where the party may go, and `tales play` never builds
-them.
+them. `detail` splits every authored voxel for finer cubes; heights and
+radii stay in authored voxels.
+
+With `breakable` the voxels are the walls. They stand in the area's own
+collision session, so bodies, shots, sight and navigation go through a hole
+(`ContinuousWorld`, `HostFillsVoxels`), and navigation cells are about 0.3 of
+a cell. What a cut leaves without a hold on the floor falls as an Engine body
+(`VoxelBreaks.cs`). A piece that lands square becomes voxels again; one that
+lands at an angle stays a body. Floors, ceilings and the outer cells never
+break. `inside` is what solid parts are made of behind their faces. `props`
+are boxes of voxels too, and one tells the game when less than half of it
+stands: its `on_break` event runs once (`VoxelDomain`, step `voxels.props`).
+The features section saves the cuts, what fell and the props that broke, the
+cuts and falls as runs (`VoxelRuns`).
+
+The game owns this field, not Core. Falling pieces need the Engine's
+physics, which `tales play` doesn't have, so there a breakable area's map
+stands for its walls and nothing breaks.
 
 `terrain` (`TerrainAreaRenderer.cs`) draws open country from an area's
 `terrain` block over the Engine's `Heightfield` and `Vegetation` services.

@@ -31,6 +31,11 @@ public interface IAreaRenderer : IDisposable
     /// <summary>Advances anything the area animates between steps; true when the step's published appearances changed.</summary>
     bool Tick(PlaybackFrames frames);
 
+    /// <summary>Moves what the area simulates by <paramref name="seconds"/> of game time.</summary>
+    void Step(float seconds)
+    {
+    }
+
     /// <summary>Starts any Engine tweens queued during <see cref="Show"/> once appearances have been published.</summary>
     void StartTweens()
     {

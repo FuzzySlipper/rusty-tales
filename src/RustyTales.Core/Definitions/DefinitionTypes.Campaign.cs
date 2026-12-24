@@ -540,15 +540,24 @@ public static partial class DefinitionTypes
         new("strength", new NumberKind(), false, "Brush strength (> 0 and <= 1; defaults to 1). Used most noticeably by \"smooth\"."),
     ]);
 
+    internal static readonly ObjectKind AreaVoxelBoxFieldKind = new(
+    [
+        new("min", new ListKind(new NumberKind(), 3), true, "The box's low corner [east, south, up] in cells' widths from the middle of the prop's cell at its floor."),
+        new("max", new ListKind(new NumberKind(), 3), true, "The box's high corner [east, south, up]."),
+        new("surface", new TextKind(), false, "The surface it is made of. Without one the box is cut out of those before it."),
+    ]);
+
     internal static readonly ObjectKind AreaVoxelsFieldKind = new(
     [
         new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the faces are textured from."),
         new("walls", new TextKind(), true, "The surface walls wear on their sides."),
         new("floors", new TextKind(), true, "The surface floors wear on top."),
         new("ceilings", new TextKind(), false, "The surface ceilings wear underneath. Defaults to the walls'."),
+        new("inside", new TextKind(), false, "The surface of what walls and other solid parts are made of behind their faces, seen where a breakable area is broken open. Defaults to each part's own surface."),
         new("doors", new TextKind(), false, "The surface a closed door wears. Defaults to the walls'."),
         new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
         new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
+        new("detail", new IntegerKind(), false, "Splits every authored voxel into this many a side, for finer cubes. Defaults to 1. Heights, wall_thickness and radius_voxels stay in authored voxels, so changing it restates nothing."),
         new("ceiling", new IntegerKind(), false, "The ceiling's height in voxels above the area's base. Defaults to resolution, a cube."),
         new("eye_height", new NumberKind(), false, "The first-person eye above the floor, in metres. Defaults to half a cell."),
         new("wall_thickness", new IntegerKind(), false, "Voxels an edge wall on the map reaches into each cell it bounds. Defaults to 1."),
@@ -559,6 +568,15 @@ public static partial class DefinitionTypes
         new("brushes", new ListKind(AreaVoxelBrushFieldKind), false, "Static signed-density brushes (sphere or box add/subtract/smooth/paint) applied in order over the area's voxels on load to sculpt organic caves, rounded arches, mounds, and surface blends."),
         new("profiles", new MapKind(new TextKind(), AreaVoxelProfileFieldKind), false, "Cell profiles by the one character that marks them in \"cells\": raised or sunken floors, slopes, diagonals, solid rock and other surfaces."),
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
+        new("breakable", new BooleanKind(), false, "Whether walls, pillars and props stop bodies and shots as the voxels they are, so a hole is a way through, and whatever loses its last hold on the floor falls as a body and lies where it lands. Floors, ceilings and the area's outer cells stay. Needs surface_mode \"greedy_cubes\". Defaults to false."),
+        new("prop_shapes", new MapKind(new TextKind(), new ListKind(AreaVoxelBoxFieldKind)), false, "Props made of voxels, by name: boxes laid over each other in order. Sizes are in cells' widths, so they hold at any resolution."),
+        new("props", new ListKind(new ObjectKind(
+        [
+            new("shape", new TextKind(), true, "The prop's name in prop_shapes."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "The cell it stands in, on its floor."),
+            new("turn", new IntegerKind(), false, "Quarter turns clockwise. Defaults to 0."),
+            new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
+        ])), false, "Where the area's voxel props stand."),
     ]);
 
     internal static readonly ObjectKind TerrainPageGridFieldKind = new(

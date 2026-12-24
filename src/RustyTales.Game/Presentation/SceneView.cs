@@ -1170,6 +1170,7 @@ internal sealed class SceneView : IDisposable
                     _pendingLeaderPhysicsRunner = null;
                 }
 
+                _areaRenderer?.Step((float)_admittedSeconds);
                 _ragdolls.Step((float)_admittedSeconds);
                 if (!_showingOverhead)
                 {

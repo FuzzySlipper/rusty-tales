@@ -9,7 +9,16 @@ namespace RustyTales.Presentation.Scene;
 /// on its top and bottom when they differ (a floor's top, a ceiling's
 /// underside). Each distinct block is one voxel material slot.
 /// </summary>
-public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null);
+public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null)
+{
+    /// <summary>The block as a save names it: its sides' surface, then its top's and bottom's when it has them.</summary>
+    public string Name => Top is null && Bottom is null ? Sides : $"{Sides}|{Top}|{Bottom}";
+
+    public static VoxelBlock Named(string name) =>
+        name.Split('|') is [string sides, string top, string bottom]
+            ? new VoxelBlock(sides, top.Length > 0 ? top : null, bottom.Length > 0 ? bottom : null)
+            : new VoxelBlock(name);
+}
 
 /// <summary>One logical <c>area.map</c> doorway in a voxel area, rendered as a dedicated 3D slab mesh (#11874, #11895).</summary>
 public readonly record struct VoxelDoorSpec(
@@ -50,8 +59,135 @@ public static class VoxelArchitecture
         IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces = null)
     {
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = [];
+        Columns(voxels, map, authored, sky, doorJambSurfaces, (x, z, from, to, block) =>
+        {
+            for (int y = from; y < to; y++)
+            {
+                built[(x, y, z)] = block;
+            }
+        });
+        return built;
+    }
+
+    /// <summary>The same voxels as <see cref="Build"/> in one flat field, each block as the slot <paramref name="slot"/> gives it.</summary>
+    public static VoxelField BuildField(
+        AreaVoxels voxels,
+        AreaMap map,
+        AreaMap authored,
+        bool sky,
+        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
+        Func<VoxelBlock, uint> slot)
+    {
+        VoxelField field = new(map.Width * voxels.Resolution, map.Height * voxels.Resolution, TopOf(voxels, map) + 1);
+        Columns(voxels, map, authored, sky, doorJambSurfaces, (x, z, from, to, block) =>
+        {
+            if (to > from)
+            {
+                field.Fill(x, z, from, to, slot(block));
+            }
+        });
+        if (voxels.InsideSurface is string inside)
+        {
+            FillInside(field, (ushort)slot(new VoxelBlock(inside)));
+        }
+
+        foreach (VoxelProp prop in voxels.Props)
+        {
+            Stand(field, voxels, prop, slot);
+        }
+
+        return field;
+    }
+
+    /// <summary>Gives every voxel with none of its six sides open the slot of what the parts are made of.</summary>
+    private static void FillInside(VoxelField field, ushort slot)
+    {
+        for (int z = 1; z < field.Depth - 1; z++)
+        {
+            for (int x = 1; x < field.Width - 1; x++)
+            {
+                Span<ushort> here = field.Write(x, z);
+                ReadOnlySpan<ushort> west = field.Column(x - 1, z);
+                ReadOnlySpan<ushort> east = field.Column(x + 1, z);
+                ReadOnlySpan<ushort> north = field.Column(x, z - 1);
+                ReadOnlySpan<ushort> south = field.Column(x, z + 1);
+                for (int y = 1; y < here.Length - 1; y++)
+                {
+                    if (here[y] != 0 && here[y - 1] != 0 && here[y + 1] != 0 && west[y] != 0 && east[y] != 0 && north[y] != 0 && south[y] != 0)
+                    {
+                        here[y] = slot;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Where a prop's own voxels stand once its boxes are laid, without the walls that share its cell.</summary>
+    public static List<(int X, int Y, int Z)> PlacesOf(AreaVoxels voxels, VoxelProp prop)
+    {
+        HashSet<(int X, int Y, int Z)> places = [];
+        foreach (VoxelPropBox box in prop.Boxes)
+        {
+            Lay(voxels, prop, box, (x, z, low, high) =>
+            {
+                for (int y = low; y < high; y++)
+                {
+                    if (box.Surface is null)
+                    {
+                        places.Remove((x, y, z));
+                    }
+                    else
+                    {
+                        places.Add((x, y, z));
+                    }
+                }
+            });
+        }
+
+        return [.. places];
+    }
+
+    /// <summary>Lays a prop's boxes over each other in its cell.</summary>
+    private static void Stand(VoxelField field, AreaVoxels voxels, VoxelProp prop, Func<VoxelBlock, uint> slot)
+    {
+        foreach (VoxelPropBox box in prop.Boxes)
+        {
+            uint fill = box.Surface is null ? 0 : slot(new VoxelBlock(box.Surface));
+            Lay(voxels, prop, box, (x, z, low, high) => field.Fill(x, z, low, high, fill));
+        }
+    }
+
+    /// <summary>Hands over the columns (x, z, from, to) of a prop's box, each voxel by where its middle is.</summary>
+    private static void Lay(AreaVoxels voxels, VoxelProp prop, VoxelPropBox box, Action<int, int, int, int> column)
+    {
         int r = voxels.Resolution;
-        int t = voxels.WallThickness;
+        int floor = voxels.At(prop.X, prop.Y).Floor;
+        (double x0, double x1, double y0, double y1) = prop.Turn switch
+        {
+            1 => (-box.MaxY, -box.MinY, box.MinX, box.MaxX),
+            2 => (-box.MaxX, -box.MinX, -box.MaxY, -box.MinY),
+            3 => (box.MinY, box.MaxY, -box.MaxX, -box.MinX),
+            _ => (box.MinX, box.MaxX, box.MinY, box.MaxY),
+        };
+        int left = First(prop.X + 0.5 + x0, r);
+        int right = First(prop.X + 0.5 + x1, r);
+        int near = First(prop.Y + 0.5 + y0, r);
+        int far = First(prop.Y + 0.5 + y1, r);
+        int low = floor + First(box.MinZ, r);
+        int high = floor + First(box.MaxZ, r);
+        for (int z = near; z < far; z++)
+        {
+            for (int x = left; x < right; x++)
+            {
+                column(x, z, low, high);
+            }
+        }
+
+        static int First(double at, int resolution) => (int)Math.Ceiling((at * resolution) - 0.5);
+    }
+
+    private static int TopOf(AreaVoxels voxels, AreaMap map)
+    {
         int top = 0;
         for (int cy = 0; cy < map.Height; cy++)
         {
@@ -61,6 +197,20 @@ public static class VoxelArchitecture
             }
         }
 
+        return top;
+    }
+
+    private static void Columns(
+        AreaVoxels voxels,
+        AreaMap map,
+        AreaMap authored,
+        bool sky,
+        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
+        Action<int, int, int, int, VoxelBlock> column)
+    {
+        int r = voxels.Resolution;
+        int t = voxels.WallThickness;
+        int top = TopOf(voxels, map);
         bool[,] posts = Posts(map, authored);
         Dictionary<(int Px, int Py), string>? jambPosts = BuildJambPosts(doorJambSurfaces);
         for (int cy = 0; cy < map.Height; cy++)
@@ -82,7 +232,7 @@ public static class VoxelArchitecture
                         double v = (j + 0.5) / r;
                         if (cell.SolidAt(u, v))
                         {
-                            Column(built, x, z, -1, wallTop, wall);
+                            column(x, z, -1, wallTop, wall);
                             continue;
                         }
 
@@ -91,15 +241,15 @@ public static class VoxelArchitecture
                             VoxelBlock postBlock = jambPosts is not null && jambPosts.TryGetValue((px, py), out string? jambSurf)
                                 ? new VoxelBlock(jambSurf)
                                 : wall;
-                            Column(built, x, z, -1, wallTop, postBlock);
+                            column(x, z, -1, wallTop, postBlock);
                             continue;
                         }
 
                         int ground = (int)Math.Round(cell.FloorAt(u, v));
-                        Column(built, x, z, -1, ground, floor);
+                        column(x, z, -1, ground, floor);
                         if (!sky)
                         {
-                            Column(built, x, z, cell.Ceiling, top + 1, ceiling);
+                            column(x, z, cell.Ceiling, top + 1, ceiling);
                         }
 
                         Facing? side = EdgeSide(i, j, r, t);
@@ -119,18 +269,16 @@ public static class VoxelArchitecture
                                 && doorJambSurfaces.TryGetValue(new AreaEdge(cx, cy, facing).Canonical, out string? jambSurf)
                                     ? new VoxelBlock(jambSurf)
                                     : wall;
-                            Column(built, x, z, lintel, wallTop, lintelBlock);
+                            column(x, z, lintel, wallTop, lintelBlock);
                         }
                         else if (edge != Edge.Open)
                         {
-                            Column(built, x, z, ground, wallTop, wall);
+                            column(x, z, ground, wallTop, wall);
                         }
                     }
                 }
             }
         }
-
-        return built;
     }
 
     private sealed record AuthoredDoorMeta(string Id, string? Surface, string? JambSurface);
@@ -370,14 +518,6 @@ public static class VoxelArchitecture
         }
 
         return doors;
-    }
-
-    private static void Column(Dictionary<(int X, int Y, int Z), VoxelBlock> built, int x, int z, int from, int to, VoxelBlock block)
-    {
-        for (int y = from; y < to; y++)
-        {
-            built[(x, y, z)] = block;
-        }
     }
 
     /// <summary>Which edge of its cell the voxel at (i, j) lies within <paramref name="t"/> of, away from the corners, or null.</summary>

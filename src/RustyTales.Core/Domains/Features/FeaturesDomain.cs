@@ -806,6 +806,9 @@ public sealed class FeatureState
     /// <summary>Doors explicitly locked by spells/operations, as canonical edge keys.</summary>
     public HashSet<string> LockedDoors { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Doors shot to pieces in a breakable voxel area: their slabs are voxels like the walls, and count as opened.</summary>
+    public HashSet<string> BrokenDoors { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Doors explicitly unlocked by spells/operations without opening, as canonical edge keys.</summary>
     public HashSet<string> UnlockedDoors { get; } = new(StringComparer.Ordinal);
 
@@ -863,8 +866,32 @@ public sealed class FeatureState
     /// <summary>Saved sub-voxel overrides per area qualified ID (<c>null</c> = carved/cleared, non-null = replacement surface name) from <c>carve_voxels</c> / <c>set_voxels</c> (#11964).</summary>
     public Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> VoxelEdits { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Saved: what falling changed in a breakable area, per area qualified ID. It goes over <see cref="VoxelEdits"/>: null is a voxel that
+    /// fell away, a surface name is one that came to rest there, in what was air as well.
+    /// </summary>
+    public Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> VoxelFalls { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved: the pieces of a breakable area that lie at an angle or are still falling, per area qualified ID.</summary>
+    public Dictionary<string, List<FallenPiece>> FallenPieces { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved: the cells whose voxel prop has broken, so that its event ran.</summary>
+    public HashSet<string> BrokenProps { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Props the host saw break, by their place in the area's list, for the next step to run their events. Not saved: the host
+    /// sees again what is broken and not in <see cref="BrokenProps"/>.
+    /// </summary>
+    public List<(Definition Area, int Prop)> PropsToBreak { get; } = [];
+
+    /// <summary>Brings <see cref="FallenPieces"/> up to date before a save. The host that shows the area sets it; not saved.</summary>
+    public Action? KeepFallenPieces { get; set; }
+
     /// <summary>Counts sub-voxel edits so <c>VoxelAreaRenderer</c> applies incremental diffs without rebuilding the whole area (#11964).</summary>
     public ulong VoxelEditRevision { get; set; }
+
+    /// <summary>The cuts since the host last took them, for what lies loose in the area. Not saved.</summary>
+    public List<VoxelCarve> VoxelCarves { get; } = [];
 
     /// <summary>Saved ordered signed-density sculpting brushes per area qualified ID from <c>sculpt_voxels</c> and smooth <c>carve_voxels</c>.</summary>
     public Dictionary<string, List<VoxelDensityBrush>> VoxelDensityBrushes { get; } = new(StringComparer.Ordinal);
@@ -980,7 +1007,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -994,6 +1021,8 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteKeys(writer, "found_illusions", state.FoundIllusions);
         WriteKeys(writer, "opened_doors", state.OpenedDoors);
         WriteKeys(writer, "locked_doors", state.LockedDoors);
+        WriteKeys(writer, "broken_doors", state.BrokenDoors);
+        WriteKeys(writer, "broken_props", state.BrokenProps);
         WriteKeys(writer, "unlocked_doors", state.UnlockedDoors);
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
@@ -1013,7 +1042,10 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         {
             writer.WriteNumber("next_figure_physics_seq", state.NextFigurePhysicsSeq);
         }
-        WriteVoxelEdits(writer, state.VoxelEdits);
+        VoxelRuns.Write(writer, "voxel_cuts", state.VoxelEdits);
+        VoxelRuns.Write(writer, "voxel_falls", state.VoxelFalls);
+        state.KeepFallenPieces?.Invoke();
+        VoxelRuns.WritePieces(writer, "fallen_pieces", state.FallenPieces);
         if (state.VoxelEditRevision > 0)
         {
             writer.WriteNumber("voxel_edit_revision", state.VoxelEditRevision);
@@ -1138,6 +1170,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "found_illusions", Edge.Illusory, state.FoundIllusions, rules, context);
         ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
         ReadEdges(json, "locked_doors", Edge.Door, state.LockedDoors, rules, context);
+        ReadEdges(json, "broken_doors", Edge.Door, state.BrokenDoors, rules, context);
         ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
@@ -1157,7 +1190,9 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         {
             state.NextFigurePhysicsSeq = pSeq;
         }
-        ReadVoxelEdits(json, state.VoxelEdits);
+        VoxelRuns.Read(json, "voxel_cuts", state.VoxelEdits);
+        VoxelRuns.Read(json, "voxel_falls", state.VoxelFalls);
+        VoxelRuns.ReadPieces(json, "fallen_pieces", state.FallenPieces);
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
         {
             state.VoxelEditRevision = vRev;
@@ -1184,6 +1219,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
         ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
         ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);
+        ReadKeys(json, "broken_props", rules, state.BrokenProps, context);
         ReadTileOverrides(json, state.TileOverrides, rules, context);
         ReadKeys(json, "explored_cells", rules, state.ExploredCells, context);
         ReadFloorItems(json, state.FloorItems, rules, context);
@@ -2448,77 +2484,6 @@ public sealed class FeaturesSection : StateSection<FeatureState>
     }
 
     private static readonly string[] AtmosphereBlocks = ["fog", "bloom", "wind", "precipitation"];
-
-    private static void WriteVoxelEdits(Utf8JsonWriter writer, Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> voxelEdits)
-    {
-        if (voxelEdits.Count == 0)
-        {
-            return;
-        }
-
-        writer.WritePropertyName("voxel_edits");
-        writer.WriteStartObject();
-        foreach ((string areaId, Dictionary<(int X, int Y, int Z), string?> areaEdits) in voxelEdits.OrderBy(e => e.Key, StringComparer.Ordinal))
-        {
-            if (areaEdits.Count == 0)
-            {
-                continue;
-            }
-
-            writer.WritePropertyName(areaId);
-            writer.WriteStartObject();
-            foreach (((int x, int y, int z), string? surface) in areaEdits.OrderBy(e => e.Key.X).ThenBy(e => e.Key.Y).ThenBy(e => e.Key.Z))
-            {
-                string coordKey = $"{x},{y},{z}";
-                if (surface is null)
-                {
-                    writer.WriteNull(coordKey);
-                }
-                else
-                {
-                    writer.WriteString(coordKey, surface);
-                }
-            }
-
-            writer.WriteEndObject();
-        }
-
-        writer.WriteEndObject();
-    }
-
-    private static void ReadVoxelEdits(JsonElement json, Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> voxelEdits)
-    {
-        if (!json.TryGetProperty("voxel_edits", out JsonElement root) || root.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        foreach (JsonProperty areaProp in root.EnumerateObject())
-        {
-            if (areaProp.Value.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            Dictionary<(int X, int Y, int Z), string?> map = [];
-            foreach (JsonProperty entry in areaProp.Value.EnumerateObject())
-            {
-                string[] parts = entry.Name.Split(',');
-                if (parts.Length == 3
-                    && int.TryParse(parts[0], out int x)
-                    && int.TryParse(parts[1], out int y)
-                    && int.TryParse(parts[2], out int z))
-                {
-                    map[(x, y, z)] = entry.Value.ValueKind == JsonValueKind.String ? entry.Value.GetString() : null;
-                }
-            }
-
-            if (map.Count > 0)
-            {
-                voxelEdits[areaProp.Name] = map;
-            }
-        }
-    }
 
     private static void WriteVoxelDensityBrushes(Utf8JsonWriter writer, Dictionary<string, List<VoxelDensityBrush>> brushesByArea)
     {
