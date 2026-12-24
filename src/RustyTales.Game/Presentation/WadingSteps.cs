@@ -11,8 +11,8 @@ namespace RustyTales.Game.Presentation;
 /// <summary>When a step of the party is heard in water (<c>flows.water.wade</c>).</summary>
 internal sealed class WadingSteps
 {
-    /// <summary>How far one step takes someone, as a share of how high their eyes are.</summary>
-    private const double Stride = 0.5;
+    /// <summary>How far one step takes someone who runs, as a share of how high their eyes are.</summary>
+    private const double Stride = 0.9;
 
     private (string Area, double X, double Y) _stepped;
 

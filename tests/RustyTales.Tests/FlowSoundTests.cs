@@ -191,10 +191,10 @@ public sealed class FlowSoundTests
         Assert.Null(Walk(0));
         water.Depth = 0.6;
         Assert.Null(Walk(0.5));
-        Assert.Equal("mill:splash", Walk(0.8));
-        Assert.Null(Walk(1.2));
-        Assert.Equal("mill:splash", Walk(1.6));
-        Assert.Null(Walk(2.6, grounded: false));
+        Assert.Equal("mill:splash", Walk(1.4));
+        Assert.Null(Walk(2.2));
+        Assert.Equal("mill:splash", Walk(2.8));
+        Assert.Null(Walk(4.3, grounded: false));
         Assert.Equal("mill:splash", steps.Of(runner, new MovedFact(0, 0, Facing.East))?.QualifiedId);
 
         string? Walk(double x, bool grounded = true) =>
