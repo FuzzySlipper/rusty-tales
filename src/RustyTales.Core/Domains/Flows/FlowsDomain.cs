@@ -63,12 +63,20 @@ public sealed class FlowsDomain : ITalesDomain
         new("heat", new NumberKind(), false, "Kilojoules of heat with it (default 0)."),
     ]);
 
-    private static readonly ObjectKind PourKind = new(
+    internal static readonly ObjectKind PourKind = new(
     [
         new("pos", PointKind, true, "Its middle, [x, y, z] in world units (east, south, up)."),
         SizeField,
         new("litres", new NumberKind(), true, "How much. Below 0 it is taken out, and never more than there is."),
     ]);
+
+    private static readonly Field UntilField = new("until_ms", new NumberKind(), false, "The simulation time it stops at by itself.");
+
+    /// <summary>A smoke source in a save.</summary>
+    internal static ObjectKind SavedSmokeKind { get; } = new([.. SmokeFields(placed: true), UntilField]);
+
+    /// <summary>A water source in a save.</summary>
+    internal static ObjectKind SavedWaterKind { get; } = new([.. WaterFields(placed: true), UntilField]);
 
     /// <summary>The <c>flows</c> block of an area.</summary>
     public static ObjectKind AreaFieldKind { get; } = new(
@@ -120,25 +128,25 @@ public sealed class FlowsDomain : ITalesDomain
 
     public static DefinitionType SetSmokeOp { get; } = new(
         "set_smoke",
-        "Starts, changes or stops something that gives heat and smoke in an area with flows.smoke. Fields left out stay as they were. Saved with the game.",
+        "Starts, changes or stops something that gives heat and smoke in an area with flows.smoke. Fields left out stay as they were, except that it is on again unless \"on\" is false, and only \"seconds\" given here stops it. Saved with the game.",
         [.. SmokeFields(placed: false), SecondsField, AreaField],
         """{ "op": "set_smoke", "id": "generator", "pos": [12.5, 8.5, 0.6], "heat": 400, "smoke": 4, "seconds": 60 }""");
 
     public static DefinitionType SetWaterOp { get; } = new(
         "set_water",
-        "Starts, changes or stops something that gives or drains water in an area with flows.water. Fields left out stay as they were. Saved with the game.",
+        "Starts, changes or stops something that gives or drains water in an area with flows.water. Fields left out stay as they were, except that it is on again unless \"on\" is false, and only \"seconds\" given here stops it. Saved with the game.",
         [.. WaterFields(placed: false), SecondsField, AreaField],
         """{ "op": "set_water", "id": "main", "pos": [4.5, 3.5, 1.8], "rate": 90, "seconds": 40 }""");
 
     public static DefinitionType PuffSmokeOp { get; } = new(
         "puff_smoke",
-        "Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved.",
+        "Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved, so in an area where the party is not it does nothing.",
         [.. PuffKind.Fields, AreaField],
         """{ "op": "puff_smoke", "pos": [6.5, 4.5, 0.5], "smoke": 30 }""");
 
     public static DefinitionType PourWaterOp { get; } = new(
         "pour_water",
-        "Puts water into an area at once, or takes it out.",
+        "Puts water into an area at once, or takes it out. Where the party is not, it waits until they come. Saved with the game.",
         [.. PourKind.Fields, AreaField],
         """{ "op": "pour_water", "pos": [6.5, 4.5, 0.5], "litres": 200 }""");
 
@@ -217,7 +225,8 @@ public sealed class FlowsDomain : ITalesDomain
         // The voxel under the feet is solid, so it is asked just over it.
         const double overFloor = 0.05;
         return In(runner, area) is IAreaFlows flows && AreaFlows.Of(area) is { Water: not null } rules
-            ? rules.Wading.At(flows.Water(feet with { Z = feet.Z + overFloor }).Depth + overFloor)
+            && flows.Water(feet with { Z = feet.Z + overFloor }).Depth is > 0 and double depth
+            ? rules.Wading.At(depth + overFloor)
             : 1;
     }
 
@@ -260,7 +269,8 @@ public sealed class FlowsDomain : ITalesDomain
             throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows.smoke\", so nothing can smoke there.");
         }
 
-        if (HostRuns(campaign, area))
+        // A host only takes puffs where the party is. Smoke in the air is not kept for other areas either.
+        if (campaign.Runner.HostFillsVoxels && campaign.Campaign.Area == area)
         {
             StateOf(campaign.State).For(area).Puffs.Add(new SmokeBurst(AreaFlows.BoxOf(json, null), json.GetProperty("smoke").GetDouble(), json.OptionalDouble("heat") ?? 0));
         }
@@ -269,14 +279,12 @@ public sealed class FlowsDomain : ITalesDomain
     private static void Pour(CampaignContext campaign, Definition area, JsonElement json)
     {
         NeedsWater(area);
-        if (HostRuns(campaign, area))
+        // Without a host no water runs anywhere, and pours would only pile up.
+        if (campaign.Runner.HostFillsVoxels)
         {
-            StateOf(campaign.State).For(area).Pours.Add(new WaterPour(AreaFlows.BoxOf(json, null), json.GetProperty("litres").GetDouble()));
+            StateOf(campaign.State).For(area).Pours.Add(WaterPour.Of(json));
         }
     }
-
-    /// <summary>Whether a host lets in what is put there at once. Without one it would only pile up.</summary>
-    private static bool HostRuns(CampaignContext campaign, Definition area) => campaign.Runner.HostFillsVoxels && campaign.Campaign.Area == area;
 
     private static void NeedsWater(Definition area)
     {

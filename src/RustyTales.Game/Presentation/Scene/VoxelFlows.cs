@@ -28,8 +28,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private const float FogForward = 0.2f;
     private const float FogAmbient = 1f;
 
-    /// <summary>Bytes a wet cell takes in a save: its number, its voxel's and its cubic metres.</summary>
-    private const int SavedCell = sizeof(uint) + sizeof(uint) + sizeof(double);
+    private const int SavedCell = AreaFlowState.StandingCell;
 
     private readonly IEngineContext _engine;
     private readonly CampaignRunner _runner;

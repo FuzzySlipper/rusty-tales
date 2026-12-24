@@ -487,10 +487,10 @@ Operations:
   { "op": "forget_spell", "member": "aria.1", "spell": "rules:fireball" }: Removes a spell from a party member's known, memorised, and prepared spell lists.
   { "op": "set_pool", "member": "aria.1", "pool": "fire", "delta_max": 4, "delta_current": 4 }: Creates, sets, or adjusts a named per-character resource pool (current and/or max), persisting across saves and combat.
   { "op": "restore_pools", "member": "aria.1" }: Restores one or all named resource pools toward their maximum for one party member or the whole party.
-  { "op": "set_smoke", "id": "generator", "pos": [12.5, 8.5, 0.6], "heat": 400, "smoke": 4, "seconds": 60 }: Starts, changes or stops something that gives heat and smoke in an area with flows.smoke. Fields left out stay as they were. Saved with the game.
-  { "op": "set_water", "id": "main", "pos": [4.5, 3.5, 1.8], "rate": 90, "seconds": 40 }: Starts, changes or stops something that gives or drains water in an area with flows.water. Fields left out stay as they were. Saved with the game.
-  { "op": "puff_smoke", "pos": [6.5, 4.5, 0.5], "smoke": 30 }: Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved.
-  { "op": "pour_water", "pos": [6.5, 4.5, 0.5], "litres": 200 }: Puts water into an area at once, or takes it out.
+  { "op": "set_smoke", "id": "generator", "pos": [12.5, 8.5, 0.6], "heat": 400, "smoke": 4, "seconds": 60 }: Starts, changes or stops something that gives heat and smoke in an area with flows.smoke. Fields left out stay as they were, except that it is on again unless "on" is false, and only "seconds" given here stops it. Saved with the game.
+  { "op": "set_water", "id": "main", "pos": [4.5, 3.5, 1.8], "rate": 90, "seconds": 40 }: Starts, changes or stops something that gives or drains water in an area with flows.water. Fields left out stay as they were, except that it is on again unless "on" is false, and only "seconds" given here stops it. Saved with the game.
+  { "op": "puff_smoke", "pos": [6.5, 4.5, 0.5], "smoke": 30 }: Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved, so in an area where the party is not it does nothing.
+  { "op": "pour_water", "pos": [6.5, 4.5, 0.5], "litres": 200 }: Puts water into an area at once, or takes it out. Where the party is not, it waits until they come. Saved with the game.
   { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
   { "op": "interrupt_action", "actor": "tale.ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
   { "op": "set_tactics_pacing", "mode": "turn" }: Switches live combat pacing between real time, recovery-ordered turns and simultaneous turns over the current tactical area.

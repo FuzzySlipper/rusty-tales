@@ -216,8 +216,10 @@ and fills of the `area.flows` block or of a generator's `emit.flows`, the
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
 `world.water_at` and `world.seen_through`. A unit of the world counts as a metre.
 
-The features section saves the sources as play left them and the water as it
-stands. The smoke in the air is not saved: it comes again from what still burns.
+The features section saves the sources as play left them, the water as it stands
+and what is still to be poured in: water poured into an area the party is not in
+waits there for them. The smoke in the air is not saved: it comes again from what
+still burns.
 `tales play` has nothing to run them in, so there the air is clear and the floors
 dry, and the sources are only kept. After an area is shown its smoke and water
 start as soon as the Engine has read its rooms, a few seconds for a large one.

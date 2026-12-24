@@ -70,6 +70,7 @@ public sealed class FlowsTests
               { "type": "surface_set", "id": "set", "surfaces": { "brick": { "texture": "brick", "density": 1800 }, "oak": { "texture": "brick", "density": 600 } } },
               { "type": "fx", "id": "embers", "name": "Embers", "lights": [{ "color": "#ff8a34", "intensity": 2, "range": 4 }] },
               { "type": "event", "id": "vat_bursts", "kind": "set_flows", "water": [{ "id": "vat", "pos": [2.5, 0.5, 1], "rate": 25, "seconds": 3 }], "pours": [{ "pos": [2.5, 0.5, 0.5], "litres": 300 }], "text": "The vat bursts." },
+              { "type": "event", "id": "gutter_leaks", "kind": "set_flows", "area": "attic", "pours": [{ "pos": [0.5, 0.5, 0.5], "size": [1, 1, 0.5], "litres": 80 }] },
               { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 500, "radius": 0.3, "height": 1.7 },
               { "type": "body", "id": "cooper", "name": "Cooper", "faction": "foe", "step_ms": 500, "radius": 0.3, "height": 1.7 },
               {
@@ -85,6 +86,13 @@ public sealed class FlowsTests
                 "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "resolution": 8 },
                 "flows": { "smoke": {} },
                 "map": ["+--+--+--+--+--+--+", "|                 |", "+--+--+--+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area", "id": "attic", "name": "Attic", "renderer": "voxels", "clock": { "mode": "real_time" },
+                "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "resolution": 8 },
+                "flows": { "water": {}, "wading": { "from": 0 } },
+                "map": ["+--+--+", "|     |", "+--+--+"],
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               { "type": "tactics", "id": "cellar_people", "area": "cellar", "bodies": [
@@ -176,14 +184,15 @@ public sealed class FlowsTests
         Assert.Equal("brewery:embers", stove.Fx);
         Assert.Equal(40, Assert.Single(flows.WaterIn(area)).Rate);
 
-        flows.KeepStanding = () => flows.For(area).Standing = [1, 2, 3];
+        byte[] cell = [.. Enumerable.Range(1, AreaFlowState.StandingCell).Select(part => (byte)part)];
+        flows.KeepStanding = () => flows.For(area).Standing = cell;
         List<ModuleDiagnostic> problems = [];
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
         Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
         FlowState again = FlowsDomain.StateOf(loaded.Domains);
         Assert.Equal(stove, Assert.Single(again.SmokeIn(area)));
         Assert.Equal(flows.WaterIn(area), again.WaterIn(area));
-        Assert.Equal([1, 2, 3], again.For(area).Standing!);
+        Assert.Equal(cell, again.For(area).Standing!);
         Assert.Contains("smoke stove", Say(new CampaignRunner(set.Rules!, loaded), "flows"), StringComparison.Ordinal);
     }
 
@@ -200,6 +209,76 @@ public sealed class FlowsTests
         Assert.Equal(300, Assert.Single(flows.For(runner.State.Area).Pours).Litres);
         Say(runner, "kick-ash");
         Assert.Equal(12, Assert.Single(flows.For(runner.State.Area).Puffs).Smoke);
+    }
+
+    [Fact]
+    public void WhatIsPouredInElsewhereWaitsThereInTheSaveToo()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set, host: true);
+        Definition attic = set.Rules!.Find(DefinitionTypes.Area, "brewery:attic", out _)!;
+        runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "brewery:gutter_leaks", out _)!, DeterministicRandom.Shared);
+        WaterPour poured = new(new FlowBox(0.5, 0.5, 0.5, 1, 1, 0.5), 80);
+        Assert.Equal([poured], FlowsDomain.StateOf(runner.State.Domains).For(attic).Pours);
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        Assert.Equal([poured], FlowsDomain.StateOf(loaded.Domains).For(attic).Pours);
+    }
+
+    [Theory]
+    [InlineData("""[]""", "flows")]
+    [InlineData("""{ "brewery:cellar": 3 }""", "flows['brewery:cellar']")]
+    [InlineData("""{ "brewery:cellar": { "smoke": 3 } }""", "smoke")]
+    [InlineData("""{ "brewery:cellar": { "smoke": [{ "id": "stove", "pos": [1, 2], "heat": 5 }] } }""", "smoke[0]")]
+    [InlineData("""{ "brewery:cellar": { "water": [{ "pos": [1, 0, 1], "rate": 5 }] } }""", "water[0]")]
+    [InlineData("""{ "brewery:cellar": { "water": [{ "id": "pipe", "pos": [1, 0, 1], "rate": "much" }] } }""", "water[0]")]
+    [InlineData("""{ "brewery:cellar": { "pours": [{ "pos": [1, 0, 1] }] } }""", "pours[0]")]
+    [InlineData("""{ "brewery:cellar": { "standing": 7 } }""", "standing")]
+    [InlineData("""{ "brewery:cellar": { "standing": "not base64" } }""", "standing")]
+    [InlineData("""{ "brewery:cellar": { "standing": "AQID" } }""", "standing")]
+    public void ADamagedSaveGoesOnWithoutWhatIsDamaged(string flows, string path)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set);
+        Definition area = runner.State.Area;
+        Say(runner, "burst-pipe");
+        JsonNode save = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!;
+        JsonObject features = Assert.Single(Within(save), node => node.ContainsKey("flows"));
+        features["flows"] = JsonNode.Parse(flows);
+
+        List<ModuleDiagnostic> problems = [], warnings = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "save.json", set, problems, warnings);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        Assert.EndsWith(path, Assert.Single(warnings).JsonPath, StringComparison.Ordinal);
+        FlowState state = FlowsDomain.StateOf(loaded.Domains);
+        Assert.Empty(state.WaterIn(area));
+        Assert.Null(state.For(area).Standing);
+
+        static IEnumerable<JsonObject> Within(JsonNode? node) => node switch
+        {
+            JsonObject fields => fields.SelectMany(field => Within(field.Value)).Prepend(fields),
+            JsonArray items => items.SelectMany(Within),
+            _ => [],
+        };
+    }
+
+    [Fact]
+    public void ADryFloorSlowsNobody()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set);
+        Definition attic = set.Rules!.Find(DefinitionTypes.Area, "brewery:attic", out _)!;
+        StillFlows flows = new("brewery:attic");
+        runner.Flows = flows;
+        WorldPoint feet = new("brewery:attic", 0.5, 0.5, 0);
+        Assert.Equal(1, FlowsDomain.Wading(runner, attic, feet));
+        flows.Depth = 0.2;
+        Assert.InRange(FlowsDomain.Wading(runner, attic, feet), 0.8, 0.95);
     }
 
     [Fact]
