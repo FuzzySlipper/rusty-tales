@@ -938,7 +938,7 @@ public sealed record ContinuousAreaConfig(
             }
 
             bool wasOpen = previousOpened.Contains(edgeKey);
-            bool isOpen = openedNow.Contains(edgeKey);
+            bool isOpen = openedNow.Contains(edgeKey) || runner.State.Features.BrokenDoors.Contains(edgeKey);
             if (wasOpen == isOpen)
             {
                 return;

@@ -520,7 +520,11 @@ public sealed class Doors(CampaignRunner runner)
     {
         if (DoorById(area, id) is DoorInfo door)
         {
-            State.OpenedDoors.Remove(State.EdgeKey(area, door.Edge));
+            string key = State.EdgeKey(area, door.Edge);
+            if (!State.Features.BrokenDoors.Contains(key))
+            {
+                State.OpenedDoors.Remove(key);
+            }
         }
     }
 

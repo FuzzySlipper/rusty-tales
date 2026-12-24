@@ -1168,10 +1168,10 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
         ReadEdges(json, "found_secrets", Edge.Secret, state.FoundSecrets, rules, context);
         ReadEdges(json, "found_illusions", Edge.Illusory, state.FoundIllusions, rules, context);
-        ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
-        ReadEdges(json, "locked_doors", Edge.Door, state.LockedDoors, rules, context);
-        ReadEdges(json, "broken_doors", Edge.Door, state.BrokenDoors, rules, context);
-        ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context);
+        ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context, discoveredSecrets: state.FoundSecrets);
+        ReadEdges(json, "locked_doors", Edge.Door, state.LockedDoors, rules, context, discoveredSecrets: state.FoundSecrets);
+        ReadEdges(json, "broken_doors", Edge.Door, state.BrokenDoors, rules, context, discoveredSecrets: state.FoundSecrets);
+        ReadEdges(json, "unlocked_doors", Edge.Door, state.UnlockedDoors, rules, context, discoveredSecrets: state.FoundSecrets);
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadDoorSurfaces(json, state.DoorSurfaceOverrides);
@@ -2214,7 +2214,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         }
     }
 
-    private static void ReadEdges(JsonElement json, string field, Edge expected, HashSet<string> destination, RuleSet rules, StateReadContext context)
+    private static void ReadEdges(JsonElement json, string field, Edge expected, HashSet<string> destination, RuleSet rules, StateReadContext context, HashSet<string>? discoveredSecrets = null)
     {
         if (!json.TryGetProperty(field, out JsonElement entries))
         {
@@ -2249,7 +2249,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             AreaMap map = AutoTiler.MapOf(rules, area);
             AreaEdge edge = parsed.Canonical;
-            if (!map.ContainsEdge(edge.X, edge.Y, edge.Facing) || map.EdgeOf(edge.X, edge.Y, edge.Facing) != expected)
+            string canonicalKey = $"{area.QualifiedId}|{edge.Key}";
+            bool matches = map.ContainsEdge(edge.X, edge.Y, edge.Facing)
+                && (map.EdgeOf(edge.X, edge.Y, edge.Facing) == expected
+                    || (discoveredSecrets is not null
+                        && map.EdgeOf(edge.X, edge.Y, edge.Facing) == Edge.Secret
+                        && discoveredSecrets.Contains(canonicalKey)));
+            if (!matches)
             {
                 string kind = expected switch
                 {
@@ -2261,7 +2267,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 continue;
             }
 
-            destination.Add($"{area.QualifiedId}|{edge.Key}");
+            destination.Add(canonicalKey);
         }
     }
 
