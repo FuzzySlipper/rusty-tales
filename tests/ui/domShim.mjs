@@ -238,10 +238,10 @@ export function createDomShim({ rect = { width: 1440, height: 900 } } = {}) {
       return id;
     },
     cancelAnimationFrame: (id) => rafQueue.delete(id),
-    flushRaf: () => {
+    flushRaf: (at = 16) => {
       const batch = [...rafQueue.values()];
       rafQueue.clear();
-      for (const cb of batch) cb(16);
+      for (const cb of batch) cb(at);
     },
     addEventListener: (type, fn, capture = false) => (capture ? winCapture : winBubble).add(type, fn),
     removeEventListener: (type, fn, capture = false) => (capture ? winCapture : winBubble).remove(type, fn),

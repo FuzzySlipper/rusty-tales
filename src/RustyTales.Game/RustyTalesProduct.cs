@@ -94,13 +94,22 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, update.Facts.HostElapsedSeconds);
             _session.ScenePreparing = _view.PollResourcePreparation();
             bool changed = false;
+            bool onlyClock = true;
             foreach (ProductInputEvent input in update.Input)
             {
-                changed |= GameCommands.Apply(_session, _engine, input, _view);
+                if (GameCommands.Apply(_session, _engine, input, _view))
+                {
+                    changed = true;
+                    onlyClock &= GameCommands.IsSteering(input);
+                }
             }
 
-            changed |= _session.Installer.Tick(_engine);
-            bool onlyClock = !changed;
+            if (_session.Installer.Tick(_engine))
+            {
+                changed = true;
+                onlyClock = false;
+            }
+
             changed = _session.Update(_engine, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, changed);
             HoldWorld(_session.HoldsWorld);
             _session.Wake.Tick(_engine);
@@ -126,7 +135,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             }
 
             // A refusal lasts one step, and an inspection step has no host time: both are shown at once.
-            bool mayWait = onlyClock && _session.LastRefusal is null && _session.RunsRealTime && _session.Table is null && update.Facts.HostElapsedSeconds > 0;
+            bool mayWait = !_session.TakePlayerMoment() && onlyClock && _session.LastRefusal is null && _session.RunsRealTime && _session.Table is null && update.Facts.HostElapsedSeconds > 0;
             if (_uiOwed && (!mayWait || _uiSeconds >= UiSecondsApart))
             {
                 PublishUiProjection();
@@ -304,7 +313,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     /// <summary>
     /// How often a running clock sends the UI what changed. Building the whole view cost more than the fight it showed
-    /// when every step with news sent one; what a player does is still shown at once.
+    /// when every step with news sent one; what a player does, and what befalls them, is still shown at once, and the page
+    /// moves the weapon on between views.
     /// </summary>
     private const double UiSecondsApart = 0.1;
 

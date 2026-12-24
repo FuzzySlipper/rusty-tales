@@ -252,6 +252,32 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public bool RealtimeHitMarker { get; private set; }
 
+    /// <summary>Whether the body the player plays began or ended part of an action, struck someone or was struck since this was last asked: the UI shows those at once.</summary>
+    internal bool TakePlayerMoment()
+    {
+        bool had = _playerMoment;
+        _playerMoment = false;
+        return had;
+    }
+
+    private bool _playerMoment;
+
+    private bool IsPlayersOwn(PlayFact fact)
+    {
+        (string Area, string? By, string? Struck)? of = fact switch
+        {
+            ActionPhaseFact phase => (phase.Area, phase.Body, null),
+            ActionInterruptedFact cut => (cut.Area, cut.Body, null),
+            ActionDoneFact done => (done.Area, done.Body, null),
+            BodyHitFact hit => (hit.Area, hit.ByBody, hit.Struck),
+            _ => null,
+        };
+        return of is var (area, by, struck)
+            && Runner is CampaignRunner runner
+            && TacticsArea.Find(runner.Rules, area)?.Party?.Id is string party
+            && (by == party || struck == party);
+    }
+
     /// <summary>Whether a presentation-only DOM modal overlay (game menu or character sheet) is open, which holds the clock without changing <see cref="ClockPaused"/>.</summary>
     public bool OverlayOpen { get; private set; }
 
@@ -3327,6 +3353,8 @@ internal sealed class GameSession(ModuleLibrary library)
             {
                 _sceneFacts.Add(fact);
             }
+
+            _playerMoment = _playerMoment || IsPlayersOwn(fact);
 
             if (fact is MediaFact { Sound: Definition sound } && Set is ModuleSet mediaSet)
             {
