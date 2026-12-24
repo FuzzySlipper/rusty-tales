@@ -100,6 +100,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             }
 
             changed |= _session.Installer.Tick(_engine);
+            bool onlyClock = !changed;
             changed = _session.Update(_engine, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, changed);
             HoldWorld(_session.HoldsWorld);
             _session.Wake.Tick(_engine);
@@ -108,13 +109,27 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
                 _session.Installer.LibraryChanged = false;
                 _session.Refresh();
                 changed = true;
+                onlyClock = false;
             }
 
-            changed |= _video.Update(_session);
+            if (_video.Update(_session))
+            {
+                changed = true;
+                onlyClock = false;
+            }
 
+            _uiSeconds += update.Facts.HostElapsedSeconds;
             if (changed)
             {
-                Publish();
+                PublishScene();
+                _uiOwed = true;
+            }
+
+            // A refusal lasts one step, and an inspection step has no host time: both are shown at once.
+            bool mayWait = onlyClock && _session.LastRefusal is null && _session.RunsRealTime && _session.Table is null && update.Facts.HostElapsedSeconds > 0;
+            if (_uiOwed && (!mayWait || _uiSeconds >= UiSecondsApart))
+            {
+                PublishUiProjection();
             }
 
             _view.Tick();
@@ -287,7 +302,24 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         }
     }
 
+    /// <summary>
+    /// How often a running clock sends the UI what changed. Building the whole view cost more than the fight it showed
+    /// when every step with news sent one; what a player does is still shown at once.
+    /// </summary>
+    private const double UiSecondsApart = 0.1;
+
+    private double _uiSeconds;
+    private bool _uiOwed;
+
     private void Publish()
+    {
+        if (PublishScene())
+        {
+            PublishUiProjection();
+        }
+    }
+
+    private bool PublishScene()
     {
         try
         {
@@ -300,16 +332,19 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
                 table.ViewSent(_session, turn.TurnId);
             }
 
-            PublishUiProjection();
+            return true;
         }
         catch (Exception ex)
         {
             ReportProductException("Publish", ex);
+            return false;
         }
     }
 
     private void PublishUiProjection()
     {
+        _uiOwed = false;
+        _uiSeconds = 0;
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset), ProjectionOptions.ForUi);
         _view.EnrichCameraProjection(projection["camera"] as JsonObject);
         projection["hosting"] = _session.Hosting.Readout(_engine);
