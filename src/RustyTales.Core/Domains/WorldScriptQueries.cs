@@ -211,6 +211,53 @@ internal static class WorldScriptQueries
             ScriptField.RecordOf("presentation", AreaPresentationInfo, "The effective presentation state for the area."),
             (context, args) => AreaPresentationOf(CampaignContext.Of(context), args),
             OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "lighting",
+            "Returns an area's current effective lighting and atmosphere (ambient, tint, saved set_atmosphere tint/ambient overrides, sky colors, effective light radius, torch state, and line-of-sight flag). area defaults to the party's current area.",
+            "const light = world.lighting(); if (light.tint) say(`tint=${light.tint} ambient=${light.ambient}`);",
+            [new("area", OptionalText)],
+            ScriptField.RecordOf("lighting", LightingInfo, "The effective lighting and atmosphere state for the area."),
+            (context, args) => LightingOf(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+    }
+
+    public static ScriptRecord LightingInfo { get; } = new(
+        "WorldLighting",
+        "An area's effective lighting and atmosphere (authored defaults overlaid with saved set_atmosphere and active set_lighting overrides).",
+        [
+            new("area", ExprType.Text, "The area's qualified ID."),
+            new("has_lighting", ExprType.Boolean, "True when authored lighting, an atmosphere/lighting override, or a vision effect is active."),
+            new("ambient", ExprType.Number, "Effective ambient illumination in [0, 1]."),
+            new("tint", ExprType.Text, "Effective hex color tint (for example \"#2a3058\"), or null when untinted.", Nullable: true),
+            new("atmosphere_ambient", ExprType.Number, "Saved per-area set_atmosphere ambient override in [0, 1], or null.", Nullable: true),
+            new("atmosphere_tint", ExprType.Text, "Saved per-area set_atmosphere hex color tint override, or null.", Nullable: true),
+            new("sky_color", ExprType.Text, "Effective sky zenith hex color, or null when the area has no sky.", Nullable: true),
+            new("sky_horizon", ExprType.Text, "Effective sky horizon hex color, or null.", Nullable: true),
+            new("effective_radius", ExprType.Number, "Effective party light radius in cells (0 when unbounded or unlit)."),
+            new("has_torch", ExprType.Boolean, "True when the party carries an active light source or lit condition."),
+            new("line_of_sight", ExprType.Boolean, "True when line-of-sight lighting is active in the area."),
+        ]);
+
+    private static ScriptArg LightingOf(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[0], "world.lighting");
+        AreaLighting lighting = campaign.Runner.Lighting.EvaluateLighting(area);
+        AreaSky sky = campaign.Runner.Lighting.EvaluateSky(area);
+        AtmosphereOverride? atmo = campaign.Campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId);
+        return ScriptArg.Record(
+            ("area", ScriptArg.Of(area.QualifiedId)),
+            ("has_lighting", ScriptArg.Of(lighting.HasLighting)),
+            ("ambient", ScriptArg.Of(Math.Round((decimal)lighting.Ambient, 4))),
+            ("tint", lighting.Tint is null ? ScriptArg.Null : ScriptArg.Of(lighting.Tint)),
+            ("atmosphere_ambient", atmo?.Ambient is float a ? ScriptArg.Of(Math.Round((decimal)a, 4)) : ScriptArg.Null),
+            ("atmosphere_tint", atmo?.Tint is null ? ScriptArg.Null : ScriptArg.Of(atmo.Tint)),
+            ("sky_color", sky.HasSky && sky.Color is not null ? ScriptArg.Of(sky.Color) : ScriptArg.Null),
+            ("sky_horizon", sky.HasSky && sky.Horizon is not null ? ScriptArg.Of(sky.Horizon) : ScriptArg.Null),
+            ("effective_radius", ScriptArg.Of(lighting.EffectiveRadius)),
+            ("has_torch", ScriptArg.Of(lighting.HasTorch)),
+            ("line_of_sight", ScriptArg.Of(lighting.LineOfSight)));
     }
 
     public static ScriptRecord AreaPresentationInfo { get; } = new(

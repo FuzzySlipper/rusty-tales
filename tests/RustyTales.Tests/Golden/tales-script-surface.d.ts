@@ -348,6 +348,32 @@ interface WorldAreaPresentation {
     readonly overridden: boolean;
 }
 
+/** An area's effective lighting and atmosphere (authored defaults overlaid with saved set_atmosphere and active set_lighting overrides). */
+interface WorldLighting {
+    /** The area's qualified ID. */
+    readonly area: string;
+    /** True when authored lighting, an atmosphere/lighting override, or a vision effect is active. */
+    readonly has_lighting: boolean;
+    /** Effective ambient illumination in [0, 1]. */
+    readonly ambient: number;
+    /** Effective hex color tint (for example "#2a3058"), or null when untinted. */
+    readonly tint: string | null;
+    /** Saved per-area set_atmosphere ambient override in [0, 1], or null. */
+    readonly atmosphere_ambient: number | null;
+    /** Saved per-area set_atmosphere hex color tint override, or null. */
+    readonly atmosphere_tint: string | null;
+    /** Effective sky zenith hex color, or null when the area has no sky. */
+    readonly sky_color: string | null;
+    /** Effective sky horizon hex color, or null. */
+    readonly sky_horizon: string | null;
+    /** Effective party light radius in cells (0 when unbounded or unlit). */
+    readonly effective_radius: number;
+    /** True when the party carries an active light source or lit condition. */
+    readonly has_torch: boolean;
+    /** True when line-of-sight lighting is active in the area. */
+    readonly line_of_sight: boolean;
+}
+
 /** One deterministic key-value entry from a persistent keyed numeric map. */
 interface KeyedMapEntry {
     /** The normalized string key (integer keys are formatted canonically, e.g. "42"). */
@@ -2283,4 +2309,6 @@ declare namespace world {
     function witnesses(place: { readonly area?: string | null; readonly x: number; readonly y: number; readonly z?: number | null; readonly facing?: string | null; }, filter?: { readonly radius?: number | null; readonly in_sight?: boolean | null; } | null): readonly (string)[];
     /** Returns an area's current effective presentation (wall_set, wall_style, view_2d_sheet, view_2d_fallback, view_2d_fallback_frame, map_area, and wall_slots), combining authored defaults with any saved set_area_presentation override. area defaults to the party's current area. Example: `const pres = world.area_presentation(); if (pres.view_2d_sheet) say(pres.view_2d_sheet);` */
     function area_presentation(area?: string | null): WorldAreaPresentation;
+    /** Returns an area's current effective lighting and atmosphere (ambient, tint, saved set_atmosphere tint/ambient overrides, sky colors, effective light radius, torch state, and line-of-sight flag). area defaults to the party's current area. Example: `const light = world.lighting(); if (light.tint) say(`tint=${light.tint} ambient=${light.ambient}`);` */
+    function lighting(area?: string | null): WorldLighting;
 }
