@@ -39,7 +39,6 @@ public sealed class RiggedGlbFigureRenderer(SceneServices services) : IFigureRen
 public sealed class RiggedGlbArt : IDisposable
 {
     private readonly Lazy<IReadOnlyList<GlbMaterialSlot>> _slots;
-    private readonly Lazy<IReadOnlyDictionary<string, string>> _parabotPartBones;
 
     private RiggedGlbArt(
         SkinnedMesh body,
@@ -47,14 +46,14 @@ public sealed class RiggedGlbArt : IDisposable
         IReadOnlyDictionary<string, string> palette,
         IReadOnlyDictionary<string, string> authoredParts,
         Func<IReadOnlyList<GlbMaterialSlot>> readSlots,
-        Func<IReadOnlyDictionary<string, string>> readParabotPartBones)
+        IReadOnlyDictionary<string, string> parabotPartBones)
     {
         Body = body;
         Model = model;
         Palette = palette;
         AuthoredParts = authoredParts;
         _slots = new Lazy<IReadOnlyList<GlbMaterialSlot>>(readSlots);
-        _parabotPartBones = new Lazy<IReadOnlyDictionary<string, string>>(readParabotPartBones);
+        ParabotPartBones = parabotPartBones;
     }
 
     public SkinnedMesh Body { get; }
@@ -67,8 +66,8 @@ public sealed class RiggedGlbArt : IDisposable
     /// <summary>Explicit logical part -> joint name mappings authored in <c>figure.parts</c>.</summary>
     public IReadOnlyDictionary<string, string> AuthoredParts { get; }
 
-    /// <summary>Embedded Parabot part -> bone mappings read lazily from <c>asset.extras.parabot.parts</c>.</summary>
-    public IReadOnlyDictionary<string, string> ParabotPartBones => _parabotPartBones.Value;
+    /// <summary>Embedded Parabot part -> bone mappings from <c>asset.extras.parabot.parts</c>.</summary>
+    public IReadOnlyDictionary<string, string> ParabotPartBones { get; }
 
     /// <summary>The model's glTF materials, read from the file the first time a palette paints it.</summary>
     public IReadOnlyList<GlbMaterialSlot> Slots => _slots.Value;
@@ -128,12 +127,13 @@ public sealed class RiggedGlbArt : IDisposable
         IReadOnlyList<GlbMaterialSlot> ReadSlots() =>
             library.ReadModule(source.Location, bundle => GlbMaterialSlot.Read(bundle.ReadBytes(file).Span)) ?? [];
 
-        IReadOnlyDictionary<string, string> ReadParabotPartBones() =>
+        // Read with the model: left until the first figure falls, it read and parsed the whole file in the middle of a fight (#12317).
+        IReadOnlyDictionary<string, string> parabotPartBones =
             library.ReadModule(source.Location, bundle => FigurePartMask.ReadParabotPartBones(bundle.ReadBytes(file).Span))
             ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         SkinnedModel model = new((float)figure.GetProperty("height").GetDouble(), SkinnedModel.ReadFacing(figure), clips, lengths, clipMap, sockets);
-        return new RiggedGlbArt(SkinnedMesh.Read(engine.Animation, mesh), model, palette, authoredParts, ReadSlots, ReadParabotPartBones);
+        return new RiggedGlbArt(SkinnedMesh.Read(engine.Animation, mesh), model, palette, authoredParts, ReadSlots, parabotPartBones);
     }
 
     public void Dispose() => Body.Mesh.Dispose();

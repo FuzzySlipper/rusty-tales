@@ -1539,13 +1539,13 @@ public sealed class GridExploration(CampaignRunner runner)
     /// <summary>Returns the edge before player discoveries (secrets/illusions/opened doors), with <c>set_walls</c> edge overrides and edge-wall cell overrides applied.</summary>
     internal Edge BaseEdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
     {
-        string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
-        if (State.EdgeOverrides.TryGetValue(key, out Edge overridden))
+        // Every edge of the map is asked about as light spreads, so a key is written only where something is kept by it.
+        if (State.EdgeOverrides.Count > 0 && State.EdgeOverrides.TryGetValue(State.EdgeKey(area, new AreaEdge(x, y, facing)), out Edge overridden))
         {
             return overridden;
         }
 
-        if (area.Json.TryGetProperty("map", out _))
+        if ((State.ClosedCells.Count > 0 || State.OpenedCells.Count > 0) && area.Json.TryGetProperty("map", out _))
         {
             (int dx, int dy) = Facings.Step(facing);
             int nx = x + dx;
@@ -1573,7 +1573,6 @@ public sealed class GridExploration(CampaignRunner runner)
     {
         Edge edge = BaseEdgeFor(area, map, x, y, facing);
         AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
-        string key = State.EdgeKey(area, canonical);
         if (edge == Edge.Open && HasDeclaredDoor(area, canonical))
         {
             edge = Edge.Door;
@@ -1586,9 +1585,9 @@ public sealed class GridExploration(CampaignRunner runner)
 
         return edge switch
         {
-            Edge.Secret when State.FoundSecrets.Contains(key) => Edge.Door,
-            Edge.Illusory when State.FoundIllusions.Contains(key) => Edge.Open,
-            Edge.Door when State.OpenedDoors.Contains(key) => Edge.Open,
+            Edge.Secret when State.FoundSecrets.Contains(State.EdgeKey(area, canonical)) => Edge.Door,
+            Edge.Illusory when State.FoundIllusions.Contains(State.EdgeKey(area, canonical)) => Edge.Open,
+            Edge.Door when State.OpenedDoors.Contains(State.EdgeKey(area, canonical)) => Edge.Open,
             _ => edge,
         };
     }
@@ -1628,24 +1627,25 @@ public sealed class GridExploration(CampaignRunner runner)
         return false;
     }
 
-    private static bool HasDeclaredDoor(Definition area, AreaEdge canonical)
-    {
-        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
-        {
-            return false;
-        }
+    private static bool HasDeclaredDoor(Definition area, AreaEdge canonical) => DeclaredDoors.GetValue(area, ReadDeclaredDoors).Contains(canonical);
 
-        foreach (JsonElement door in doors.EnumerateArray())
+    /// <summary>The edges an area's <c>doors</c> stand on, read once: every open edge in view asks.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Definition, HashSet<AreaEdge>> DeclaredDoors = new();
+
+    private static HashSet<AreaEdge> ReadDeclaredDoors(Definition area)
+    {
+        HashSet<AreaEdge> edges = [];
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
         {
-            JsonElement at = door.GetProperty("at");
-            Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
-            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical == canonical.Canonical)
+            foreach (JsonElement door in doors.EnumerateArray())
             {
-                return true;
+                JsonElement at = door.GetProperty("at");
+                Facing facing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
+                edges.Add(new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical);
             }
         }
 
-        return false;
+        return edges;
     }
 
     /// <summary>Looks up a named edge in <paramref name="area"/> (<c>area.edges</c> first, then <c>area.doors</c>).</summary>

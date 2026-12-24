@@ -199,6 +199,58 @@ test('sampleTimedAnimationFrame and viewmodel timed action phases honor frameDel
   vmPanel.dispose();
 });
 
+test('#12317 the weapon goes on through its phase, and sways, between two views', async (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  const { root, win } = createDomShim();
+  const frame = () => win.flushRaf(now);
+  const surface = document.createElement('div');
+  surface.getBoundingClientRect = () => ({ width: 640, height: 360 });
+  root.append(surface);
+  const vmPanel = createViewmodel(surface);
+  const view = (advancing, yaw = 0, phaseElapsedMs = 0) => ({
+    screen: 'play',
+    clock: { advancing },
+    camera: { controls: 'fps', yaw, pitch: 0 },
+    viewmodel: {
+      itemId: 'gun',
+      sheet: {
+        url: '/img/gun.png', width: 256, height: 64, frame: [64, 64],
+        animations: { fire: { frames: [0, 1, 2, 3], fps: 10, loop: false } },
+      },
+      phase: 'effect', clip: 'fire', phaseElapsedMs, phaseDurationMs: 400,
+      scale: 1, swayAmplitude: 1, motionProfile: 'none', lookYaw: yaw, lookPitch: 0,
+    },
+  });
+  const sprite = surface.querySelector('.gb-viewmodel-sprite');
+  const shown = () => Math.round(parseFloat(sprite.style.backgroundPosition) / (100 / 3));
+
+  vmPanel.render(view(true));
+  assert.equal(shown(), 0);
+  now += 150;
+  frame();
+  assert.equal(shown(), 1, 'the next frame of the shot shows without another view');
+  now += 1000;
+  frame();
+  assert.equal(shown(), 3, 'it stops at the end of the phase');
+
+  vmPanel.render(view(false));
+  now += 150;
+  frame();
+  assert.equal(shown(), 0, 'a held clock holds the weapon');
+
+  // One view tells of a turn that took a tenth of a second: the sway comes over that time, not in one jump.
+  const swayed = () => Number(/translate\((-?[\d.]+)px/.exec(surface.querySelector('.gb-viewmodel-motion').style.transform)?.[1] ?? 0);
+  now += 16;
+  vmPanel.render(view(true, 18));
+  const first = swayed();
+  now += 16;
+  frame();
+  assert.ok(first < 0 && swayed() < first, `the sway grows from ${first} to ${swayed()}`);
+
+  vmPanel.dispose();
+});
+
 test('vignette caption bar tracks live beat text/speaker and dispatches vignette-next/skip honoring skippable (#12159)', async () => {
   const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');

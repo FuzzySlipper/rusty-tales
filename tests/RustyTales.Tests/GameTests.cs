@@ -927,6 +927,22 @@ public sealed class GameTests
         GameCommands.Run(session, engine, document.RootElement);
     }
 
+    [Theory]
+    [InlineData("""{"action":"play","command":"turn 1.5"}""", true)]
+    [InlineData("""{"action":"play","command":"pitch -0.3"}""", true)]
+    [InlineData("""{"action":"play","command":"act fire"}""", false)]
+    [InlineData("""{"action":"play","command":"release"}""", false)]
+    [InlineData("""{"action":"pause"}""", false)]
+    [InlineData("not json", false)]
+    public void OnlyTurningAndPitchingAreSteering(string payload, bool steering)
+    {
+        ProductInputEvent input = new(
+            InputEventKind.DirectDigital, default, default, default, default, default, default, default, default, default,
+            InputValueKind.ProductPayload, default, InputProvenance.DirectUi, default, default, default, 0, 0,
+            default, default, Encoding.UTF8.GetBytes("tales.command"), Encoding.UTF8.GetBytes("tales.command.v1"), Encoding.UTF8.GetBytes(payload));
+        Assert.Equal(steering, GameCommands.IsSteering(input));
+    }
+
     private static ProductInputEvent Digital(InputProvenance provenance, InputEdge edge, float x)
     {
         return new ProductInputEvent(

@@ -180,6 +180,9 @@ export function computeProceduralMotion(profile, phase, frac, charge, holding, n
   return { tx, ty, rot, sx, sy, skew };
 }
 
+/** How far apart a running clock's views come, in seconds (UiSecondsApart in RustyTalesProduct.cs). */
+const VIEW_SECONDS_APART = 0.1;
+
 /**
  * First-person weapon viewmodel, FPS reticle + hit-confirm marker, and hit-damage vignette flash
  * mounted inside `.gb-view-surface`. Non-interactive (`pointer-events: none`);
@@ -212,6 +215,12 @@ export function createViewmodel(viewSurface) {
   let lastTickNow = performance.now();
   let clipStartedAt = performance.now();
   let currentVm = null;
+  // While the clock runs a view comes a few times a second, so the weapon's phase goes on by itself between two.
+  let vmAt = 0;
+  let vmRuns = false;
+  // Sway still to come from the last turn a view told of, spread over the time to the next.
+  let swayDueX = 0;
+  let swayDueY = 0;
   let rafId = 0;
 
   const surfaceHeightPx = () => {
@@ -256,6 +265,9 @@ export function createViewmodel(viewSurface) {
       : null;
   };
 
+  const phaseElapsedAt = (vm, now) =>
+    Math.min(vm.phaseDurationMs ?? 0, (vm.phaseElapsedMs ?? 0) + (vmRuns ? Math.max(0, now - vmAt) : 0));
+
   const frameFor = (vm, now) => {
     const anims = vm.sheet?.animations;
     const clip = (anims && vm.clip && anims[vm.clip]) ? anims[vm.clip] : vm.sheet?.animation;
@@ -268,7 +280,7 @@ export function createViewmodel(viewSurface) {
     }
 
     if (vm.phase && vm.phase !== 'idle' && vm.phaseDurationMs > 0) {
-      return sampleTimedAnimationFrame(clip, vm.phaseElapsedMs ?? 0, vm.phaseDurationMs);
+      return sampleTimedAnimationFrame(clip, phaseElapsedAt(vm, now), vm.phaseDurationMs);
     }
 
     const elapsedMs = Math.max(0, now - clipStartedAt);
@@ -282,6 +294,16 @@ export function createViewmodel(viewSurface) {
     if (hitMarkerUntil > 0 && now >= hitMarkerUntil) {
       hitMarkerUntil = 0;
       hitMarker.classList.remove('is-active');
+    }
+
+    if (swayDueX !== 0 || swayDueY !== 0) {
+      const share = Math.min(1, Math.max(dt, 1 / 60) / VIEW_SECONDS_APART);
+      const stepX = Math.abs(swayDueX) < 0.05 ? swayDueX : swayDueX * share;
+      const stepY = Math.abs(swayDueY) < 0.05 ? swayDueY : swayDueY * share;
+      swayX += stepX;
+      swayY += stepY;
+      swayDueX -= stepX;
+      swayDueY -= stepY;
     }
 
     // Spring-settle look-inertia sway back to rest.
@@ -312,7 +334,7 @@ export function createViewmodel(viewSurface) {
       rig.style.height = '';
     }
 
-    const frac = vm.phaseDurationMs > 0 ? clamp((vm.phaseElapsedMs ?? 0) / vm.phaseDurationMs, 0, 1) : 0;
+    const frac = vm.phaseDurationMs > 0 ? clamp(phaseElapsedAt(vm, now) / vm.phaseDurationMs, 0, 1) : 0;
     const motion = computeProceduralMotion(
       vm.motionProfile ?? 'none',
       vm.phase ?? 'idle',
@@ -431,6 +453,8 @@ export function createViewmodel(viewSurface) {
       lastLookPitch = null;
       swayX = 0;
       swayY = 0;
+      swayDueX = 0;
+      swayDueY = 0;
       return;
     }
 
@@ -443,10 +467,10 @@ export function createViewmodel(viewSurface) {
         const dYaw = shortestAngleDelta(lastLookYaw, yaw);
         const dPitch = pitch - lastLookPitch;
         if (Math.abs(dYaw) > 0.01 && Math.abs(dYaw) < 90) {
-          swayX = clamp(swayX - dYaw * 0.55 * swayAmp, -18 * swayAmp, 18 * swayAmp);
+          swayDueX = clamp(swayX + swayDueX - dYaw * 0.55 * swayAmp, -18 * swayAmp, 18 * swayAmp) - swayX;
         }
         if (Math.abs(dPitch) > 0.01 && Math.abs(dPitch) < 60) {
-          swayY = clamp(swayY + dPitch * 0.45 * swayAmp, -14 * swayAmp, 14 * swayAmp);
+          swayDueY = clamp(swayY + swayDueY + dPitch * 0.45 * swayAmp, -14 * swayAmp, 14 * swayAmp) - swayY;
         }
       }
       lastLookYaw = yaw;
@@ -454,6 +478,8 @@ export function createViewmodel(viewSurface) {
     } else if (swayAmp <= 0) {
       swayX = 0;
       swayY = 0;
+      swayDueX = 0;
+      swayDueY = 0;
     }
 
     const itemChanged = vm.itemId !== lastItemId;
@@ -469,6 +495,8 @@ export function createViewmodel(viewSurface) {
     lastItemId = vm.itemId;
     lastClip = vm.clip;
     currentVm = vm;
+    vmAt = now;
+    vmRuns = view?.clock?.advancing === true;
 
     const scale = Number(vm.scale ?? 1);
     const bob = Number(vm.bobAmplitude ?? 1);
