@@ -395,13 +395,28 @@ public sealed class VoxelPropTests
             reloadedRenderer.Show(SceneFor(reloadedRunner, areaA), emptyFacts);
             Assert.Equal(ceilBefore, reloadedRenderer.MaterialAt(12, 8, 12));
             Assert.Equal(outerBefore, reloadedRenderer.MaterialAt(0, 4, 12));
+            Assert.DoesNotContain(doorKeyA, reloadedState!.Features.BrokenDoors);
+            Assert.DoesNotContain(doorKeyA, reloadedState.OpenedDoors);
+            Assert.Contains(reloadedState.Features.VoxelCarves, c => c.Area == areaB.QualifiedId);
 
-            // R12320-1 part 2: Entering area_b now consumes area_b's queued carve and breaks area_b's door!
-            runner.Execute("goto-b", DeterministicRandom.Shared);
-            renderer.Show(SceneFor(runner, areaB), emptyFacts);
-            Assert.Contains(doorKeyB, state.Features.BrokenDoors);
-            Assert.Contains(doorKeyB, state.OpenedDoors);
-            Assert.DoesNotContain(state.Features.VoxelCarves, c => c.Area == areaB.QualifiedId);
+            // R12320-1 & R12320-5: Entering area_b on the RESTORED run consumes area_b's persisted carve, breaks area_b's door once, and leaves area_a untouched!
+            reloadedRunner.Execute("goto-b", DeterministicRandom.Shared);
+            reloadedRenderer.Show(SceneFor(reloadedRunner, areaB), emptyFacts);
+            Assert.Contains(doorKeyB, reloadedState.Features.BrokenDoors);
+            Assert.Contains(doorKeyB, reloadedState.OpenedDoors);
+            Assert.DoesNotContain(doorKeyA, reloadedState.Features.BrokenDoors);
+            Assert.DoesNotContain(doorKeyA, reloadedState.OpenedDoors);
+            Assert.DoesNotContain(reloadedState.Features.VoxelCarves, c => c.Area == areaB.QualifiedId);
+
+            // Re-saving after entering area_b must persist zero pending carves for area_b and keep B broken / A untouched.
+            List<ModuleDiagnostic> secondProblems = [];
+            CampaignState? afterBState = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(reloadedState, session.Set!)), "brk2.json", session.Set!, secondProblems);
+            Assert.Empty(secondProblems);
+            Assert.NotNull(afterBState);
+            Assert.Empty(afterBState!.Features.VoxelCarves);
+            Assert.Contains(doorKeyB, afterBState.Features.BrokenDoors);
+            Assert.Contains(doorKeyB, afterBState.OpenedDoors);
+            Assert.DoesNotContain(doorKeyA, afterBState.Features.BrokenDoors);
         });
     }
 }

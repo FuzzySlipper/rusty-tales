@@ -890,7 +890,7 @@ public sealed class FeatureState
     /// <summary>Counts sub-voxel edits so <c>VoxelAreaRenderer</c> applies incremental diffs without rebuilding the whole area (#11964).</summary>
     public ulong VoxelEditRevision { get; set; }
 
-    /// <summary>The cuts since the host last took them, for what lies loose in the area. Not saved.</summary>
+    /// <summary>The cuts since the host last took them, for doors and what lies loose in the targeted area. Saved when non-empty.</summary>
     public List<VoxelCarve> VoxelCarves { get; } = [];
 
     /// <summary>Saved ordered signed-density sculpting brushes per area qualified ID from <c>sculpt_voxels</c> and smooth <c>carve_voxels</c>.</summary>
@@ -1046,6 +1046,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         VoxelRuns.Write(writer, "voxel_falls", state.VoxelFalls);
         state.KeepFallenPieces?.Invoke();
         VoxelRuns.WritePieces(writer, "fallen_pieces", state.FallenPieces);
+        WriteVoxelCarves(writer, state.VoxelCarves);
         if (state.VoxelEditRevision > 0)
         {
             writer.WriteNumber("voxel_edit_revision", state.VoxelEditRevision);
@@ -1193,6 +1194,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         VoxelRuns.Read(json, "voxel_cuts", state.VoxelEdits);
         VoxelRuns.Read(json, "voxel_falls", state.VoxelFalls);
         VoxelRuns.ReadPieces(json, "fallen_pieces", state.FallenPieces);
+        ReadVoxelCarves(json, state.VoxelCarves, rules);
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
         {
             state.VoxelEditRevision = vRev;
@@ -2490,6 +2492,67 @@ public sealed class FeaturesSection : StateSection<FeatureState>
     }
 
     private static readonly string[] AtmosphereBlocks = ["fog", "bloom", "wind", "precipitation"];
+
+    private static void WriteVoxelCarves(Utf8JsonWriter writer, List<VoxelCarve> carves)
+    {
+        if (carves.Count == 0)
+        {
+            return;
+        }
+
+        writer.WritePropertyName("voxel_carves");
+        writer.WriteStartArray();
+        foreach (VoxelCarve carve in carves)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("area", carve.Area);
+            writer.WriteNumber("x", carve.X);
+            writer.WriteNumber("y", carve.Y);
+            writer.WriteNumber("z", carve.Z);
+            writer.WriteNumber("radius", carve.Radius);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void ReadVoxelCarves(JsonElement json, List<VoxelCarve> carves, RuleSet rules)
+    {
+        if (!json.TryGetProperty("voxel_carves", out JsonElement list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (JsonElement item in list.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object
+                || !item.TryGetProperty("area", out JsonElement areaEl) || areaEl.ValueKind != JsonValueKind.String
+                || !item.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number
+                || !item.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number
+                || !item.TryGetProperty("z", out JsonElement zEl) || zEl.ValueKind != JsonValueKind.Number
+                || !item.TryGetProperty("radius", out JsonElement rEl) || rEl.ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            string areaId = areaEl.GetString()!;
+            if (rules.Find(DefinitionTypes.Area, areaId, out _) is null)
+            {
+                continue;
+            }
+
+            double x = xEl.GetDouble();
+            double y = yEl.GetDouble();
+            double z = zEl.GetDouble();
+            double radius = rEl.GetDouble();
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z) || !double.IsFinite(radius) || radius <= 0)
+            {
+                continue;
+            }
+
+            carves.Add(new VoxelCarve(areaId, x, y, z, radius));
+        }
+    }
 
     private static void WriteVoxelDensityBrushes(Utf8JsonWriter writer, Dictionary<string, List<VoxelDensityBrush>> brushesByArea)
     {
