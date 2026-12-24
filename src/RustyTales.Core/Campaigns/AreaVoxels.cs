@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 
@@ -190,6 +192,15 @@ public sealed class AreaVoxels
 
     /// <summary>Reads <paramref name="area"/>'s checked <c>voxels</c> block over a <paramref name="width"/> by <paramref name="height"/> map.</summary>
     public static AreaVoxels Read(Definition area, string surfacesId, int width, int height)
+    {
+        // An area is asked for by one or two surface sets and its one size, so its readings stay with its definition.
+        ConcurrentDictionary<(string, int, int), AreaVoxels> read = Readings.GetValue(area, static _ => new());
+        return read.GetOrAdd((surfacesId, width, height), static (key, from) => Parse(from, key.Item1, key.Item2, key.Item3), area);
+    }
+
+    private static readonly ConditionalWeakTable<Definition, ConcurrentDictionary<(string, int, int), AreaVoxels>> Readings = [];
+
+    private static AreaVoxels Parse(Definition area, string surfacesId, int width, int height)
     {
         JsonElement voxels = area.Json.GetProperty("voxels");
         int resolution = Integer(voxels, "resolution", 8);

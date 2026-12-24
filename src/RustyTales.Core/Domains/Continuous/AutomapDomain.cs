@@ -354,6 +354,13 @@ public sealed class AutomapDomain : ITalesDomain
             : null;
         SpatialVec3 eye = new(px, pz + eyeH, py);
 
+        // Each unexplored cell in reach costs a sight line, and the clock asks every step whether or not anything moved.
+        Look? look = session is null ? null : new Look(bits, bits.ExploredCount(), eye, runner.Continuous.CollisionVersion);
+        if (look is not null && look == runner.Continuous.LastSweep)
+        {
+            return added;
+        }
+
         for (int cy = minY; cy <= maxY; cy++)
         {
             for (int cx = minX; cx <= maxX; cx++)
@@ -391,8 +398,12 @@ public sealed class AutomapDomain : ITalesDomain
             }
         }
 
+        runner.Continuous.LastSweep = look is null ? null : look with { Explored = bits.ExploredCount() };
         return added;
     }
+
+    /// <summary>One look around: the cells known before it, where from, and what stood in the way.</summary>
+    internal sealed record Look(AreaAutomapBits Bits, int Explored, SpatialVec3 Eye, (ISpatialSession? Session, int Rebuilds, int Doors, long Place) Collision);
 
     private static (double X, double Y, double Z, double EyeHeight) PartyPosition(CampaignRunner runner, Definition area)
     {

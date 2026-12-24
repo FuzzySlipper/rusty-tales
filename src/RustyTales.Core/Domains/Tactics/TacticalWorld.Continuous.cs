@@ -91,14 +91,18 @@ internal sealed partial class TacticalWorld
             return (true, null);
         }
 
-        WorldPoint eye = EyePointOf(from);
-        WorldPoint center = CenterPointOf(to);
-        if (!_context.Runner.World.InSight(eye, center))
+        if (_readOnly && _sights.TryGetValue((from, to), out (bool, string?) known))
         {
-            return (false, "wall");
+            return known;
         }
 
-        return (true, null);
+        (bool, string?) sight = _context.Runner.World.InSight(EyePointOf(from), CenterPointOf(to)) ? (true, null) : (false, "wall");
+        if (_readOnly)
+        {
+            _sights[(from, to)] = sight;
+        }
+
+        return sight;
     }
 
     /// <summary>World-unit 3D target shape evaluation with elevation tolerance, sphere AoE, and <c>CastSegment</c> LOS.</summary>
