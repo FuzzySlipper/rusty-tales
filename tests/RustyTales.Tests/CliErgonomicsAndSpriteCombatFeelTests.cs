@@ -364,8 +364,14 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
             view.Show(session);
             Assert.False(view.IsTacticalBodyHitFlashing("foe"));
 
+            // What the player's body does is shown at once; time passing with nothing of theirs in it may wait.
+            Assert.True(session.TakePlayerMoment());
+            session.AdvanceClock(engine, 1, 0.05);
+            Assert.False(session.TakePlayerMoment());
+
             Assert.True(debug.Act("""{"action":"play","command":"release"}""").Succeeded);
             session.AdvanceClock(engine, 4, 0.05);
+            Assert.True(session.TakePlayerMoment());
 
             Assert.Equal(1, session.RealtimeHitSeq);
             Assert.Equal(55, session.RealtimeHitStopMs);

@@ -174,6 +174,33 @@ internal static class GameCommands
         return true;
     }
 
+    /// <summary>
+    /// Whether <paramref name="input"/> only steers the body the player walks: a page sends a turn and a pitch every
+    /// frame the mouse moves. The scene follows it at once, and the UI has nothing new to say about it.
+    /// </summary>
+    public static bool IsSteering(in ProductInputEvent input)
+    {
+        if (input.ValueKind != InputValueKind.ProductPayload || !input.Intent.Span.SequenceEqual(CommandIntentUtf8))
+        {
+            return false;
+        }
+
+        try
+        {
+            using JsonDocument payload = JsonDocument.Parse(input.PayloadData);
+            return payload.RootElement is { ValueKind: JsonValueKind.Object } root
+                && root.TryGetProperty("action", out JsonElement action) && action.ValueEquals("play")
+                && root.TryGetProperty("command", out JsonElement command) && command.ValueKind == JsonValueKind.String
+                && command.GetString()!.Split(' ', 2)[0] is "turn" or "pitch";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly byte[] CommandIntentUtf8 = Encoding.UTF8.GetBytes(CommandIntent);
+
     private static bool HandlePickViewport(GameSession session, IEngineContext engine, JsonElement payload, SceneView? view)
     {
         if (view is null || session.Screen != Screen.Play || session.Runner is null)
