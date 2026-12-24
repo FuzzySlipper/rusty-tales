@@ -178,6 +178,7 @@ public sealed class VoxelKitTests
             command("scorch-some", () => { scorch(0.4); });
             command("dim", () => { op({ op: "set_light", id: lights()[0]!.id, on: false }); });
             command("lamps", () => { say(lights().map((l) => `${l.id}=${l.on}`).join(" ")); });
+            command("before-panel", () => { say(light_at(4.5, 1.9) > 0.2 ? "light" : "dark"); });
             command("show-lamp", () => { op({ op: "set_voxel_piece", id: "panel", piece: "lamp" }); });
             command("show-none", () => { op({ op: "set_voxel_piece", id: "panel", piece: null }); });
             command("show-written", () => { op({ op: "set_voxel_piece", id: "panel", reset: true }); });
@@ -875,6 +876,18 @@ public sealed class VoxelKitTests
         Place place = Load(scratch, Dug, Dressed + Rock + Panel.Replace("vent", "lamp", StringComparison.Ordinal), style: "", pieces: guarded);
         CampaignRunner runner = Start(place.Set);
         Assert.Equal(lit, string.Join(" ", PlaceMeshDomain.ActiveLights(runner, place.Area).Select(light => light.Id)));
+    }
+
+    [Fact]
+    public void APiecesLampLightsThePlaceBeforeItForTheRulesToo()
+    {
+        using TempModules scratch = new();
+        string lamp = Panel.Replace("vent", "lamp", StringComparison.Ordinal);
+        Place place = Load(scratch, Dug, Dressed + Rock + lamp, style: "", area: """, "lighting": { "ambient": "0.1" }""");
+        CampaignRunner runner = Start(place.Set);
+        Assert.Equal("light", Say(runner, "before-panel"));
+        Say(runner, "dim");
+        Assert.Equal("dark", Say(runner, "before-panel"));
     }
 
     // ---- doors ----
