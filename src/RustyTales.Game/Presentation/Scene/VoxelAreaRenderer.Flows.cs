@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rusty.Engine;
 using RustyTales.Core.Domains.Flows;
 
@@ -14,7 +15,6 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>Metres a second that the front of a charge throws a door with at the least.</summary>
     private const float SlowestDoor = 3f;
 
-    private readonly ulong _flashId;
     private readonly SceneEye _eye;
     private VoxelFlows? _flows;
 
@@ -40,9 +40,8 @@ public sealed partial class VoxelAreaRenderer
                 new VoxelAddress(0, VoxelField.Bottom, 0),
                 ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
                 _voxels!.Resolution,
-                new VoxelMatters(_surfaceSet!, _slots, Slot, DensityOf, _breaks is not null),
-                _eye,
-                _flashId);
+                SlotMatters,
+                _eye);
         }
 
         _flows.Follow(_breaks);
@@ -113,6 +112,7 @@ public sealed partial class VoxelAreaRenderer
         List<VoxelLump> lumps = [];
         List<VoxelEdit> stood = [];
         List<VoxelDoorSpec>? doors = null;
+        List<BlastBreak> gone = [];
         Dictionary<(long, long, long, uint), (List<VoxelAddress> Voxels, Vector3 At, Vector3 Velocity)> parts = [];
         int side = Math.Max(2, (int)(LumpSize * _voxels!.Resolution));
         foreach (BlastBreak broken in breaks.Span)
@@ -129,6 +129,7 @@ public sealed partial class VoxelAreaRenderer
                 (List<VoxelAddress> voxels, Vector3 sum, Vector3 speeds) = parts.TryGetValue(key, out var part) ? part : ([], Vector3.Zero, Vector3.Zero);
                 voxels.Add(at);
                 parts[key] = (voxels, sum + broken.Position, speeds + broken.Velocity);
+                gone.Add(broken);
             }
         }
 
@@ -149,7 +150,7 @@ public sealed partial class VoxelAreaRenderer
         }
 
         SoundCut(lumps.SelectMany(lump => lump.Voxels.Select(at => (at, lump.Slot))));
-        _flows!.Shatter(lumps);
+        _flows!.Blasts!.Shatter(CollectionsMarshal.AsSpan(gone));
         VoxelEdit[] dust = [.. _breaks.Throw(lumps).SelectMany(lump => lump.Voxels).Select(at => new VoxelEdit(VoxelEditKind.Clear, at, 0))];
         if (dust.Length > 0)
         {
@@ -187,7 +188,10 @@ public sealed partial class VoxelAreaRenderer
         {
             float speed = broken.Velocity.Length();
             Vector3 velocity = speed is > 0 and < SlowestDoor ? broken.Velocity * (SlowestDoor / speed) : broken.Velocity;
-            lumps.Add(new VoxelLump([.. voxels], SlotOf(doors[at]), broken.Position, velocity));
+            VoxelLump lump = new([.. voxels], SlotOf(doors[at]), broken.Position, velocity);
+            lumps.Add(lump);
+            (Vector3 min, Vector3 max) = SlabOf(doors[at]);
+            _flows.Blasts!.Shatter(lump, (max - min) / 2);
         }
 
         ctx.Runner.State.Features.PresentationRevision++;

@@ -1,5 +1,7 @@
 using System.Numerics;
 using Rusty.Engine;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -26,9 +28,9 @@ public sealed partial class VoxelAreaRenderer
         _sounding.Clear();
         foreach ((VoxelBlock block, uint slot) in _slots)
         {
-            if (_sounds.MaterialOf(_shown!.Rules, _shown.Set, _surfaceSet!, VoxelMatters.SurfaceOf(block)) is uint material)
+            if (SlotMatters[slot].Sounds is ImpactMaterial sound)
             {
-                _sounding[slot] = material;
+                _sounding[slot] = _sounds.MaterialOf(SceneResources.Of(_shown!.Rules, _shown.Set), sound, SurfaceSounds.HitsOf(_shown.Rules, _surfaceSet!, VoxelMatters.SurfaceOf(block)));
             }
         }
 
@@ -66,7 +68,7 @@ public sealed partial class VoxelAreaRenderer
                 ((sum / count) + new Vector3(0.5f)) / resolution,
                 material,
                 0,
-                volume * DensityOf(part.Key),
+                volume * SlotMatters.DensityOf(part.Key),
                 MathF.Cbrt(volume),
                 CutSpeed));
         }

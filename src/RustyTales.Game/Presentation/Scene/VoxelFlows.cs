@@ -41,6 +41,11 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
     private const float WaterDensity = 1000f;
 
+    /// <summary>At how many spots a current sparks, at the most, and how many sparks fly at each.</summary>
+    private const int MostSparked = 40;
+    private const uint SparksEach = 12;
+    private const float SparkSpeed = 3f;
+
     private const int SavedCell = AreaFlowState.StandingCell;
 
     private readonly IEngineContext _engine;
@@ -50,6 +55,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly FlowState _state;
     private readonly VoxelPlace _place;
     private readonly WaterLook? _look;
+    private readonly WaterPresentation? _spray;
     private readonly RendererSettingsRequest? _before;
     private readonly EngineSources<SmokeEmitter> _smoking = new();
     private readonly EngineSources<WaterEmitter> _running = new();
@@ -59,15 +65,14 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly FlowNoise? _falling;
     private readonly VoxelMatters _matters;
     private readonly VoxelFire? _fire;
-    private readonly ulong _flashId;
     private VoxelBlasts? _blasts;
+    private uint _told;
     private VoxelBreaks? _breaks;
-    private ulong _shocks;
+    private ulong _sparks;
     private float _sinceListened = ListenSeconds;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
-    /// <param name="flashId">The light of a charge that goes off.</param>
     public VoxelFlows(
         IEngineContext engine,
         CampaignRunner runner,
@@ -77,10 +82,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         (uint Width, uint Height, uint Depth) size,
         int resolution,
         VoxelMatters matters,
-        SceneEye eye,
-        ulong flashId)
+        SceneEye eye)
     {
-        (_engine, _runner, _definition, Session, _matters, _eye, _flashId) = (engine, runner, area, session, matters, eye, flashId);
+        (_engine, _runner, _definition, Session, _matters, _eye) = (engine, runner, area, session, matters, eye);
         _flows = AreaFlows.Of(area)!;
         _state = FlowsDomain.StateOf(runner.State.Domains);
         AreaFlowState kept = _state.For(area);
@@ -98,6 +102,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
             _look = new WaterLook(engine, water);
             engine.PlaceWater.Present(_place, _look.Surface, _look.Falls);
+            _spray = new WaterPresentation(engine, _place);
         }
 
         if (_flows.Smoke is SmokeRules smoke)
@@ -141,7 +146,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         }
 
         _blasts?.Dispose();
-        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _flashId) : null;
+        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _matters.Table.Splinters) : null;
+        _told = 0;
     }
 
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
@@ -158,6 +164,12 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public void Step(float seconds)
     {
         _matters.Follow();
+        if (_told != _matters.Count)
+        {
+            _told = _matters.Count;
+            _matters.Table.Tell(_engine, _place, _fire?.Burning, _blasts?.Blast);
+        }
+
         long now = _runner.State.Clock.ElapsedMs;
         _smoking.Match(_state.SmokeIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
             (source, id) => _engine.Smoke.SetSource(_place, new SmokeSource(id, source.Box.EngineMiddle(), source.Box.EngineHalf(), (float)source.Heat * WattsPerKilowatt, (float)source.Smoke, source.Heat > 0 ? Radiant : 0)),
@@ -178,9 +190,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         kept.Puffs.Clear();
         kept.Pours.Clear();
-        if (_look is not null)
+        if (_spray is not null)
         {
-            _look.Spray(_place, now);
+            _spray.Update(seconds);
             PlaceWaterReadout water = _engine.PlaceWater.Read(_place);
             VoxelAreaRenderer.Costs["water.m3"] = water.Volume;
             VoxelAreaRenderer.Costs["water.moving_cells"] = water.Moving;
@@ -196,8 +208,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         }
 
         // What a charge lights is lit in the same step.
-        _blasts?.Step(kept, _definition, _matters, seconds, WentOff);
-        _fire?.Step(_state, _definition, _matters, seconds);
+        _blasts?.Step(kept, _definition, seconds, WentOff);
+        _fire?.Step(_state, _definition, seconds);
         _sinceListened += seconds;
         if (_sinceListened >= ListenSeconds)
         {
@@ -248,8 +260,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>What blasts broke since the last time.</summary>
     public ReadOnlyMemory<BlastBreak> Broken() => _blasts?.Breaks() ?? default;
 
-    /// <summary>Shows the splinters of what a blast broke.</summary>
-    public void Shatter(IReadOnlyList<VoxelLump> lumps) => _blasts?.Shatter(lumps);
+    /// <summary>What blasts are drawn and break with, or null in an area without any.</summary>
+    public VoxelBlasts? Blasts => _blasts;
 
     public AirAt Air(WorldPoint at)
     {
@@ -278,8 +290,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet)
     {
         VoxelPlaceShockResult shock = _engine.VoxelPlace.TraceShock(
-            new VoxelPlaceShockRequest(_place, from.InEngine(), (float)reach, _matters.Conducting.ToArray()) with { Points = feet.Select(EnginePlaces.InEngine).ToArray() });
-        BlastEffects.Spark(_engine, shock.Shocked.Span, ++_shocks << 32);
+            new VoxelPlaceShockRequest(_place, from.InEngine(), (float)reach, _matters.Table.Conducting) with { Points = feet.Select(EnginePlaces.InEngine).ToArray() });
+        Spark(shock.Shocked.Span);
         return [.. shock.Points.ToArray().Select(point => point.Reached ? point.Distance : (double?)null)];
     }
 
@@ -305,10 +317,21 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _engine.RendererSettings.Set(_engine.RendererSettings.Read().Requested with { VolumetricFog = before.VolumetricFog });
         }
 
+        _spray?.Dispose();
         _blasts?.Dispose();
         _fire?.Dispose();
         _place.Dispose();
         _look?.Dispose();
+    }
+
+    /// <summary>Sparks where a current ran, over as much of it as is worth drawing.</summary>
+    private void Spark(ReadOnlySpan<VoxelPlaceShocked> reached)
+    {
+        int every = 1 + (reached.Length / MostSparked);
+        for (int i = 0; i < reached.Length; i += every)
+        {
+            _engine.Presentation.EmitParticles(ParticleEffects.Sparks(reached[i].At, Vector3.UnitY, ++_sparks, SparksEach, SparkSpeed));
+        }
     }
 
     private void WentOff(BlastCharge charge, Vector3 at)
@@ -324,7 +347,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     {
         if (_fire is not null)
         {
-            _state.For(_definition).Burning = _fire.Burning();
+            _state.For(_definition).Burning = _fire.Alight();
         }
 
         if (_flows.Water is null)
@@ -375,23 +398,15 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         private const float RippleScale = 0.35f, FallRippleScale = 0.9f, Bends = 0.35f, DepthScale = 2f, FoamScale = 0.7f, RippleRepeat = 2f, Shoreline = 0.08f;
         private const float ShallowOver = 2.4f, FallOver = 1.5f;
 
-        private const long SprayEveryMs = 66;
-        private const float LeastFlow = 0.01f, DropsPerFlow = 14f, MostDrops = 9f, Bounce = 0.22f, SprayLife = 0.7f, DropSmall = 0.05f, DropGrown = 0.34f, OverFloor = 0.05f, DropFall = -4f;
-        private static readonly Color Drops = new(0.75f, 0.85f, 0.88f, 0.4f);
-
         private readonly IEngineContext _engine;
         private readonly RenderResource _ripples;
         private readonly RenderResource _foam;
-        private readonly RenderResource _drop;
-        private long _sprayed;
-        private ulong _seed;
 
         public WaterLook(IEngineContext engine, WaterRules rules)
         {
             _engine = engine;
             _ripples = Picture("flows-ripples.png", WaterPictures.Ripples(), WaterPictures.Size, TextureColorSpace.Linear);
             _foam = Picture("flows-foam.png", WaterPictures.Foam(), WaterPictures.Size, TextureColorSpace.Linear);
-            _drop = Picture("flows-drop.png", WaterPictures.Drop(), WaterPictures.DropSize, TextureColorSpace.Srgb);
             Vector3 deep = Linear(rules.Color) / ShallowOver;
             Color Of(Vector3 color) => new(Math.Min(1, color.X), Math.Min(1, color.Y), Math.Min(1, color.Z), 1);
             Vector3 through = Vector3.Normalize(deep + new Vector3(1e-3f)) * 0.5f + new Vector3(0.25f);
@@ -409,56 +424,12 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         public Material Falls { get; }
 
-        /// <summary>Drops where falling water strikes, as many as there is of it and as fast as it comes.</summary>
-        public void Spray(VoxelPlace place, long nowMs)
-        {
-            if (nowMs - _sprayed < SprayEveryMs)
-            {
-                return;
-            }
-
-            _sprayed = nowMs;
-            foreach (PlaceWaterStream stream in _engine.PlaceWater.ReadStreams(place).Span)
-            {
-                if (!stream.Strikes || stream.Flow < LeastFlow)
-                {
-                    continue;
-                }
-
-                uint drops = (uint)Math.Clamp(1 + (stream.Flow * DropsPerFlow), 1, MostDrops);
-                float up = stream.Speed * Bounce;
-                _engine.Presentation.EmitParticles(new PresentationParticleDescriptor
-                {
-                    SignalId = "tales.flows.spray",
-                    Visible = true,
-                    Anchor = new() { Kind = PresentationAnchorKind.World, Position = stream.To + new Vector3(0, OverFloor, 0) },
-                    Visual = PresentationParticleVisual.Billboard,
-                    Sprite = _drop,
-                    SpriteFrameCount = 1,
-                    SizeMode = PresentationParticleSizeMode.World,
-                    BurstCount = drops,
-                    MaxParticles = drops,
-                    LifetimeMinSeconds = SprayLife / 2,
-                    LifetimeMaxSeconds = SprayLife,
-                    VelocityMin = new(-up, up / 2, -up),
-                    VelocityMax = new(up, up * 1.5f, up),
-                    Acceleration = new(0, DropFall, 0),
-                    SoftnessMetres = DropGrown / 2,
-                    Lit = true,
-                    Seed = _seed++,
-                    SizeCurve = new PresentationParticleScalarKey[] { new(0, DropSmall), new(1, DropGrown) },
-                    ColorCurve = new PresentationParticleColorKey[] { new(0, Drops), new(1, Drops with { A = 0 }) },
-                });
-            }
-        }
-
         public void Dispose()
         {
             Surface.Dispose();
             Falls.Dispose();
             _ripples.Dispose();
             _foam.Dispose();
-            _drop.Dispose();
         }
 
         private Material Make(float roughness, float alpha, float ripples, bool both, MaterialWater water) =>

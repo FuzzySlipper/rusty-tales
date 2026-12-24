@@ -405,6 +405,9 @@ internal sealed class SceneView : IDisposable
 
     internal ImpactSounds Sounds => _sounds;
 
+    /// <summary>The voxels that muffle and echo what is heard now, or null.</summary>
+    internal SpatialSession? HeardThrough { get; private set; }
+
     /// <summary>Live spatial streaming and GPU pooling counters for the active area (used by debug telemetry and checks).</summary>
     internal SceneStreamingStats StreamingStats
     {
@@ -931,6 +934,7 @@ internal sealed class SceneView : IDisposable
             _sounds.Leave();
         }
 
+        HearThrough(_showingOverhead ? null : _areaRenderer?.CollisionSession);
         if (!_showingCombat)
         {
             _combat.Leave();
@@ -2275,6 +2279,28 @@ internal sealed class SceneView : IDisposable
         return partyBody.Actors.TryGetValue(leaderId, out ActorState? leaderActor)
             ? leaderActor.Action
             : null;
+    }
+
+    /// <summary>
+    /// Names what stands between a sound and the ear, or nothing, where sounds are only quieter farther off. The ear is the
+    /// camera's, so an area seen from above is not heard through its own ceilings.
+    /// </summary>
+    private void HearThrough(SpatialSession? walls)
+    {
+        if (walls == HeardThrough)
+        {
+            return;
+        }
+
+        HeardThrough = walls;
+        if (walls is null)
+        {
+            _engine.Audio.ClearAcousticSpace();
+        }
+        else
+        {
+            _engine.Audio.SetAcousticSpace(walls);
+        }
     }
 
     private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)

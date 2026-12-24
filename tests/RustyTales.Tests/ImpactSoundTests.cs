@@ -41,6 +41,7 @@ public sealed class ImpactSoundTests
         command("jar", () => { op({ op: "strike", pos: [1, 2, 0.5], like: "glass", kilograms: 0.5, speed: 4 }); });
         command("bone", () => { op({ op: "strike", pos: [1, 2, 0.5], like: "bone", kilograms: 0.7, speed: 4 }); });
         command("to-shed", () => { op({ op: "apply", do: { op: "teleport_party", area: "yard:shed", at: [0, 0], facing: "east" } }); });
+        command("to-loft", () => { op({ op: "apply", do: { op: "teleport_party", area: "yard:loft", at: [0, 0], facing: "east" } }); });
         command("to-porch", () => { op({ op: "apply", do: { op: "teleport_party", area: "yard:porch", at: [0, 0], facing: "east" } }); });
         command("bad-surface", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "gold", kilograms: 2, speed: 3 }); });
         command("bad-both", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "iron", like: "metal", kilograms: 2, speed: 3 }); });
@@ -75,6 +76,11 @@ public sealed class ImpactSoundTests
                 "continuous": { "bounds": { "min": [0, 0, 0], "max": [4, 3, 2] }, "eye_height": 1.5 },
                 "map": ["+--+--+--+--+", "|           |", "+  +  +  +  +", "|        |  |", "+  +  +  +  +", "|           |", "+--+--+--+--+"],
                 "entries": { "start": { "at": [0, 1], "facing": "east" } }
+              },
+              {
+                "type": "area", "id": "loft", "name": "Loft", "renderer": "voxels", "camera": { "preset": "overhead" },
+                "voxels": { "surfaces": "set", "walls": "plate", "floors": "clay", "ceiling": 16 },
+                "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } }
               },
               { "type": "area", "id": "shed", "name": "Shed", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               { "type": "area", "id": "porch", "name": "Porch", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
@@ -165,6 +171,36 @@ public sealed class ImpactSoundTests
             Assert.Equal(0.7f, view.Sounds.LastStrike!.Value.Mass);
 
             void Do(string command)
+            {
+                session.Execute(engine, command);
+                view.Show(session);
+            }
+        });
+    }
+
+    [Fact]
+    public void WallsStandBetweenASoundAndTheEarOnlyWhereTheEarIsAmongThem()
+    {
+        using TempModules scratch = new();
+        List<string> containers = Pack(scratch, Write(scratch, Silent));
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("yard", "1").Succeeded);
+            using SceneView view = new(engine, library);
+            view.Show(session);
+            Assert.NotNull(view.HeardThrough);
+            Go("to-shed");
+            Assert.Null(view.HeardThrough);
+
+            // Of voxels too, but seen from over its ceiling.
+            Go("to-loft");
+            Assert.Null(view.HeardThrough);
+
+            void Go(string command)
             {
                 session.Execute(engine, command);
                 view.Show(session);

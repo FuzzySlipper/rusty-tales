@@ -86,7 +86,8 @@ public sealed record FireRules(double From, long EveryMs, FlowSound? Sound)
 /// <param name="Throws">How many times as hard as it would one throws loose things and people.</param>
 /// <param name="From">The kilopascals of a front from which it hurts.</param>
 /// <param name="Full">The kilopascals from which it does all of the event's damage.</param>
-public sealed record BlastRules(double Throws, double From, double Full)
+/// <param name="Volume">How loud the Engine's own bang is, 0 for none.</param>
+public sealed record BlastRules(double Throws, double From, double Full, double Volume)
 {
     /// <summary>The share of a charge's damage that a front of so many kilopascals does.</summary>
     public double Share(double pressure) =>
@@ -153,7 +154,8 @@ public sealed class AreaFlows
             Blasts = new BlastRules(
                 blasts.OptionalDouble("throws") ?? DefaultThrows,
                 hurts?.OptionalDouble("from") ?? DefaultBlastHurts,
-                hurts?.OptionalDouble("full") ?? DefaultBlastFull);
+                hurts?.OptionalDouble("full") ?? DefaultBlastFull,
+                blasts.OptionalDouble("volume") ?? 1);
         }
 
         if (json.TryGetProperty("wading", out JsonElement wading))

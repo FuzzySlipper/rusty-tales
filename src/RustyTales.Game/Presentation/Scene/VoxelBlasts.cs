@@ -35,10 +35,9 @@ internal sealed class VoxelBlasts : IDisposable
     private readonly BlastRules _rules;
     private readonly Blast _blast;
     private readonly DynamicsWorld? _ownWorld;
-    private readonly BlastEffects _effects;
+    private readonly BlastPresentation _effects;
     private readonly List<Charge> _charges = [];
     private readonly Dictionary<string, BlastExposure> _exposures = new(StringComparer.Ordinal);
-    private int _toldMatters;
 
     /// <summary>A charge that went off, how long ago, and whom its front has come to.</summary>
     private sealed class Charge(BlastCharge what, Vector3 at)
@@ -50,25 +49,28 @@ internal sealed class VoxelBlasts : IDisposable
     }
 
     /// <param name="world">What lies and falls in the area, which it throws; null where nothing does.</param>
-    public VoxelBlasts(IEngineContext engine, CampaignRunner runner, BlastRules rules, VoxelPlace place, DynamicsWorld? world, ulong lightId)
+    /// <param name="splinters">What flies of a material slot.</param>
+    public VoxelBlasts(IEngineContext engine, CampaignRunner runner, BlastRules rules, VoxelPlace place, DynamicsWorld? world, Func<uint, BlastSplinters> splinters)
     {
         (_engine, _runner, _rules) = (engine, runner, rules);
         _ownWorld = world is null ? engine.Dynamics.CreateWorld(new DynamicsWorldConfig(Vector3.Zero)) : null;
-        _blast = engine.Blast.Create(new BlastCreateRequest(place, world ?? _ownWorld!) with { Throws = (float)rules.Throws });
-        _effects = new BlastEffects(engine, lightId);
+        _blast = engine.Blast.Create(new BlastCreateRequest(place, world ?? _ownWorld!) with
+        {
+            Throws = (float)rules.Throws,
+            Silent = rules.Volume <= 0,
+            Volume = (float)rules.Volume,
+        });
+        _effects = new BlastPresentation(engine, new BlastLook { Splinters = splinters });
     }
+
+    /// <summary>For who tells it what the voxels are of.</summary>
+    public Blast Blast => _blast;
 
     /// <summary>Sets off what play let go off since, and tells the state's fronts and pushes whom the air comes to.</summary>
     /// <param name="wentOff">Told of each charge as it goes off.</param>
-    public void Step(AreaFlowState state, Definition area, VoxelMatters matters, float seconds, Action<BlastCharge, Vector3> wentOff)
+    public void Step(AreaFlowState state, Definition area, float seconds, Action<BlastCharge, Vector3> wentOff)
     {
-        if (_toldMatters < matters.Blasts.Count)
-        {
-            _engine.Blast.SetMatters(_blast, [.. matters.Blasts.Skip(_toldMatters)]);
-            _toldMatters = matters.Blasts.Count;
-        }
-
-        _effects.Step(seconds);
+        _effects.Update(seconds);
         foreach (Charge charge in _charges)
         {
             charge.Age += seconds;
@@ -78,7 +80,7 @@ internal sealed class VoxelBlasts : IDisposable
         {
             Vector3 at = charge.At.InEngine();
             _engine.Blast.Detonate(_blast, at, (float)charge.Kilograms, (float)charge.Smoke);
-            _effects.Flash(at, (float)charge.Kilograms);
+            _effects.GoesOff(at, (float)charge.Kilograms);
             _charges.Add(new Charge(charge, at));
             wentOff(charge, at);
         }
@@ -110,8 +112,11 @@ internal sealed class VoxelBlasts : IDisposable
     /// <summary>What broke since the last call.</summary>
     public ReadOnlyMemory<BlastBreak> Breaks() => _charges.Count == 0 ? default : _engine.Blast.ReadBreaks(_blast);
 
-    /// <summary>Shows the splinters of what broke.</summary>
-    public void Shatter(IReadOnlyList<VoxelLump> lumps) => _effects.Shatter(lumps);
+    /// <summary>Shows the splinters of voxels that broke.</summary>
+    public void Shatter(ReadOnlySpan<BlastBreak> broken) => _effects.Break(broken);
+
+    /// <summary>Shows those of something that went whole, as large as twice <paramref name="half"/>.</summary>
+    public void Shatter(VoxelLump lump, Vector3 half) => _effects.Break(lump.Middle, lump.Velocity, lump.Slot, lump.Voxels.Length, half);
 
     public void Dispose()
     {

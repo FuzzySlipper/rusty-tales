@@ -58,7 +58,6 @@ internal sealed class VoxelFire : IDisposable
     private readonly FirePresentation _flames;
     private readonly EngineSources<FireEmitter> _torches = new();
     private readonly List<(Vector3 At, float Watts)> _hearths = [];
-    private int _toldMatters;
     private float _sinceChange;
     private readonly List<(Vector3 At, float Reach, float Wait)> _thrown = [];
     private readonly Random _chance = new(1);
@@ -71,6 +70,9 @@ internal sealed class VoxelFire : IDisposable
         engine.Fire.SetMatters(_fire, FuelMatter);
         _flames = new FirePresentation(engine, _fire, new FireLook { Session = session, VoxelSize = 1f / resolution });
     }
+
+    /// <summary>For who tells it what the voxels are of.</summary>
+    public Fire Burning => _fire;
 
     /// <summary>Lights again what a save says burned, from above.</summary>
     public void Relight(IReadOnlyList<VoxelBox> burning)
@@ -89,14 +91,8 @@ internal sealed class VoxelFire : IDisposable
     private static FireFlare Light(Vector3 middle, Vector3 reach) => new(middle, reach, LightJoules * 8 * reach.X * reach.Y * reach.Z);
 
     /// <summary>Hands over what play lit and put out since, and draws what burns.</summary>
-    public void Step(FlowState state, Definition area, VoxelMatters matters, float seconds)
+    public void Step(FlowState state, Definition area, float seconds)
     {
-        if (_toldMatters < matters.Fires.Count)
-        {
-            _engine.Fire.SetMatters(_fire, [.. matters.Fires.Skip(_toldMatters)]);
-            _toldMatters = matters.Fires.Count;
-        }
-
         long now = _runner.State.Clock.ElapsedMs;
         _torches.Match(state.FireIn(area).Where(source => source.RunsAt(now)), source => source.Id,
             (source, id) => _engine.Fire.SetTorch(_fire, id, source.Box.EngineMiddle(), (float)source.Heat * WattsPerKilowatt),
@@ -199,7 +195,7 @@ internal sealed class VoxelFire : IDisposable
     }
 
     /// <summary>The voxels that burn, for a save, neighbours of one row, layer or block as one box.</summary>
-    public IReadOnlyList<VoxelBox> Burning()
+    public IReadOnlyList<VoxelBox> Alight()
     {
         HashSet<(int X, int Y, int Z)> left = [];
         foreach (FireSpot spot in _engine.Fire.ReadBurning(_fire).Span)
