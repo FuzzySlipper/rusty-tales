@@ -140,6 +140,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Number of incremental <c>RefreshScene</c> calls performed when edits reused already-bound material slots (#12284).</summary>
     public int PresentationRefreshCount { get; private set; }
 
+    /// <summary>How often the Engine was told the surfaces' shapes, each time meshing the whole area again.</summary>
+    public int MaterialSurfaceConfigureCount { get; private set; }
+
     /// <summary>Readout from the most recent <c>RefreshScene</c> call, if any (#12284).</summary>
     internal VoxelScenePresentationReadout? LastPresentationReadout { get; private set; }
 
@@ -288,6 +291,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         IncrementalVoxelEditCount = 0;
         IncrementalDensityEditCount = 0;
         PresentationRefreshCount = 0;
+        MaterialSurfaceConfigureCount = 0;
         LastPresentationReadout = null;
     }
 
@@ -1003,7 +1007,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         // A slot is only given out to a block some voxel or density brush uses.
         HashSet<VoxelBlock> used = [.. _slots.Keys];
 
-        SyncMaterialSurfaces(used);
+        SyncMaterialSurfaces();
 
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))
@@ -1022,7 +1026,11 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    private void SyncMaterialSurfaces(HashSet<VoxelBlock> used)
+    /// <summary>
+    /// Tells the Engine how each surface of the set is shaped. Surfaces nothing wears yet are named too: a new list makes the
+    /// Engine mesh the whole area again, which must not wait for the first shot that scorches a wall (#12317).
+    /// </summary>
+    private void SyncMaterialSurfaces()
     {
         if (_session is null || _voxels is null || _surfaceConfigs.Count == 0)
         {
@@ -1032,7 +1040,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         VoxelSurfaceMode defaultMode = ParseSurfaceMode(_voxels.SurfaceMode);
         List<VoxelMaterialSurface> overrides = [];
         List<string> keyParts = [];
-        foreach (VoxelBlock block in used.OrderBy(b => _slots[b]))
+        foreach (string surface in _surfaceConfigs.Keys)
+        {
+            Slot(new VoxelBlock(surface));
+        }
+
+        foreach (VoxelBlock block in _slots.Keys.OrderBy(b => _slots[b]))
         {
             string primarySurface = block.Top ?? block.Bottom ?? block.Sides;
             if (!_surfaceConfigs.TryGetValue(primarySurface, out SurfaceSurfaceConfig cfg))
@@ -1061,6 +1074,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         _configuredMaterialSurfacesKey = configKey;
+        MaterialSurfaceConfigureCount++;
         _engine.Voxel.ConfigureMaterialSurfaces(new VoxelMaterialSurfaceRequest(_session, defaultMode, overrides.ToArray()));
     }
 
