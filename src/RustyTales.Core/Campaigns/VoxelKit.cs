@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -14,6 +15,22 @@ public readonly record struct VoxelPieceLayer(int From, int To, string? Material
 public readonly record struct VoxelPieceRepeat(int First, int Count);
 
 /// <summary>
+/// The light a piece gives: from which column and row of it, null for its middle; how far out of the face, in the
+/// kit's voxels, null for right in front of what stands there; and how it shines, its aim right, up and out of the face.
+/// </summary>
+public sealed record VoxelPieceLight(
+    (int Column, int Row)? At,
+    double? Out,
+    string Color,
+    float Intensity,
+    float Range,
+    string? WhenPath,
+    string Mode,
+    float Speed,
+    float MinIntensity,
+    LightBeam Beam);
+
+/// <summary>
 /// A small drawing in depth that a style lays on walls, floors and ceilings: columns from the left, rows from the
 /// bottom, and at each place its layers. What it leaves blank stays as it was.
 /// </summary>
@@ -21,10 +38,11 @@ public sealed class VoxelPiece
 {
     private readonly VoxelPieceLayer[][] _places;
 
-    public VoxelPiece(string id, int width, int height, VoxelPieceLayer[][] places, VoxelPieceRepeat columns = default, VoxelPieceRepeat rows = default, (int Width, int Height)? size = null)
+    public VoxelPiece(string id, int width, int height, VoxelPieceLayer[][] places, VoxelPieceRepeat columns = default, VoxelPieceRepeat rows = default, (int Width, int Height)? size = null, VoxelPieceLight? light = null)
     {
         Id = id;
         Size = size;
+        Light = light;
         Width = width;
         Height = height;
         _places = places;
@@ -53,6 +71,9 @@ public sealed class VoxelPiece
     /// <summary>How large it grows where there is room, or null to fill its place.</summary>
     public (int Width, int Height)? Size { get; }
 
+    /// <summary>The light it gives wherever it is laid, or null.</summary>
+    public VoxelPieceLight? Light { get; }
+
     /// <summary>What its layers are made of.</summary>
     public IReadOnlySet<string> Materials { get; }
 
@@ -79,6 +100,46 @@ public sealed class VoxelPiece
 
     /// <summary>The layers as drawn, the row counted from the bottom.</summary>
     public ReadOnlySpan<VoxelPieceLayer> Drawn(int column, int row) => _places[(row * Width) + column];
+
+    /// <summary>
+    /// Where a column and a row as drawn come to lie in the piece laid <paramref name="width"/> wide and
+    /// <paramref name="height"/> high: of those that repeat, their middle.
+    /// </summary>
+    public (double Column, double Row) Find(int column, int row, int width, int height) =>
+        (Find(column, width, Width, Columns), Find(row, height, Height, Rows));
+
+    /// <summary>How far out of the face what stands at a column and a row as drawn reaches; below 0 where it is cut into the face.</summary>
+    public int Front(int column, int row)
+    {
+        ReadOnlySpan<VoxelPieceLayer> layers = Drawn(column, row);
+        int front = Proud;
+        while (front > -Deep && !(Of(layers, front - 1) ?? front <= 0))
+        {
+            front--;
+        }
+
+        return front;
+
+        // Whether a layer fills this voxel, or null where none reaches: the last one laid decides.
+        static bool? Of(ReadOnlySpan<VoxelPieceLayer> layers, int outward)
+        {
+            bool? filled = null;
+            foreach (VoxelPieceLayer layer in layers)
+            {
+                filled = outward >= layer.From && outward < layer.To ? layer.Material is not null : filled;
+            }
+
+            return filled;
+        }
+    }
+
+    private static double Find(int at, int size, int drawn, VoxelPieceRepeat repeat)
+    {
+        int after = drawn - repeat.First - repeat.Count;
+        return repeat.Count == 0 || at < repeat.First ? at
+            : at >= drawn - after ? size - drawn + at
+            : (repeat.First + size - after - 1) / 2.0;
+    }
 
     private static bool Fits(int size, int drawn, VoxelPieceRepeat repeat) => repeat.Count > 0 ? size >= drawn - repeat.Count : size == drawn;
 
@@ -231,8 +292,21 @@ public sealed class VoxelKit
         }
 
         (int Width, int Height)? size = json.TryGetProperty("size", out JsonElement grown) ? (grown[0].GetInt32(), grown[1].GetInt32()) : null;
-        return new VoxelPiece(id, width, height, places, Range(json, "columns"), FromTheBottom(Range(json, "rows"), height), size);
+        VoxelPieceLight? shines = json.TryGetProperty("light", out JsonElement light) ? ReadLight(id, light, height) : null;
+        return new VoxelPiece(id, width, height, places, Range(json, "columns"), FromTheBottom(Range(json, "rows"), height), size, shines);
     }
+
+    private static VoxelPieceLight ReadLight(string piece, JsonElement light, int height) => new(
+        light.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), height - 1 - at[1].GetInt32()) : null,
+        light.TryGetProperty("out", out JsonElement outward) ? outward.GetDouble() : null,
+        Text(light, "color") ?? "#ffbb77",
+        (float)Number(light, "intensity", 1.5),
+        (float)Number(light, "range", 3.5),
+        light.TryGetProperty("when", out _) ? $"$.pieces.{piece}.light.when" : null,
+        Text(light, "mode") ?? "steady",
+        (float)Number(light, "speed", 1),
+        (float)Number(light, "min_intensity", 0.35),
+        LightBeam.Read(light));
 
     private static VoxelPieceRepeat Range(JsonElement piece, string side)
     {

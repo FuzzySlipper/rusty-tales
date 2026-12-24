@@ -58,9 +58,7 @@ public static class VoxelRelief
         for (int i = 0; i < changed.Length; i++)
         {
             (int x, int y) = wall.CellOf(i);
-            Edge now = map.EdgeOf(x, y, wall.Side);
-            Edge written = authored.EdgeOf(x, y, wall.Side);
-            changed[i] = now != written && !(written == Edge.Door && now == Edge.Open);
+            changed[i] = VoxelDressing.IsChanged(map, authored, x, y, wall.Side);
         }
 
         return changed;

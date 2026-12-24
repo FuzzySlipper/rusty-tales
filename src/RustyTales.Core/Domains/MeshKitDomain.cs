@@ -284,7 +284,8 @@ public sealed class MeshKitDomain : ITalesDomain
         }
     }
 
-    private static void CheckPieceLight(JsonElement light, string path, Action<string, string> report)
+    /// <summary>Reports what is wrong with the light of a kit's piece, a mesh's or a voxel one's.</summary>
+    internal static void CheckPieceLight(JsonElement light, string path, Action<string, string> report)
     {
         if (light.TryGetProperty("color", out JsonElement color) && !IsColor(color.GetString()!))
         {

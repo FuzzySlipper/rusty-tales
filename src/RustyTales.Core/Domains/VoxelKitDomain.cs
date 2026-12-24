@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
@@ -23,6 +24,20 @@ public sealed class VoxelKitDomain : ITalesDomain
         new("surface", new TextKind(), false, "What it is made of: one of the style's materials, \"main\" for the wall's own surface, or a surface of the kit's set. Without it the layer is cut away."),
     ]);
 
+    private static readonly ObjectKind LightKind = new(
+    [
+        new("at", new ListKind(new IntegerKind(), 2), false, "[column, row] of the piece, from 0 at the top left, that it shines from; of those that repeat, their middle. Defaults to the middle of the piece. Once what stands there is shot away, the light is out."),
+        new("out", new NumberKind(), false, "How far out of the face it shines from, in the kit's voxels. Defaults to right in front of what stands there."),
+        new("color", new TextKind(), false, "Light colour as #rgb or #rrggbb. Defaults to #ffbb77."),
+        new("intensity", new NumberKind(), false, "Light intensity (>= 0; defaults to 1.5)."),
+        new("range", new NumberKind(), false, "How far the light reaches, in cells (> 0; defaults to 3.5)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression; the light shines only while true."),
+        new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "\"steady\" (the default), \"flicker\", \"pulse\" or \"strobe\"."),
+        new("speed", new NumberKind(), false, "How fast the mode runs (> 0; default 1)."),
+        new("min_intensity", new NumberKind(), false, "The least share of its intensity it falls to in its mode (0..1; default 0.35)."),
+        .. LightBeam.Fields("[right, up, out] as seen from the piece's front, [0, 0, 1] (straight out of its face)"),
+    ]);
+
     private static readonly ObjectKind PieceKind = new(
     [
         new("rows", new ListKind(new TextKind()), true, "The piece seen from the front, its top row first, one character to a voxel. A space leaves the wall as it is. On a floor or a ceiling the top row lies to the north."),
@@ -33,6 +48,7 @@ public sealed class VoxelKitDomain : ITalesDomain
             new("rows", new ListKind(new IntegerKind(), 2), false, "[first, last] row, from 0 at the top, of those that repeat to fill a higher place."),
         ]), false, "Which part of the piece repeats, so that one drawing fits places of other sizes. Without it the piece is as large as it is drawn."),
         new("size", new ListKind(new IntegerKind(), 2), false, "[width, height] in voxels that a repeating piece grows to where it is set in by itself. Defaults to the whole of its place."),
+        new("light", LightKind, false, "The light it gives wherever it is laid, so that a style that sets a lamp every so often lights the room with them. set_light reaches it by its name in lights()."),
     ]);
 
     private static readonly ObjectKind TilesKind = new(
@@ -247,6 +263,15 @@ public sealed class VoxelKitDomain : ITalesDomain
                 {
                     Problem($".size[{index}]", $"Only repeating {side} can be more or fewer than are drawn, {drawn}. Give \"repeat.{side}\".");
                 }
+            }
+        }
+
+        if (piece.TryGetProperty("light", out JsonElement light))
+        {
+            MeshKitDomain.CheckPieceLight(light, $"{path}.light", report);
+            if (light.TryGetProperty("at", out JsonElement at) && !(at[0].GetInt32() is int column && column >= 0 && column < rows[0].Length && at[1].GetInt32() is int row && row >= 0 && row < rows.Length))
+            {
+                Problem(".light.at", $"[{at[0].GetInt32()}, {at[1].GetInt32()}] lies outside the piece, whose columns run from 0 to {rows[0].Length - 1} and rows from 0 to {rows.Length - 1}.");
             }
         }
 
@@ -608,6 +633,49 @@ public sealed class VoxelKitDomain : ITalesDomain
                     Problem(stylePath, $"The floor piece '{piece.Id}' of the style '{style.Id}' stands {piece.Proud} voxels up, and feet go through what is higher than {high}. Make it flatter, or stand it there as a prop.");
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// The lights that the pieces on an area's walls, floors and ceilings give. One whose piece was shot away, or whose
+    /// wall is no longer the one the area's data wrote, is gone.
+    /// </summary>
+    public static IEnumerable<PlaceLightDef> LightsOf(CampaignRunner runner, Definition area)
+    {
+        if (!area.Json.TryGetProperty("voxels", out JsonElement voxels) || !voxels.TryGetProperty("kit", out _))
+        {
+            yield break;
+        }
+
+        AreaMap written = runner.Grid.Map(area);
+        AreaMap map = runner.Grid.PlayerMap(area);
+        VoxelDressing dressing = VoxelDressing.Read(runner.Rules, area, written)!;
+        Definition kit = runner.Rules.Reference(area, "$.voxels.kit");
+        Dictionary<(int X, int Y, int Z), string?>? cuts = runner.State.Features.VoxelEdits.GetValueOrDefault(area.QualifiedId);
+        Dictionary<(int X, int Y, int Z), string?>? falls = runner.State.Features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
+        double cell = dressing.VoxelsPerCell;
+        foreach (VoxelLamp lamp in dressing.Lamps)
+        {
+            // An area's voxels are counted x east, y up and z south; Tales has x east, y south and z up.
+            VoxelPieceLight light = lamp.Light;
+            yield return new PlaceLightDef(
+                lamp.Id,
+                new SpatialVec3(lamp.From.X / cell, lamp.From.Z / cell, lamp.From.Y / cell),
+                light.Color,
+                light.Intensity,
+                light.Range,
+                StartsOn: true,
+                light.WhenPath,
+                light.Mode,
+                light.Speed,
+                light.MinIntensity,
+                light.Beam with { Aim = new SpatialVec3(lamp.Aim.X, lamp.Aim.Z, lamp.Aim.Y) })
+            {
+                WhenOf = kit,
+                Gone = cuts?.ContainsKey(lamp.Voxel) == true
+                    || falls?.ContainsKey(lamp.Voxel) == true
+                    || (lamp.Wall is (int x, int y, Facing side) && VoxelDressing.IsChanged(map, written, x, y, side)),
+            };
         }
     }
 

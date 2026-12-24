@@ -497,6 +497,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             }
         }
 
+        authored.AddRange(VoxelKitDomain.LightsOf(runner, area));
         PlaceMeshAreaState? areaState = Find(runner.State.Domains)?.FindArea(area.QualifiedId);
         Dictionary<string, DynamicLightOverride> overrides = runner.State.Features.LightOverrides;
         HashSet<string> authoredIds = new(StringComparer.Ordinal);
@@ -510,7 +511,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             bool enabled = ov?.Enabled is bool ovOn
                 ? ovOn
                 : (areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool pmOn) ? pmOn : light.StartsOn);
-            if (enabled && light.WhenPath is not null && !runner.IsTrue(area, light.WhenPath))
+            if (light.Gone || (enabled && light.WhenPath is not null && !runner.IsTrue(light.WhenOf ?? area, light.WhenPath)))
             {
                 enabled = false;
             }
@@ -706,19 +707,16 @@ public sealed class PlaceMeshDomain : ITalesDomain
         return true;
     }
 
-    /// <summary>True when <paramref name="lightId"/> names a declared top-level <c>area.lights</c> or <c>place_mesh.lights</c> light.</summary>
-    public static bool HasNamedLight(CampaignRunner runner, Definition area, string lightId)
-    {
-        if (CompiledPlaceMesh.ReadTopLevelLights(area).Any(l => string.Equals(l.Id, lightId, StringComparison.Ordinal)))
-        {
-            return true;
-        }
+    /// <summary>True when <paramref name="lightId"/> names a light of the area's own: in its <c>lights</c>, its <c>place_mesh.lights</c> or one that a piece of its voxel kit gives.</summary>
+    public static bool HasNamedLight(CampaignRunner runner, Definition area, string lightId) => NamedLight(runner, area, lightId) is not null;
 
-        return HasPlaceMesh(area)
-            && runner.Continuous.PlaceMeshOf(area).Lights.Any(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
-    }
+    private static PlaceLightDef? NamedLight(CampaignRunner runner, Definition area, string lightId) =>
+        CompiledPlaceMesh.ReadTopLevelLights(area)
+            .Concat(HasPlaceMesh(area) ? runner.Continuous.PlaceMeshOf(area).Lights : [])
+            .Concat(VoxelKitDomain.LightsOf(runner, area))
+            .FirstOrDefault(light => string.Equals(light.Id, lightId, StringComparison.Ordinal));
 
-    /// <summary>Turns a stationary light (top-level <c>area.lights</c> or <c>place_mesh.lights</c>) on, off, or toggles it.</summary>
+    /// <summary>Turns one of the area's own stationary lights on, off, or toggles it.</summary>
     public static bool SetLight(
         CampaignRunner runner,
         Definition area,
@@ -726,15 +724,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         string action,
         List<PlayFact> facts)
     {
-        PlaceLightDef? def = CompiledPlaceMesh.ReadTopLevelLights(area)
-            .FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
-        if (def is null && HasPlaceMesh(area))
-        {
-            CompiledPlaceMesh mesh = runner.Continuous.PlaceMeshOf(area);
-            def = mesh.Lights.FirstOrDefault(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
-        }
-
-        if (def is null)
+        if (NamedLight(runner, area, lightId) is not PlaceLightDef def)
         {
             return false;
         }

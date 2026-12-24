@@ -328,7 +328,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres, withTones: true);
-        _dressing = VoxelDressing.Read(ctx.Rules, area, _voxels, ctx.Runner.Grid.Map(area));
+        _dressing = VoxelDressing.Read(ctx.Rules, area, ctx.Runner.Grid.Map(area));
         ReadSurfaceConfigs(surfaceSet);
         EnsureDoorAppearance(ctx, _voxels.DoorSurface);
 

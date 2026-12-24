@@ -129,7 +129,7 @@ public sealed record PackedPlaceMeshBinary(
     IReadOnlyList<PlaceBinaryCutawayDef> Cutaways,
     IReadOnlyList<string> Warnings);
 
-/// <summary>Authored stationary light in an area's <c>lights</c> or <c>place_mesh.lights</c>.</summary>
+/// <summary>A stationary light as written: in an area's <c>lights</c> or <c>place_mesh.lights</c>, or by a piece of its voxel kit.</summary>
 public sealed record PlaceLightDef(
     string Id,
     SpatialVec3 PositionTales,
@@ -141,7 +141,14 @@ public sealed record PlaceLightDef(
     string Mode,
     float Speed,
     float MinIntensity,
-    LightBeam Beam);
+    LightBeam Beam)
+{
+    /// <summary>The definition that <see cref="WhenPath"/> is a path in; null for the area itself.</summary>
+    public Definition? WhenOf { get; init; }
+
+    /// <summary>Whether the lamp itself is gone, so that it stays dark whatever play sets it to.</summary>
+    public bool Gone { get; init; }
+}
 
 /// <summary>A stationary light that is on, ready for <c>SceneLights</c> to show (Engine coordinates).</summary>
 public readonly record struct AreaLight(

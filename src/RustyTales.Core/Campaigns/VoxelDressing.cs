@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
@@ -104,11 +105,27 @@ public sealed record VoxelLaid(VoxelPiece Piece, VoxelStyle? Style, string Own, 
 }
 
 /// <summary>
+/// A light that a laid piece gives, by a name of its own in its area: the point it shines from in the area's voxels, the
+/// way it shines, the voxel it goes out with, and for one on a wall the cell and side that wall stands on.
+/// </summary>
+public sealed record VoxelLamp(
+    string Id,
+    VoxelPieceLight Light,
+    (double X, double Y, double Z) From,
+    (double X, double Y, double Z) Aim,
+    (int X, int Y, int Z) Voxel,
+    (int X, int Y, Facing Side)? Wall);
+
+/// <summary>
 /// Which of a kit's pieces go where in an area: the rules of each cell's style, applied to every stretch of wall and to
 /// each room's floor and ceiling. It depends only on the area's data and name, so a place looks the same each time.
 /// </summary>
 public sealed class VoxelDressing
 {
+    private sealed record Kept(Definition Kit, VoxelDressing Dressing);
+
+    private static readonly ConditionalWeakTable<Definition, Kept> Dressings = [];
+
     // Different questions about one place draw different numbers.
     private const int InsertCount = 1, InsertPlace = 2, InsertField = 3, PanelChoice = 4, FloorTile = 5, CeilingTile = 6;
 
@@ -137,19 +154,48 @@ public sealed class VoxelDressing
     /// <summary>The area's voxels across one of the kit's.</summary>
     public int Scale { get; }
 
+    /// <summary>The area's voxels across one of its cells.</summary>
+    public int VoxelsPerCell => _voxels.Resolution;
+
+    /// <summary>
+    /// Whether an edge of the party's <paramref name="map"/> is no longer what the area's data wrote: a found secret, an
+    /// opened passage. Such a wall stays plain. A door that merely stands open is as written.
+    /// </summary>
+    public static bool IsChanged(AreaMap map, AreaMap written, int x, int y, Facing side)
+    {
+        Edge now = map.EdgeOf(x, y, side);
+        Edge was = written.EdgeOf(x, y, side);
+        return now != was && !(was == Edge.Door && now == Edge.Open);
+    }
+
     public IReadOnlyList<VoxelWall> Walls => _walls;
 
     /// <summary>Every piece in the order they are laid, later ones over earlier ones.</summary>
     public IReadOnlyList<VoxelLaid> Laid => _laid;
 
+    /// <summary>The lights the laid pieces give.</summary>
+    public IReadOnlyList<VoxelLamp> Lamps { get; private set; } = [];
+
     /// <summary>How many of the area's voxels the deepest cut goes into a wall.</summary>
     public int Deepest => _laid.Where(laid => laid.Wall is not null).Select(laid => laid.Piece.Deep).DefaultIfEmpty().Max() * Scale;
 
     /// <summary>The dressing of an area by the kit its <c>voxels</c> block names, over its <paramref name="map"/> as written; null when it names none.</summary>
-    public static VoxelDressing? Read(RuleSet rules, Definition area, AreaVoxels voxels, AreaMap map) =>
-        rules.TryReference(area, "$.voxels.kit") is Definition kit
-            ? Of(voxels, map, VoxelKit.Read(kit), area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area))
-            : null;
+    public static VoxelDressing? Read(RuleSet rules, Definition area, AreaMap map)
+    {
+        if (rules.TryReference(area, "$.voxels.kit") is not Definition kit)
+        {
+            return null;
+        }
+
+        if (!Dressings.TryGetValue(area, out Kept? kept) || kept.Kit != kit)
+        {
+            AreaVoxels voxels = AreaVoxels.Read(area, rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
+            kept = new Kept(kit, Of(voxels, map, VoxelKit.Read(kit), area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area)));
+            Dressings.AddOrUpdate(area, kept);
+        }
+
+        return kept.Dressing;
+    }
 
     /// <summary>The walls an area's lights and things to use hang on.</summary>
     private static HashSet<(int X, int Y, Facing Side)> Mounted(Definition area)
@@ -206,6 +252,7 @@ public sealed class VoxelDressing
             dressing.LayPlaced(placed, placed.Piece);
         }
 
+        dressing.Lamps = dressing.FindLamps();
         return dressing;
     }
 
@@ -825,6 +872,75 @@ public sealed class VoxelDressing
         }
 
         return null;
+    }
+
+    // ---- lamps ----
+
+    /// <summary>Each light the laid pieces give; one that runs along a wall gives it once for every time it is drawn there.</summary>
+    private List<VoxelLamp> FindLamps()
+    {
+        List<VoxelLamp> lamps = [];
+        Dictionary<string, int> named = new(StringComparer.Ordinal);
+        foreach (VoxelLaid laid in _laid)
+        {
+            if (laid.Piece.Light is not VoxelPieceLight light)
+            {
+                continue;
+            }
+
+            VoxelPiece piece = laid.Piece;
+            (int column, int row) = light.At ?? (piece.Width / 2, piece.Height / 2);
+            bool runsAlong = piece.Columns.Count == 0 && laid.Width > piece.Width;
+            int times = runsAlong ? laid.Width / piece.Width : 1;
+            (double right, double up) = light.At is null
+                ? (((runsAlong ? piece.Width : laid.Width) - 1) / 2.0, (laid.Height - 1) / 2.0)
+                : piece.Find(column, row, laid.Width, laid.Height);
+            int front = piece.Front(column, row);
+            for (int time = 0; time < times; time++)
+            {
+                double along = laid.Left + (laid.Mirrored ? laid.Width - 1 - right : right + (time * piece.Width));
+                if (laid.Wall is VoxelWall wall && laid.StopsAtWays && wall.Ways.Any(way => along >= way.From && along < way.To && laid.Low + up < way.Head))
+                {
+                    continue;
+                }
+
+                string name = laid.Id ?? NameOf(laid, (int)along);
+                int nth = named[name] = named.GetValueOrDefault(name) + 1;
+                lamps.Add(LampOf(laid, light, nth == 1 ? name : $"{name}:{nth}", along, laid.Low + up, front));
+            }
+        }
+
+        return lamps;
+    }
+
+    private string NameOf(VoxelLaid laid, int column)
+    {
+        if (laid.Wall is VoxelWall wall)
+        {
+            (int x, int y) = wall.CellOf(wall.CellAt(Math.Clamp(column, 0, wall.Length - 1), Scale, _voxels.Resolution));
+            return $"{laid.Piece.Id}:{x},{y}:{Facings.Name(wall.Side)}";
+        }
+
+        (int X, int Y, int Z) corner = laid.Face.Corner;
+        return $"{laid.Piece.Id}:{corner.X / _voxels.Resolution},{corner.Z / _voxels.Resolution}:{(laid.Face.Out.Y > 0 ? "floor" : "ceiling")}";
+    }
+
+    private VoxelLamp LampOf(VoxelLaid laid, VoxelPieceLight light, string id, double right, double up, int front)
+    {
+        // The middle of the kit's voxel at this column and row, so many of them out of the face; the corner's own middle lies half a voxel out.
+        (double u, double v, double n) = (((right + 0.5) * Scale) - 0.5, ((up + 0.5) * Scale) - 0.5, ((light.Out ?? front + 0.5) * Scale) - 0.5);
+        VoxelFace face = laid.Face;
+        double On(double corner, int alongRight, int alongUp, int outward) => corner + 0.5 + (u * alongRight) + (v * alongUp) + (n * outward);
+        (double aimRight, double aimUp, double aimOut) = light.Beam.Aim is { } aim ? (aim.X, aim.Y, aim.Z) : (0, 0, 1);
+        double Toward(int alongRight, int alongUp, int outward) => (aimRight * alongRight) + (aimUp * alongUp) + (aimOut * outward);
+        (int X, int Y)? cell = laid.Wall?.CellOf(laid.Wall.CellAt(Math.Clamp((int)right, 0, laid.Wall.Length - 1), Scale, _voxels.Resolution));
+        return new VoxelLamp(
+            id,
+            light,
+            (On(face.Corner.X, face.Right.X, face.Up.X, face.Out.X), On(face.Corner.Y, face.Right.Y, face.Up.Y, face.Out.Y), On(face.Corner.Z, face.Right.Z, face.Up.Z, face.Out.Z)),
+            (Toward(face.Right.X, face.Up.X, face.Out.X), Toward(face.Right.Y, face.Up.Y, face.Out.Y), Toward(face.Right.Z, face.Up.Z, face.Out.Z)),
+            face.At((int)(right * Scale), (int)(up * Scale), (front * Scale) - 1),
+            cell is (int x, int y) ? (x, y, laid.Wall!.Side) : null);
     }
 
     // ---- floors and ceilings ----
