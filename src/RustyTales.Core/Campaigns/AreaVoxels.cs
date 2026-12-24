@@ -205,6 +205,70 @@ public sealed class AreaVoxels
 
     public VoxelProfile At(int x, int y) => _cells[x, y];
 
+    private (int[,] Floor, int[,] Cap)? _breakableHolds;
+
+    /// <summary>For each map cell, the height its floor holds to and the height its ceiling begins at, in voxels (outer cells are fully protected).</summary>
+    public (int[,] Floor, int[,] Cap) BreakableHolds()
+    {
+        if (_breakableHolds is { } cached)
+        {
+            return cached;
+        }
+
+        int[,] floor = new int[Width, Height];
+        int[,] cap = new int[Width, Height];
+        for (int y = 0; y < Height; y++)
+        {
+            for (int x = 0; x < Width; x++)
+            {
+                VoxelProfile cell = _cells[x, y];
+                bool outer = x == 0 || y == 0 || x == Width - 1 || y == Height - 1;
+                if (outer)
+                {
+                    floor[x, y] = int.MaxValue;
+                    cap[x, y] = int.MaxValue;
+                    continue;
+                }
+
+                floor[x, y] = cell.Floor;
+                int lowest = cell.Shape == VoxelShape.Solid ? int.MaxValue : cell.Ceiling;
+                if (cell.Shape == VoxelShape.Solid)
+                {
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            VoxelProfile beside = _cells[x + dx, y + dy];
+                            if (beside.Shape != VoxelShape.Solid)
+                            {
+                                lowest = Math.Min(lowest, beside.Ceiling);
+                            }
+                        }
+                    }
+                }
+
+                cap[x, y] = lowest == int.MaxValue ? cell.Ceiling : lowest;
+            }
+        }
+
+        _breakableHolds = (floor, cap);
+        return (floor, cap);
+    }
+
+    /// <summary>Whether a voxel in a breakable area never breaks: the floor, what is at or over the ceiling, and the area's outer cells.</summary>
+    public bool IsBreakableProtected(int x, int y, int z)
+    {
+        int cx = x / Resolution;
+        int cz = z / Resolution;
+        if (x < 0 || z < 0 || cx >= Width || cz >= Height)
+        {
+            return true;
+        }
+
+        (int[,] floor, int[,] cap) = BreakableHolds();
+        return y < floor[cx, cz] || y >= cap[cx, cz];
+    }
+
     /// <summary>The floor under the point (x, y) in cells (a cell's centre is x + 0.5), in cells above the area's base.</summary>
     public float GroundAt(float x, float y)
     {

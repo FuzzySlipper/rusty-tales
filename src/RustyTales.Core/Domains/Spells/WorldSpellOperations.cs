@@ -497,6 +497,12 @@ internal static class WorldSpellOperations
         {
             if (locked)
             {
+                if (features.BrokenDoors.Contains(target.Key))
+                {
+                    facts.Add(new RefusedFact($"The {target.Label} is broken and cannot be locked."));
+                    return;
+                }
+
                 features.OpenedDoors.Remove(target.Key);
                 features.UnlockedDoors.Remove(target.Key);
                 features.LockedDoors.Add(target.Key);
