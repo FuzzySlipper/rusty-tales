@@ -247,16 +247,35 @@ sprite whose paused playback holds the views, with the view chosen from where
 
 Tales owns every world light: the Game sets
 `RustyEngineProductDefaultWorldLights` to `disabled`, and
-`Scene/SceneLights.cs` keeps the scene's four (a hemisphere fill, a key
-light, a sun and the light the party carries) from what
+`Scene/SceneLights.cs` keeps the scene's own four (a fill, a key light, a
+sun and the light the party carries) from what
 `CampaignRunner.EvaluateLighting` and `EvaluateSky` read out of an area's
-`lighting` and `sky`:
+`lighting` and `sky`, and the area's stationary lights from
+`PlaceMeshDomain.ActiveLights` and `MeshKitDomain.ActiveLights`:
 
 - the fill and exposure from `ambient` and `tint`, over a copy of the
   Engine's neutral rig (its hemisphere and its key from above), so an area
   that authors no lighting looks as it did under the Engine's default lights;
   where an area authors lighting the rig follows its ambient, and under a sun
   the fill keeps the sky's share and the sun replaces the key;
+- the bounced light (`AreaBouncedLight`) from `lighting.bounced`: the
+  Engine's probe volume over the box the area fills (its map and the heights
+  of its cells for `voxels` and `edge_walls`, a place_mesh's geometry, else
+  `continuous.bounds`), checked at load against the probes the Engine keeps in
+  one. It would drown in the rig, so with it the key is out and the fill an
+  even `Ambient` light, and it goes with the scene;
+- `lighting.exposure` and `lighting.tone_mapping` in place of the exposure
+  that follows the ambient, and no curve;
+- the stationary lights: an area's `lights` and `place_mesh.lights`, a
+  generator's `emit.lights` (which can hang them under their own cell's
+  ceiling), a mesh kit piece's, and those `set_light` changes or adds. How one
+  shines is its `LightBeam`: to every side or, as a spot, one way in a cone,
+  its falloff and its shadow. Each keeps its Engine light, under its own ID,
+  for as long as it is shown, and is sent only when it changes: a light that
+  took over another's handle would have the Engine draw its shadow and bake
+  the bounced light again. All of an area's lights are shown, except where the
+  renderer reports that it draws without clustered lighting and so goes
+  through every light at every pixel: then the nearest 40;
 - the sun (`AreaSun`) from `lighting.sun`, placed by `time` (the hour, an
   expression, so day and night follow whatever the campaign counts) or by a
   fixed `direction`;
@@ -268,12 +287,13 @@ light, a sun and the light the party carries) from what
   (`SetSkyLight`).
 
 Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
-`atmosphere`), and placed lights are FX and prefab light layers. Any of
+`atmosphere`), and FX and prefabs have light layers of their own. Any of
 these lights casts shadows when it says `shadows`, and only while the
 renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
-`rendering` (shadows, their budget, ambient occlusion) through
-`RendererSettings.Set` when a campaign opens, and turns them off without
-one. The player's choices in the Engine video options panel, mounted in the
+`rendering` (shadows, ambient occlusion, antialiasing) through
+`RendererSettings.Set` when a campaign opens, over what the game itself asked
+for before, which is what holds again without a campaign and where one says
+nothing. The player's choices in the Engine video options panel, mounted in the
 UI's settings, apply over these; the UI sets the campaign's `cursor` with
 `context.ui.setCursorMode`.
 
@@ -475,8 +495,8 @@ block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
 `PlaceMeshDomain` (the `place_mesh` area renderer kind, binary `PRMESH02` / inline
 multi-part 3D geometry composable onto `terrain` heightfields via `PlaceMeshOverlay`,
 animated sliding doors, which wait rather than move onto the party or a tactical body and carry whoever stands on them up and down, synced with Engine `ApplyCollisionResidency` and
-`CharacterMeshInstance`, event-addressable switchable face groups, distance-budgeted
-stationary point lights in `SceneLights`, and 3D world trigger volumes with costed
+`CharacterMeshInstance`, event-addressable switchable face groups, an area's stationary
+lights (point lights and spots, `LightBeam`), and 3D world trigger volumes with costed
 `travel`),
 `ContinuousWorldDomain` (continuous 3D spatial areas over `ISpatialBackend`,
 `continuous_position` save section, `continuous` area renderer kind, free-look

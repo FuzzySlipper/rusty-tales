@@ -455,7 +455,7 @@ internal static class TacticsScriptQueries
             }
         }
 
-        // Active stationary place_mesh.lights (distance-attenuated).
+        // Active stationary place_mesh.lights (distance-attenuated; of a spot, what falls on the ground there).
         if (PlaceMeshDomain.Find(campaign.State) is PlaceMeshState pmState && CompiledPlaceMesh.HasPlaceMesh(area))
         {
             CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(campaign.Runner, area);
@@ -475,11 +475,28 @@ internal static class TacticsScriptQueries
                 if (dist < range)
                 {
                     double atten = 1.0 - (dist / range);
-                    level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0);
+                    level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0) * ShareOnGround(campaign, area, light, x, y);
                 }
             }
         }
 
         return Math.Clamp(level, 0.0, 1.0);
+    }
+
+    /// <summary>
+    /// How much of <paramref name="light"/>'s light goes toward the ground at (<paramref name="x"/>, <paramref name="y"/>).
+    /// Indoors in place_mesh geometry the ground found is the roof over the light, and says nothing of the floor: there a
+    /// spot counts as a point light.
+    /// </summary>
+    private static double ShareOnGround(CampaignContext campaign, Definition area, PlaceLightDef light, double x, double y)
+    {
+        if (!light.Beam.IsSpot)
+        {
+            return 1.0;
+        }
+
+        double ground = campaign.Runner.World.Ground(new WorldPoint(area.QualifiedId, x, y));
+        SpatialVec3 at = light.PositionTales;
+        return ground < at.Z ? light.Beam.ShareToward(x - at.X, y - at.Y, ground - at.Z) : 1.0;
     }
 }

@@ -1,8 +1,10 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Rules;
 
@@ -797,6 +799,28 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        // Emitted lights are the area's place_mesh.lights, so an area that has them and names no renderer is a place_mesh.
+        JsonElement? area = emit.TryGetProperty("area", out JsonElement areaEl) ? areaEl : null;
+        bool lit = emit.TryGetProperty("lights", out JsonElement lights);
+        string renderer = area?.OptionalText("renderer")
+            ?? (overhead ? RendererKinds.Tilemap : lit ? PlaceMeshDomain.Kind : RendererKinds.EdgeWalls);
+        if (lit)
+        {
+            CheckEmittedLights(generator, lights, renderer);
+        }
+
+        if (area is JsonElement fields && fields.TryGetProperty("lighting", out JsonElement lighting) && lighting.TryGetProperty("bounced", out JsonElement bounced))
+        {
+            JsonElement size = generator.Json.GetProperty("size");
+            AreaBouncedLight.CheckEmitted(
+                fields,
+                renderer,
+                size[0].GetInt32(),
+                size[1].GetInt32(),
+                bounced,
+                (path, message) => Error(generator, "generator.emit", $"$.emit.area.lighting.bounced{path}", message));
+        }
+
         if (emit.TryGetProperty("voxels", out JsonElement emitVoxels))
         {
             bool hasAreaVoxels = emit.TryGetProperty("area", out JsonElement emitAreaEl)
@@ -901,6 +925,25 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(generator, "generator.emit", $"$.emit.tactics.bodies.{entry.Name}.patrol", "patrol is at least 2 cells.");
                 }
+            }
+        }
+    }
+
+    private void CheckEmittedLights(Definition generator, JsonElement lights, string renderer)
+    {
+        foreach (JsonProperty entry in lights.EnumerateObject())
+        {
+            string at = $"$.emit.lights.{entry.Name}";
+            JsonElement light = entry.Value;
+            PlaceMeshDomain.CheckLight(light, at, (path, message) => Error(generator, "generator.emit", path, message));
+            if (light.OptionalText("mount") == "ceiling" && renderer is not (VoxelDomain.Kind or RendererKinds.EdgeWalls))
+            {
+                Error(generator, "generator.emit", $"{at}.mount", $"mount \"ceiling\" hangs the light under its cell's ceiling, and an area drawn by \"{renderer}\" doesn't say how high that is. Give emit.area \"renderer\": \"{VoxelDomain.Kind}\" or \"{RendererKinds.EdgeWalls}\", or give the light a \"height\" above the floor instead.");
+            }
+
+            if (light.OptionalDouble("drop") is < 0)
+            {
+                Error(generator, "generator.emit", $"{at}.drop", "drop is how far under the ceiling the light hangs: 0 or more.");
             }
         }
     }

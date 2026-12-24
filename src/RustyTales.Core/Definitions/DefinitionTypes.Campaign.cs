@@ -716,6 +716,9 @@ public static partial class DefinitionTypes
         new("los", new BooleanKind(), false, "If true, enables tile-based overhead line-of-sight visibility using tile blocks_sight flags and map walls."),
         new("sun", AreaSunFieldKind, false, "Optional sun (or moon): a directional light, placed by the hour of the day or by a fixed direction, that may cast shadows."),
         new("carried", AreaCarriedLightFieldKind, false, "Optional light the party carries at its eye (a torch or lantern): its color, strength, reach, falloff and shadows, and when it is lit. Without it the party carries a plain warm torch in first-person areas without open daylight, and in overhead areas while a member carries a light."),
+        new("bounced", Domains.AreaBouncedLight.FieldKind, false, "Optional bounced light: what the area's lamps, sun, sky and glowing surfaces throw back from its walls and floors lights the rest of it. The scene's own fill then stands down to a plain, even one of ambient in its tint, so a low ambient lets the lamps do the work. For \"voxels\", \"edge_walls\" and place_mesh areas, and continuous ones with bounds. A light that moves is followed up to two seconds late: among bright lamps the party may do better without its plain torch (\"carried\": { \"when\": \"false\" })."),
+        new("exposure", new NumberKind(), false, "What the picture's brightness is multiplied by (above 0; 1 leaves it as it is). Without it the picture follows the ambient: 0.14 + 0.86 x ambient."),
+        new("tone_mapping", new EnumKind(["none", "neutral", "aces", "rolloff"]), false, "How light brighter than the screen can show is brought into it: \"none\" (the default) clips it to white, \"neutral\" compresses only the highlights and keeps colors true, \"aces\" adds film-like contrast and rolls highlights off to white, \"rolloff\" changes only what is near white and keeps its color. Choose it before tuning lights: the same ones read differently under each."),
     ]);
 
 
@@ -1102,7 +1105,7 @@ public static partial class DefinitionTypes
                 new("surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this door leaf instead of voxels.doors (for example keycard-coded, exit, or secret doors)."),
                 new("jamb_surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this doorway's arch lintel and flanking jamb posts so special/locked doorways telegraph down a corridor."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
-            new("lights", new ListKind(Domains.PlaceMeshDomain.LightFieldKind), false, "Optional distance-budgeted stationary point lights in this area (supported in voxel, classic, mesh_kit, continuous, and place_mesh areas, with optional steady/flicker/pulse/strobe animation and runtime TS set_light control)."),
+            new("lights", new ListKind(Domains.PlaceMeshDomain.LightFieldKind), false, "Optional stationary lights in this area, point lights and spots (supported in voxel, classic, mesh_kit, continuous, and place_mesh areas, with optional steady/flicker/pulse/strobe animation and runtime TS set_light control)."),
             new("edges", new ListKind(new ObjectKind(
             [
                 new("id", new TextKind(), true, "Unique edge ID within this area, referenced by set_walls and area.edge.<id> / area.edge_open.<id> expressions."),
@@ -1132,16 +1135,29 @@ public static partial class DefinitionTypes
           ],
           "doors": [ { "id": "gate", "at": [1, 0], "facing": "south", "key": "classic:key" } ],
           "cells": [ { "at": [1, 1], "event": "gate", "once": true } ],
-          "lighting": { "ambient": "0.4", "carried": { "color": "#ffc68a", "range": 5, "decay": 1.6 } },
+          "lighting": {
+            "ambient": "0.4",
+            "bounced": { "spacing": 0.5, "bounces": 3 },
+            "exposure": 1.6,
+            "tone_mapping": "aces",
+            "carried": { "color": "#ffc68a", "range": 5, "decay": 1.6 }
+          },
+          "lights": [
+            { "id": "lamp", "pos": [0.5, 0.5, 0.9], "color": "#ffebcf", "intensity": 8, "range": 5, "kind": "spot", "angle": 150, "softness": 0.8, "shadows": true }
+          ],
           "entries": { "start": { "at": [0, 0], "facing": "east" } }
         }
         """);
 
     internal static readonly ObjectKind CampaignRenderingFieldKind = new(
     [
-        new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
-        new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a point light takes 6, a sun 4)."),
+        new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light, an area's lamp or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
+        new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a spot takes 1, a sun 4, a point light 6)."),
+        new("steady_sun_shadows", new BooleanKind(), false, "If true, a sun's shadows hold still on the world while the camera turns and moves, instead of being fitted anew to each view (defaults to false)."),
         new("ambient_occlusion", new EnumKind(["off", "screen_space"]), false, "Ambient occlusion darkening creases and corners (defaults to off)."),
+        new("ambient_occlusion_strength", new NumberKind(), false, "How dark ambient occlusion makes a crease (>= 0; defaults to 1)."),
+        new("ambient_occlusion_radius", new NumberKind(), false, "How far ambient occlusion looks for what closes a crease in, in world units, a cell being 1 wide (> 0; defaults to 0.75)."),
+        new("antialiasing", new EnumKind(["off", "msaa", "temporal"]), false, "How edges are smoothed: \"msaa\" (the default) smooths the edges of shapes, \"temporal\" gathers fine detail and glints over several frames too, \"off\" leaves them jagged."),
         new("cursor", new EnumKind(["unlocked", "confined"]), false, "The mouse cursor while playing: \"unlocked\" (the default) moves freely in and out of the window; \"confined\" keeps it inside the game window."),
     ]);
 
@@ -1208,7 +1224,7 @@ public static partial class DefinitionTypes
                 new("event", new ReferenceKind("event"), false, "Optional event to open immediately on return (for example a tavern event to assemble a rescue party)."),
                 new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
-            new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
+            new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion, antialiasing), applied as the game's defaults when it starts; a player's own video options win."),
             new("atmosphere", AreaAtmosphereFieldKind, false, "Optional default environmental FX atmosphere (distance fog, bloom, wind, precipitation, ambient fx, ambient audio) inherited by areas that do not override each sub-block. Areas with continuous.indoor: true skip inherited fog/wind/precipitation unless they author their own; fog.mode: \"off\" disables inherited fog on any area."),
             new("camera", new ObjectKind(
             [
@@ -1328,7 +1344,7 @@ public static partial class DefinitionTypes
           "name": "The Crypt",
           "start": { "area": "hall", "entry": "start" },
           "party": { "min": 1, "max": 6 },
-          "rendering": { "shadows": true, "shadow_budget": 24 },
+          "rendering": { "shadows": true, "shadow_budget": 24, "ambient_occlusion": "screen_space", "antialiasing": "temporal" },
           "codex": [
             {
               "id": "crypt_quest",

@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -20,6 +21,9 @@ namespace RustyTales.Core.Generation;
 /// </summary>
 public static class GenEmitter
 {
+    /// <summary>How far under its cell's ceiling a light with that mount hangs, in cells, unless it says.</summary>
+    private const double DefaultCeilingDrop = 0.1;
+
     private static readonly (string Name, int Dx, int Dy)[] Facings = [("north", 0, -1), ("east", 1, 0), ("south", 0, 1), ("west", -1, 0)];
 
     /// <exception cref="RuleFailure">Two features give the same cell different values for a field.</exception>
@@ -357,34 +361,48 @@ public static class GenEmitter
         }
     }
 
-    private static double CellFloorZ(JsonObject? area, int x, int y)
+    /// <summary>The voxel profile the emitted area gives a cell, or null for its basic one.</summary>
+    private static JsonObject? CellProfile(JsonObject voxels, int x, int y)
     {
-        if (area?["voxels"] is not JsonObject voxelsObj)
+        if (voxels["cells"] is not JsonArray rows || y < 0 || y >= rows.Count)
         {
-            return 0.0;
-        }
-
-        int resolution = Math.Max(1, voxelsObj["resolution"]?.GetValue<int>() ?? 8);
-        if (voxelsObj["cells"] is not JsonArray rows || y < 0 || y >= rows.Count)
-        {
-            return 0.0;
+            return null;
         }
 
         string? row = rows[y]?.GetValue<string>();
-        if (row is null || x < 0 || x >= row.Length)
+        if (row is null || x < 0 || x >= row.Length || row[x] == '.')
+        {
+            return null;
+        }
+
+        return voxels["profiles"]?[row[x].ToString()] as JsonObject;
+    }
+
+    private static int VoxelResolution(JsonObject voxels) => Math.Max(1, voxels["resolution"]?.GetValue<int>() ?? 8);
+
+    private static double CellFloorZ(JsonObject? area, int x, int y)
+    {
+        if (area?["voxels"] is not JsonObject voxels)
         {
             return 0.0;
         }
 
-        char glyph = row[x];
-        if (glyph == '.' || voxelsObj["profiles"] is not JsonObject profiles
-            || profiles[glyph.ToString()] is not JsonObject profile)
+        int floor = CellProfile(voxels, x, y)?["floor"]?.GetValue<int>() ?? 0;
+        return (double)floor / VoxelResolution(voxels);
+    }
+
+    private static double CellCeilingZ(JsonObject? area, int x, int y)
+    {
+        if (area?["voxels"] is not JsonObject voxels)
         {
-            return 0.0;
+            return AreaMap.WallHeight;
         }
 
-        int floor = profile["floor"]?.GetValue<int>() ?? 0;
-        return (double)floor / resolution;
+        int resolution = VoxelResolution(voxels);
+        int ceiling = CellProfile(voxels, x, y)?["ceiling"]?.GetValue<int>()
+            ?? voxels["ceiling"]?.GetValue<int>()
+            ?? resolution;
+        return (double)ceiling / resolution;
     }
 
     private static double WallInset(JsonObject? area)
@@ -394,9 +412,8 @@ public static class GenEmitter
             return 0.0;
         }
 
-        int resolution = Math.Max(1, voxelsObj["resolution"]?.GetValue<int>() ?? 8);
         int thickness = Math.Max(0, voxelsObj["wall_thickness"]?.GetValue<int>() ?? 1);
-        return (double)thickness / resolution;
+        return (double)thickness / VoxelResolution(voxelsObj);
     }
 
     private sealed record ResolvedWallMount(
@@ -641,11 +658,12 @@ public static class GenEmitter
             double height = template.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : 0.75;
             double floorZ = CellFloorZ(area, feature.X, feature.Y);
             ResolvedWallMount? wallMount = TryResolveWallMount(canvas, area, feature.X, feature.Y, template, defaultHeight: height);
+            bool underCeiling = template.TryGetProperty("mount", out JsonElement mountEl) && mountEl.GetString() == "ceiling";
 
             JsonObject entry = new() { ["id"] = lightId };
             foreach (JsonProperty prop in template.EnumerateObject())
             {
-                if (prop.Name is "id" or "pos" or "height" or "mount" or "mount_height" or "mount_offset" or "wall_face")
+                if (prop.Name is "id" or "pos" or "height" or "mount" or "mount_height" or "mount_offset" or "wall_face" or "drop")
                 {
                     continue;
                 }
@@ -657,6 +675,11 @@ public static class GenEmitter
             {
                 entry["pos"] = new JsonArray(wallMount.X, wallMount.Y, wallMount.Z);
                 entry["wall_mount"] = WallMountJson(feature.X, feature.Y, wallMount);
+            }
+            else if (underCeiling)
+            {
+                double drop = template.TryGetProperty("drop", out JsonElement dropEl) ? dropEl.GetDouble() : DefaultCeilingDrop;
+                entry["pos"] = new JsonArray(feature.X + 0.5, feature.Y + 0.5, Math.Round(CellCeilingZ(area, feature.X, feature.Y) - drop, 4));
             }
             else
             {

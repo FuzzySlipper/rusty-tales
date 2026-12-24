@@ -202,7 +202,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     /// <summary><c>{ "op": "set_light", "id": "alarm_1", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }</c>.</summary>
     public static DefinitionType SetLightOp { get; } = new(
         "set_light",
-        "Updates an authored area/place_mesh point light or spawns/mutates/removes a dynamic runtime point light (works in voxel, classic, mesh_kit, continuous, and place_mesh areas; persists in saves).",
+        "Updates an authored area/place_mesh light or spawns/mutates/removes a dynamic runtime light (works in voxel, classic, mesh_kit, continuous, and place_mesh areas; persists in saves). A field left out keeps what the light has; the defaults below are a new light's.",
         [
             new("id", new TextKind(), true, "Light ID (existing authored light ID to override, or new ID to spawn a dynamic runtime light)."),
             new("on", new BooleanKind(), false, "Optional explicit enabled flag (true = on, false = off)."),
@@ -213,6 +213,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "Optional animation mode: \"steady\", \"flicker\", \"pulse\", or \"strobe\"."),
             new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0)."),
             new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1)."),
+            .. LightBeam.Fields(),
             new("pos", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] world position in Tales coordinates (moves an existing light or places a new dynamic light)."),
             new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] grid cell shorthand placing the light at [x + 0.5, y + 0.5, height]."),
             new("height", new NumberKind(), false, "Optional Z height in world units used with \"at\" (default 0.75)."),
@@ -1257,6 +1258,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
             ov.MinIntensity = val;
         }
+
+        LightBeam beam = LightBeam.Read(json);
+        bool spot = beam.Over(existingSnap?.Beam ?? LightBeam.Plain).IsSpot;
+        LightBeam.Check(json, spot, (field, message) => throw new ScriptValueException($"set_light {field}: {message}"));
+        ov.Beam = beam.Over(ov.Beam);
 
         if (json.TryGetProperty("pos", out JsonElement posEl))
         {

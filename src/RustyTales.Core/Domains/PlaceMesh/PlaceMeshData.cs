@@ -129,7 +129,7 @@ public sealed record PackedPlaceMeshBinary(
     IReadOnlyList<PlaceBinaryCutawayDef> Cutaways,
     IReadOnlyList<string> Warnings);
 
-/// <summary>Authored stationary point light in an area's <c>lights</c> or <c>place_mesh.lights</c>.</summary>
+/// <summary>Authored stationary light in an area's <c>lights</c> or <c>place_mesh.lights</c>.</summary>
 public sealed record PlaceLightDef(
     string Id,
     SpatialVec3 PositionTales,
@@ -138,12 +138,13 @@ public sealed record PlaceLightDef(
     float Range,
     bool StartsOn,
     string? WhenPath,
-    string Mode = "steady",
-    float Speed = 1.0f,
-    float MinIntensity = 0.35f);
+    string Mode,
+    float Speed,
+    float MinIntensity,
+    LightBeam Beam);
 
-/// <summary>Evaluated active point light ready for <c>SceneLights</c> distance-budget selection (Engine coordinates).</summary>
-public readonly record struct AreaPointLight(
+/// <summary>A stationary light that is on, ready for <c>SceneLights</c> to show (Engine coordinates).</summary>
+public readonly record struct AreaLight(
     string Id,
     Vector3 Position,
     string Color,
@@ -151,7 +152,13 @@ public readonly record struct AreaPointLight(
     float Range,
     string Mode = "steady",
     float Speed = 1.0f,
-    float MinIntensity = 0.35f);
+    float MinIntensity = 0.35f)
+{
+    public LightBeam Beam { get; init; } = LightBeam.Plain;
+
+    /// <summary>The way a spot shines, in Engine axes; its length means nothing.</summary>
+    public Vector3 Aim { get; init; } = -Vector3.UnitY;
+}
 
 /// <summary>Full light state snapshot (including off/dynamic lights) exposed to TypeScript <c>lights()</c>.</summary>
 public sealed record AreaLightSnapshot(
@@ -165,6 +172,7 @@ public sealed record AreaLightSnapshot(
     string Mode,
     float Speed,
     float MinIntensity,
+    LightBeam Beam,
     bool On,
     bool Dynamic);
 
@@ -782,7 +790,7 @@ public sealed class CompiledPlaceMesh
             float minIntensity = l.TryGetProperty("min_intensity", out JsonElement minEl) && minEl.ValueKind == JsonValueKind.Number
                 ? (float)minEl.GetDouble()
                 : 0.35f;
-            list.Add(new PlaceLightDef(id, pos, color, intensity, range, startsOn, whenPath, mode, speed, minIntensity));
+            list.Add(new PlaceLightDef(id, pos, color, intensity, range, startsOn, whenPath, mode, speed, minIntensity, LightBeam.Read(l)));
             i++;
         }
 

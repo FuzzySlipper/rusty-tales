@@ -175,6 +175,9 @@ public sealed class AreaMap : IGridTopology
         "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door, 'I' illusory wall, '>' one-way east, '<' one-way west), cell interiors of two characters (ignored). " +
         "Rows alternate between edge rows (\"+--+  +\") and cell rows (\"|  D  |\"), starting and ending with an edge row.";
 
+    /// <summary>How high the walls on a cell's edges stand, in cells: where its ceiling is unless the area's renderer has its own.</summary>
+    public const double WallHeight = 1;
+
     private readonly Edge[,]? _horizontal;
     private readonly Edge[,]? _vertical;
     private readonly Func<int, int, bool>? _livePassable;

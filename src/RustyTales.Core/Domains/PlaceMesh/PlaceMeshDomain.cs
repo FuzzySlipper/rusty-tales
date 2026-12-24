@@ -66,8 +66,8 @@ public sealed record PlaceTravelFact(string FromAreaId, string ToAreaId, string 
 /// <summary>
 /// Built-in 3D place-mesh domain: multi-part static/door/switch meshes (inline JSON or binary <c>PRMESH02</c>),
 /// composable with <c>terrain</c> heightfields, animated sliding doors synced with Engine <c>CharacterMeshInstance</c>,
-/// event-addressable switchable face groups (visibility, passability, material swap), distance-budgeted stationary
-/// point lights, and 3D world trigger volumes (portals, pressure plates, region borders) with costed <c>travel</c>.
+/// event-addressable switchable face groups (visibility, passability, material swap), stationary
+/// lights, and 3D world trigger volumes (portals, pressure plates, region borders) with costed <c>travel</c>.
 /// </summary>
 public sealed class PlaceMeshDomain : ITalesDomain
 {
@@ -198,7 +198,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("material", new TextKind(), false, "Optional initial material override ID."),
     ]);
 
-    /// <summary>Supported point light animation modes.</summary>
+    /// <summary>How a light may animate.</summary>
     public static readonly string[] LightModes = ["steady", "flicker", "pulse", "strobe"];
 
     public static ObjectKind LightFieldKind { get; } = new(
@@ -213,6 +213,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("mode", new EnumKind(LightModes), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\" (torch/faulty lamp), \"pulse\" (slow sine breathing), or \"strobe\" (periodic blink)."),
         new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
         new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
+        .. LightBeam.Fields(),
         new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted lights so removing the backing wall raises voxel.support_lost."),
     ]);
 
@@ -259,7 +260,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
         new("objects", new ListKind(PlacedObjectFieldKind), false, "Optional placed 3D objects (buildings, bridges, docks, props) composable over terrain heightfields."),
         new("doors", new ListKind(DoorFieldKind), false, "Movable/sliding door parts synced across rendered mesh and Engine CharacterMeshInstance collision."),
         new("switches", new ListKind(SwitchFieldKind), false, "Event-addressable face groups supporting visibility, passability (solid/ethereal), and material swaps."),
-        new("lights", new ListKind(LightFieldKind), false, "Distance-budgeted stationary point lights (toggleable at runtime and/or guarded by when)."),
+        new("lights", new ListKind(LightFieldKind), false, "Stationary lights: point lights and spots (toggleable at runtime and/or guarded by when)."),
         new("triggers", new ListKind(TriggerFieldKind), false, "3D world trigger volumes (portals, floor pressure plates, horizontal region borders) firing events or costed travel."),
     ]);
 
@@ -290,7 +291,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
     public static DefinitionType PlaceLightEvent { get; } = new(
         "place_light",
-        "Turns a toggleable stationary point light on, off, or toggles it in a place_mesh area.",
+        "Turns a toggleable stationary light on, off, or toggles it in a place_mesh area.",
         [
             new("light", new TextKind(), true, "The light ID in the target area's place_mesh.lights."),
             new("action", new EnumKind(["on", "off", "toggle"]), false, "Action to perform (default toggle)."),
@@ -370,7 +371,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
     public string Id => "place_mesh";
 
-    public string Description => "Generic 3D place_mesh renderer and spatial collision domain: multi-part static/door/switch meshes, terrain heightfield composition, stationary point lights, and 3D trigger volumes with costed travel.";
+    public string Description => "Generic 3D place_mesh renderer and spatial collision domain: multi-part static/door/switch meshes, terrain heightfield composition, stationary lights, and 3D trigger volumes with costed travel.";
 
     public static PlaceMeshState? Find(DomainState state) => state.Find(Section);
 
@@ -410,7 +411,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
         domain.Fact("place_door", "A place_mesh sliding door opened, closed, or toggled.");
         domain.Fact("place_switch", "A place_mesh switchable face group changed visibility, passability, or material.");
-        domain.Fact("place_light", "A place_mesh stationary point light turned on or off.");
+        domain.Fact("place_light", "A stationary light turned on or off.");
         domain.Fact("travel", "The party completed a costed area transition.");
         domain.MovementStep(new MovementStep(MovementPhase.Triggers, "place_mesh.triggers", static (context, move) =>
         {
@@ -436,11 +437,11 @@ public sealed class PlaceMeshDomain : ITalesDomain
     }
 
     /// <summary>
-    /// Returns all active stationary and dynamic runtime point lights for <paramref name="area"/>
+    /// Returns all active stationary and dynamic runtime lights for <paramref name="area"/>
     /// (combining top-level <c>area.lights</c>, <c>area.place_mesh.lights</c>, and <c>set_light</c> overrides)
     /// in Engine world coordinates.
     /// </summary>
-    public static IReadOnlyList<AreaPointLight> ActiveLights(CampaignRunner runner, Definition area)
+    public static IReadOnlyList<AreaLight> ActiveLights(CampaignRunner runner, Definition area)
     {
         List<AreaLightSnapshot> all = InspectLights(runner, area);
         if (all.Count == 0)
@@ -448,7 +449,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             return [];
         }
 
-        List<AreaPointLight> active = [];
+        List<AreaLight> active = [];
         foreach (AreaLightSnapshot l in all)
         {
             if (!l.On)
@@ -458,7 +459,12 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
             // Tales (X east, Y south, Z up) -> Engine (X, Y=Z, Z=Y)
             Vector3 enginePos = new((float)l.X, (float)l.Z, (float)l.Y);
-            active.Add(new AreaPointLight(l.Id, enginePos, l.Color, l.Intensity, l.Range, l.Mode, l.Speed, l.MinIntensity));
+            SpatialVec3 aim = l.Beam.TalesAim;
+            active.Add(new AreaLight(l.Id, enginePos, l.Color, l.Intensity, l.Range, l.Mode, l.Speed, l.MinIntensity)
+            {
+                Beam = l.Beam,
+                Aim = new Vector3((float)aim.X, (float)aim.Z, (float)aim.Y),
+            });
         }
 
         return active;
@@ -518,8 +524,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
             string mode = ov?.Mode ?? light.Mode;
             float speed = ov?.Speed ?? light.Speed;
             float minIntensity = ov?.MinIntensity ?? light.MinIntensity;
+            LightBeam beam = ov is null ? light.Beam : ov.Beam.Over(light.Beam);
 
-            result.Add(new AreaLightSnapshot(light.Id, x, y, z, color, intensity, range, mode, speed, minIntensity, enabled, Dynamic: false));
+            result.Add(new AreaLightSnapshot(light.Id, x, y, z, color, intensity, range, mode, speed, minIntensity, beam, enabled, Dynamic: false));
         }
 
         if (overrides.Count > 0)
@@ -554,6 +561,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
                     ov.Mode ?? "steady",
                     ov.Speed ?? 1.0f,
                     ov.MinIntensity ?? 0.35f,
+                    ov.Beam,
                     ov.Enabled ?? true,
                     Dynamic: true));
             }
@@ -710,7 +718,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
             && runner.Continuous.PlaceMeshOf(area).Lights.Any(l => string.Equals(l.Id, lightId, StringComparison.Ordinal));
     }
 
-    /// <summary>Turns a stationary point light (top-level <c>area.lights</c> or <c>place_mesh.lights</c>) on, off, or toggles it.</summary>
+    /// <summary>Turns a stationary light (top-level <c>area.lights</c> or <c>place_mesh.lights</c>) on, off, or toggles it.</summary>
     public static bool SetLight(
         CampaignRunner runner,
         Definition area,
@@ -1631,33 +1639,40 @@ public sealed class PlaceMeshDomain : ITalesDomain
                 problem($"{pathPrefix}[{i}].id", $"Duplicate light ID '{id}'.");
             }
 
-            if (l.TryGetProperty("intensity", out JsonElement inEl) && inEl.GetDouble() <= 0)
-            {
-                problem($"{pathPrefix}[{i}].intensity", "intensity must be > 0.");
-            }
-
-            if (l.TryGetProperty("range", out JsonElement rgEl) && rgEl.GetDouble() <= 0)
-            {
-                problem($"{pathPrefix}[{i}].range", "range must be > 0.");
-            }
-
-            if (l.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
-            {
-                problem($"{pathPrefix}[{i}].color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
-            }
-
-            if (l.TryGetProperty("speed", out JsonElement spEl) && spEl.GetDouble() <= 0)
-            {
-                problem($"{pathPrefix}[{i}].speed", "speed must be > 0.");
-            }
-
-            if (l.TryGetProperty("min_intensity", out JsonElement minEl) && (minEl.GetDouble() < 0 || minEl.GetDouble() > 1))
-            {
-                problem($"{pathPrefix}[{i}].min_intensity", "min_intensity must be in [0, 1].");
-            }
-
+            CheckLight(l, $"{pathPrefix}[{i}]", problem);
             i++;
         }
+    }
+
+    /// <summary>Checks what one stationary light says of how it shines: an area's, or the one a generator emits.</summary>
+    internal static void CheckLight(JsonElement light, string path, Action<string, string> problem)
+    {
+        if (light.TryGetProperty("intensity", out JsonElement inEl) && inEl.GetDouble() <= 0)
+        {
+            problem($"{path}.intensity", "intensity must be > 0.");
+        }
+
+        if (light.TryGetProperty("range", out JsonElement rgEl) && rgEl.GetDouble() <= 0)
+        {
+            problem($"{path}.range", "range must be > 0.");
+        }
+
+        if (light.TryGetProperty("color", out JsonElement cEl) && !AreaTerrain.TryParseColor(cEl.GetString(), out _, out _, out _))
+        {
+            problem($"{path}.color", $"'{cEl.GetString()}' is not a valid hex color (#rgb or #rrggbb).");
+        }
+
+        if (light.TryGetProperty("speed", out JsonElement spEl) && spEl.GetDouble() <= 0)
+        {
+            problem($"{path}.speed", "speed must be > 0.");
+        }
+
+        if (light.TryGetProperty("min_intensity", out JsonElement minEl) && (minEl.GetDouble() < 0 || minEl.GetDouble() > 1))
+        {
+            problem($"{path}.min_intensity", "min_intensity must be in [0, 1].");
+        }
+
+        LightBeam.Check(light, LightBeam.Read(light).IsSpot, (field, message) => problem($"{path}.{field}", message));
     }
 
     private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -2108,7 +2123,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["light <id> [on|off|toggle]"];
 
-        public override string Description => "Turn a stationary point light on, off, or toggle it in a place_mesh area.";
+        public override string Description => "Turn a stationary light on, off, or toggle it in a place_mesh area.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string LightId, string Action) parsed)
         {

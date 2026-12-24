@@ -102,7 +102,7 @@ internal static class RpgScriptReads
 
     public static ScriptRecord AreaLightInfo { get; } = new(
         "AreaLightInfo",
-        "One authored or runtime-spawned point light in an area, with position, color, intensity, range, animation mode, and enabled state.",
+        "One authored or runtime-spawned light in an area, with position, color, intensity, range, animation mode, enabled state, and how it shines.",
         [
             new("id", ExprType.Text, "Light ID."),
             new("x", ExprType.Number, "Tales world X coordinate (east)."),
@@ -114,6 +114,13 @@ internal static class RpgScriptReads
             new("mode", ExprType.Text, "Animation mode (steady, flicker, pulse, strobe)."),
             new("speed", ExprType.Number, "Animation speed multiplier."),
             new("min_intensity", ExprType.Number, "Minimum intensity fraction during animation (0..1)."),
+            new("kind", ExprType.Text, "\"point\" (shines to every side) or \"spot\" (one way, in a cone)."),
+            new("aim", ExprType.Number, "The way a spot shines, [x, y, z] in Tales axes; null for a point light.", List: true, Nullable: true),
+            new("angle", ExprType.Number, "Degrees across a spot's whole cone; null for a point light.", Nullable: true),
+            new("softness", ExprType.Number, "The part of a spot's cone that fades out, from its edge inward (0..1); null for a point light.", Nullable: true),
+            new("decay", ExprType.Number, "How the light weakens with distance (0 is even up to its range, 2 is physical)."),
+            new("shadows", ExprType.Boolean, "True when the light casts shadows while the campaign's rendering asks for shadows."),
+            new("shadow_size", ExprType.Number, "Texels a side of its shadow map as given, or null for the default.", Nullable: true),
             new("on", ExprType.Boolean, "True when the light is currently active."),
             new("dynamic", ExprType.Boolean, "True when spawned dynamically at runtime via set_light."),
         ]);
@@ -265,9 +272,9 @@ internal static class RpgScriptReads
 
         domain.ScriptQuery(new ScriptQuery(
             "lights",
-            "Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state.",
+            "Returns authored and runtime-spawned lights in the current (or named) area with position, color, intensity, range, animation mode, how they shine, and on/off state.",
             [("area", ExprType.Text)],
-            ScriptField.RecordOf("lights", AreaLightInfo, "Point lights in the area.", list: true),
+            ScriptField.RecordOf("lights", AreaLightInfo, "Lights in the area.", list: true),
             (context, args) => QueryLights(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
@@ -537,6 +544,8 @@ internal static class RpgScriptReads
         List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
         foreach (AreaLightSnapshot l in lights)
         {
+            LightBeam beam = l.Beam;
+            SpatialVec3 aim = beam.TalesAim;
             records.Add(
             [
                 ("id", ScriptArg.Of(l.Id)),
@@ -549,6 +558,13 @@ internal static class RpgScriptReads
                 ("mode", ScriptArg.Of(l.Mode)),
                 ("speed", ScriptArg.Of((decimal)l.Speed)),
                 ("min_intensity", ScriptArg.Of((decimal)l.MinIntensity)),
+                ("kind", ScriptArg.Of(beam.KindName)),
+                ("aim", beam.IsSpot ? ScriptArg.List([(decimal)aim.X, (decimal)aim.Y, (decimal)aim.Z]) : ScriptArg.Null),
+                ("angle", beam.IsSpot ? ScriptArg.Of((decimal)beam.ConeAngle) : ScriptArg.Null),
+                ("softness", beam.IsSpot ? ScriptArg.Of((decimal)beam.ConeSoftness) : ScriptArg.Null),
+                ("decay", ScriptArg.Of((decimal)beam.Falloff)),
+                ("shadows", ScriptArg.Of(beam.CastsShadows)),
+                ("shadow_size", beam.ShadowSize is int size ? ScriptArg.Of(size) : ScriptArg.Null),
                 ("on", ScriptArg.Of(l.On)),
                 ("dynamic", ScriptArg.Of(l.Dynamic)),
             ]);

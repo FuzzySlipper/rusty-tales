@@ -18,7 +18,10 @@ public sealed record AreaLighting(
     bool LineOfSight,
     IReadOnlySet<(int X, int Y)>? VisibleCells,
     AreaSun? Sun = null,
-    AreaCarriedLight? Carried = null);
+    AreaCarriedLight? Carried = null,
+    AreaBouncedLight? Bounced = null,
+    float? Exposure = null,
+    string? ToneMapping = null);
 
 /// <summary>
 /// An area's evaluated sun: the direction its light travels (x east, y up,
@@ -481,7 +484,10 @@ public sealed class Lighting(CampaignRunner runner)
             LineOfSight: los,
             VisibleCells: visibleCells,
             Sun: areaSun,
-            Carried: EvaluateCarried(targetArea, lighting));
+            Carried: EvaluateCarried(targetArea, lighting),
+            Bounced: AreaBouncedLight.Of(runner, targetArea, lighting),
+            Exposure: (float?)lighting.OptionalDouble("exposure"),
+            ToneMapping: lighting.OptionalText("tone_mapping"));
     }
 
     private AreaSun? EvaluateSun(Definition area, JsonElement lighting)

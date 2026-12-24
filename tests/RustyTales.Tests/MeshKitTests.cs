@@ -675,7 +675,7 @@ public sealed class MeshKitTests
                 "wall_lantern": {
                   "mesh": "meshes/wall_c.glb",
                   "lights": [
-                    { "offset": [0, 2.0, 0.8], "color": "#ffaa44", "intensity": 1.8, "range": 3.5 },
+                    { "offset": [0, 2.0, 0.8], "color": "#ffaa44", "intensity": 1.8, "range": 3.5, "kind": "spot", "aim": [0, -1, 1], "shadows": true },
                     { "offset": [0, 2.0, -0.8], "color": "#ffaa44", "intensity": 1.8, "range": 3.5 }
                   ]
                 },
@@ -753,7 +753,7 @@ public sealed class MeshKitTests
         Definition area = rules.Find(DefinitionTypes.Area, "tale:hall", out _)!;
 
         // With braziers_lit == false: 4 walls x 2 sconces = 8 wall lights, 0 brazier lights!
-        IReadOnlyList<AreaPointLight> lightsOff = MeshKitDomain.ActiveLights(runner, area);
+        IReadOnlyList<AreaLight> lightsOff = MeshKitDomain.ActiveLights(runner, area);
         Assert.Equal(8, lightsOff.Count);
         Assert.All(lightsOff, l =>
         {
@@ -777,13 +777,27 @@ public sealed class MeshKitTests
         Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(0.2f, 0.5f, 0.5f)) < 1e-3f);
         Assert.Contains(lightsOff, l => Vector3.Distance(l.Position, new Vector3(-0.2f, 0.5f, 0.5f)) < 1e-3f);
 
+        // The sconces inside are spots, each turned with its wall: down and into the room.
+        AreaLight[] spots = [.. lightsOff.Where(l => l.Beam.IsSpot)];
+        Assert.Equal(4, spots.Length);
+        Assert.All(spots, l =>
+        {
+            Vector3 inward = Vector3.Normalize(new Vector3(0.5f, l.Position.Y, 0.5f) - l.Position);
+            Assert.True(Vector3.Distance(l.Aim, inward - Vector3.UnitY) < 1e-3f, $"The spot at {l.Position} shines along {l.Aim}.");
+            Assert.True(l.Beam.CastsShadows);
+        });
+
         // Flip braziers_lit = true -> brazier light appears at center (0.5, 0, 0.5) + RotateClockwiseY((0.1, 0.3, 0), 90°) = (0.5, 0.3, 0.6)!
         state.Variables["braziers_lit"] = RustyTales.Kernel.Expressions.Value.Of(true);
-        IReadOnlyList<AreaPointLight> lightsOn = MeshKitDomain.ActiveLights(runner, area);
+        IReadOnlyList<AreaLight> lightsOn = MeshKitDomain.ActiveLights(runner, area);
         Assert.Equal(9, lightsOn.Count);
-        AreaPointLight brazierLight = Assert.Single(lightsOn, l => l.Color == "#ff6622");
+        AreaLight brazierLight = Assert.Single(lightsOn, l => l.Color == "#ff6622");
         Assert.True(Vector3.Distance(brazierLight.Position, new Vector3(0.5f, 0.3f, 0.6f)) < 1e-3f,
             $"Unexpected brazier light position: {brazierLight.Position}");
+
+        // Each light has its own ID, and one more leaves the others theirs.
+        Assert.Equal(9, lightsOn.Select(l => l.Id).Distinct().Count());
+        Assert.Equal(lightsOff.Select(l => l.Id), lightsOn.Where(l => l != brazierLight).Select(l => l.Id));
     }
 
     [Fact]
@@ -801,7 +815,7 @@ public sealed class MeshKitTests
               "pieces": {
                 "wall": {
                   "mesh": "meshes/wall.glb",
-                  "light": { "offset": [0, 1, 0], "color": "orange", "intensity": -1, "range": 0 }
+                  "light": { "offset": [0, 1, 0], "color": "orange", "intensity": -1, "range": 0, "aim": [0, -1, 0] }
                 }
               }
             }
@@ -812,6 +826,7 @@ public sealed class MeshKitTests
         Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.color", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.intensity", StringComparison.Ordinal) == true);
         Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.range", StringComparison.Ordinal) == true);
+        Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith(".light.aim", StringComparison.Ordinal) == true);
     }
 
     private static void WriteUInt32(Stream stream, uint value)

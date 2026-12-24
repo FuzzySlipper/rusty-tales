@@ -571,7 +571,7 @@ public sealed class DoorSurfaceOverride
 }
 
 /// <summary>
-/// Runtime point-light override or dynamically spawned point light, driven by <c>set_light</c>.
+/// Runtime override of a stationary light, or a light spawned at runtime, driven by <c>set_light</c>.
 /// Works in any area kind (voxel, place_mesh, mesh_kit, continuous, classic) and persists across saves.
 /// </summary>
 public sealed class DynamicLightOverride
@@ -597,6 +597,9 @@ public sealed class DynamicLightOverride
     public float? Speed { get; set; }
 
     public float? MinIntensity { get; set; }
+
+    /// <summary>The fields of the light's beam that <c>set_light</c> gave.</summary>
+    public LightBeam Beam { get; set; } = LightBeam.Plain;
 }
 
 /// <summary>
@@ -3378,6 +3381,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteNumber("min_intensity", minIntensity);
             }
 
+            entry.Beam.Write(writer);
             writer.WriteEndObject();
         }
 
@@ -3446,6 +3450,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 entry.MinIntensity = (float)minEl.GetDouble();
             }
 
+            entry.Beam = LightBeam.Read(prop.Value);
             overrides[prop.Name] = entry;
         }
     }

@@ -647,7 +647,7 @@ internal sealed class SceneView : IDisposable
                             : 0.0);
                 _activeNearClip = cameraSpec.NearClip;
                 _activeFarClip = cameraSpec.FarClip;
-                IReadOnlyList<AreaPointLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
+                IReadOnlyList<AreaLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
                 _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights, atmosphereTransition);
                 // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
                 if (_cameraAreaId != state.Area.QualifiedId)
@@ -2472,9 +2472,9 @@ internal sealed class SceneView : IDisposable
     /// Draws the area with the renderer for its kind, and rebuilds its props
     /// and actors when the party enters another area (or its module reloads).
     /// </summary>
-    private IReadOnlyList<AreaPointLight> CollectStationaryLights(ModuleSet set, CampaignRunner runner, Definition area)
+    private IReadOnlyList<AreaLight> CollectStationaryLights(ModuleSet set, CampaignRunner runner, Definition area)
     {
-        IReadOnlyList<AreaPointLight> placeLights = PlaceMeshDomain.ActiveLights(runner, area);
+        IReadOnlyList<AreaLight> placeLights = PlaceMeshDomain.ActiveLights(runner, area);
         if (!area.Json.TryGetProperty("mesh_kit", out _))
         {
             _meshKitLightsKey = null;
@@ -2500,7 +2500,7 @@ internal sealed class SceneView : IDisposable
         }
 
         (Definition cachedKitDef, AreaMeshKit cachedKit, IReadOnlyList<MeshKitPlacement> cachedPlacements) = _meshKitLightCache.Value;
-        IReadOnlyList<AreaPointLight> kitLights = cachedKit.HasPieceLights
+        IReadOnlyList<AreaLight> kitLights = cachedKit.HasPieceLights
             ? cachedKit.PlanLights(cachedPlacements, whenPath => runner.IsTrue(cachedKitDef, whenPath))
             : [];
         if (kitLights.Count == 0)
@@ -2513,7 +2513,7 @@ internal sealed class SceneView : IDisposable
             return kitLights;
         }
 
-        List<AreaPointLight> merged = new(placeLights.Count + kitLights.Count);
+        List<AreaLight> merged = new(placeLights.Count + kitLights.Count);
         merged.AddRange(placeLights);
         merged.AddRange(kitLights);
         return merged;
