@@ -59,7 +59,7 @@ public static class VoxelArchitecture
         IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces = null)
     {
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = [];
-        Action<int> row = Row(voxels, map, authored, sky, doorJambSurfaces, block => block, (x, z, from, to, block) =>
+        Action<int> row = Row(voxels, map, authored, sky, doorJambSurfaces, Whole(map), block => block, (x, z, from, to, block) =>
         {
             for (int y = from; y < to; y++)
             {
@@ -78,7 +78,8 @@ public static class VoxelArchitecture
     /// The same voxels as <see cref="Build"/> in one flat field, each block as the slot <paramref name="slot"/> gives it,
     /// with the pieces of <paramref name="dressing"/> cut into them and set on them, and the outer edges of the surfaces in
     /// <paramref name="worn"/> worn to those named there. <paramref name="placed"/> takes where the voxels of each piece an
-    /// area places by hand stand, by its id.
+    /// area places by hand stand, by its id. With a <paramref name="part"/> it is only the voxels of those cells, the same as
+    /// in the whole except in the columns along the part's own border.
     /// </summary>
     public static VoxelField BuildField(
         AreaVoxels voxels,
@@ -89,12 +90,14 @@ public static class VoxelArchitecture
         Func<VoxelBlock, uint> slot,
         VoxelDressing? dressing = null,
         IReadOnlyDictionary<string, string>? worn = null,
-        Dictionary<string, HashSet<(int X, int Y, int Z)>>? placed = null)
+        Dictionary<string, HashSet<(int X, int Y, int Z)>>? placed = null,
+        AreaBlock? part = null)
     {
         (int under, int over) = dressing is null ? (0, 0) : VoxelRelief.Slabs(dressing);
         int top = TopOf(voxels, map) + 1;
-        VoxelField field = new(map.Width * voxels.Resolution, map.Height * voxels.Resolution, -1 - under, top + over);
-        Parallel.For(0, map.Height, Row(voxels, map, authored, sky, doorJambSurfaces, slot, (x, z, from, to, block) =>
+        AreaBlock cells = part ?? Whole(map);
+        VoxelField field = new(cells.Columns(voxels.Resolution), -1 - under, top + over);
+        Parallel.For(cells.North, cells.South, Row(voxels, map, authored, sky, doorJambSurfaces, cells, slot, (x, z, from, to, block) =>
         {
             if (to > from)
             {
@@ -129,9 +132,10 @@ public static class VoxelArchitecture
     private static void FillInside(VoxelField field, ushort slot)
     {
         // What is solid stays solid, which is all that a neighbour asks, so the order of the columns doesn't matter.
-        Parallel.For(1, field.Depth - 1, z =>
+        AreaBlock columns = field.Columns;
+        Parallel.For(columns.North + 1, columns.South - 1, z =>
         {
-            for (int x = 1; x < field.Width - 1; x++)
+            for (int x = columns.West + 1; x < columns.East - 1; x++)
             {
                 Span<ushort> here = field.Write(x, z);
                 ReadOnlySpan<ushort> west = field.Column(x - 1, z);
@@ -214,6 +218,8 @@ public static class VoxelArchitecture
         static int First(double at, int resolution) => (int)Math.Ceiling((at * resolution) - 0.5);
     }
 
+    private static AreaBlock Whole(AreaMap map) => new(0, 0, map.Width, map.Height);
+
     private static int TopOf(AreaVoxels voxels, AreaMap map)
     {
         int top = 0;
@@ -229,8 +235,9 @@ public static class VoxelArchitecture
     }
 
     /// <summary>
-    /// What fills the columns of a row of cells, told to <paramref name="column"/>. The rows may be asked for side by side:
-    /// each has its own columns, and what <paramref name="of"/> makes of the blocks is asked for here, before any of them.
+    /// What fills the columns of a row of <paramref name="cells"/>, told to <paramref name="column"/>. The rows may be asked for
+    /// side by side: each has its own columns, and what <paramref name="of"/> makes of the blocks is asked for here, before any
+    /// of them.
     /// </summary>
     private static Action<int> Row<T>(
         AreaVoxels voxels,
@@ -238,6 +245,7 @@ public static class VoxelArchitecture
         AreaMap authored,
         bool sky,
         IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
+        AreaBlock cells,
         Func<VoxelBlock, T> of,
         Action<int, int, int, int, T> column)
     {
@@ -248,9 +256,9 @@ public static class VoxelArchitecture
         Dictionary<(int Px, int Py), string>? jambPosts = BuildJambPosts(doorJambSurfaces);
         Dictionary<string, T> jambs = (doorJambSurfaces?.Values ?? []).Distinct(StringComparer.Ordinal).ToDictionary(surface => surface, surface => of(new VoxelBlock(surface)), StringComparer.Ordinal);
         (T Wall, T? Floor, T? Ceiling)[,] blocks = new (T, T?, T?)[map.Width, map.Height];
-        for (int cy = 0; cy < map.Height; cy++)
+        for (int cy = cells.North; cy < cells.South; cy++)
         {
-            for (int cx = 0; cx < map.Width; cx++)
+            for (int cx = cells.West; cx < cells.East; cx++)
             {
                 VoxelProfile cell = voxels.At(cx, cy);
                 bool open = cell.Shape != VoxelShape.Solid;
@@ -263,7 +271,7 @@ public static class VoxelArchitecture
 
         return cy =>
         {
-            for (int cx = 0; cx < map.Width; cx++)
+            for (int cx = cells.West; cx < cells.East; cx++)
             {
                 VoxelProfile cell = voxels.At(cx, cy);
                 (T wall, T? floor, T? ceiling) = blocks[cx, cy];

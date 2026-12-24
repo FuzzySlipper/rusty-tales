@@ -46,8 +46,7 @@ internal sealed class VoxelBreaks : IDisposable
     private readonly ISpatialSession _collision;
     private readonly VoxelField _field;
     private readonly int _resolution;
-    private readonly int[,] _floor;
-    private readonly int[,] _cap;
+    private readonly VoxelHolds _holds;
     private readonly DynamicsWorld _world;
     private readonly List<Falling> _falling = [];
     private readonly List<Lying> _lying = [];
@@ -74,16 +73,16 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>A piece at rest at an angle: a body in no world, with a collision part of its shape.</summary>
     private sealed record Lying(VoxelBody Body, ulong Part, Vector3 Min, Vector3 Max, int Breaks);
 
-    public VoxelBreaks(IEngineContext engine, SpatialSession session, ISpatialSession collision, VoxelField field, AreaVoxels voxels)
+    public VoxelBreaks(IEngineContext engine, SpatialSession session, ISpatialSession collision, VoxelField field, VoxelHolds holds, int resolution)
     {
         _engine = engine;
         _session = session;
         _collision = collision;
         _field = field;
-        _resolution = voxels.Resolution;
-        (_floor, _cap) = Holds(voxels);
+        _resolution = resolution;
+        _holds = holds;
         _world = engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0, Gravity, 0)));
-        int places = field.Width * field.Depth * (field.Top - field.Bottom);
+        int places = field.Columns.Size * (field.Top - field.Bottom);
         _seen = new ulong[(places >> 6) + 1];
         _run = new ulong[(places >> 6) + 1];
     }
@@ -236,6 +235,9 @@ internal sealed class VoxelBreaks : IDisposable
         return result;
     }
 
+    /// <summary>Told that the scene's voxels changed without a cut, so that what falls meets them as they are.</summary>
+    public void SceneChanged() => _collisionMoved = true;
+
     /// <summary>Draws the pieces in <paramref name="look"/>, which knows the slots of all their voxels.</summary>
     public void Show(VoxelBodyPresentation look)
     {
@@ -249,14 +251,6 @@ internal sealed class VoxelBreaks : IDisposable
         {
             _engine.VoxelBodies.Show(new VoxelBodyShowRequest(look, body));
         }
-    }
-
-    /// <summary>Whether a voxel never breaks: the floor, what is at or over the ceiling, and the area's outer cells.</summary>
-    public bool Stays(int x, int y, int z)
-    {
-        int cx = x / _resolution;
-        int cz = z / _resolution;
-        return y < _floor[cx, cz] || y >= _cap[cx, cz];
     }
 
     /// <summary>The scene was cut: takes out of it whatever the cut left loose. True when something fell.</summary>
@@ -712,13 +706,13 @@ internal sealed class VoxelBreaks : IDisposable
             }
 
             int cell = _resolution;
-            if (vy < _floor[vx / cell, vz / cell])
+            if (vy < _holds.FloorAt(vx, vz))
             {
                 held = true;
                 return;
             }
 
-            if (vy >= _cap[vx / cell, vz / cell])
+            if (vy >= _holds.CeilingAt(vx, vz))
             {
                 return;
             }
@@ -743,9 +737,9 @@ internal sealed class VoxelBreaks : IDisposable
         }
     }
 
-    private bool Stands(int x, int y, int z) => _field[x, y, z] != 0 && !Stays(x, y, z);
+    private bool Stands(int x, int y, int z) => _field[x, y, z] != 0 && !_holds.Stays(x, y, z);
 
-    private int Index(int x, int y, int z) => (((z * _field.Width) + x) * (_field.Top - _field.Bottom)) + (y - _field.Bottom);
+    private int Index(int x, int y, int z) => (((z * _field.Columns.East) + x) * (_field.Top - _field.Bottom)) + (y - _field.Bottom);
 
     private static bool Is(ulong[] bits, int index) => (bits[index >> 6] & (1UL << (index & 63))) != 0;
 
@@ -765,47 +759,5 @@ internal sealed class VoxelBreaks : IDisposable
         Vector3 axis = Vector3.Cross(from, to);
         float dot = Vector3.Dot(from, to);
         return dot < -0.9999f ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI) : Quaternion.Normalize(new Quaternion(axis, 1 + dot));
-    }
-
-    /// <summary>For each map cell, the height its floor holds to and the height its ceiling begins at, in voxels.</summary>
-    private static (int[,] Floor, int[,] Cap) Holds(AreaVoxels voxels)
-    {
-        int[,] floor = new int[voxels.Width, voxels.Height];
-        int[,] cap = new int[voxels.Width, voxels.Height];
-        for (int y = 0; y < voxels.Height; y++)
-        {
-            for (int x = 0; x < voxels.Width; x++)
-            {
-                VoxelProfile cell = voxels.At(x, y);
-                bool outer = x == 0 || y == 0 || x == voxels.Width - 1 || y == voxels.Height - 1;
-                if (outer)
-                {
-                    floor[x, y] = int.MaxValue;
-                    cap[x, y] = int.MaxValue;
-                    continue;
-                }
-
-                floor[x, y] = cell.Floor;
-                int lowest = cell.Shape == VoxelShape.Solid ? int.MaxValue : cell.Ceiling;
-                if (cell.Shape == VoxelShape.Solid)
-                {
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            VoxelProfile beside = voxels.At(x + dx, y + dy);
-                            if (beside.Shape != VoxelShape.Solid)
-                            {
-                                lowest = Math.Min(lowest, beside.Ceiling);
-                            }
-                        }
-                    }
-                }
-
-                cap[x, y] = lowest == int.MaxValue ? cell.Ceiling : lowest;
-            }
-        }
-
-        return (floor, cap);
     }
 }

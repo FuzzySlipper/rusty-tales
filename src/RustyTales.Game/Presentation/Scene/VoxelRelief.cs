@@ -25,7 +25,7 @@ public static class VoxelRelief
     /// <summary>
     /// Lays the pieces into <paramref name="field"/>. Where the party's map no longer has what <paramref name="authored"/>
     /// writes on an edge (a found secret, an opened passage), the wall stays plain. <paramref name="placed"/> takes where the
-    /// voxels of each piece placed by hand stand, by its id.
+    /// voxels of each piece placed by hand stand, by its id. Pieces that the field of a part has none of are passed over.
     /// </summary>
     public static void Lay(
         VoxelField field,
@@ -48,6 +48,11 @@ public static class VoxelRelief
 
         foreach (VoxelLaid laid in dressing.Laid)
         {
+            if (!ColumnsOf(laid, dressing.Scale).Meets(field.Columns))
+            {
+                continue;
+            }
+
             if (laid.Wall is VoxelWall wall)
             {
                 HashSet<(int X, int Y, int Z)>? own = null;
@@ -63,6 +68,15 @@ public static class VoxelRelief
                 LayTile(field, laid, dressing.Scale, Fills(laid, slot));
             }
         }
+    }
+
+    /// <summary>The columns of voxels a laid piece may change, with what goes on round the end of its wall.</summary>
+    public static AreaBlock ColumnsOf(VoxelLaid laid, int scale)
+    {
+        int past = laid.Piece.Proud;
+        (int ax, _, int az) = laid.Face.At((laid.Left - past) * scale, laid.Low * scale, -laid.Piece.Deep * scale);
+        (int bx, _, int bz) = laid.Face.At((laid.Left + laid.Width + past) * scale, (laid.Low + laid.Height) * scale, past * scale);
+        return new AreaBlock(Math.Min(ax, bx), Math.Min(az, bz), Math.Max(ax, bx) + 1, Math.Max(az, bz) + 1);
     }
 
     /// <summary>The slot of everything a piece is made of where it lies.</summary>
@@ -264,9 +278,10 @@ public static class VoxelRelief
         }
 
         // What a worn voxel becomes never wears again, so the order of the columns doesn't matter.
-        Parallel.For(1, field.Depth - 1, z =>
+        AreaBlock columns = field.Columns;
+        Parallel.For(columns.North + 1, columns.South - 1, z =>
         {
-            for (int x = 1; x < field.Width - 1; x++)
+            for (int x = columns.West + 1; x < columns.East - 1; x++)
             {
                 Span<ushort> here = field.Write(x, z);
                 ReadOnlySpan<ushort> west = field.Column(x - 1, z);

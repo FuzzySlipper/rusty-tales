@@ -96,9 +96,9 @@ public sealed class VoxelKitTests
 
         public IEnumerable<(int X, int Y, int Z)> Solid(Func<string, bool>? of = null)
         {
-            for (int z = 0; z < Field.Depth; z++)
+            for (int z = 0; z < Field.Columns.South; z++)
             {
-                for (int x = 0; x < Field.Width; x++)
+                for (int x = 0; x < Field.Columns.East; x++)
                 {
                     for (int y = Field.Bottom; y < Field.Top; y++)
                     {
@@ -328,7 +328,7 @@ public sealed class VoxelKitTests
         Assert.NotEmpty(Of(place, "vent"));
         Assert.All(Of(place, "vent"), vent => Assert.Contains(vent.Wall!.Side, new[] { Facing.East, Facing.West }));
         Built built = place.Build();
-        for (int x = 0; x < built.Field.Width; x++)
+        for (int x = 0; x < built.Field.Columns.East; x++)
         {
             for (int y = 0; y < 40; y++)
             {
@@ -488,6 +488,144 @@ public sealed class VoxelKitTests
             Assert.True(open >= 2);
         });
         Assert.Equal(fresh.Solid().Count(), worn.Solid().Count());
+    }
+
+    // ---- what play changes ----
+
+    /// <summary>Rooms with a door, a secret one, an illusion, and a cell of rock with a room on either side.</summary>
+    private static readonly string[] Passages =
+    [
+        "+--+--+--+--+--+--+--+--+--+--+--+--+",
+        "|           |     |                 |",
+        "+  +  +  +  +  +  +  +  +  +--+--+  +",
+        "|        D        S        |  |  |  |",
+        "+--+--+  +--+  +  +--+--+--+  +--+  +",
+        "|     |     |     |     I     |     |",
+        "+  +  +  +  +--+--+  +  +  +--+--+  +",
+        "|                 |                 |",
+        "+--+--+--+--+--+--+--+--+--+--+--+--+",
+    ];
+
+    private const string PassagesVoxels = Dressed + """
+        , "profiles": { "#": { "shape": "solid" }, "=": { "ceiling": 16 }, "^": { "ceiling": 26 }, "s": { "floor": 1 } },
+        "cells": ["^^^^........", "^^^^..==..#.", "..==......^^", "ss==......^^"],
+        "pieces": [
+          { "id": "panel", "piece": "vent", "at": [9, 1], "wall": "east", "height": 6 },
+          { "id": "sign", "piece": "lamp", "at": [2, 3], "wall": "south", "height": 6 }
+        ]
+        """;
+
+    /// <summary>Whether two fields have the same voxels in the columns that <paramref name="where"/> takes.</summary>
+    private static bool Same(VoxelField one, VoxelField other, Func<int, int, bool> where)
+    {
+        AreaBlock columns = other.Columns;
+        for (int z = columns.North; z < columns.South; z++)
+        {
+            for (int x = columns.West; x < columns.East; x++)
+            {
+                if (where(x, z) && !one.Column(x, z).SequenceEqual(other.Column(x, z)))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    [Fact]
+    public void WhatIsBuiltAnewAboutAChangeIsAsInTheWholeArea()
+    {
+        using TempModules scratch = new();
+        Place place = Load(scratch, Passages, PassagesVoxels);
+        CampaignRunner runner = Start(place.Set);
+        Dictionary<string, string> worn = new() { ["steel"] = "lamp" };
+        Dictionary<VoxelBlock, uint> slots = [];
+        uint Slot(VoxelBlock block) => slots.TryGetValue(block, out uint slot) ? slot : slots[block] = (uint)slots.Count + 1;
+        AreaEdge door = new AreaEdge(2, 1, Facing.East).Canonical;
+        VoxelPlan Plan(char secret, char illusion, AreaEdge[] jambs, params (string Id, string? Piece)[] shown)
+        {
+            runner.State.Features.VoxelPieces[place.Area.QualifiedId] = shown.ToDictionary(entry => entry.Id, entry => entry.Piece);
+            AreaMap known = AreaMap.Parse([.. Passages.Select(row => row.Replace('S', secret).Replace('I', illusion))], [])!;
+            return new VoxelPlan(place.Voxels, known, place.Map, sky: false, jambs.ToDictionary(edge => edge, _ => "steel"), VoxelDressing.Read(runner.Rules, runner.State, place.Area), worn);
+        }
+
+        VoxelPlan before = Plan('S', 'I', []);
+        Assert.Empty(before.ChangesSince(Plan('S', 'I', []))!);
+        (string What, VoxelPlan Plan, int Blocks)[] steps =
+        [
+            ("a secret is found", Plan('D', 'I', []), 1),
+            ("an illusion is seen through", Plan('D', ' ', []), 1),
+            ("a door's jambs change", Plan('D', ' ', [door]), 1),
+            ("a piece shows another", Plan('D', ' ', [door], ("panel", "lamp")), 1),
+            ("one goes and another changes", Plan('D', ' ', [door], ("panel", null), ("sign", "kerb")), 2),
+            ("all of it is as at first", Plan('S', 'I', []), 1),
+        ];
+        foreach ((string what, VoxelPlan after, int blocks) in steps)
+        {
+            IReadOnlyList<AreaBlock> parts = after.ChangesSince(before)!;
+            Assert.True(parts.Count == blocks, $"{what}: {string.Join(", ", parts)}");
+            (Func<VoxelPlan, AreaBlock, VoxelField> Of, string Voxels)[] fields =
+            [
+                ((plan, cells) => plan.Shown(Slot, cells), "shown"),
+                ((plan, cells) => plan.Walked(cells), "walked"),
+            ];
+            foreach ((Func<VoxelPlan, AreaBlock, VoxelField> of, string voxels) in fields)
+            {
+                VoxelField was = of(before, before.Cells);
+                VoxelField now = of(after, after.Cells);
+                Assert.True(Same(was, now, (x, z) => !parts.Any(part => part.Columns(Cell).Contains(x, z))), $"{what}: more of what is {voxels} differs");
+                Assert.All(parts, part => Assert.True(Same(of(after, part.Grown(after.Around, after.Cells)), now, part.Columns(Cell).Contains), $"{what}: {part} of what is {voxels}"));
+                Assert.True(voxels == "walked" || !Same(was, now, (_, _) => true), $"{what}: nothing differs");
+            }
+
+            before = after;
+        }
+
+        // With something new in two corners as well it is most of the area, which is then built whole.
+        Assert.Null(Plan('D', ' ', [door, new AreaEdge(0, 0, Facing.North), new AreaEdge(11, 3, Facing.South)]).ChangesSince(before));
+    }
+
+    [Fact]
+    public void AChangeLeavesTheCutsAndTheWaysAboutItAsTheyWere()
+    {
+        Play(
+            [.. Dug.Select((row, at) => at == 3 ? "|  |                 S              |  |" : row)],
+            Dressed + Rock + Panel,
+            stage =>
+            {
+                CampaignRunner runner = stage.Runner;
+                (int, int) Builds() => (stage.Renderer.StaticVoxelBuildCount, stage.Renderer.PartialVoxelBuildCount);
+                double[] Hole() => [.. Enumerable.Range(54, 12).Select(column => ShotAt(runner, column, 12))];
+                Say(runner, "cut");
+                stage.Show();
+                double[] hole = Hole();
+                Assert.Contains(-Wall, hole);
+
+                // The save says nothing of the outermost cells, which the cut reaches and which never break.
+                Assert.All(runner.State.Features.VoxelEdits[stage.Area.QualifiedId].Keys, at => Assert.True(at.Z >= Cell));
+                List<(double X, double Y)> way = Walk(runner, 1.6, 1.5, 70, 45);
+                Assert.InRange(way[^1].X, 6.4, 6.6);
+
+                Say(runner, "show-lamp");
+                stage.Show();
+                Assert.Equal((1, 1), Builds());
+                Assert.Equal(hole, Hole());
+                Assert.Equal(way, Walk(runner, 1.6, 1.5, 70, 45));
+
+                // The secret door found and opened, the way goes on.
+                string edge = runner.State.EdgeKey(stage.Area, new AreaEdge(6, 1, Facing.East).Canonical);
+                runner.State.FoundSecrets.Add(edge);
+                stage.Show();
+                Assert.Equal((1, 2), Builds());
+                Assert.InRange(Walk(runner, 1.6, 1.5, 70, 45)[^1].X, 6.4, 6.6);
+                runner.State.OpenedDoors.Add(edge);
+                stage.Show();
+                Assert.Equal((1, 2), Builds());
+                Assert.True(Walk(runner, 1.6, 1.5, 70, 45)[^1].X > 7.5);
+                Assert.Equal(hole, Hole());
+            },
+            style: "");
     }
 
     // ---- pieces placed by hand ----

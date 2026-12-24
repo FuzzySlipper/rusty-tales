@@ -230,6 +230,19 @@ public sealed class VoxelDressing
         return changed;
     }
 
+    /// <summary>The pieces only one of two dressings has, or null when <paramref name="before"/> is of another layout.</summary>
+    public IReadOnlyList<VoxelLaid>? ChangesSince(VoxelDressing before)
+    {
+        if (!ReferenceEquals(_kit, before._kit) || !ReferenceEquals(_map, before._map) || !ReferenceEquals(_voxels, before._voxels))
+        {
+            return null;
+        }
+
+        HashSet<VoxelLaid> placed = [.. _laid.Where(laid => laid.Id is not null)];
+        placed.SymmetricExceptWith(before._laid.Where(laid => laid.Id is not null));
+        return [.. placed];
+    }
+
     /// <summary>The walls an area's lights and things to use hang on.</summary>
     private static HashSet<(int X, int Y, Facing Side)> Mounted(Definition area)
     {

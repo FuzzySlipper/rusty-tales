@@ -171,23 +171,25 @@ through `UpdateStaticMeshMaterialFactors`, unless they `keep_colors`. The
 colours in play, and they are saved with the character.
 
 `voxels` (`VoxelAreaRenderer.cs`, ported from Rusty Rifles' dungeon scene)
-builds an area from voxels over its map: `VoxelArchitecture` (plain C#)
-turns the map's edges into walls `wall_thickness` voxels into each cell,
-with posts where walls meet, doors to `door_height` and arches when they
-open, and each cell's floor and ceiling at the heights its profile in the
-area's `voxels` block gives (`AreaVoxels` in Core: open, solid rock, a slope
-or a diagonal, at floor and ceiling heights in voxels, the shapes
-Underworld's tiles need). The voxels live in an Engine spatial session,
-edited by difference when a door opens or a secret is found, and show
-through a retained directional voxel scene: each distinct block (the
-surface on its sides, and on its top or bottom when a floor or ceiling) is
-one material slot, faced with `VoxelSurfaceMaterials`, an authored catalog of
-a `surface_set`'s surfaces repeating every `size` metres. The area is laid out
-one world unit a cell like every other; `cell_size` turns its metre-valued
-fields (eye height, surface sizes) into cells. The voxels are presentation:
-the map still says where the party may go, and `tales play` never builds
-them. `detail` splits every authored voxel for finer cubes; heights and
-radii stay in authored voxels.
+builds an area from voxels over its map: `VoxelArchitecture` (plain C#) turns
+the map's edges into walls `wall_thickness` voxels into each cell, with posts
+where walls meet, doors to `door_height` and arches when they open, and each
+cell's floor and ceiling at the heights its profile in the area's `voxels`
+block gives (`AreaVoxels` in Core: open, solid rock, a slope or a diagonal, at
+floor and ceiling heights in voxels, the shapes Underworld's tiles need). The
+voxels live in an Engine spatial session, edited by difference when a secret
+is found, a door's jambs change or a wall piece shows another: `VoxelPlan`
+compares what the area was built from with what it is now, and only the cells
+about a change are built anew, unless that is most of them. They show through
+a retained directional voxel scene: each distinct block (the surface on its
+sides, and on its top or bottom when a floor or ceiling) is one material slot,
+faced with `VoxelSurfaceMaterials`, an authored catalog of a `surface_set`'s
+surfaces repeating every `size` metres. The area is laid out one world unit a
+cell like every other; `cell_size` turns its metre-valued fields (eye height,
+surface sizes) into cells. The voxels are presentation: the map still says
+where the party may go, and `tales play` never builds them. `detail` splits
+every authored voxel for finer cubes; heights and radii stay in authored
+voxels.
 
 With `breakable` the voxels are the walls. They stand in the area's own
 collision session, so bodies, shots, sight and navigation go through a hole
@@ -510,6 +512,8 @@ over creatures, objects, items, actors and tiles, the derived cross-area
 hotbar bindings + generalized `ui-drop` drag-and-drop dispatch and `ui.drop`
 script hooks), `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
+`VoxelKitDomain` (the `voxel_kit` type, the checks on the areas that wear one,
+and the lights its pieces give),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the
 reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`
