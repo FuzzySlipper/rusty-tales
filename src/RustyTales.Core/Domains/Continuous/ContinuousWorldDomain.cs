@@ -222,7 +222,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         // Surface multipliers from current surface + optional held-windup speed scale.
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
         double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
-        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale;
+        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale
+            * (pose.Flying ? 1.0 : Flows.FlowsDomain.Wading(runner, area, pose.Pose.Point));
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
         bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);

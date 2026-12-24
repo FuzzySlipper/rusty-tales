@@ -3,6 +3,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -875,6 +876,9 @@ public sealed class FeatureState
     /// </summary>
     public Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> VoxelFalls { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The smoke and water that run through them.</summary>
+    public FlowState Flows { get; } = new();
+
     /// <summary>Saved: the pieces of a breakable area that lie at an angle or are still falling, per area qualified ID.</summary>
     public Dictionary<string, List<FallenPiece>> FallenPieces { get; } = new(StringComparer.Ordinal);
 
@@ -1026,7 +1030,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "voxel_pieces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "voxel_pieces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "flows", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -1064,6 +1068,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         }
         VoxelRuns.Write(writer, "voxel_cuts", state.VoxelEdits);
         VoxelRuns.Write(writer, "voxel_falls", state.VoxelFalls);
+        FlowSaves.Write(writer, state.Flows);
         state.KeepFallenPieces?.Invoke();
         VoxelRuns.WritePieces(writer, "fallen_pieces", state.FallenPieces);
         WriteVoxelCarves(writer, state.VoxelCarves);
@@ -1214,6 +1219,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         }
         VoxelRuns.Read(json, "voxel_cuts", state.VoxelEdits);
         VoxelRuns.Read(json, "voxel_falls", state.VoxelFalls);
+        FlowSaves.Read(json, state.Flows, context);
         VoxelRuns.ReadPieces(json, "fallen_pieces", state.FallenPieces);
         ReadVoxelCarves(json, state.VoxelCarves, rules);
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))

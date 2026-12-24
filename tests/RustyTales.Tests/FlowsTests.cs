@@ -1,0 +1,473 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Flows;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Generation;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Generation;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
+using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
+
+namespace RustyTales.Tests;
+
+/// <summary>Smoke and water in voxel areas (#12338): a brewery's cellar, walked freely, and its loft, walked cell by cell.</summary>
+public sealed class FlowsTests
+{
+    private const string Cellar = "brewery:cellar";
+
+    /// <summary>What a host would answer, set by hand: smoke as thick everywhere, and water as deep over every floor.</summary>
+    private sealed class StillFlows(string area) : IAreaFlows
+    {
+        public double Seen { get; set; } = 1;
+
+        public double Depth { get; set; }
+
+        public string Area => area;
+
+        public AirAt Air(WorldPoint at) => new(0.25, 12);
+
+        public WaterAt Water(WorldPoint at) => at.Z < Depth ? new WaterAt(Depth - at.Z, 0.5, 0, 0) : default;
+
+        public double SeenThrough(WorldPoint from, WorldPoint to) => Seen;
+    }
+
+    private static ModuleSet Load(TempModules scratch, string flows = DefaultFlows, bool valid = true)
+    {
+        string dir = scratch.Module("brewery", "campaign", requires: TempModules.Require("classic", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
+        scratch.Write("brewery/module.json", $$"""
+            { "format": 1, "id": "brewery", "kind": "campaign", "version": "0.1.0", "title": "Brewery", "requires": [{{TempModules.Require("classic", "^0.1.0")}}, {{TempModules.Require("placeholder-art", "^0.1.0")}}], "provenance": "Test fixture.", "scripts": { "files": ["scripts/cellar.ts"] } }
+            """);
+        const string script = """
+            command("light-stove", () => { op({ op: "set_smoke", id: "stove", heat: 60, smoke: 1.5, fx: "brewery:embers", seconds: 2 }); });
+            command("burst-pipe", () => { op({ op: "set_water", id: "pipe", pos: [1.5, 0.5, 1], rate: 40 }); });
+            command("kick-ash", () => { op({ op: "puff_smoke", pos: [1.5, 0.5, 0.5], smoke: 12 }); });
+            command("sniff-air", () => {
+              const air = world.air_at([1.5, 0.5, 1.5]), water = world.water_at([1.5, 0.5, 0.1]);
+              say(`smoke ${air.smoke} warmth ${air.warmth} deep ${water.depth} east ${water.flow.x} clear ${world.seen_through([0.5, 0.5, 1.5], [5.5, 0.5, 1.5])} seen ${world.in_sight([0.5, 0.5, 1.5], [5.5, 0.5, 1.5])}`);
+            });
+            """;
+        scratch.Write("brewery/scripts/cellar.ts", script);
+        scratch.Write("brewery/scripts/out/cellar.js", script);
+        scratch.Write("brewery/all.json", $$"""
+            [
+              { "type": "asset", "id": "brick", "media": "image", "file": "brick.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "brick": { "texture": "brick", "density": 1800 }, "oak": { "texture": "brick", "density": 600 } } },
+              { "type": "fx", "id": "embers", "name": "Embers", "lights": [{ "color": "#ff8a34", "intensity": 2, "range": 4 }] },
+              { "type": "event", "id": "vat_bursts", "kind": "set_flows", "water": [{ "id": "vat", "pos": [2.5, 0.5, 1], "rate": 25, "seconds": 3 }], "pours": [{ "pos": [2.5, 0.5, 0.5], "litres": 300 }], "text": "The vat bursts." },
+              { "type": "event", "id": "gutter_leaks", "kind": "set_flows", "area": "attic", "pours": [{ "pos": [0.5, 0.5, 0.5], "size": [1, 1, 0.5], "litres": 80 }] },
+              { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 500, "radius": 0.3, "height": 1.7, "actions": ["throw_hook", "loose_bolt"] },
+              { "type": "timed_action", "id": "throw_hook", "name": "Throw Hook", "effect_ms": "50", "target": { "shape": "line", "range": 8 } },
+              { "type": "timed_action", "id": "loose_bolt", "name": "Loose Bolt", "effect_ms": "50", "target": { "shape": "line", "range": 8, "aim": "crosshair", "require_target": false, "vertical_assist_deg": 40 } },
+              { "type": "body", "id": "cooper", "name": "Cooper", "faction": "foe", "step_ms": 500, "radius": 0.3, "height": 1.7 },
+              {
+                "type": "area", "id": "cellar", "name": "Cellar", "renderer": "voxels", "clock": { "mode": "real_time" },
+                "continuous": { "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5, "walk_speed": 4, "strafe_speed": 4 },
+                "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "doors": "oak", "resolution": 8, "ceiling": 24, "door_height": 16, "cell_size": 1, "eye_height": 1.5, "breakable": true },
+                {{flows}}
+                "map": ["+--+--+--+--+--+--+", "|                 |", "+--+--+--+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "pos": [0.5, 0.5, 0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "area", "id": "loft", "name": "Loft", "renderer": "voxels", "clock": { "mode": "real_time" },
+                "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "resolution": 8 },
+                "flows": { "smoke": {} },
+                "map": ["+--+--+--+--+--+--+", "|                 |", "+--+--+--+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area", "id": "attic", "name": "Attic", "renderer": "voxels", "clock": { "mode": "real_time" },
+                "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "resolution": 8 },
+                "flows": { "water": {}, "wading": { "from": 0 } },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              { "type": "tactics", "id": "cellar_people", "area": "cellar", "bodies": [
+                { "id": "party", "body": "walker", "name": "Brewer", "party": true },
+                { "id": "cooper", "body": "cooper", "name": "Cooper", "at": [5, 0], "pos": [5.5, 0.5, 0] } ] },
+              {
+                "type": "generator", "id": "brewhouse", "size": [9, 6],
+                "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+                "layers": [
+                  { "id": "room", "step": "rooms", "count": "1", "width": [6, 6], "height": [4, 4], "terrain": "floor" },
+                  { "id": "entry", "step": "place", "feature": "entry" },
+                  { "id": "stove", "step": "place", "feature": "stove", "count": "2" },
+                  { "id": "pipe", "step": "place", "feature": "pipe", "count": "1" },
+                  { "id": "vat", "step": "place", "feature": "vat", "count": "1" } ],
+                "emit": {
+                  "view": "first_person",
+                  "area": {
+                    "renderer": "voxels", "clock": { "mode": "real_time" },
+                    "continuous": { "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5, "walk_speed": 4, "strafe_speed": 4 },
+                    "voxels": { "surfaces": "brewery:set", "walls": "brick", "floors": "brick", "resolution": 8, "ceiling": 24, "cell_size": 1, "eye_height": 1.5 },
+                    "flows": { "smoke": { "settles": 90 }, "wading": { "speed": 0.5 } }
+                  },
+                  "entries": { "start": "entry" },
+                  "flows": {
+                    "smoke": { "stove": { "heat": 40, "smoke": 1, "height": 0.75, "fx": "brewery:embers" } },
+                    "water": { "pipe": { "id": "main", "rate": 30, "on": false } },
+                    "fills": { "vat": { "size": [0.5, 0.5, 1], "height": 0.25 } }
+                  }
+                }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "clock": { "step_ms": 50 }, "party": { "min": 1, "max": 4 }, "start": { "area": "cellar", "entry": "start" } }
+            ]
+            """);
+        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(set.IsValid == valid, string.Join("\n", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+        return set;
+    }
+
+    private const string DefaultFlows = """
+        "flows": {
+          "smoke": { "sources": [{ "id": "stove", "pos": [2.5, 0.5, 0.5], "heat": 20, "smoke": 0.2, "on": false }] },
+          "water": { "fills": [{ "min": [3, 0, 0], "max": [6, 1, 0.5] }] },
+          "wading": { "from": 0.1, "to": 1, "speed": 0.4 }
+        },
+        """;
+
+    private static CampaignRunner Start(ModuleSet set, IEngineContext? engine = null, bool host = false)
+    {
+        RuleSet rules = set.Rules!;
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, rules.OfType(DefinitionTypes.Campaign).Single(definition => definition.Id == "run"), [Hero(set)], seed: 1)) { HostFillsVoxels = host };
+        if (engine is not null)
+        {
+            runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+        }
+
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    private static Character Hero(ModuleSet set)
+    {
+        using TempModules scratch = new();
+        string path = Path.Combine(scratch.Root, "hero.json");
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(
+            ["character", "new", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", path],
+            new StringWriter(),
+            Rules.RepositoryRoot));
+        return CharacterFile.Read(path, set, [])!;
+    }
+
+    private static string Say(CampaignRunner runner, string command) =>
+        string.Join("\n", runner.Execute(command, DeterministicRandom.Shared).Select(fact => fact.Describe()));
+
+    [Fact]
+    public void WhatPlayTurnsOnIsSavedAndGoesOutByItself()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set);
+        Definition area = runner.State.Area;
+        FlowState flows = FlowsDomain.StateOf(runner.State.Domains);
+        Assert.False(Assert.Single(flows.SmokeIn(area)).RunsAt(0));
+
+        Say(runner, "light-stove");
+        Say(runner, "burst-pipe");
+        long now = runner.State.Clock.ElapsedMs;
+        SmokeEmitter stove = Assert.Single(flows.SmokeIn(area));
+        Assert.Equal((60, 1.5, 2.5, true, false), (stove.Heat, stove.Smoke, stove.Box.X, stove.RunsAt(now), stove.RunsAt(now + 2000)));
+        Assert.Equal("brewery:embers", stove.Fx);
+        Assert.Equal(40, Assert.Single(flows.WaterIn(area)).Rate);
+
+        byte[] cell = [.. Enumerable.Range(1, AreaFlowState.StandingCell).Select(part => (byte)part)];
+        flows.KeepStanding = () => flows.For(area).Standing = cell;
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        FlowState again = FlowsDomain.StateOf(loaded.Domains);
+        Assert.Equal(stove, Assert.Single(again.SmokeIn(area)));
+        Assert.Equal(flows.WaterIn(area), again.WaterIn(area));
+        Assert.Equal(cell, again.For(area).Standing!);
+        Assert.Contains("smoke stove", Say(new CampaignRunner(set.Rules!, loaded), "flows"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEventDoesWhatTheOperationsDo()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set, host: true);
+        string told = string.Join("\n", runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "brewery:vat_bursts", out _)!, DeterministicRandom.Shared).Select(fact => fact.Describe()));
+        Assert.Contains("The vat bursts.", told, StringComparison.Ordinal);
+        FlowState flows = FlowsDomain.StateOf(runner.State.Domains);
+        Assert.Equal(25, Assert.Single(flows.WaterIn(runner.State.Area)).Rate);
+        Assert.Equal(300, Assert.Single(flows.For(runner.State.Area).Pours).Litres);
+        Say(runner, "kick-ash");
+        Assert.Equal(12, Assert.Single(flows.For(runner.State.Area).Puffs).Smoke);
+    }
+
+    [Fact]
+    public void WhatIsPouredInElsewhereWaitsThereInTheSaveToo()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set, host: true);
+        Definition attic = set.Rules!.Find(DefinitionTypes.Area, "brewery:attic", out _)!;
+        runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "brewery:gutter_leaks", out _)!, DeterministicRandom.Shared);
+        WaterPour poured = new(new FlowBox(0.5, 0.5, 0.5, 1, 1, 0.5), 80);
+        Assert.Equal([poured], FlowsDomain.StateOf(runner.State.Domains).For(attic).Pours);
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        Assert.Equal([poured], FlowsDomain.StateOf(loaded.Domains).For(attic).Pours);
+    }
+
+    [Theory]
+    [InlineData("""[]""", "flows")]
+    [InlineData("""{ "brewery:cellar": 3 }""", "flows['brewery:cellar']")]
+    [InlineData("""{ "brewery:cellar": { "smoke": 3 } }""", "smoke")]
+    [InlineData("""{ "brewery:cellar": { "smoke": [{ "id": "stove", "pos": [1, 2], "heat": 5 }] } }""", "smoke[0]")]
+    [InlineData("""{ "brewery:cellar": { "water": [{ "pos": [1, 0, 1], "rate": 5 }] } }""", "water[0]")]
+    [InlineData("""{ "brewery:cellar": { "water": [{ "id": "pipe", "pos": [1, 0, 1], "rate": "much" }] } }""", "water[0]")]
+    [InlineData("""{ "brewery:cellar": { "pours": [{ "pos": [1, 0, 1] }] } }""", "pours[0]")]
+    [InlineData("""{ "brewery:cellar": { "standing": 7 } }""", "standing")]
+    [InlineData("""{ "brewery:cellar": { "standing": "not base64" } }""", "standing")]
+    [InlineData("""{ "brewery:cellar": { "standing": "AQID" } }""", "standing")]
+    public void ADamagedSaveGoesOnWithoutWhatIsDamaged(string flows, string path)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set);
+        Definition area = runner.State.Area;
+        Say(runner, "burst-pipe");
+        JsonNode save = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!;
+        JsonObject features = Assert.Single(Within(save), node => node.ContainsKey("flows"));
+        features["flows"] = JsonNode.Parse(flows);
+
+        List<ModuleDiagnostic> problems = [], warnings = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "save.json", set, problems, warnings);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        Assert.EndsWith(path, Assert.Single(warnings).JsonPath, StringComparison.Ordinal);
+        FlowState state = FlowsDomain.StateOf(loaded.Domains);
+        Assert.Empty(state.WaterIn(area));
+        Assert.Null(state.For(area).Standing);
+
+        static IEnumerable<JsonObject> Within(JsonNode? node) => node switch
+        {
+            JsonObject fields => fields.SelectMany(field => Within(field.Value)).Prepend(fields),
+            JsonArray items => items.SelectMany(Within),
+            _ => [],
+        };
+    }
+
+    [Fact]
+    public void ADryFloorSlowsNobody()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        CampaignRunner runner = Start(set);
+        Definition attic = set.Rules!.Find(DefinitionTypes.Area, "brewery:attic", out _)!;
+        StillFlows flows = new("brewery:attic");
+        runner.Flows = flows;
+        WorldPoint feet = new("brewery:attic", 0.5, 0.5, 0);
+        Assert.Equal(1, FlowsDomain.Wading(runner, attic, feet));
+        flows.Depth = 0.2;
+        Assert.InRange(FlowsDomain.Wading(runner, attic, feet), 0.8, 0.95);
+    }
+
+    [Fact]
+    public void ThickSmokeHidesAndDeepWaterSlowsWhoeverIsInIt()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            Assert.Contains("smoke 0 warmth 0 deep 0 east 0 clear 1 seen true", Say(runner, "sniff-air"), StringComparison.Ordinal);
+            Assert.Contains("can see Cooper", Say(runner, "sight cooper"), StringComparison.Ordinal);
+
+            StillFlows flows = new(Cellar) { Seen = 0.05 };
+            runner.Flows = flows;
+            Assert.Contains("smoke 0.25 warmth 12 deep 0 east 0 clear 0.05 seen false", Say(runner, "sniff-air"), StringComparison.Ordinal);
+            Assert.Contains("smoke is in the way", Say(runner, "sight cooper"), StringComparison.Ordinal);
+            Assert.Contains("smoke is in the way", Say(runner, "sight cooper party"), StringComparison.Ordinal);
+            flows.Seen = 0.5;
+            Assert.Contains("can see Cooper", Say(runner, "sight cooper"), StringComparison.Ordinal);
+
+            double dry = Walked(runner);
+            flows.Depth = 0.55;
+            double knee = Walked(runner);
+            flows.Depth = 1.4;
+            double chest = Walked(runner);
+            Assert.True(knee < dry * 0.8 && chest < knee * 0.8, $"walked {dry:0.00} dry, {knee:0.00} knee deep, {chest:0.00} chest deep");
+            Assert.Contains("deep 1.3 east 0.5", Say(runner, "sniff-air"), StringComparison.Ordinal);
+            runner.DisposeSpatial();
+        });
+
+        static double Walked(CampaignRunner runner)
+        {
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+            (pose.X, pose.Y, pose.Z, pose.Yaw) = (0.5, 0.5, 0, 90);
+            Say(runner, "hold forward");
+            for (int i = 0; i < 10; i++)
+            {
+                runner.Advance(50, DeterministicRandom.Shared);
+            }
+
+            Say(runner, "release forward");
+            double far = pose.X - 0.5;
+            runner.Advance(500, DeterministicRandom.Shared);
+            return far;
+        }
+    }
+
+    /// <summary>What picks its own target finds nobody in smoke. A shot along the way the player looks still strikes whoever stands there.</summary>
+    [Fact]
+    public void NobodyIsAimedAtThroughSmokeButAFreeShotStillHits()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar);
+            runner.Flows = flows;
+            const int level = 0, down = -30;
+
+            flows.Seen = 0.05;
+            TargetsFact hidden = Targets(runner);
+            TargetsFact.Candidate cooper = Assert.Single(hidden.Candidates);
+            Assert.Equal(("cooper", false, "smoke", null), (cooper.Body, cooper.Seen, cooper.BlockedBy, hidden.Chosen));
+            Assert.False(Offered(runner));
+            Assert.Contains("nothing in reach", Say(runner, "act throw_hook"), StringComparison.Ordinal);
+            Assert.Contains("can't be seen past the smoke", Say(runner, "act throw_hook at cooper"), StringComparison.Ordinal);
+            Assert.Equal("cooper", Struck(runner, "loose_bolt", level));
+            Assert.Null(Struck(runner, "loose_bolt", down));
+
+            flows.Seen = 0.5;
+            Assert.Equal("cooper", Targets(runner).Chosen);
+            Assert.True(Offered(runner));
+            Assert.Equal("cooper", Struck(runner, "throw_hook", level));
+            Assert.Equal("cooper", Struck(runner, "loose_bolt", down));
+            runner.DisposeSpatial();
+        });
+
+        static TargetsFact Targets(CampaignRunner runner) =>
+            runner.Execute("targets throw_hook", DeterministicRandom.Shared).OfType<TargetsFact>().Single();
+
+        static bool Offered(CampaignRunner runner) => runner.Rules.Domains.Slices.Single(slice => slice.Key == "tactics").Project(new CampaignContext(runner, null, []))!["actions"]!.AsArray()
+            .Single(action => (string?)action!["id"] == "throw_hook")!["targets"] is JsonArray { Count: > 0 };
+
+        static string? Struck(CampaignRunner runner, string action, int pitch)
+        {
+            ContinuousWorldDomain.StateOf(runner.State.Domains).Pitch = pitch;
+            runner.Execute($"act {action}", DeterministicRandom.Shared);
+            return runner.Execute("wait 1s", DeterministicRandom.Shared).OfType<BodyHitFact>().SingleOrDefault()?.Struck;
+        }
+    }
+
+    [Fact]
+    public void SmokeHidesFromCellToCellToo()
+    {
+        using TempModules scratch = new();
+        CampaignRunner runner = Start(Load(scratch));
+        WorldPoint near = new("brewery:loft", 0, 0), far = new("brewery:loft", 5, 0);
+        StillFlows flows = new("brewery:loft") { Seen = 0.5 };
+        runner.Flows = flows;
+        Assert.True(runner.World.InSight(near, far));
+        flows.Seen = 0.1;
+        Assert.False(runner.World.InSight(near, far));
+        Assert.False(runner.World.Trace(near, far).Blocked);
+    }
+
+    [Theory]
+    [InlineData("""{ "smoke": { "sources": [{ "id": "a", "pos": [0, 0, 0] }, { "id": "a", "pos": [1, 0, 0] }] } }""", "flows.smoke.sources[1].id")]
+    [InlineData("""{ "smoke": { "color": "soot" } }""", "flows.smoke.color")]
+    [InlineData("""{ "smoke": { "sight_threshold": 2 } }""", "flows.smoke.sight_threshold")]
+    [InlineData("""{ "water": { "fills": [{ "min": [1, 0, 0], "max": [1, 1, 1] }] } }""", "flows.water.fills[0]")]
+    [InlineData("""{ "smoke": { "settles": 0 } }""", "flows.smoke.settles")]
+    [InlineData("""{ "wading": { "speed": -1 } }""", "flows.wading.speed")]
+    public void AnAreaIsToldWhatIsWrongWithItsFlows(string flows, string path)
+    {
+        using TempModules scratch = new();
+        Assert.EndsWith(path, Assert.Single(Load(scratch, $"\"flows\": {flows},", valid: false).Diagnostics).JsonPath, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AGeneratorPutsThemWhereItsFeaturesStand()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        Definition generator = set.Rules!.Find(DefinitionTypes.Generator, "brewery:brewhouse", out _)!;
+        GenCanvas canvas = GeneratorRunner.Run(set.Rules, new GenRequest(generator, 3), DeterministicRandom.Shared).Canvas;
+        JsonObject flows = GenEmitter.Area(generator, canvas, "brewhouse_1")["flows"]!.AsObject();
+        Assert.Equal(90, flows["smoke"]!["settles"]!.GetValue<double>());
+
+        GenFeature[] stoves = [.. canvas.Features.Where(feature => feature.Kind == "stove")];
+        JsonArray smoke = flows["smoke"]!["sources"]!.AsArray();
+        Assert.Equal(2, smoke.Select(source => source!["id"]!.GetValue<string>()).Distinct().Count());
+        Assert.Equal(
+            stoves.Select(stove => (stove.X + 0.5, stove.Y + 0.5, 0.75)),
+            smoke.Select(source => FlowBox.Point(JsonSerializer.SerializeToElement(source!["pos"]))));
+        Assert.All(smoke, source => Assert.Equal("brewery:embers", source!["fx"]!.GetValue<string>()));
+        Assert.Equal("main", Assert.Single(flows["water"]!["sources"]!.AsArray())!["id"]!.GetValue<string>());
+
+        GenFeature vat = canvas.Features.Single(feature => feature.Kind == "vat");
+        JsonNode fill = Assert.Single(flows["water"]!["fills"]!.AsArray())!;
+        Assert.Equal((vat.X + 0.25, vat.Y + 0.25, 0.25), FlowBox.Point(JsonSerializer.SerializeToElement(fill["min"])));
+        Assert.Equal((vat.X + 0.75, vat.Y + 0.75, 1.25), FlowBox.Point(JsonSerializer.SerializeToElement(fill["max"])));
+    }
+
+    [Fact]
+    public void TheEngineRunsThemThroughTheRoomsAndTheWaterIsThereAgainAfterLeaving()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        string[] ids = ["classic", "placeholder-art"];
+        foreach (string id in ids)
+        {
+            CampaignTests.Copy(Path.Combine(Rules.RepositoryRoot, "modules", id), Path.Combine(scratch.Root, id));
+        }
+
+        List<string> containers = [.. ids.Append("brewery").Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))];
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            ModuleSet packed = library.Load(library.NewestBundleOf("brewery")!, []);
+            Assert.True(packed.IsValid, string.Join("\n", packed.Diagnostics.Select(d => d.Message)));
+            CampaignRunner runner = Start(packed, engine, host: true);
+            using SceneArt art = new(engine, library);
+            using VoxelAreaRenderer renderer = new(new SceneServices(engine, new SceneIds(), art));
+            Definition area = runner.State.Area;
+            AreaScene scene = GameAreaScene.Create(packed.Rules!, packed, runner, area, AreaViewMode.FirstPerson, dark: false, runner.Lighting.EvaluateLighting(area));
+            renderer.Show(scene, new SceneFacts([], []));
+
+            IAreaFlows flows = Assert.IsAssignableFrom<IAreaFlows>(runner.Flows);
+            Assert.Equal(Cellar, flows.Area);
+            FlowState state = FlowsDomain.StateOf(runner.State.Domains);
+            state.KeepStanding!();
+            byte[] standing = state.For(area).Standing!;
+            Assert.NotEmpty(standing);
+
+            renderer.Leave();
+            Assert.Null(runner.Flows);
+            Assert.Null(state.KeepStanding);
+            renderer.Show(scene, new SceneFacts([], []));
+            state.KeepStanding!();
+            Assert.Equal(standing, state.For(area).Standing);
+            renderer.Leave();
+            runner.DisposeSpatial();
+        });
+    }
+}

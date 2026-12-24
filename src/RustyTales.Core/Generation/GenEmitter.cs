@@ -20,7 +20,7 @@ namespace RustyTales.Core.Generation;
 /// tilemap for overhead, with entries and cells from features. The result is
 /// read and checked like any authored area.
 /// </summary>
-public static class GenEmitter
+public static partial class GenEmitter
 {
     /// <summary>How far under its cell's ceiling a light with that mount hangs, in cells, unless it says.</summary>
     private const double DefaultCeilingDrop = 0.1;
@@ -91,6 +91,7 @@ public static class GenEmitter
         ApplyEmittedCharacters(emit, canvas, area);
         ApplyEmittedInteractables(emit, canvas, area);
         ApplyEmittedLights(emit, canvas, area);
+        ApplyEmittedFlows(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
         if (canvas.Rooms.Count > 0 && area["rooms"] is null)
         {
@@ -129,23 +130,15 @@ public static class GenEmitter
                 continue;
             }
 
-            string? mount = emitVoxels.TryGetProperty("feature_mounts", out JsonElement mounts) ? mounts.OptionalText(feature.Kind) : null;
-            int turn = FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west" ? 1 : 0;
-            if (mount == "wall" && WallBeside(canvas, feature.X, feature.Y) is int side)
-            {
-                // A quarter turn clockwise for each side on from the north, so that the prop's own north is at the wall.
-                turn = side;
-            }
-
             JsonObject prop = new()
             {
                 ["shape"] = shape.GetString(),
                 ["at"] = new JsonArray(feature.X, feature.Y),
-                ["turn"] = turn,
+                ["turn"] = PropTurn(emitVoxels, canvas, feature),
             };
-            if (mount == "ceiling")
+            if (MountOf(emitVoxels, feature) is "ceiling" and string ceiling)
             {
-                prop["anchor"] = mount;
+                prop["anchor"] = ceiling;
             }
 
             AddBreak(emitVoxels, feature, prop);
@@ -1439,6 +1432,18 @@ public static class GenEmitter
             .Where(direction => Opens(canvas, view, (x, y), (x + direction.Dx, y + direction.Dy)))
             .Select(direction => direction.Name)
             .FirstOrDefault() ?? "north";
+
+    private static string? MountOf(JsonElement emitVoxels, GenFeature feature) =>
+        emitVoxels.ValueKind == JsonValueKind.Object && emitVoxels.TryGetProperty("feature_mounts", out JsonElement mounts) ? mounts.OptionalText(feature.Kind) : null;
+
+    /// <summary>
+    /// How many quarters clockwise the prop on <paramref name="feature"/> is turned: until its own north is at the wall
+    /// it is mounted on, or else across to face its first open side.
+    /// </summary>
+    private static int PropTurn(JsonElement emitVoxels, GenCanvas canvas, GenFeature feature) =>
+        MountOf(emitVoxels, feature) == "wall" && WallBeside(canvas, feature.X, feature.Y) is int side
+            ? side
+            : FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west" ? 1 : 0;
 
     private static JsonArray? PatrolRoute(GenCanvas canvas, string view, (int X, int Y) start, int maxSteps)
     {
