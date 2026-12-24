@@ -194,7 +194,8 @@ internal sealed class FxEmitter : IDisposable
         _layer.SizeMode,
         _layer.Blend,
         _layer.Softness,
-        _layer.Backdrop);
+        _layer.Backdrop,
+        _layer.Lit);
 }
 
 /// <summary>One sprite layer: its appearance, and its place from the fx's anchor.</summary>

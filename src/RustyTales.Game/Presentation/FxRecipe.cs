@@ -88,6 +88,7 @@ internal sealed record FxRecipe(
             Blend = Is(json, "blend", "additive") ? PresentationParticleBlendMode.Additive : PresentationParticleBlendMode.Alpha,
             Softness = EnvironmentalFx.OptionalFloat(json, "softness", 0f),
             Backdrop = EnvironmentalFx.OptionalBool(json, "backdrop", false),
+            Lit = EnvironmentalFx.OptionalBool(json, "lit", true),
             SizeCurve = SizeCurve(json),
             ColorCurve = ColorCurve(json),
         };
@@ -200,6 +201,7 @@ internal sealed record FxParticleLayer
     public required PresentationParticleBlendMode Blend { get; init; }
     public required float Softness { get; init; }
     public required bool Backdrop { get; init; }
+    public required bool Lit { get; init; }
     public required PresentationParticleScalarKey[] SizeCurve { get; init; }
     public required PresentationParticleColorKey[] ColorCurve { get; init; }
 }
