@@ -1627,24 +1627,25 @@ public sealed class GridExploration(CampaignRunner runner)
         return false;
     }
 
-    private static bool HasDeclaredDoor(Definition area, AreaEdge canonical)
-    {
-        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
-        {
-            return false;
-        }
+    private static bool HasDeclaredDoor(Definition area, AreaEdge canonical) => DeclaredDoors.GetValue(area, ReadDeclaredDoors).Contains(canonical);
 
-        foreach (JsonElement door in doors.EnumerateArray())
+    /// <summary>The edges an area's <c>doors</c> stand on, read once: every open edge in view asks.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Definition, HashSet<AreaEdge>> DeclaredDoors = new();
+
+    private static HashSet<AreaEdge> ReadDeclaredDoors(Definition area)
+    {
+        HashSet<AreaEdge> edges = [];
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
         {
-            JsonElement at = door.GetProperty("at");
-            Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
-            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical == canonical.Canonical)
+            foreach (JsonElement door in doors.EnumerateArray())
             {
-                return true;
+                JsonElement at = door.GetProperty("at");
+                Facing facing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
+                edges.Add(new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical);
             }
         }
 
-        return false;
+        return edges;
     }
 
     /// <summary>Looks up a named edge in <paramref name="area"/> (<c>area.edges</c> first, then <c>area.doors</c>).</summary>
