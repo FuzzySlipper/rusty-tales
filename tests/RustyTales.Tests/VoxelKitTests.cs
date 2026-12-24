@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
@@ -679,6 +680,29 @@ public sealed class VoxelKitTests
         CampaignState loaded = SaveFile.Read(saved, "save.json", without.Set, problems, warnings)!;
         Assert.Empty(problems);
         Assert.Contains("'panel'", Assert.Single(warnings).Message, StringComparison.Ordinal);
+        Assert.Empty(loaded.Features.VoxelPieces);
+    }
+
+    [Theory]
+    [InlineData("[]", ".voxel_pieces")]
+    [InlineData("""{ "relief-run:hall": "lamp" }""", ".voxel_pieces['relief-run:hall']")]
+    [InlineData("""{ "relief-run:hall": { "panel": 3 } }""", ".voxel_pieces['relief-run:hall']['panel']")]
+    public void ADamagedSaveLoadsWithoutWhatItsWallPiecesShowed(string damaged, string path)
+    {
+        using TempModules scratch = new();
+        Place place = Load(scratch, Dug, Dressed + Rock + Panel, style: "");
+        CampaignRunner runner = Start(place.Set);
+        Say(runner, "show-lamp");
+        JsonNode save = JsonNode.Parse(SaveFile.ToJson(runner.State, place.Set))!;
+        JsonNode features = save["sections"]!["features"]!["state"]!;
+        Assert.Equal("lamp", features["voxel_pieces"]!["relief-run:hall"]!["panel"]!.GetValue<string>());
+        features["voxel_pieces"] = JsonNode.Parse(damaged);
+
+        List<ModuleDiagnostic> problems = [];
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "save.json", place.Set, problems, warnings)!;
+        Assert.Empty(problems);
+        Assert.EndsWith(path, Assert.Single(warnings).JsonPath, StringComparison.Ordinal);
         Assert.Empty(loaded.Features.VoxelPieces);
     }
 

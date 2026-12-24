@@ -2548,9 +2548,21 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             return;
         }
 
+        if (written.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$.voxel_pieces", "voxel_pieces must be an object of areas.");
+            return;
+        }
+
         foreach (JsonProperty entry in written.EnumerateObject())
         {
             string path = $"$.voxel_pieces['{entry.Name}']";
+            if (entry.Value.ValueKind != JsonValueKind.Object)
+            {
+                context.Dropped(path, "An area's voxel_pieces must be an object of the pieces its places show.");
+                continue;
+            }
+
             if (rules.Find(DefinitionTypes.Area, entry.Name, out string? problem) is not Definition area)
             {
                 context.Dropped(path, problem!);
@@ -2559,6 +2571,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
             foreach (JsonProperty shown in entry.Value.EnumerateObject())
             {
+                if (shown.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    context.Dropped($"{path}['{shown.Name}']", "A place shows a piece of its kit, by name, or null for none.");
+                    continue;
+                }
+
                 string? piece = shown.Value.GetString();
                 if (VoxelKitDomain.ProblemWithPiece(rules, area, shown.Name, piece) is string wrong)
                 {
