@@ -112,15 +112,19 @@ public sealed class HostedGameTests
             Do(2, new { action = "join", name = "Bo", invitation });
             Settle(() => ann.Screen == Screen.Party && bo.Screen == Screen.Party && host.Table!.Seats.Count(seat => seat.Connected && seat.Name is "Ann" or "Bo") == 2);
 
-            // Everyone makes a character.
+            // Everyone makes a character. Wait for the host to answer each roll (accepted into host.Party
+            // or refused via a notice) before rolling again so guests never overlap rolls on a slow tick.
             foreach ((int player, string name, string characterClass) in new[] { (0, "Hana", "classic:cleric"), (1, "Ann", "classic:fighter"), (2, "Bo", "classic:fighter") })
             {
                 for (int attempt = 0; attempt < 50 && host.Party.All(member => member.Name != name); attempt++)
                 {
+                    table[player].Game.Notes.Clear();
                     Do(player, new { action = "roll", name, race = "classic:human", @class = characterClass });
-                    Settle(() => table[player].Game.Outbox.Count == 0);
-                    Tick();
+                    Settle(() => table[player].Game.Outbox.Count == 0
+                        && (host.Party.Any(member => member.Name == name) || table[player].Game.Notes.Count > 0));
                 }
+
+                Assert.Contains(host.Party, member => member.Name == name);
             }
 
             Settle(() => ann.Party.Count == 3 && bo.Party.Count == 3);
@@ -208,7 +212,12 @@ public sealed class HostedGameTests
                 acted.Add(decision.ActorId);
             }
 
-            Assert.True(boLeft, "Bo's fighter never came up.");
+            if (!boLeft)
+            {
+                var boChar = host.Runner!.State.Party.FirstOrDefault(member => member.Name == "Bo");
+                string boHp = boChar is not null && boChar.Tracks.TryGetValue("hp", out var hp) ? $"{hp.Current}/{hp.Max}" : "unknown";
+                Assert.Fail($"Bo's fighter never came up (screen={host.Screen}, acted={acted.Count}, boHp={boHp}).");
+            }
             Do(2, new { action = "chat", text = "Back, sorry." });
             Settle(() => annEngine.Call(engine => ann.Hosting.Readout(engine)!["chat"]!.AsArray().Any(line => (string?)line!["text"] == "Back, sorry.")));
         }
