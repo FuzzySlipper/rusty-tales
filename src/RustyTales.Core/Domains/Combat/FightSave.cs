@@ -81,6 +81,51 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteString("facing", Facings.Name(origin.Facing));
             writer.WriteEndObject();
         }
+        if (pending.Options is DynamicCombatOptions options && !options.IsEmpty)
+        {
+            writer.WriteStartObject("options");
+            if (options.Surprise is not null)
+            {
+                writer.WriteString("surprise", options.Surprise);
+            }
+
+            if (options.SurpriseRounds is int surpriseRounds)
+            {
+                writer.WriteNumber("surprise_rounds", surpriseRounds);
+            }
+
+            if (options.DeferLoot)
+            {
+                writer.WriteBoolean("defer_loot", true);
+            }
+
+            if (options.OnWin is not null)
+            {
+                writer.WriteString("on_win", options.OnWin);
+            }
+
+            if (options.OnLose is not null)
+            {
+                writer.WriteString("on_lose", options.OnLose);
+            }
+
+            if (options.OnFlee is not null)
+            {
+                writer.WriteString("on_flee", options.OnFlee);
+            }
+
+            if (options.OnDraw is not null)
+            {
+                writer.WriteString("on_draw", options.OnDraw);
+            }
+
+            if (options.Tag is not null)
+            {
+                writer.WriteString("tag", options.Tag);
+            }
+
+            writer.WriteEndObject();
+        }
         writer.WritePropertyName("continuation");
         JsonSerializer.Serialize(writer, pending.Continuation, CoreJsonContext.Default.CombatContinuationState);
         writer.WriteStartArray("created");
@@ -251,6 +296,68 @@ internal sealed class FightSave(StateReadContext context)
             }
         }
 
+        DynamicCombatOptions? options = null;
+        if (data.TryGetProperty("options", out JsonElement optionsData) && optionsData.ValueKind != JsonValueKind.Null)
+        {
+            if (optionsData.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.pending.options", "options must be an object or null.");
+            }
+            else
+            {
+                string? optSurprise = null;
+                if (optionsData.TryGetProperty("surprise", out JsonElement sEl) && sEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (sEl.ValueKind == JsonValueKind.String && sEl.GetString() is "party" or "enemies")
+                    {
+                        optSurprise = sEl.GetString();
+                    }
+                    else
+                    {
+                        Error("$.pending.options.surprise", "surprise must be \"party\" or \"enemies\".");
+                    }
+                }
+
+                int? optSurpriseRounds = null;
+                if (optionsData.TryGetProperty("surprise_rounds", out JsonElement srEl) && srEl.ValueKind != JsonValueKind.Null)
+                {
+                    if (srEl.ValueKind == JsonValueKind.Number && srEl.TryGetInt32(out int srVal) && srVal >= 1)
+                    {
+                        optSurpriseRounds = srVal;
+                    }
+                    else
+                    {
+                        Error("$.pending.options.surprise_rounds", "surprise_rounds must be a whole number >= 1.");
+                    }
+                }
+
+                bool optDeferLoot = optionsData.TryGetProperty("defer_loot", out JsonElement dlEl) && dlEl.ValueKind == JsonValueKind.True;
+                string? ReadOptEvent(string field)
+                {
+                    if (!optionsData.TryGetProperty(field, out JsonElement evEl) || evEl.ValueKind == JsonValueKind.Null)
+                    {
+                        return null;
+                    }
+
+                    return Resolve(evEl, $"$.pending.options.{field}", DefinitionTypes.Event)?.QualifiedId;
+                }
+
+                string? optOnWin = ReadOptEvent("on_win");
+                string? optOnLose = ReadOptEvent("on_lose");
+                string? optOnFlee = ReadOptEvent("on_flee");
+                string? optOnDraw = ReadOptEvent("on_draw");
+                string? optTag = optionsData.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String
+                    ? tagEl.GetString()
+                    : null;
+
+                DynamicCombatOptions parsed = new(optSurprise, optSurpriseRounds, optDeferLoot, optOnWin, optOnLose, optOnFlee, optOnDraw, optTag);
+                if (!parsed.IsEmpty)
+                {
+                    options = parsed;
+                }
+            }
+        }
+
         PendingCombatState pending = new()
         {
             Event = evt,
@@ -258,6 +365,7 @@ internal sealed class FightSave(StateReadContext context)
             Combat = combat,
             Continuation = continuation,
             AreaOrigin = areaOrigin,
+            Options = options,
             Finalized = finalized,
         };
 

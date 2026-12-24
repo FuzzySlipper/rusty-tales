@@ -483,6 +483,188 @@ public sealed partial class CombatRunner
         Record(new TimeStopFact(actor.DisplayName, rounds, affects, Active: true), before, actor);
     }
 
+    /// <summary>Executes <c>switch_side</c> from a TypeScript combat hook against a live combatant (#12331).</summary>
+    internal void RunScriptSwitchSide(string targetId, string? actorId, string sideMode, int? rounds, string controllerMode)
+    {
+        Combatant? who = CombatantById(targetId);
+        if (who is null || who.Defeated)
+        {
+            return;
+        }
+
+        Combatant source = (actorId is not null ? CombatantById(actorId) : null) ?? _activeActor ?? who;
+        int before = _dice.Rolls.Count;
+        if (who.OriginalSide < 0)
+        {
+            who.OriginalSide = who.Side;
+        }
+
+        if (sideMode == "original")
+        {
+            RevertSideSwitch(who, before, source);
+            return;
+        }
+
+        if (rounds is int r && r <= 0)
+        {
+            return;
+        }
+
+        int newSide = sideMode == "opposite"
+            ? (who.Side == 0 ? 1 : 0)
+            : source.Side;
+        if (who.Side == who.OriginalSide && who.OriginalController is null)
+        {
+            who.OriginalController = who.Controller;
+        }
+
+        who.Side = newSide;
+        who.SideOverrideRounds = newSide == who.OriginalSide ? null : rounds;
+        who.SideOverrideAppliedThisTurn = newSide != who.OriginalSide && ReferenceEquals(who, _activeActor);
+
+        if (newSide != who.OriginalSide)
+        {
+            who.Controller = controllerMode switch
+            {
+                "manual" => CombatControlMode.Manual,
+                "inherit" => who.Controller,
+                _ => CombatControlMode.Automatic,
+            };
+        }
+        else if (who.OriginalController is CombatControlMode restored)
+        {
+            who.Controller = restored;
+            who.OriginalController = null;
+        }
+
+        Record(new SideSwitchedFact(who.DisplayName, newSide, who.SideOverrideRounds, Reverted: newSide == who.OriginalSide), before, source, [who]);
+    }
+
+    /// <summary>Executes <c>transform</c> from a TypeScript combat hook against a live combatant (#12331).</summary>
+    internal void RunScriptTransform(
+        string targetId,
+        string? actorId,
+        Definition? template,
+        bool revert,
+        int? rounds,
+        string tracksMode,
+        bool keepConditions)
+    {
+        Combatant? who = CombatantById(targetId);
+        if (who is null || who.Defeated)
+        {
+            return;
+        }
+
+        Combatant source = (actorId is not null ? CombatantById(actorId) : null) ?? _activeActor ?? who;
+        int before = _dice.Rolls.Count;
+        if (revert)
+        {
+            RevertTransform(who, before, source);
+            return;
+        }
+
+        if (template is null || (rounds is int r && r <= 0))
+        {
+            return;
+        }
+
+        Dictionary<string, decimal?> originalTrackMaximums = who.ActiveTransform is not null
+            ? who.ActiveTransform.OriginalTrackMaximums
+            : who.Creature.Tracks.ToDictionary(entry => entry.Key, entry => entry.Value.Max, StringComparer.Ordinal);
+
+        string previousDisplayName = who.DisplayName;
+        Dictionary<string, decimal> formValues = [];
+        if (template.Json.TryGetProperty("stats", out JsonElement statsEl) && statsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty stat in statsEl.EnumerateObject())
+            {
+                if (stat.Value.ValueKind == JsonValueKind.Number)
+                {
+                    formValues[stat.Name] = stat.Value.GetDecimal();
+                }
+            }
+        }
+
+        who.ActiveTransform = new CombatTransformRecord
+        {
+            Form = template,
+            DisplayName = template.Name,
+            FormValues = formValues,
+            OriginalTrackMaximums = originalTrackMaximums,
+            TracksMode = tracksMode,
+            RemainingRounds = rounds,
+            AppliedThisTurn = ReferenceEquals(who, _activeActor),
+        };
+        who.RefreshSheet();
+
+        if (template.TryGet("vitals.tracks", out JsonElement tracksJson))
+        {
+            foreach (JsonProperty entry in tracksJson.EnumerateObject())
+            {
+                Definition track = _rules.Reference(template, $"$.vitals.tracks.{entry.Name}");
+                decimal oldCurrent = _evaluator.TrackCurrent(who.Creature, track);
+                decimal oldMax = _evaluator.TrackMax(who.Creature, track);
+                decimal newMax = _rules.TryExpression(template, $"$.vitals.tracks.{entry.Name}", out CompiledExpression? maximum)
+                    ? _evaluator.Evaluate(maximum!, who.Creature, null).Number
+                    : entry.Value.TryGetProperty("max", out JsonElement fixedMax) ? fixedMax.GetDecimal() : oldMax;
+                TrackValue trackVal = who.Creature.Track(track.Id);
+                trackVal.Max = newMax;
+                trackVal.Current = tracksMode switch
+                {
+                    "keep" => Math.Min(oldCurrent, newMax),
+                    "scale" => oldMax > 0 ? Math.Clamp(Math.Round((oldCurrent / oldMax) * newMax, 0, MidpointRounding.AwayFromZero), 0, newMax) : newMax,
+                    _ => newMax,
+                };
+            }
+        }
+
+        if (!keepConditions)
+        {
+            who.ActiveConditions.Clear();
+        }
+
+        who.RefreshUsesAndReactions(_rules, _combat);
+        Record(new TransformedFact(previousDisplayName, template.Name, rounds, Reverted: false), before, source, [who]);
+        CheckDefeated(who);
+    }
+
+    /// <summary>Executes <c>time_stop</c> from a TypeScript combat hook (#12331).</summary>
+    internal void RunScriptTimeStop(string? actorId, int? rounds, string affects, bool clear)
+    {
+        Combatant? source = (actorId is not null ? CombatantById(actorId) : null) ?? _activeActor ?? Everyone.FirstOrDefault();
+        if (source is null)
+        {
+            return;
+        }
+
+        int before = _dice.Rolls.Count;
+        if (clear)
+        {
+            if (_timeStop is not null)
+            {
+                _timeStop = null;
+                Record(new TimeStopFact(source.DisplayName, null, null, Active: false), before, source);
+            }
+
+            return;
+        }
+
+        int resolvedRounds = rounds ?? 1;
+        if (resolvedRounds < 1)
+        {
+            return;
+        }
+
+        _timeStop = new CombatTimeStopState(
+            source.Id,
+            source.Side,
+            resolvedRounds,
+            affects,
+            AppliedThisTurn: ReferenceEquals(source, _activeActor));
+        Record(new TimeStopFact(source.DisplayName, resolvedRounds, affects, Active: true), before, source);
+    }
+
     private bool IsFrozenByTimeStop(Combatant actor)
     {
         if (_timeStop is null)

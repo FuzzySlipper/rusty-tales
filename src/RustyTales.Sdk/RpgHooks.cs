@@ -614,6 +614,14 @@ public static class RpgHooks
             new("combat", NullableString),
             new("event", NullableString),
             new("encounter", NullableString),
+            new("surprise", NullableString),
+            new("surprise_rounds", NullableNumber),
+            new("defer_loot", NullableBoolean),
+            new("on_win", NullableString),
+            new("on_lose", NullableString),
+            new("on_flee", NullableString),
+            new("on_draw", NullableString),
+            new("tag", NullableString),
             new("groups", new ScriptListType(new ScriptRecordType(
             [
                 new("character", ScriptPrimitiveType.String),
@@ -1260,19 +1268,29 @@ public static class RpgHooks
         [
             new("area", ExprType.Text, "The area where combat occurred (module:id).", "area"),
             new("encounter", ExprType.Text, "The encounter definition (module:id).", "encounter"),
+            new("encounter_name", ExprType.Text, "Display name of the encounter."),
+            new("tag", ExprType.Text, "Optional caller-supplied tag from start_combat, wandering.select_encounter, or the combat event, or null.", Nullable: true),
             new("outcome", ExprType.Text, "Outcome: \"win\", \"lose\", \"flee\", or \"draw\"."),
             new("rounds", ExprType.Number, "Number of combat rounds elapsed."),
+            new("fled_side", ExprType.Number, "Side index that fled (0 = party, 1 = enemies), or null when neither side fled.", Nullable: true),
             new("enemies", ExprType.Text, "Character definition IDs (module:id) present on the enemy side.", "character", List: true),
             new("defeated_enemies", ExprType.Text, "Character definition IDs (module:id) of the enemies defeated during combat.", "character", List: true),
+            new("enemy_ids", ExprType.Text, "Stable campaign character IDs present on the enemy side.", List: true),
+            new("defeated_enemy_ids", ExprType.Text, "Stable campaign character IDs of enemies defeated during combat.", List: true),
         ],
         raised =>
         [
             ("area", ScriptArg.Of(raised.Area)),
             ("encounter", ScriptArg.Of(raised.Encounter)),
+            ("encounter_name", ScriptArg.Of(raised.EncounterName)),
+            ("tag", TextOrNull(raised.Tag)),
             ("outcome", ScriptArg.Of(raised.Outcome)),
             ("rounds", ScriptArg.Of(raised.Rounds)),
+            ("fled_side", raised.FledSide is int fledSide ? ScriptArg.Of(fledSide) : ScriptArg.Null),
             ("enemies", ScriptArg.List(raised.Templates)),
             ("defeated_enemies", ScriptArg.List(raised.Defeated)),
+            ("enemy_ids", ScriptArg.List(raised.EnemyIds ?? [])),
+            ("defeated_enemy_ids", ScriptArg.List(raised.DefeatedEnemyIds ?? [])),
         ]);
 
     /// <summary>Asked when a party member casts a field spell (after verifying knowledge and paying costs).</summary>
@@ -1951,7 +1969,7 @@ public static class RpgHooks
     /// <summary>Asked when an area wandering encounter check triggers to select an encounter ID or compose dynamic groups.</summary>
     public static HookPoint<WanderingSelectQuery, WanderingSelectAnswer> WanderingSelectEncounter { get; } = new(
         "wandering.select_encounter",
-        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or an object { name?, combat?, event?, encounter?, groups?: [{ character, count, row?, group?, level?, identified? }] } to dynamically compose multi-group encounters with custom scaling and companions.",
+        "Asked when an area's wandering encounter check triggers (before static event/encounters selection). Return null/undefined to fall back to the area's static wandering table, \"none\" to suppress an encounter, an encounter qualified ID (module:id), or an object { name?, combat?, event?, encounter?, surprise?, surprise_rounds?, defer_loot?, on_win?, on_lose?, on_flee?, on_draw?, tag?, groups?: [{ character, count, row?, group?, level?, identified? }] } to dynamically compose multi-group encounters with custom scaling, surprise, loot deferral, and outcome hooks.",
         [
             HookField<WanderingSelectQuery>.Text("area", "Current area (module:id).", q => q.Area, "area"),
             HookField<WanderingSelectQuery>.Text("zone", "Current cell zone or continuous surface ID (empty when none).", q => q.Zone),
@@ -2303,7 +2321,12 @@ public sealed record CombatEndedRaised(
     string Outcome,
     int Rounds,
     IReadOnlyList<string> Templates,
-    IReadOnlyList<string> Defeated);
+    IReadOnlyList<string> Defeated,
+    string EncounterName = "",
+    string? Tag = null,
+    IReadOnlyList<string>? EnemyIds = null,
+    IReadOnlyList<string>? DefeatedEnemyIds = null,
+    int? FledSide = null);
 
 /// <summary>Asked when a party member casts a field spell.</summary>
 public sealed record SpellFieldCastQuery(

@@ -24,7 +24,7 @@ public static class PresentationCues
 
     public static DefinitionType SetAtmosphereOp { get; } = new(
         "set_atmosphere",
-        "Overrides an area's atmosphere at runtime: each of fog, bloom, wind and precipitation given replaces the authored block (same fields as area.atmosphere), and sky replaces area.sky's colours. Saved with the game; presentation eases into it over transition seconds.",
+        "Overrides an area's atmosphere at runtime: each of fog, bloom, wind and precipitation given replaces the authored block (same fields as area.atmosphere), sky replaces area.sky's colours, and tint/ambient apply per-area atmospheric lighting (separate from spell set_lighting overrides). Saved with the game; presentation eases into it over transition seconds.",
         [
             new("fog", AtmosphereField("fog"), false, "Replacement distance fog (as area.atmosphere.fog)."),
             new("bloom", AtmosphereField("bloom"), false, "Replacement bloom (as area.atmosphere.bloom)."),
@@ -35,12 +35,14 @@ public static class PresentationCues
                 new("color", new TextKind(), false, "Zenith colour (#rgb or #rrggbb)."),
                 new("horizon", new TextKind(), false, "Horizon colour (#rgb or #rrggbb)."),
             ]), false, "Replacement sky colours, for an area that declares sky."),
+            new("tint", new TextKind(), false, "Per-area atmospheric lighting tint (#rgb or #rrggbb), kept separate from spell set_lighting overrides."),
+            new("ambient", new NumberKind(), false, "Per-area atmospheric ambient light level (0..1), kept separate from spell set_lighting overrides."),
             new("transition", new NumberKind(), false, "Seconds presentation takes to ease fog, bloom and sky colours into the new values (>= 0; default 0, at once)."),
-            new("clear", new ListKind(new EnumKind(["fog", "bloom", "wind", "precipitation", "sky"])), false, "Sub-blocks to drop from the override, going back to the authored ones."),
+            new("clear", new ListKind(new EnumKind(["fog", "bloom", "wind", "precipitation", "sky", "tint", "ambient"])), false, "Sub-blocks to drop from the override, going back to the authored ones."),
             new("reset", new BooleanKind(), false, "If true, removes the whole override: the area's authored atmosphere and sky apply again, at once."),
             new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
         ],
-        """{ "op": "set_atmosphere", "fog": { "mode": "exponential", "color": "#3a2a40", "density": 0.3 }, "precipitation": { "drops": 600, "shape": "streak" }, "sky": { "color": "#1a1024", "horizon": "#5a3050" }, "transition": 4 }""");
+        """{ "op": "set_atmosphere", "fog": { "mode": "exponential", "color": "#3a2a40", "density": 0.3 }, "precipitation": { "drops": 600, "shape": "streak" }, "sky": { "color": "#1a1024", "horizon": "#5a3050" }, "tint": "#2a2040", "ambient": 0.45, "transition": 4 }""");
 
     public static DefinitionType SetDecalOp { get; } = new(
         "set_decal",
@@ -479,6 +481,24 @@ public static class PresentationCues
             }
         }
 
+        string? tint = null;
+        if (json.TryGetProperty("tint", out JsonElement tintEl))
+        {
+            tint = Color(tintEl.GetString()!, "set_atmosphere tint");
+        }
+
+        float? ambient = null;
+        if (json.TryGetProperty("ambient", out JsonElement ambientEl))
+        {
+            double rawAmbient = ambientEl.GetDouble();
+            if (rawAmbient is < 0 or > 1)
+            {
+                throw new ScriptValueException("set_atmosphere ambient must be between 0 and 1.");
+            }
+
+            ambient = (float)rawAmbient;
+        }
+
         double? transitionSeconds = null;
         if (json.TryGetProperty("transition", out JsonElement transition))
         {
@@ -494,14 +514,23 @@ public static class PresentationCues
         {
             foreach (JsonElement block in clear.EnumerateArray())
             {
-                if (block.GetString() == "sky")
+                string? blockName = block.GetString();
+                if (blockName == "sky")
                 {
                     entry.SkyColor = null;
                     entry.SkyHorizon = null;
                 }
-                else
+                else if (blockName == "tint")
                 {
-                    FeaturesSection.SetAtmosphereBlock(entry, block.GetString()!, null);
+                    entry.Tint = null;
+                }
+                else if (blockName == "ambient")
+                {
+                    entry.Ambient = null;
+                }
+                else if (blockName is not null)
+                {
+                    FeaturesSection.SetAtmosphereBlock(entry, blockName, null);
                 }
             }
         }
@@ -516,6 +545,8 @@ public static class PresentationCues
 
         entry.SkyColor = skyColor ?? entry.SkyColor;
         entry.SkyHorizon = skyHorizon ?? entry.SkyHorizon;
+        entry.Tint = tint ?? entry.Tint;
+        entry.Ambient = ambient ?? entry.Ambient;
         entry.Transition = transitionSeconds ?? entry.Transition;
         features.PresentationRevision++;
         features.AtmosphereOverrides[area.QualifiedId] = entry;

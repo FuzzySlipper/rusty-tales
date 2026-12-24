@@ -382,14 +382,59 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "resist_save", "target": "goblin-1", "effect": "poison", "threshold": 40, "full_threshold": 20, "dice_count": 4, "dice_sides": 6, "partial_scale": 0.5, "damage_type": "poison" }""");
 
+    public static DefinitionType SwitchSideOp { get; } = new(
+        "switch_side",
+        "Temporarily or permanently switches a live combatant's active side during an active combat (for example charm, mind control, or revert to original side).",
+        [
+            new("target", new TextKind(), true, "Target combatant ID in the active combat."),
+            new("actor", new TextKind(), false, "Optional source/caster combatant ID (defaults to active actor or target)."),
+            new("side", new EnumKind(["actor", "opposite", "original"]), false, "Target side: the caster's current side (\"actor\", default), the opposing side (\"opposite\"), or the combatant's original side (\"original\")."),
+            new("rounds", new IntegerKind(), false, "Optional number of the target's turns before reverting (>= 1; omit to last until reverted or combat ends)."),
+            new("controller", new EnumKind(["automatic", "manual", "inherit"]), false, "Controller mode while side-switched: \"automatic\" (default), \"manual\", or \"inherit\"."),
+        ],
+        """{ "op": "switch_side", "target": "goblin-1", "side": "actor", "rounds": 3 }""");
+
+    public static DefinitionType TransformOp { get; } = new(
+        "transform",
+        "Transforms a live combatant into another character definition (or reverts an active transformation) during an active combat.",
+        [
+            new("target", new TextKind(), true, "Target combatant ID in the active combat."),
+            new("actor", new TextKind(), false, "Optional source/caster combatant ID (defaults to active actor or target)."),
+            new("character", new ReferenceKind("character"), false, "Character definition (module:id) to transform into. Required unless revert is true."),
+            new("revert", new BooleanKind(), false, "When true, reverts an active transformation back to the combatant's original form (default false)."),
+            new("rounds", new IntegerKind(), false, "Optional number of the target's turns before reverting (>= 1; omit to last until combat ends)."),
+            new("tracks", new EnumKind(["replace", "keep", "scale"]), false, "How tracks transfer: \"replace\" (default), \"keep\", or \"scale\"."),
+            new("keep_conditions", new BooleanKind(), false, "Whether existing conditions stay on the transformed combatant (default true)."),
+        ],
+        """{ "op": "transform", "target": "goblin-1", "character": "rules:slime", "rounds": 4, "tracks": "replace" }""");
+
+    public static DefinitionType TimeStopOp { get; } = new(
+        "time_stop",
+        "Freezes other combatants in the active combat for a number of turn cycles (or clears an active time stop).",
+        [
+            new("actor", new TextKind(), false, "Optional caster combatant ID (defaults to active actor)."),
+            new("rounds", new IntegerKind(), false, "Number of turn cycles time remains stopped (>= 1; default 1). Ignored when clear is true."),
+            new("affects", new EnumKind(["others", "enemies"]), false, "Who is frozen: everyone except the caster (\"others\", default) or only opposing sides (\"enemies\")."),
+            new("clear", new BooleanKind(), false, "When true, ends an active time stop immediately (default false)."),
+        ],
+        """{ "op": "time_stop", "rounds": 2, "affects": "others" }""");
+
     public static DefinitionType StartCombatOp { get; } = new(
         "start_combat",
-        "Starts a turn-based combat against people already in the campaign (against), a named encounter, or dynamically composed groups (with custom counts, rows, group indices, and level overrides). against goes with either of the others.",
+        "Starts a turn-based combat against people already in the campaign (against), a named encounter, or dynamically composed groups (with custom counts, rows, group indices, level overrides, surprise, loot deferral, outcome events, and caller tag). against goes with either of the others.",
         [
             new("against", new ListKind(new TextKind()), false, "IDs of characters and parties to fight. They fight as themselves: afterwards they are where they were, with the wounds they took, and whoever fell lies there with their belongings."),
             new("encounter", new ReferenceKind("encounter"), false, "Optional named encounter (module:id). Omit when supplying groups."),
             new("name", new TextKind(), false, "Optional display name for a dynamically composed encounter."),
             new("combat", new ReferenceKind("combat"), false, "Optional combat definition (module:id); defaults to the ruleset's combat."),
+            new("surprise", new EnumKind(["party", "enemies"]), false, "Optional side that starts surprised (\"party\" or \"enemies\"), bypassing the combat definition's surprise roll."),
+            new("surprise_rounds", new IntegerKind(), false, "How many rounds the side named by surprise loses (>= 1; default 1). Requires surprise."),
+            new("defer_loot", new BooleanKind(), false, "If true, encounter and defeated-character loot_table drops are deferred into pending loot instead of awarded immediately on win."),
+            new("on_win", new ReferenceKind("event"), false, "Optional follow-up event to run after a win."),
+            new("on_lose", new ReferenceKind("event"), false, "Optional follow-up event to run after a loss."),
+            new("on_flee", new ReferenceKind("event"), false, "Optional follow-up event to run after either side flees."),
+            new("on_draw", new ReferenceKind("event"), false, "Optional follow-up event to run on an undecided draw."),
+            new("tag", new TextKind(), false, "Optional caller-defined tag passed through to combat.ended."),
             new("groups", new ListKind(new ObjectKind(
             [
                 new("character", new ReferenceKind("character"), true, "Character definition (module:id)."),
@@ -400,7 +445,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
                 new("identified", new BooleanKind(), false, "Optional initial identified override."),
             ])), false, "Optional array of dynamic groups to compose into an encounter."),
         ],
-        """{ "op": "start_combat", "name": "Ambush", "groups": [ { "character": "rules:wolf", "count": 3, "level": 4 } ] }""");
+        """{ "op": "start_combat", "name": "Ambush", "surprise": "party", "tag": "road_ambush", "groups": [ { "character": "rules:wolf", "count": 3, "level": 4 } ] }""");
 
     public static DefinitionType AdvanceRoamingOp { get; } = new(
         "advance_roaming",
@@ -519,6 +564,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(ApplyCombatEffectOp, ApplyScriptCombatEffect));
         domain.ScriptOperation(new ScriptOperation(RemoveCombatEffectOp, ApplyScriptRemoveCombatEffect));
         domain.ScriptOperation(new ScriptOperation(ResistSaveOp, ApplyScriptResistSave));
+        domain.ScriptOperation(new ScriptOperation(SwitchSideOp, ApplyScriptSwitchSide));
+        domain.ScriptOperation(new ScriptOperation(TransformOp, ApplyScriptTransform));
+        domain.ScriptOperation(new ScriptOperation(TimeStopOp, ApplyScriptTimeStop));
         domain.ScriptOperation(new ScriptOperation(StartCombatOp, ApplyStartCombat));
         domain.ScriptOperation(new ScriptOperation(AdvanceRoamingOp, ApplyAdvanceRoaming));
         domain.ScriptOperation(new ScriptOperation(EngageOp, ApplyEngage));
@@ -1510,6 +1558,64 @@ public sealed class RpgScriptsDomain : ITalesDomain
         combat.RunScriptResistSave(targetId, actorId, effect, threshold, fullThreshold, explicitRoll, direction, diceCount, diceSides, bonus, amount, partialScale, damageType, track);
     }
 
+    private static void ApplyScriptSwitchSide(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "switch_side");
+        string targetId = Text(json, "target");
+        string? actorId = json.OptionalText("actor");
+        string sideMode = json.OptionalText("side") ?? "actor";
+        int? rounds = json.OptionalInt32("rounds");
+        if (rounds is < 1)
+        {
+            throw new ScriptValueException("switch_side rounds must be >= 1.");
+        }
+
+        string controllerMode = json.OptionalText("controller") ?? "automatic";
+        combat.RunScriptSwitchSide(targetId, actorId, sideMode, rounds, controllerMode);
+    }
+
+    private static void ApplyScriptTransform(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Combat.CombatRunner combat = RequireActiveCombat(campaign, "transform");
+        string targetId = Text(json, "target");
+        string? actorId = json.OptionalText("actor");
+        bool revert = json.OptionalBoolean("revert") == true;
+        Definition? template = null;
+        if (!revert)
+        {
+            string charId = json.OptionalText("character")
+                ?? throw new ScriptValueException("transform needs \"character\" (or \"revert\": true).");
+            template = campaign.Rules.Find(DefinitionTypes.Character, charId, out string? unknown)
+                ?? throw new ScriptValueException($"transform names unknown character \"{charId}\" ({unknown}).");
+        }
+
+        int? rounds = json.OptionalInt32("rounds");
+        if (rounds is < 1)
+        {
+            throw new ScriptValueException("transform rounds must be >= 1.");
+        }
+
+        string tracksMode = json.OptionalText("tracks") ?? "replace";
+        bool keepConditions = json.OptionalBoolean("keep_conditions") ?? true;
+        combat.RunScriptTransform(targetId, actorId, template, revert, rounds, tracksMode, keepConditions);
+    }
+
+    private static void ApplyScriptTimeStop(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "time_stop");
+        string? actorId = json.OptionalText("actor");
+        bool clear = json.OptionalBoolean("clear") == true;
+        int? rounds = json.OptionalInt32("rounds");
+        if (!clear && rounds is < 1)
+        {
+            throw new ScriptValueException("time_stop rounds must be >= 1.");
+        }
+
+        string affects = json.OptionalText("affects") ?? "others";
+        combat.RunScriptTimeStop(actorId, rounds, affects, clear);
+    }
+
     private static void ApplyStartCombat(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -1519,6 +1625,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
         if (combatDef is null)
         {
             throw new ScriptRefusedException("start_combat requires a loaded combat definition.");
+        }
+
+        if (!Wandering.TryParseDynamicCombatOptions(campaign.Rules, json, "start_combat", out DynamicCombatOptions? options, out string? optionsError))
+        {
+            throw new ScriptValueException(optionsError!);
         }
 
         List<Character> opponents = [];
@@ -1560,7 +1671,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         void Start(Definition? encounter)
         {
-            if (campaign.Runner.Fights.StartFightWith(null, encounter, opponents, combatDef, campaign.Dice, campaign.FactSink) is Definition next)
+            if (campaign.Runner.Fights.StartFightWith(null, encounter, opponents, combatDef, campaign.Dice, campaign.FactSink, options) is Definition next)
             {
                 campaign.Runner.Chain.Run(next, campaign.Dice, campaign.FactSink);
             }

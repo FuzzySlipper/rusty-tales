@@ -317,9 +317,11 @@ public sealed class Lighting(CampaignRunner runner)
         bool hasXray = State.Features.HasVision("xray", out int? xrayRadius);
         (int? viewOriginX, int? viewOriginY) = ActiveViewOrigin(targetArea);
         GlobalLightingOverride? globalOverride = State.Features.LightingOverride;
+        AtmosphereOverride? atmoOverride = State.Features.AtmosphereOverrides.GetValueOrDefault(targetArea.QualifiedId);
+        bool hasAtmoLighting = atmoOverride is { Ambient: not null } or { Tint: not null };
         if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
         {
-            if (globalOverride is null && !hasInfravision && !hasXray)
+            if (globalOverride is null && !hasAtmoLighting && !hasInfravision && !hasXray)
             {
                 return new AreaLighting(
                     HasLighting: false,
@@ -331,9 +333,31 @@ public sealed class Lighting(CampaignRunner runner)
                     VisibleCells: null);
             }
 
-            float ovAmbient = globalOverride?.Ambient ?? (globalOverride?.Darkness == true ? (hasInfravision ? 0.35f : 0.05f) : 1f);
+            float ovAmbient = atmoOverride?.Ambient ?? 1f;
+            string? ovTint = atmoOverride?.Tint;
+            if (globalOverride is not null)
+            {
+                if (globalOverride.Ambient is float gAmbient)
+                {
+                    ovAmbient = gAmbient;
+                }
+                else if (globalOverride.Darkness)
+                {
+                    ovAmbient = Math.Min(ovAmbient, hasInfravision ? 0.35f : 0.05f);
+                }
+
+                if (globalOverride.Tint is not null)
+                {
+                    ovTint = globalOverride.Tint;
+                }
+            }
+
+            if (ovTint is null && hasInfravision && !hasTorch && globalOverride?.Darkness == true)
+            {
+                ovTint = "#703060";
+            }
+
             int ovRadius = globalOverride?.LightRadius ?? (hasXray ? (xrayRadius ?? SightRadiusOf(targetArea)) : hasInfravision ? (infraRadius ?? 5) : 0);
-            string? ovTint = globalOverride?.Tint ?? (hasInfravision && !hasTorch && globalOverride?.Darkness == true ? "#703060" : null);
             IReadOnlySet<(int X, int Y)>? ovVisible = viewOriginX is int ox && viewOriginY is int oy && ovRadius > 0
                 ? ComputeVisibleCells(targetArea, ovRadius, los: !hasXray, originX: ox, originY: oy)
                 : null;
@@ -390,6 +414,19 @@ public sealed class Lighting(CampaignRunner runner)
 
         bool los = lighting.TryGetProperty("los", out JsonElement losEl) && losEl.GetBoolean();
         AreaSun? areaSun = EvaluateSun(targetArea, lighting);
+        if (atmoOverride is not null)
+        {
+            if (atmoOverride.Ambient is float atmoAmbient)
+            {
+                ambient = atmoAmbient;
+            }
+
+            if (atmoOverride.Tint is not null)
+            {
+                tint = atmoOverride.Tint;
+            }
+        }
+
         if (globalOverride is not null)
         {
             if (globalOverride.Ambient is float overrideAmbient)

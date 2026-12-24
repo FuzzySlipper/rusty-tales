@@ -33,12 +33,18 @@ public sealed class Spells(CampaignRunner runner)
         List<FieldSpellOffer> offers = [];
         foreach (Definition spell in SpellAccess.EffectiveSpells(Rules, State, character))
         {
-            if (CharacterRules.IsInertSpell(spell) || !spell.Json.TryGetProperty("field", out JsonElement field))
+            if (CharacterRules.IsInertSpell(spell))
             {
                 continue;
             }
 
-            string target = field.GetProperty("target").GetString()!;
+            bool hasField = spell.Json.TryGetProperty("field", out JsonElement field);
+            if (!hasField && !SpellPower.SupportsContext(spell, "field"))
+            {
+                continue;
+            }
+
+            string target = hasField ? field.GetProperty("target").GetString()! : "none";
             string? reason = FieldSpellProblem(character, spell);
             SpellPowerBounds bounds = SpellPower.ResolveBounds(Rules, character.ToCreature(), spell, null);
             offers.Add(new FieldSpellOffer(spell, target, reason is null, reason, bounds.Min, bounds.Max, bounds.Default));

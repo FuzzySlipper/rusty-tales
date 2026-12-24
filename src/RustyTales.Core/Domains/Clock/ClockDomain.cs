@@ -435,7 +435,9 @@ public sealed class ClockDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(AdvanceTurnOp, ApplyAdvanceTurn));
         domain.Command(new PassCommand());
         ActivityCommands.Register(domain);
-        domain.ProjectionSlice(new ProjectionSlice("calendar", Project));
+        const string historyEntryType = "{ game_ms: number; date: string; category: string; title?: string; text: string }";
+        const string calendarSliceType = "{ elapsed_ms: number; game_ms: number; days: number; steps: number; turns: number; paused: boolean; has_calendar: boolean; year: number; month: number; month_name: string; day: number; weekday: string; hour: number; minute: number; hour_of_day: number; is_daylight: boolean; time: string; date: string; formatted: string; history: Array<" + historyEntryType + "> }";
+        domain.ProjectionSlice(new ProjectionSlice("calendar", Project, calendarSliceType));
         domain.Fact("clock_jumped", "The unified game clock jumped discretely (rest, wait, travel, training, or advance_time).");
         domain.Fact("clock_periodic", "The calendar reached a periodic boundary (periodic_tick_minutes).");
         domain.Fact("history_entry", "A dated entry was recorded in the campaign journal/history log.");

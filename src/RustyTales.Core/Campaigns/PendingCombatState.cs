@@ -24,6 +24,9 @@ public sealed class PendingCombatState
     /// <summary>Captured area position/facing when the fight uses <c>"layout": "from_area"</c>.</summary>
     public CombatAreaOrigin? AreaOrigin { get; init; }
 
+    /// <summary>Optional setup, loot deferral, follow-up event, and tag options supplied for a dynamically launched fight.</summary>
+    public DynamicCombatOptions? Options { get; init; }
+
     /// <summary>IDs of the characters made for this fight: its enemies, and whoever was summoned. They leave the campaign with it.</summary>
     public List<string> Created { get; } = [];
 
@@ -67,3 +70,28 @@ public sealed record CampaignCombatCommandResult(
     string? Reason,
     CombatObservation Observation,
     IReadOnlyList<PlayFact> Facts);
+
+/// <summary>
+/// Persisted setup and outcome options for fights launched dynamically via <c>start_combat</c> or
+/// <c>wandering.select_encounter</c> (surprise, loot deferral, follow-up events, and caller tag).
+/// </summary>
+public sealed record DynamicCombatOptions(
+    string? Surprise = null,
+    int? SurpriseRounds = null,
+    bool DeferLoot = false,
+    string? OnWin = null,
+    string? OnLose = null,
+    string? OnFlee = null,
+    string? OnDraw = null,
+    string? Tag = null)
+{
+    public bool IsEmpty =>
+        Surprise is null
+        && SurpriseRounds is null
+        && !DeferLoot
+        && OnWin is null
+        && OnLose is null
+        && OnFlee is null
+        && OnDraw is null
+        && Tag is null;
+}

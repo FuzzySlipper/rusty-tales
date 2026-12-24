@@ -617,6 +617,12 @@ public sealed class AtmosphereOverride
 
     public string? SkyHorizon { get; set; }
 
+    /// <summary>Optional per-area atmospheric lighting tint (#rgb or #rrggbb), kept separate from spell <c>set_lighting</c>.</summary>
+    public string? Tint { get; set; }
+
+    /// <summary>Optional per-area atmospheric ambient brightness (0..1), kept separate from spell <c>set_lighting</c>.</summary>
+    public float? Ambient { get; set; }
+
     /// <summary>Seconds presentation takes to ease from the previous atmosphere to this one (0: at once).</summary>
     public double Transition { get; set; }
 
@@ -3022,6 +3028,16 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 writer.WriteEndObject();
             }
 
+            if (entry.Tint is not null)
+            {
+                writer.WriteString("tint", entry.Tint);
+            }
+
+            if (entry.Ambient is float ambient)
+            {
+                writer.WriteNumber("ambient", ambient);
+            }
+
             if (entry.Transition > 0)
             {
                 writer.WriteNumber("transition", entry.Transition);
@@ -3090,6 +3106,16 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             {
                 entry.SkyColor = sky.TryGetProperty("color", out JsonElement c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
                 entry.SkyHorizon = sky.TryGetProperty("horizon", out JsonElement h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
+            }
+
+            if (area.Value.TryGetProperty("tint", out JsonElement tintEl) && tintEl.ValueKind == JsonValueKind.String)
+            {
+                entry.Tint = tintEl.GetString();
+            }
+
+            if (area.Value.TryGetProperty("ambient", out JsonElement ambientEl) && ambientEl.ValueKind == JsonValueKind.Number)
+            {
+                entry.Ambient = Math.Clamp((float)ambientEl.GetDouble(), 0f, 1f);
             }
 
             if (area.Value.TryGetProperty("transition", out JsonElement t) && t.ValueKind == JsonValueKind.Number)

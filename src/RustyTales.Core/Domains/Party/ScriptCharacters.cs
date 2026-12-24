@@ -70,6 +70,9 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             new("target", ExprType.Text, "What it targets."),
             new("can_cast", ExprType.Boolean, "Whether it can be cast now."),
             new("reason", ExprType.Text, "Why it can't be cast, or null.", Nullable: true),
+            new("power_min", ExprType.Number, "Minimum selectable cast power level (>= 1)."),
+            new("power_max", ExprType.Number, "Maximum selectable cast power level for this caster (>= 1)."),
+            new("power_default", ExprType.Number, "Default cast power level when power is omitted."),
         ]);
 
     internal static readonly ScriptRecord Position = new(
@@ -170,6 +173,9 @@ internal sealed class ScriptCharacters : ICharacterDirectory
                     ("target", ScriptArg.Of(offer.Target)),
                     ("can_cast", ScriptArg.Of(offer.CanCast)),
                     ("reason", TextOrNull(offer.Reason)),
+                    ("power_min", ScriptArg.Of(offer.PowerMin)),
+                    ("power_max", ScriptArg.Of(offer.PowerMax)),
+                    ("power_default", ScriptArg.Of(offer.PowerDefault)),
                 ]))),
         ], Always));
         domain.BehaviorOwner(new BehaviorOwner(

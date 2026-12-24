@@ -469,7 +469,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combatDice = new DiceRoller(random, State.Seed, scope, pending.Continuation.NextRandomKey);
         (List<CombatSide> sides, _) = RestoreSides(pending);
         ProjectedBattlefield? projected = ProjectedBattlefieldFor(pending);
-        _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
+        _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event, pending.Options), projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
@@ -619,7 +619,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     /// Fights people who already exist, with whoever <paramref name="encounter"/> adds, if there is one. They fight as
     /// themselves, and what happens to them stays: afterwards they are where they were, as the fight left them.
     /// </summary>
-    internal Definition? StartFightWith(Definition? evt, Definition? encounter, List<Character> opponents, Definition combat, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? StartFightWith(Definition? evt, Definition? encounter, List<Character> opponents, Definition combat, DiceRoller dice, List<PlayFact> facts, DynamicCombatOptions? options = null)
     {
         if (encounter is null)
         {
@@ -628,10 +628,10 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             encounter = Rules.CompileInlineDefinition("encounter", json, out string? problem) ?? throw new InvalidOperationException(problem);
         }
 
-        return StartFight(evt, encounter, combat, dice, facts, opponents);
+        return StartFight(evt, encounter, combat, dice, facts, opponents, options);
     }
 
-    internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? opponents = null)
+    internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? opponents = null, DynamicCombatOptions? options = null)
     {
         if (State.PendingCombat is not null)
         {
@@ -698,7 +698,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         long nextNumber = characters.Ids.NextNumber;
         List<string> created = [];
         List<CombatSide> sides;
-        CombatSetup? setup = Setup(evt);
+        DynamicCombatOptions? normalizedOptions = options is { IsEmpty: false } ? options : null;
+        CombatSetup? setup = Setup(evt, normalizedOptions);
         CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter)
             ? new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing)
             : null;
@@ -746,6 +747,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             Combat = combat,
             Continuation = _combat.Capture(),
             AreaOrigin = areaOrigin,
+            Options = normalizedOptions,
         };
         pending.Created.AddRange(created);
         pending.Participants.AddRange(Sources(_combat.Sides));
@@ -945,7 +947,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 runner.Loot.RollOnto(body, dice);
             }
 
-            bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
+            bool deferLoot = (pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean())
+                || pending.Options?.DeferLoot == true;
             if (deferLoot)
             {
                 State.PendingLootTables.AddRange(lootTables);
@@ -984,6 +987,20 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 };
             }
         }
+        else if (pending.Options is DynamicCombatOptions dynamicOptions)
+        {
+            string? nextEventId = outcome switch
+            {
+                FightOutcome.Won => dynamicOptions.OnWin,
+                FightOutcome.Undecided => dynamicOptions.OnDraw,
+                FightOutcome.Fled => dynamicOptions.OnFlee,
+                _ => dynamicOptions.OnLose,
+            };
+            if (nextEventId is not null)
+            {
+                next = Rules.Find(DefinitionTypes.Event, nextEventId, out _);
+            }
+        }
         foreach (Character character in pending.Created.Select(State.Characters.AllCharacters.Find).OfType<Character>().Except(Staying(pending.Created)).ToList())
         {
             runner.Temporaries.Raise(new CampaignContext(runner, dice, facts), character, TemporaryCharacters.FightOver);
@@ -1000,8 +1017,18 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         }
 
         LayDownHere(remaining);
+        List<Combatant> enemyCombatants = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members).ToList();
         List<string> present = enemies.Select(enemy => enemy.Template.QualifiedId).ToList();
         List<string> defeated = felled.Select(template => template.QualifiedId).ToList();
+        List<string> enemyIds = enemyCombatants.Select(member => member.Character.Id).ToList();
+        List<string> defeatedEnemyIds = enemyCombatants
+            .Where(member => member.Defeated && !member.Escaped)
+            .Select(member => member.Character.Id)
+            .ToList();
+        string? combatTag = pending.Options?.Tag
+            ?? (pending.Event?.Json.TryGetProperty("tag", out JsonElement tagEl) == true && tagEl.ValueKind == JsonValueKind.String
+                ? tagEl.GetString()
+                : null);
         string outcomeText = outcome switch
         {
             FightOutcome.Won => "win",
@@ -1011,7 +1038,18 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         };
         runner.Context(dice, facts).Raise(
             Sdk.RpgHooks.CombatEnded,
-            new Sdk.CombatEndedRaised(State.Area.QualifiedId, pending.Encounter.QualifiedId, outcomeText, result.Rounds, present, defeated));
+            new Sdk.CombatEndedRaised(
+                State.Area.QualifiedId,
+                pending.Encounter.QualifiedId,
+                outcomeText,
+                result.Rounds,
+                present,
+                defeated,
+                EncounterName: pending.Encounter.Name,
+                Tag: combatTag,
+                EnemyIds: enemyIds,
+                DefeatedEnemyIds: defeatedEnemyIds,
+                FledSide: result.FledSide));
 
         if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
         {
@@ -1161,12 +1199,19 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         return new FightMember(member.Name, member.Side, template, characterClass, member.Start, member.Max, member.Position, id);
     }
 
-    private CombatSetup Setup(Definition? evt)
+    private CombatSetup Setup(Definition? evt, DynamicCombatOptions? options = null)
     {
         bool antiMagic = runner.Grid.IsAntiMagicAtParty();
         Scope campaignScope = runner.Operations.Scope();
         if (evt is null)
         {
+            if (options?.Surprise is string optSurprise)
+            {
+                int optSide = optSurprise == "party" ? 0 : 1;
+                decimal optRounds = Math.Max(1, options.SurpriseRounds ?? 1);
+                return new CombatSetup([], optSide, optRounds, antiMagic, campaignScope);
+            }
+
             return new CombatSetup([], AntiMagic: antiMagic, CampaignScope: campaignScope);
         }
 

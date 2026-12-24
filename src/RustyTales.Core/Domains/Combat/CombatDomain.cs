@@ -50,6 +50,7 @@ public sealed class CombatDomain : ITalesDomain
             new("on_flee", new ReferenceKind("event"), false, "The event after either side flees, whether by a flee action, a flee rule or (when flee_on_draw is true) the round limit."),
             new("flee_on_draw", new BooleanKind(), false, "Treat an undecided fight at its round limit as a flee outcome and use on_flee."),
             new("defer_loot", new BooleanKind(), false, "If true, encounter and defeated-character loot_table drops are deferred instead of awarded immediately on win, so a downstream treasure event with from_combat: true (such as a trapped chest) claims them."),
+            new("tag", new TextKind(), false, "Optional caller-defined tag passed through to combat.ended."),
             EventTypes.Picture,
             EventTypes.Sound,
             EventTypes.Music,

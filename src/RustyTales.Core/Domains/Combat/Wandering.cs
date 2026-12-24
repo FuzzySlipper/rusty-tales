@@ -238,10 +238,16 @@ public sealed class Wandering(CampaignRunner runner)
             ? Rules.Find(DefinitionTypes.Combat, combatEl.GetString()!, out _) ?? defaultCombat ?? Rules.OfType(DefinitionTypes.Combat).First()
             : defaultCombat ?? Rules.OfType(DefinitionTypes.Combat).First();
 
+        if (!TryParseDynamicCombatOptions(Rules, root, "wandering.select_encounter", out DynamicCombatOptions? options, out string? optionsError))
+        {
+            facts.Add(new RefusedFact(optionsError!));
+            return true;
+        }
+
         if (root.TryGetProperty("encounter", out JsonElement encEl) && encEl.ValueKind == JsonValueKind.String
             && Rules.Find(DefinitionTypes.Encounter, encEl.GetString()!, out _) is Definition namedEnc)
         {
-            if (runner.Fights.StartFight(null, namedEnc, resolvedCombat, dice, facts) is Definition next)
+            if (runner.Fights.StartFight(null, namedEnc, resolvedCombat, dice, facts, options: options) is Definition next)
             {
                 runner.Chain.Run(next, dice, facts);
             }
@@ -267,11 +273,137 @@ public sealed class Wandering(CampaignRunner runner)
             return true;
         }
 
-        if (runner.Fights.StartFight(null, compiled, resolvedCombat, dice, facts) is Definition afterFight)
+        if (runner.Fights.StartFight(null, compiled, resolvedCombat, dice, facts, options: options) is Definition afterFight)
         {
             runner.Chain.Run(afterFight, dice, facts);
         }
 
+        return true;
+    }
+
+    internal static bool TryParseDynamicCombatOptions(
+        RuleSet rules,
+        JsonElement json,
+        string caller,
+        out DynamicCombatOptions? options,
+        out string? error)
+    {
+        options = null;
+        error = null;
+
+        string? surprise = null;
+        if (json.TryGetProperty("surprise", out JsonElement surpriseEl) && surpriseEl.ValueKind != JsonValueKind.Null)
+        {
+            if (surpriseEl.ValueKind != JsonValueKind.String || surpriseEl.GetString() is not ("party" or "enemies"))
+            {
+                error = $"{caller}: surprise must be \"party\" or \"enemies\".";
+                return false;
+            }
+
+            surprise = surpriseEl.GetString();
+        }
+
+        int? surpriseRounds = null;
+        if (json.TryGetProperty("surprise_rounds", out JsonElement roundsEl) && roundsEl.ValueKind != JsonValueKind.Null)
+        {
+            if (roundsEl.ValueKind != JsonValueKind.Number || !roundsEl.TryGetInt32(out int count) || count < 1)
+            {
+                error = $"{caller}: surprise_rounds must be a whole number >= 1.";
+                return false;
+            }
+
+            if (surprise is null)
+            {
+                error = $"{caller}: surprise_rounds needs surprise to name \"party\" or \"enemies\".";
+                return false;
+            }
+
+            surpriseRounds = count;
+        }
+
+        bool deferLoot = false;
+        if (json.TryGetProperty("defer_loot", out JsonElement deferEl) && deferEl.ValueKind != JsonValueKind.Null)
+        {
+            if (deferEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error = $"{caller}: defer_loot must be true or false.";
+                return false;
+            }
+
+            deferLoot = deferEl.GetBoolean();
+        }
+
+        string? ResolveOptionalEvent(string field, out string? problem)
+        {
+            problem = null;
+            if (!json.TryGetProperty(field, out JsonElement evEl) || evEl.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (evEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(evEl.GetString()))
+            {
+                problem = $"{caller}: {field} must be an event ID.";
+                return null;
+            }
+
+            string id = evEl.GetString()!;
+            Definition? found = rules.Find(DefinitionTypes.Event, id, out string? unknown);
+            if (found is null)
+            {
+                problem = $"{caller}: {field} names unknown event \"{id}\" ({unknown}).";
+                return null;
+            }
+
+            return found.QualifiedId;
+        }
+
+        string? onWin = ResolveOptionalEvent("on_win", out string? winErr);
+        if (winErr is not null)
+        {
+            error = winErr;
+            return false;
+        }
+
+        string? onLose = ResolveOptionalEvent("on_lose", out string? loseErr);
+        if (loseErr is not null)
+        {
+            error = loseErr;
+            return false;
+        }
+
+        string? onFlee = ResolveOptionalEvent("on_flee", out string? fleeErr);
+        if (fleeErr is not null)
+        {
+            error = fleeErr;
+            return false;
+        }
+
+        string? onDraw = ResolveOptionalEvent("on_draw", out string? drawErr);
+        if (drawErr is not null)
+        {
+            error = drawErr;
+            return false;
+        }
+
+        string? tag = null;
+        if (json.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind != JsonValueKind.Null)
+        {
+            if (tagEl.ValueKind != JsonValueKind.String)
+            {
+                error = $"{caller}: tag must be text.";
+                return false;
+            }
+
+            string text = tagEl.GetString()!;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                tag = text;
+            }
+        }
+
+        DynamicCombatOptions parsed = new(surprise, surpriseRounds, deferLoot, onWin, onLose, onFlee, onDraw, tag);
+        options = parsed.IsEmpty ? null : parsed;
         return true;
     }
 
