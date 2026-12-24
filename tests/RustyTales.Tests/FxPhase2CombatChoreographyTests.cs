@@ -9,6 +9,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Presentation.Scene;
 using Xunit;
 
 namespace RustyTales.Tests;
@@ -241,6 +242,120 @@ public sealed class FxPhase2CombatChoreographyTests
             view.Show(session);
             Assert.Equal(0, view.CombatChoreography.ActiveDecalCount);
             Assert.Equal(0, view.CombatChoreography.ActiveAuraCount);
+        });
+    }
+
+    [Fact]
+    public void WizardryDelve_GargoyleAndPatrolFights_RenderEnemiesAsVdtmFigures_NotPlaceholderBoxes()
+    {
+        // #12334: Monsters whose sprites come from `figure` definitions (with no `look` on the character template)
+        // must resolve to VdtmFigureView in gargoyle_fight and patrol_fight instead of falling back to pink BoxFigures.
+        string modulesRoot = Path.Combine(RepoRoot, "modules");
+        using TempModules scratch = new();
+        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+            .Select(id =>
+            {
+                string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
+                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                return rpak;
+            })
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
+        {
+            Content = new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(modulesRoot, "vdtm.wgsl")),
+            },
+        });
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView view = new(engine, library);
+
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            foreach (string eventId in new[] { "gargoyle_fight", "patrol_fight" })
+            {
+                Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));
+                Run(session, engine, """{ "action": "begin" }""");
+                Definition fight = session.Set!.Rules!.OfType(DefinitionTypes.Event).Single(e => e.Id == eventId);
+                Assert.True(session.TriggerEvent(engine, fight));
+                Assert.Equal(Screen.Combat, session.Screen);
+                view.Show(session);
+
+                List<CombatantObservation> enemies = session.Combat!.Combatants.Where(c => c.Side != 0).ToList();
+                Assert.NotEmpty(enemies);
+                foreach (CombatantObservation enemy in enemies)
+                {
+                    IFigure? drawn = view.Combat.FigureOf(enemy.Id);
+                    Assert.NotNull(drawn);
+                    Assert.IsType<VdtmFigureView>(drawn);
+                }
+
+                Assert.Empty(view.Combat.Diagnostics);
+                session.Quit();
+                view.Show(session);
+            }
+        });
+    }
+
+    [Fact]
+    public void CombatScene_MissingFigure_FallsBackToBoxAndRecordsDiagnostic()
+    {
+        // #12334: A combatant whose figure cannot be created must explain why in diagnostics.
+        using TempModules scratch = new();
+        string artDir = scratch.Module("diag-art", "assets");
+        string rulesDir = scratch.Module("diag-rules", "ruleset");
+        scratch.Write("diag-rules/rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "array", "array": [10], "default": true },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
+              { "type": "action", "id": "hit", "name": "Hit", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "2" }] },
+              { "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" },
+              { "type": "character", "id": "blob", "name": "Unfigured Blob", "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } }, "stats": { "str": 10 }, "combat": { "actions": [{ "action": "hit" }] } }
+            ]
+            """);
+        string campDir = scratch.Module("diag-camp", "campaign", requires: $"{TempModules.Require("diag-rules", "*")}, {TempModules.Require("diag-art", "*")}");
+        scratch.Write("diag-camp/camp.json", """
+            [
+              { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "diag-rules:std", "levels": [{ "class": "diag-rules:fighter", "gain": 10 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
+              { "type": "encounter", "id": "enc", "name": "Blob Fight", "members": [{ "character": "diag-rules:blob", "count": 1 }] },
+              { "type": "event", "id": "blob_fight", "kind": "combat", "encounter": "enc" },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
+              { "type": "campaign", "id": "main", "name": "Diag Camp", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 }, "starting_party": ["hero"] }
+            ]
+            """);
+        List<string> containers = new[] { artDir, rulesDir, campDir }.Select(dir =>
+        {
+            string rpak = Path.Combine(scratch.Root, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            return rpak;
+        }).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView view = new(engine, library);
+
+            CampaignChoice camp = Assert.Single(session.Campaigns);
+            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = camp.Bundle, seed = "1" }));
+            Assert.True(session.Set is not null, string.Join("; ", session.Notes));
+            Run(session, engine, """{ "action": "begin" }""");
+            Definition fight = session.Set!.Rules!.OfType(DefinitionTypes.Event).Single(e => e.Id == "blob_fight");
+            Assert.True(session.TriggerEvent(engine, fight));
+            view.Show(session);
+
+            CombatantObservation enemy = Assert.Single(session.Combat!.Combatants, c => c.Side != 0);
+            Assert.IsType<BoxFigure>(view.Combat.FigureOf(enemy.Id));
+            Assert.Contains(view.Combat.Diagnostics, d => d.Contains(enemy.Id, StringComparison.Ordinal) && d.Contains("no CombatLook", StringComparison.Ordinal));
         });
     }
 

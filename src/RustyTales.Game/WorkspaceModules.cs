@@ -76,7 +76,7 @@ internal sealed class WorkspaceModules
             Workspace? workspace = Workspace.Find(root, found)?.WithInferredAuthoring();
             if (workspace?.Authoring is null || found.Count > 0)
             {
-                problems.Add($"{Variable} names {root}, which isn't an authoring workspace: {Describe(found)}");
+                problems.Add($"Workspace {root} isn't an authoring workspace: {Describe(found)}");
                 continue;
             }
 

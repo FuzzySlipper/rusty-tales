@@ -58,6 +58,13 @@ public sealed class ScriptProgram
             {
                 problems.Add(new ModuleDiagnostic("script.syntax", $"{file.Path}({error.LineNumber},{error.Column}): {error.Description}. Run `tales module validate` to compile the script again.", module, location, file.Path));
             }
+            catch (ScriptPreparationException error)
+            {
+                string detail = error.InnerException is ParseErrorException parse
+                    ? $"{file.Path}({parse.LineNumber},{parse.Column}): {parse.Description}"
+                    : $"{file.Path}: {error.Message}";
+                problems.Add(new ModuleDiagnostic("script.syntax", $"{detail}. Run `tales module validate` to compile the script again.", module, location, file.Path));
+            }
         }
 
         return problems.Count > before ? null : new ScriptProgram(module, scripts);

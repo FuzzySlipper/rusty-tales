@@ -82,6 +82,133 @@ public sealed class StagedPlaytestAndWorkspaceMountTests
     }
 
     [Fact]
+    public void TalesDebugModule_BrokenWorkspaceScript_ReportsFailedModuleAndStaleContainer_OnReloadAndStart()
+    {
+        // #12321: Breaking a module's script and reloading must name the failed module, its reason,
+        // and that an older container is being kept/played — both in the command answer and in session.Notes.
+        using TempModules scratch = new();
+        string wsRoot = WriteMinimalWorkspace(scratch, "ws-broken", "brk");
+        string campDir = Path.Combine(wsRoot, "modules", "brk-camp");
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts", "out"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "ping.ts"), """
+            command("ping", () => { say("pong"); });
+            """);
+        File.WriteAllText(Path.Combine(campDir, "scripts", "out", "ping.js"), """
+            command("ping", () => { say("pong"); });
+            """);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "brk-camp",
+              "title": "brk Campaign",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "provenance": "Test fixture.",
+              "requires": [
+                { "id": "brk-rules", "version": "^0.1.0" },
+                { "id": "brk-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/ping.ts"] }
+            }
+            """);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspaceModules workspaces = new([]);
+            ModuleLibrary library = new(
+                problems =>
+                {
+                    List<ProductContentBundle> bundles = [];
+                    workspaces.Open(engine.Content, bundles, problems);
+                    return bundles;
+                },
+                problems => workspaces.Prepare(engine.Content, problems),
+                GameComposition.Domains);
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { }, null, workspaces);
+
+            DebugCommandResult mounted = debug.Workspace(wsRoot);
+            Assert.True(mounted.Succeeded, mounted.Message);
+            JsonObject mountSnap = JsonNode.Parse(mounted.Message)!.AsObject();
+            Assert.True(mountSnap["ok"]!.GetValue<bool>());
+            Assert.Empty(mountSnap["errors"]!.AsArray());
+
+            // Break the compiled script (or remove it like an unbuilt checkout) and reload -> command fails with per-module reason + stale container notice.
+            File.WriteAllText(Path.Combine(campDir, "scripts", "out", "ping.js"), "this is not valid javascript {{{");
+            DebugCommandResult reloaded = debug.Reload();
+            Assert.False(reloaded.Succeeded);
+            JsonObject reloadSnap = JsonNode.Parse(reloaded.Message)!.AsObject();
+            Assert.False(reloadSnap["ok"]!.GetValue<bool>());
+            string allErrors = string.Join("\n", reloadSnap["errors"]!.AsArray().Select(n => n!.GetValue<string>()));
+            Assert.Contains("brk-camp", allErrors, StringComparison.Ordinal);
+            Assert.Contains("keeping older container", allErrors, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("brk-camp-0.1.0.rpak", allErrors, StringComparison.Ordinal);
+            Assert.Contains(session.Notes, n => n.Contains("brk-camp", StringComparison.Ordinal) && n.Contains("keeping older container", StringComparison.OrdinalIgnoreCase));
+
+            // Starting the campaign still keeps the stale-container warning in session.Notes AND in the start reply!
+            DebugCommandResult started = debug.Start("brk-camp", "1");
+            Assert.True(started.Succeeded, started.Message);
+            Assert.Contains("stale workspace container", started.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("brk-camp", started.Message, StringComparison.Ordinal);
+            Assert.Contains(session.Notes, n => n.Contains("brk-camp", StringComparison.Ordinal) && n.Contains("keeping older container", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    [Fact]
+    public void WorkspacePacking_ThrowingPackCallback_PreservesExistingContainerAtomically()
+    {
+        // #12321: If packing fails partway through, the previous good .rpak must remain intact and an explicit error must be emitted.
+        using TempModules scratch = new();
+        string wsRoot = WriteMinimalWorkspace(scratch, "ws-atomic", "atm");
+        RustyTales.Kernel.Modules.Workspace ws = RustyTales.Kernel.Modules.Workspace.Find(wsRoot, [])!;
+        string packedDir = RustyTales.Core.Authoring.WorkspacePacking.GameDirectory(ws.RootDirectory);
+
+        List<string> firstProblems = [];
+        RustyTales.Core.Authoring.WorkspacePacking.Prepare(
+            ws,
+            new NoContainers(),
+            GameComposition.Domains,
+            (_, target) => File.WriteAllText(target, "GOOD-RPAK-V1"),
+            "build-1",
+            firstProblems);
+        Assert.Empty(firstProblems);
+        string campRpak = Path.Combine(packedDir, "atm-camp-0.1.0.rpak");
+        Assert.Equal("GOOD-RPAK-V1", File.ReadAllText(campRpak));
+
+        // Modify campaign.json and simulate a pack failure on atm-camp.
+        string campJsonPath = Path.Combine(wsRoot, "modules", "atm-camp", "campaign.json");
+        File.WriteAllText(campJsonPath, File.ReadAllText(campJsonPath) + "\n");
+
+        List<string> secondProblems = [];
+        RustyTales.Core.Authoring.WorkspacePacking.Prepare(
+            ws,
+            new NoContainers(),
+            GameComposition.Domains,
+            (staged, target) =>
+            {
+                if (staged.EndsWith("atm-camp", StringComparison.Ordinal))
+                {
+                    throw new IOException("disk full simulated");
+                }
+
+                File.WriteAllText(target, "GOOD-RPAK-V2");
+            },
+            "build-1",
+            secondProblems);
+
+        Assert.Equal("GOOD-RPAK-V1", File.ReadAllText(campRpak));
+        Assert.Contains(secondProblems, p => p.Contains("atm-camp", StringComparison.Ordinal)
+            && p.Contains("disk full simulated", StringComparison.Ordinal)
+            && p.Contains("keeping older container", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class NoContainers : RustyTales.Kernel.Modules.IModuleContainerOpener
+    {
+        public RustyTales.Kernel.Modules.OpenedModuleContainer Open(string path) => throw new IOException($"{path}: no containers in this test.");
+    }
+
+    [Fact]
     public void PlaytestCli_StatusListAndDeadRecordPruning_WorkCleanly()
     {
         using TempModules scratch = new();

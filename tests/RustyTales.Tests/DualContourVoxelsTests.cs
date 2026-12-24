@@ -326,6 +326,19 @@ public sealed class DualContourVoxelsTests
             Assert.Equal(1, renderer.IncrementalDensityEditCount);
             Assert.Equal(5, renderer.AppliedDensityBrushCount);
 
+            // R12284: A second runtime sculpt/carve volley reusing already-bound material slots must call
+            // VoxelScenePresentation.RefreshScene(_scene) so later holes/scorches reach the picture without a static rebuild.
+            int refreshesBefore = renderer.PresentationRefreshCount;
+            runner.Execute("sculpt-demo", DeterministicRandom.Shared);
+            renderer.Show(areaScene, sceneFacts);
+            Assert.Equal(1, renderer.StaticVoxelBuildCount);
+            Assert.Equal(2, renderer.IncrementalDensityEditCount);
+            Assert.Equal(10, renderer.AppliedDensityBrushCount);
+            Assert.Equal(refreshesBefore + 1, renderer.PresentationRefreshCount);
+            Assert.NotNull(renderer.LastPresentationReadout);
+            Assert.True(renderer.LastPresentationReadout!.Value.Present);
+            Assert.True(renderer.LastPresentationReadout.Value.PublishedMeshCount > 0);
+
             // Runtime add sphere turned voxel (10, 2, 2) solid (negative signed density)!
             VoxelDensitySample? afterMoss = renderer.ReadDensityAt(10, 2, 2);
             Assert.NotNull(afterMoss);
@@ -337,7 +350,7 @@ public sealed class DualContourVoxelsTests
             CampaignState? reloaded = SaveFile.Read(saved, "save.json", session.Set!, problems);
             Assert.Empty(problems);
             Assert.NotNull(reloaded);
-            Assert.Equal(5, reloaded!.Features.VoxelDensityBrushes[state.Area.QualifiedId].Count);
+            Assert.Equal(10, reloaded!.Features.VoxelDensityBrushes[state.Area.QualifiedId].Count);
             Assert.Equal("moss", reloaded.Features.VoxelDensityBrushes[state.Area.QualifiedId][0].Surface);
             Assert.Equal(0.5, reloaded.Features.VoxelDensityBrushes[state.Area.QualifiedId][2].Strength, 3);
 

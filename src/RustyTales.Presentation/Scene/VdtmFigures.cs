@@ -11,8 +11,16 @@ public sealed class VdtmFigureRenderer(SceneServices services) : IFigureRenderer
 
     public IFigure? Create(FigureRequest request)
     {
-        if (services.Art.SpriteArtOf(request.Resources, request.Asset) is not SpriteArt { Vdtm: VdtmArt vdtm } art)
+        SpriteArt? art = services.Art.SpriteArtOf(request.Resources, request.Asset);
+        if (art is null)
         {
+            Console.Error.WriteLine($"[tales.figure] VDTM figure '{request.Asset.QualifiedId}' could not load sheet art.");
+            return null;
+        }
+
+        if (art.Vdtm is not VdtmArt vdtm)
+        {
+            Console.Error.WriteLine($"[tales.figure] VDTM figure '{request.Asset.QualifiedId}' has no loaded VDTM art.");
             return null;
         }
 

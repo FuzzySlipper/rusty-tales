@@ -678,6 +678,21 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             Assert.Equal(1, renderer.StaticVoxelBuildCount);
             Assert.Equal(1, renderer.IncrementalVoxelEditCount);
 
+            // #12284: A second discrete voxel edit reusing the already-bound scorch surface must call
+            // VoxelScenePresentation.RefreshScene(_scene) so later holes reach the rendered scene.
+            int refreshesBefore = renderer.PresentationRefreshCount;
+            KeyValuePair<(int X, int Y, int Z), string?> scorched = edits!.First(kv => kv.Value is not null);
+            // Carve a previously scorched solid voxel (guaranteed to exist in _built and not yet carved!).
+            edits[scorched.Key] = null;
+            state.Features.VoxelEditRevision++;
+            renderer.Show(areaScene, sceneFacts);
+            Assert.Equal(1, renderer.StaticVoxelBuildCount);
+            Assert.Equal(2, renderer.IncrementalVoxelEditCount);
+            Assert.Equal(refreshesBefore + 1, renderer.PresentationRefreshCount);
+            Assert.NotNull(renderer.LastPresentationReadout);
+            Assert.True(renderer.LastPresentationReadout!.Value.Present);
+            Assert.True(renderer.LastPresentationReadout.Value.PublishedMeshCount > 0);
+
             // Save/load preserves all carved & scorched voxel coordinates cleanly.
             byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(state, session.Set!));
             List<ModuleDiagnostic> problems = [];

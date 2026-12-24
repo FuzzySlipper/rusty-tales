@@ -48,6 +48,11 @@ public static class CharacterFigure
             return own;
         }
 
+        if (character.Template is Definition template && rules.Figures.TryGetValue(template, out Definition? templateSprite))
+        {
+            return templateSprite;
+        }
+
         return character.Class is Definition characterClass && rules.Figures.TryGetValue(characterClass, out Definition? sprite) ? sprite : null;
     }
 
@@ -241,6 +246,7 @@ public static class CharacterFigure
         }
 
         Definition? sheet = look.Sprite
+            ?? (character.Template is Definition template && rules.Figures.TryGetValue(template, out Definition? templateDrawn) ? templateDrawn : null)
             ?? (character.Class is Definition characterClass && rules.Figures.TryGetValue(characterClass, out Definition? drawn) ? drawn : null);
         if (sheet is null)
         {

@@ -100,6 +100,9 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public List<CampaignChoice> Campaigns { get; private set; } = [];
 
+    /// <summary>Workspace pack/load errors recorded during the most recent <see cref="Refresh"/> (preserved across <see cref="Open"/> so stale-container warnings stay visible in <see cref="Notes"/>; #12321).</summary>
+    public IReadOnlyList<string> WorkspaceProblems { get; private set; } = [];
+
     /// <summary>The domains registered for this session (built-in plus any baked domains).</summary>
     public DomainRegistry Domains => library.Domains;
 
@@ -1510,8 +1513,11 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         Notes.Clear();
         ProjectionCache.LibraryVersion++;
+        List<string> refreshProblems = [];
+        Campaigns = library.Campaigns(refreshProblems);
+        WorkspaceProblems = refreshProblems;
+        Notes.AddRange(refreshProblems);
         Skins = library.Skins();
-        Campaigns = library.Campaigns(Notes);
         if (Campaigns.Count == 0)
         {
             Notes.Add($"No campaign modules are in the product's content bundles or its module library ({InstalledModules.DefaultDirectory()}).");
@@ -1523,6 +1529,10 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Open(string bundle, ulong seed, IReadOnlyList<string>? extensions = null, bool skipTitleScreen = false)
     {
         Notes.Clear();
+        if (WorkspaceProblems.Count > 0)
+        {
+            Notes.AddRange(WorkspaceProblems);
+        }
         if (Campaigns.FirstOrDefault(campaign =>
             string.Equals(campaign.Bundle, bundle, StringComparison.Ordinal)
             || string.Equals(campaign.Id, bundle, StringComparison.OrdinalIgnoreCase)) is not CampaignChoice choice)
@@ -2264,6 +2274,10 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Begin(IEngineContext engine)
     {
         Notes.Clear();
+        if (WorkspaceProblems.Count > 0)
+        {
+            Notes.AddRange(WorkspaceProblems);
+        }
         if (Screen != Screen.Party)
         {
             return;

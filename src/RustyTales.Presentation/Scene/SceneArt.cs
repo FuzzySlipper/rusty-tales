@@ -158,8 +158,15 @@ public sealed class SceneArt : IDisposable
     /// <summary>A figure sheet's frames and animations, and the VDTM puppet it names.</summary>
     public SpriteArt? SpriteArtOf(ISceneResources resources, IDefinition sprite)
     {
-        if (AssetMedia.MediaOf(sprite) != "sheet" || ArtFor(resources, sprite) is not Art art)
+        if (AssetMedia.MediaOf(sprite) != "sheet")
         {
+            Console.Error.WriteLine($"[tales.art] SpriteArtOf('{sprite.QualifiedId}') rejected: media is '{AssetMedia.MediaOf(sprite)}', expected 'sheet'.");
+            return null;
+        }
+
+        if (ArtFor(resources, sprite) is not Art art)
+        {
+            Console.Error.WriteLine($"[tales.art] SpriteArtOf('{sprite.QualifiedId}') failed to open base texture from module '{resources.SourceOf(sprite).Location}'.");
             return null;
         }
 
@@ -186,7 +193,12 @@ public sealed class SceneArt : IDisposable
             art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, resources.ImageSizeOf(sprite), normalTexture);
             if (sprite.Json.TryGetProperty("vdtm", out JsonElement vdtm))
             {
-                art.Figures.Vdtm = VdtmArt.Load(_engine, _library, resources.SourceOf(sprite), VdtmShader, sprite, vdtm.GetString()!);
+                string vdtmPath = vdtm.GetString()!;
+                art.Figures.Vdtm = VdtmArt.Load(_engine, _library, resources.SourceOf(sprite), VdtmShader, sprite, vdtmPath);
+                if (art.Figures.Vdtm is null)
+                {
+                    Console.Error.WriteLine($"[tales.art] VdtmArt.Load failed for '{sprite.QualifiedId}' (vdtm='{vdtmPath}', module='{resources.SourceOf(sprite).Location}').");
+                }
             }
         }
 

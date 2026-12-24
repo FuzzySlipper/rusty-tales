@@ -90,6 +90,13 @@ public sealed class CombatScene : IDisposable
     /// <summary>Whether <paramref name="objectId"/> is one of the field's terrain pieces.</summary>
     internal bool IsTerrainObject(ulong objectId) => _terrainObjects.Contains(objectId);
 
+    /// <summary>The figure view currently representing <paramref name="combatantId"/>, or null when absent (diagnostics &amp; tests).</summary>
+    internal IFigure? FigureOf(string combatantId) =>
+        _figures.TryGetValue(combatantId, out Figure? figure) ? figure.Drawn : null;
+
+    /// <summary>Diagnostic messages recorded when a combatant fell back to a placeholder box (#12334).</summary>
+    internal List<string> Diagnostics { get; } = [];
+
     /// <summary>The currently active animation name for <paramref name="combatantId"/>, or null when static or absent.</summary>
     public string? ActiveAnimationOf(string combatantId) =>
         _figures.TryGetValue(combatantId, out Figure? figure) ? figure.Drawn.ActiveAnimation : null;
@@ -948,6 +955,14 @@ public sealed class CombatScene : IDisposable
         SocketAttachments? attachments = null;
         if (drawn is null)
         {
+            string reason = look is null
+                ? $"no CombatLook resolved for '{member.Id}' ({member.DefinitionId ?? "unknown"}; missing look.sprite and figure definition)"
+                : _renderers is null
+                    ? $"no SceneRenderers configured for '{member.Id}' (asset '{look.Asset.QualifiedId}')"
+                    : $"figure renderer returned null for '{member.Id}' (asset '{look.Asset.QualifiedId}', media '{AssetMedia.MediaOf(look.Asset)}')";
+            string diagnostic = $"[tales.combat] Placeholder box used for combatant '{member.Id}': {reason}.";
+            Diagnostics.Add(diagnostic);
+            Console.Error.WriteLine(diagnostic);
             drawn = new BoxFigure(_graphics, _ids.Objects.Take(), SideColours[Math.Min(member.Side, 1)], new Vector3(0.35f, 0.7f, 0.35f));
         }
         else if (_attachmentHost is not null)
@@ -998,6 +1013,7 @@ public sealed class CombatScene : IDisposable
         }
 
         _figures.Clear();
+        Diagnostics.Clear();
         _stageSpots.Clear();
         _defeatedPlayed.Clear();
         foreach (IFigure piece in _terrain)

@@ -25,6 +25,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
+    private readonly HashSet<uint> _boundSlots = [];
     private readonly HashSet<VoxelBlock> _densityUsedBlocks = [];
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
     private string? _configuredMaterialSurfacesKey;
@@ -98,6 +99,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     /// <summary>Number of incremental signed-density brush batches applied without a full static rebuild.</summary>
     public int IncrementalDensityEditCount { get; private set; }
+
+    /// <summary>Number of incremental <c>RefreshScene</c> calls performed when edits reused already-bound material slots (#12284).</summary>
+    public int PresentationRefreshCount { get; private set; }
+
+    /// <summary>Readout from the most recent <c>RefreshScene</c> call, if any (#12284).</summary>
+    internal VoxelScenePresentationReadout? LastPresentationReadout { get; private set; }
 
     /// <summary>Number of runtime signed-density brushes currently applied to the spatial session.</summary>
     internal int AppliedDensityBrushCount => _appliedDensityBrushes.Count;
@@ -201,6 +208,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _appliedDensityBrushes.Clear();
         _hasAppliedDensityEdits = false;
         _slots.Clear();
+        _boundSlots.Clear();
         _densityUsedBlocks.Clear();
         _surfaceConfigs.Clear();
         _configuredMaterialSurfacesKey = null;
@@ -209,6 +217,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         StaticVoxelBuildCount = 0;
         IncrementalVoxelEditCount = 0;
         IncrementalDensityEditCount = 0;
+        PresentationRefreshCount = 0;
+        LastPresentationReadout = null;
     }
 
     public void ReleaseRetired()
@@ -434,6 +444,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         int slotsBefore = _slots.Count;
         List<VoxelEdit> delta = [];
+        List<VoxelBlock> touched = [];
 
         // 1. Reverted edits (e.g. set_voxels reset: true) restore the base voxel architecture at those coordinates.
         foreach ((int x, int y, int z) coord in _appliedVoxelEdits.Keys.ToList())
@@ -449,6 +460,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 if (!_built.TryGetValue(coord, out VoxelBlock cur) || cur != baseBlock)
                 {
                     _built[coord] = baseBlock;
+                    touched.Add(baseBlock);
                     delta.Add(new VoxelEdit(VoxelEditKind.Set, new VoxelAddress(coord.x, coord.y, coord.z), Slot(baseBlock)));
                 }
             }
@@ -485,6 +497,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                         if (!_built.TryGetValue(coord, out VoxelBlock cur) || cur != block)
                         {
                             _built[coord] = block;
+                            touched.Add(block);
                             delta.Add(new VoxelEdit(VoxelEditKind.Set, new VoxelAddress(coord.x, coord.y, coord.z), Slot(block)));
                         }
                     }
@@ -496,10 +509,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
             IncrementalVoxelEditCount++;
-            if (_slots.Count != slotsBefore)
-            {
-                SyncSceneMaterials();
-            }
+            RefreshOrSyncScene(slotsBefore, touched);
         }
     }
 
@@ -541,18 +551,48 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         int slotsBefore = _slots.Count;
         List<VoxelDensityEdit> delta = new(targetCount - _appliedDensityBrushes.Count);
+        List<VoxelBlock> touched = new(targetCount - _appliedDensityBrushes.Count);
         for (int i = _appliedDensityBrushes.Count; i < targetCount; i++)
         {
-            delta.Add(ToDensityEdit(runtimeBrushes[i]));
-            _appliedDensityBrushes.Add(runtimeBrushes[i]);
+            VoxelDensityBrush brush = runtimeBrushes[i];
+            touched.Add(new VoxelBlock(brush.Surface ?? _voxels!.At(0, 0).WallSurface));
+            delta.Add(ToDensityEdit(brush));
+            _appliedDensityBrushes.Add(brush);
         }
 
         _engine.Voxel.ApplyDensityEdits(new VoxelDensityTransaction(_session, delta.ToArray()));
         _hasAppliedDensityEdits = true;
         IncrementalDensityEditCount++;
-        if (_slots.Count != slotsBefore)
+        RefreshOrSyncScene(slotsBefore, touched);
+    }
+
+    /// <summary>
+    /// Rebinds scene materials when an incremental edit introduced an unbound material slot,
+    /// or calls <c>RefreshScene</c> so remeshed chunks reach the rendered scene when all slots are already bound (#12284).
+    /// </summary>
+    private void RefreshOrSyncScene(int slotsBefore, List<VoxelBlock> touched)
+    {
+        bool needsMaterialSync = _scene is null || _slots.Count != slotsBefore;
+        if (!needsMaterialSync)
+        {
+            foreach (VoxelBlock block in touched)
+            {
+                if (!_slots.TryGetValue(block, out uint slot) || !_boundSlots.Contains(slot))
+                {
+                    needsMaterialSync = true;
+                    break;
+                }
+            }
+        }
+
+        if (needsMaterialSync)
         {
             SyncSceneMaterials();
+        }
+        else
+        {
+            LastPresentationReadout = _engine.VoxelScenePresentation.RefreshScene(_scene!);
+            PresentationRefreshCount++;
         }
     }
 
@@ -602,6 +642,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         SyncMaterialSurfaces(used);
+
+        _boundSlots.Clear();
+        foreach (VoxelBlock block in used)
+        {
+            _boundSlots.Add(_slots[block]);
+        }
 
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))

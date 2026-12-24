@@ -156,7 +156,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         _workspaces.SetRoots(resolved);
         _session.Refresh();
         _publish();
-        return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+        return WorkspaceResult();
     }
 
     [DebugCommand("tales.reload", Description = "Incrementally repack changed workspace modules and refresh the module library (in a browser page: reopen the containers the page installed; talesWorkspace.reload() installs the newest and runs this).")]
@@ -164,11 +164,20 @@ public sealed class TalesDebugModule : IDebugCommandModule
     {
         _session.Refresh();
         _publish();
-        return DebugCommandResult.Success(WorkspaceSnapshot().ToJsonString());
+        return WorkspaceResult();
+    }
+
+    private DebugCommandResult WorkspaceResult()
+    {
+        string json = WorkspaceSnapshot().ToJsonString();
+        return _session.WorkspaceProblems.Count > 0
+            ? DebugCommandResult.Failure(DebugCommandStatus.Failed, json)
+            : DebugCommandResult.Success(json);
     }
 
     private JsonObject WorkspaceSnapshot() => new()
     {
+        ["ok"] = _session.WorkspaceProblems.Count == 0,
         ["workspaces"] = new JsonArray((_workspaces?.Roots ?? []).Select(root => (JsonNode)root).ToArray()),
         ["screen"] = _session.Screen.ToString().ToLowerInvariant(),
         ["campaigns"] = new JsonArray(_session.Campaigns.Select(choice => (JsonNode)new JsonObject
@@ -178,6 +187,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["title"] = choice.Title,
             ["version"] = choice.Version.ToString(),
         }).ToArray()),
+        ["errors"] = new JsonArray(_session.WorkspaceProblems.Select(problem => (JsonNode)problem).ToArray()),
         ["notes"] = new JsonArray(_session.Notes.Select(note => (JsonNode)note).ToArray()),
     };
 
@@ -879,7 +889,13 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         PublishAndSyncTurn();
-        return DebugCommandResult.Success($"Started {openCampaign.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.");
+        string started = $"Started {openCampaign.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.";
+        if (_session.WorkspaceProblems.Count > 0)
+        {
+            started += $" WARNING (stale workspace container(s) active): {string.Join(" | ", _session.WorkspaceProblems)}";
+        }
+
+        return DebugCommandResult.Success(started);
     }
 
     private static Definition? PickCompatibleRace(List<Definition> races, Definition? pickedClass)

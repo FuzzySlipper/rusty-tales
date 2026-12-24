@@ -3453,44 +3453,39 @@ internal sealed class SceneView : IDisposable
             return FigureFor(rules, set, form);
         }
 
-        PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
-        if (source?.Id is string characterId && state.Characters.AllCharacters.Find(characterId) is Character character)
-        {
-            if (CharacterFigure.Dress(rules, character) is FigureDress dress)
-            {
-                IReadOnlyDictionary<string, SheetAnimationClip>? anims = null;
-                if (character.Class is Definition cls && rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
-                {
-                    anims = clsAnims;
-                }
-
-                if (observed?.DefinitionId is string defId
-                    && rules.Find(DefinitionTypes.Character, defId, out _) is Definition charDef
-                    && rules.FigureAnimations.TryGetValue(charDef, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
-                {
-                    anims = charAnims;
-                }
-
-                return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims);
-            }
-
-            return null;
-        }
-
         Definition? kind = observed?.DefinitionId is string definitionId
             ? rules.Find(DefinitionTypes.Character, definitionId, out _)
             : LiveKind(rules, pending, id);
-        if (kind is null)
-        {
-            return null;
-        }
-
-        if (observed is { Identified: false } && rules.UnknownFigures.TryGetValue(kind, out Definition? unknownSheet))
+        if (observed is { Identified: false } && kind is not null && rules.UnknownFigures.TryGetValue(kind, out Definition? unknownSheet))
         {
             return new CombatLook(rules, set, unknownSheet, NoWardrobe);
         }
 
-        return FigureFor(rules, set, kind);
+        PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
+        if (source?.Id is string characterId
+            && state.Characters.AllCharacters.Find(characterId) is Character character
+            && CharacterFigure.Dress(rules, character) is FigureDress dress)
+        {
+            IReadOnlyDictionary<string, SheetAnimationClip>? anims = null;
+            if (character.Class is Definition cls && rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
+            {
+                anims = clsAnims;
+            }
+
+            if (character.Template is Definition tpl && rules.FigureAnimations.TryGetValue(tpl, out IReadOnlyDictionary<string, SheetAnimationClip>? tplAnims))
+            {
+                anims = tplAnims;
+            }
+
+            if (kind is not null && rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
+            {
+                anims = charAnims;
+            }
+
+            return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims);
+        }
+
+        return kind is null ? null : FigureFor(rules, set, kind);
     }
 
     private static Definition? LiveKind(RuleSet rules, PendingCombatState pending, string id)

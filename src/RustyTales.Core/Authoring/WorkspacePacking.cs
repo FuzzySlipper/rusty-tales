@@ -83,6 +83,12 @@ public static class WorkspacePacking
             ? []
             : UnchangedModuleDirs(authoring, stamps, recorded, packed);
 
+        Dictionary<string, string> moduleIdsByDir = new(StringComparer.Ordinal);
+        foreach (string dir in stamps.Keys)
+        {
+            moduleIdsByDir[dir] = ManifestReader.Read(dir, [])?.Id ?? Path.GetFileName(dir);
+        }
+
         WorkspaceBuildResult result = WorkspaceBuilder.Build(
             workspace,
             containers,
@@ -91,51 +97,112 @@ public static class WorkspacePacking
             isolateFailures: true);
         if (!result.IsValid)
         {
-            problems.Add($"Workspace {workspace.RootDirectory} has module errors (valid modules were still updated): {Describe(result.Diagnostics)} Run `tales workspace build {workspace.RootDirectory}` for every error.");
+            string scopeNote = result.Modules.Count > 0 ? " (valid modules were still updated)" : "";
+            problems.Add($"Workspace {workspace.RootDirectory} has module errors{scopeNote}: {Describe(result.Diagnostics)} Run `tales workspace build {workspace.RootDirectory}` for every error.");
         }
 
-        if (result.Modules.Count == 0)
-        {
-            return;
-        }
-
-        Directory.CreateDirectory(packed);
         HashSet<string> current = [];
         Dictionary<string, (string Container, string Stamp)> written = new(StringComparer.Ordinal);
+        if (result.Modules.Count > 0)
+        {
+            Directory.CreateDirectory(packed);
+        }
+
         foreach (WorkspaceBuiltModule module in result.Modules)
         {
             string file = InstalledModules.FileName(module.Manifest.Id, module.Manifest.Version);
             string target = Path.Combine(packed, file);
             string source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(module.SourceDirectory));
             string stamp = stamps.TryGetValue(source, out string? known) ? known : Stamp(source, build);
-            current.Add(target);
             if (!File.Exists(target)
                 || !recorded.TryGetValue(source, out (string Container, string Stamp) was)
                 || was.Container != file
                 || was.Stamp != stamp)
             {
-                File.Delete(target);
-                pack(module.StagedDirectory, target);
+                string tempTarget = target + ".tmp";
+                try
+                {
+                    if (File.Exists(tempTarget))
+                    {
+                        File.Delete(tempTarget);
+                    }
+
+                    pack(module.StagedDirectory, tempTarget);
+                    File.Move(tempTarget, target, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    try
+                    {
+                        if (File.Exists(tempTarget))
+                        {
+                            File.Delete(tempTarget);
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort cleanup of temp container.
+                    }
+
+                    if (recorded.TryGetValue(source, out (string Container, string Stamp) prev)
+                        && File.Exists(Path.Combine(packed, prev.Container)))
+                    {
+                        string prevPath = Path.Combine(packed, prev.Container);
+                        current.Add(prevPath);
+                        written[source] = prev;
+                        problems.Add($"Module '{module.Manifest.Id}' failed to pack ({ex.Message}); keeping older container '{prev.Container}' (stale content will be played).");
+                    }
+                    else
+                    {
+                        problems.Add($"Module '{module.Manifest.Id}' failed to pack ({ex.Message}); no previous container is available.");
+                    }
+
+                    continue;
+                }
             }
 
+            current.Add(target);
             written[source] = (file, stamp);
         }
 
-        // Preserve last-known-good containers for authored modules that failed validation this pass,
-        // while removing containers for modules the workspace no longer authors.
-        foreach ((string sourceDir, (string Container, string Stamp) prev) in recorded)
+        // Report every authored module that failed validation/build and preserve its last-known-good
+        // container (explicitly noting when an older container is kept so stale content is never silent).
+        foreach (string sourceDir in stamps.Keys)
         {
-            if (written.ContainsKey(sourceDir) || !stamps.ContainsKey(sourceDir))
+            if (written.ContainsKey(sourceDir))
             {
                 continue;
             }
 
-            string prevPath = Path.Combine(packed, prev.Container);
-            if (File.Exists(prevPath))
+            string modId = moduleIdsByDir.GetValueOrDefault(sourceDir) ?? Path.GetFileName(sourceDir);
+            List<ModuleDiagnostic> modDiags = result.Diagnostics
+                .Where(d => string.Equals(d.Module, modId, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrEmpty(d.File)
+                        && Path.GetFullPath(Path.Combine(workspace.RootDirectory, d.File)).StartsWith(sourceDir, StringComparison.Ordinal)))
+                .ToList();
+            string reason = modDiags.Count > 0
+                ? Describe(modDiags)
+                : result.Diagnostics.Count > 0
+                    ? Describe(result.Diagnostics)
+                    : "validation or build failed";
+
+            if (recorded.TryGetValue(sourceDir, out (string Container, string Stamp) prev)
+                && File.Exists(Path.Combine(packed, prev.Container)))
             {
+                string prevPath = Path.Combine(packed, prev.Container);
                 current.Add(prevPath);
                 written[sourceDir] = prev;
+                problems.Add($"Module '{modId}' failed to pack ({reason}); keeping older container '{prev.Container}' (stale content will be played).");
             }
+            else
+            {
+                problems.Add($"Module '{modId}' failed to pack ({reason}); no previous container is available.");
+            }
+        }
+
+        if (result.Modules.Count == 0)
+        {
+            return;
         }
 
         // The Game's own .tales/game holds nothing else, so every other container there is stale.
