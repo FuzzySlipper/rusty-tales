@@ -36,6 +36,10 @@ public sealed class ContinuousFpsAndVoxelPolishTests
     {
         public int ReplaceCollisionCount { get; private set; }
         public int ResidencyUpdateCount { get; private set; }
+        public int StepCount { get; private set; }
+
+        /// <summary>Answers every step as the Engine does for a body inside solid geometry.</summary>
+        public bool Stuck { get; set; }
 
         public ISpatialSession OpenSession(SpatialSessionOptions options) =>
             new CountingSession(inner.OpenSession(options), this);
@@ -54,8 +58,13 @@ public sealed class ContinuousFpsAndVoxelPolishTests
                 inner.ApplyCollisionResidency(update);
             }
 
-            public SpatialStepResult ProposeCharacterStep(SpatialVec3 bodyCenter, SpatialContinuation continuation, SpatialStepCommand command, SpatialSessionOptions options) =>
-                inner.ProposeCharacterStep(bodyCenter, continuation, command, options);
+            public SpatialStepResult ProposeCharacterStep(SpatialVec3 bodyCenter, SpatialContinuation continuation, SpatialStepCommand command, SpatialSessionOptions options)
+            {
+                owner.StepCount++;
+                return owner.Stuck
+                    ? new SpatialStepResult(bodyCenter, bodyCenter, default, continuation.Grounded, false, false, true, false, null, null, continuation, "stuck inside solid geometry")
+                    : inner.ProposeCharacterStep(bodyCenter, continuation, command, options);
+            }
 
             public SpatialSegmentHit CastSegment(SpatialVec3 from, SpatialVec3 to) => inner.CastSegment(from, to);
 
@@ -279,6 +288,58 @@ public sealed class ContinuousFpsAndVoxelPolishTests
             Assert.True(pose.X < stoppedX - 0.02, $"Expected immediate reversal < {stoppedX - 0.02:F3}, got {pose.X:F3}");
             runner.Advance(50, DeterministicRandom.Shared);
             Assert.True(pose.X < stoppedX - 0.12, $"Expected crisp continued reversal < {stoppedX - 0.12:F3}, got {pose.X:F3}");
+
+            runner.DisposeSpatial();
+        });
+    }
+
+    [Fact]
+    public void AStuckPartyStandingStillIsTriedNowAndThenAndAtOnceWhenItMoves()
+    {
+        const int StepMs = 50;
+        using TempModules scratch = new();
+        (_, _, string campDir) = WriteVoxelContinuousFixture(scratch, "stuck");
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+            CountingSpatialBackend spy = new(new EngineSpatialBackend(engine.Spatial)) { Stuck = true };
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5))
+            {
+                SpatialBackend = spy,
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+            pose.Place(runner.State.Area, new WorldPose(new WorldPoint(runner.State.Area.QualifiedId, 0.6, 0.5, 0), 90.0));
+
+            int StepsIn(int milliseconds)
+            {
+                int before = spy.StepCount;
+                for (int passed = 0; passed < milliseconds; passed += StepMs)
+                {
+                    runner.Advance(StepMs, DeterministicRandom.Shared);
+                }
+
+                return spy.StepCount - before;
+            }
+
+            // Two seconds are 40 clock steps; standing still, the party is tried only about twice a second.
+            Assert.InRange(StepsIn(2000), 2, 5);
+
+            // A player who wants out is answered on every clock step.
+            runner.Execute("hold forward", DeterministicRandom.Shared);
+            Assert.Equal(4, StepsIn(4 * StepMs));
+            runner.Execute("release forward", DeterministicRandom.Shared);
+
+            // Once nothing holds it any more, it finds its feet by itself.
+            spy.Stuck = false;
+            StepsIn(1000);
+            Assert.True(pose.Grounded);
+            Assert.Equal(0, StepsIn(500));
 
             runner.DisposeSpatial();
         });
