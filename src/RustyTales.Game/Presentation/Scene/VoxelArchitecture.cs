@@ -69,23 +69,42 @@ public static class VoxelArchitecture
         return built;
     }
 
-    /// <summary>The same voxels as <see cref="Build"/> in one flat field, each block as the slot <paramref name="slot"/> gives it.</summary>
+    /// <summary>
+    /// The same voxels as <see cref="Build"/> in one flat field, each block as the slot <paramref name="slot"/> gives it,
+    /// with the pieces of <paramref name="dressing"/> cut into them and set on them, and the outer edges of the surfaces in
+    /// <paramref name="worn"/> worn to those named there.
+    /// </summary>
     public static VoxelField BuildField(
         AreaVoxels voxels,
         AreaMap map,
         AreaMap authored,
         bool sky,
         IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
-        Func<VoxelBlock, uint> slot)
+        Func<VoxelBlock, uint> slot,
+        VoxelDressing? dressing = null,
+        IReadOnlyDictionary<string, string>? worn = null)
     {
-        VoxelField field = new(map.Width * voxels.Resolution, map.Height * voxels.Resolution, TopOf(voxels, map) + 1);
+        (int under, int over) = dressing is null ? (0, 0) : VoxelRelief.Slabs(dressing);
+        int top = TopOf(voxels, map) + 1;
+        VoxelField field = new(map.Width * voxels.Resolution, map.Height * voxels.Resolution, -1 - under, top + over);
         Columns(voxels, map, authored, sky, doorJambSurfaces, (x, z, from, to, block) =>
         {
             if (to > from)
             {
-                field.Fill(x, z, from, to, slot(block));
+                // The slabs are as thick as what is cut into them needs.
+                field.Fill(x, z, from == -1 ? field.Bottom : from, to == top ? field.Top : to, slot(block));
             }
         });
+        if (dressing is not null)
+        {
+            VoxelRelief.Lay(field, voxels, dressing, map, authored, slot);
+        }
+
+        if (worn is { Count: > 0 })
+        {
+            VoxelRelief.Wear(field, worn.ToDictionary(pair => (ushort)slot(new VoxelBlock(pair.Key)), pair => (ushort)slot(new VoxelBlock(pair.Value))));
+        }
+
         if (voxels.InsideSurface is string inside)
         {
             FillInside(field, (ushort)slot(new VoxelBlock(inside)));

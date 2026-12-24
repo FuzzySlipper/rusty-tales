@@ -44,6 +44,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private AreaVoxels? _voxels;
     private Definition? _surfaceSet;
     private VoxelSurfaceMaterials? _materials;
+    private VoxelDressing? _dressing;
     private readonly Dictionary<string, DoorAppearanceEntry> _doorAppearances = new(StringComparer.Ordinal);
     private SpatialSession? _session;
     private VoxelScenePresentation? _scene;
@@ -309,7 +310,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         AreaMap map = ctx.Runner.Grid.PlayerMap(area);
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
-        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres);
+        _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres, withTones: true);
+        _dressing = VoxelDressing.Read(ctx.Rules, area, _voxels, ctx.Runner.Grid.Map(area));
         ReadSurfaceConfigs(surfaceSet);
         EnsureDoorAppearance(ctx, _voxels.DoorSurface);
 
@@ -451,7 +453,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         Dictionary<AreaEdge, string> jambSurfaces = FilterValidJambSurfaces(
             VoxelArchitecture.DoorJambSurfacesOf(playerMap, authoredMap, ctx.Area, ctx.Runner.State));
         EditMilliseconds.Clear();
-        VoxelField built = Timed("load.generate_ms", () => VoxelArchitecture.BuildField(_voxels!, playerMap, authoredMap, _sky, jambSurfaces, Slot));
+        VoxelField built = Timed("load.generate_ms", () => VoxelArchitecture.BuildField(_voxels!, playerMap, authoredMap, _sky, jambSurfaces, Slot, _dressing, WornOf(_surfaceSet!)));
         foreach (VoxelDoorSpec door in DoorsNow(ctx).Where(door => ctx.Runner.State.Features.BrokenDoors.Contains(door.EdgeKey)))
         {
             StandDoor(built, door);
@@ -467,7 +469,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             }
         }
 
-        Costs["voxel_places"] = (double)built.Width * built.Depth * (built.Top - VoxelField.Bottom);
+        Costs["voxel_places"] = (double)built.Width * built.Depth * (built.Top - built.Bottom);
         _beforeEdits.Clear();
         _appliedVoxelEdits = [];
         if (ctx.Runner.State.Features.VoxelEdits.TryGetValue(ctx.Area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? savedEdits))
@@ -569,6 +571,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         SyncSceneMaterials();
     }
 
+    /// <summary>The surfaces whose outer edges wear to another, with that one.</summary>
+    private static Dictionary<string, string> WornOf(Definition surfaceSet) =>
+        surfaceSet.Json.GetProperty("surfaces").EnumerateObject()
+            .Where(surface => surface.Value.TryGetProperty("worn", out _))
+            .ToDictionary(surface => surface.Name, surface => surface.Value.GetProperty("worn").GetString()!, StringComparer.Ordinal);
+
     /// <summary>Loads a fresh session with whole chunks, leaving out those with nothing in them.</summary>
     private void AdmitChunks(VoxelField field)
     {
@@ -622,7 +630,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         const int Edge = (int)ChunkVoxels;
         into.Clear();
         bool any = false;
-        int low = Math.Max(y0, VoxelField.Bottom);
+        int low = Math.Max(y0, field.Bottom);
         int high = Math.Min(y0 + Edge, field.Top);
         for (int z = z0; z < Math.Min(z0 + Edge, field.Depth); z++)
         {
@@ -632,7 +640,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 int at = (x - x0) + (Edge * Edge * (z - z0));
                 for (int y = low; y < high; y++)
                 {
-                    ushort slot = column[y - VoxelField.Bottom];
+                    ushort slot = column[y - field.Bottom];
                     into[at + (Edge * (y - y0))] = slot;
                     any |= slot != 0;
                 }
@@ -662,7 +670,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                     {
                         edits.Add(new VoxelEdit(
                             after[i] == 0 ? VoxelEditKind.Clear : VoxelEditKind.Set,
-                            new VoxelAddress(x, i + VoxelField.Bottom, z),
+                            new VoxelAddress(x, i + now.Bottom, z),
                             after[i]));
                     }
                 }

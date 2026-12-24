@@ -165,6 +165,9 @@ public static class SceneArtExtensions
     public static RenderResource? LinearRepeatingTextureFor(this SceneArt art, ModuleSet set, Definition asset) =>
         art.LinearRepeatingTextureFor(new ModuleSetResources(set), asset);
 
+    public static RenderResource? PixelTextureFor(this SceneArt art, ModuleSet set, Definition asset) =>
+        art.PixelTextureFor(new ModuleSetResources(set), asset);
+
     public static string? ContentHashOf(this SceneArt art, ModuleSet set, Definition asset) =>
         art.ContentHashOf(new ModuleSetResources(set), asset);
 

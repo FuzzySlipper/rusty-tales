@@ -526,6 +526,7 @@ public static partial class DefinitionTypes
         new("walls", new TextKind(), false, "The surface this cell's walls wear, instead of the area's."),
         new("floors", new TextKind(), false, "The surface this cell's floor wears, instead of the area's."),
         new("ceilings", new TextKind(), false, "The surface this cell's ceiling wears, instead of the area's."),
+        new("style", new TextKind(), false, "The style of the area's kit that dresses this cell's walls, floor and ceiling, instead of the area's. On a solid cell it dresses the walls the cell shows to the rooms about it, over their own style, and they wear this profile's \"walls\"."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelBrushFieldKind = new(
@@ -555,6 +556,16 @@ public static partial class DefinitionTypes
         new("ceilings", new TextKind(), false, "The surface ceilings wear underneath. Defaults to the walls'."),
         new("inside", new TextKind(), false, "The surface of what walls and other solid parts are made of behind their faces, seen where a breakable area is broken open. Defaults to each part's own surface."),
         new("doors", new TextKind(), false, "The surface a closed door wears. Defaults to the walls'."),
+        new("kit", new ReferenceKind("voxel_kit"), false, "The voxel kit whose styles dress the area in relief: panels, vents, pipes and frames made of voxels, laid by rules. Its pieces are drawn at the area's resolution times its detail, or at a whole fraction of it."),
+        new("style", new TextKind(), false, "The style of the kit that dresses every cell whose profile names no other. Without one only those cells are dressed."),
+        new("pieces", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), true, "The piece's name in this area, for scripts."),
+            new("piece", new TextKind(), true, "The kit's piece."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "The cell [x, y] whose wall it is on."),
+            new("wall", new EnumKind(Campaigns.Facings.Names), true, "The side of the cell the wall is on."),
+            new("height", new IntegerKind(), false, "Its lowest row, in the kit's voxels above the floor. Defaults to 0."),
+        ])), false, "Single pieces of the kit put on walls by hand, over what the styles lay there."),
         new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
         new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
         new("detail", new IntegerKind(), false, "Splits every authored voxel into this many a side, for finer cubes. Defaults to 1. Heights, wall_thickness and radius_voxels stay in authored voxels, so changing it restates nothing."),

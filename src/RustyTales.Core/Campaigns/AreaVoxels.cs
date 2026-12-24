@@ -41,6 +41,9 @@ public sealed record VoxelProfile(
     string FloorSurface,
     string CeilingSurface)
 {
+    /// <summary>The style of the area's kit that dresses the cell; on a solid cell, the walls it shows to rooms.</summary>
+    public string? Style { get; init; }
+
     /// <summary>The floor's height in voxels at (u, v) inside the cell, each from 0 (west, north) to 1 (east, south).</summary>
     public double FloorAt(double u, double v)
     {
@@ -103,6 +106,12 @@ public readonly record struct VoxelCarve(string Area, double X, double Y, double
 
 /// <summary>One box of a voxel prop, in cells' widths from the middle of its cell at the floor: X east, Y south, Z up. Without a surface it cuts.</summary>
 public readonly record struct VoxelPropBox(double MinX, double MinY, double MinZ, double MaxX, double MaxY, double MaxZ, string? Surface);
+
+/// <summary>
+/// A kit's piece an area puts on a wall itself: on the <paramref name="Side"/> of a cell, its bottom
+/// <paramref name="Height"/> of the kit's voxels above the floor.
+/// </summary>
+public sealed record VoxelPlacedPiece(string Id, string Piece, int X, int Y, Facing Side, int Height);
 
 /// <summary>A voxel prop standing in a cell. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
 public sealed record VoxelProp(int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak);
@@ -199,6 +208,12 @@ public sealed class AreaVoxels
     /// <summary>The props made of voxels.</summary>
     public IReadOnlyList<VoxelProp> Props { get; }
 
+    /// <summary>The kit whose styles dress the area, as it is written, or null for plain walls.</summary>
+    public string? Kit { get; private init; }
+
+    /// <summary>The kit's pieces the area puts on its walls itself.</summary>
+    public IReadOnlyList<VoxelPlacedPiece> Pieces { get; private init; } = [];
+
     public int Width => _cells.GetLength(0);
 
     public int Height => _cells.GetLength(1);
@@ -254,7 +269,7 @@ public sealed class AreaVoxels
             }
         }
 
-        VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface);
+        VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface) { Style = Text(voxels, "style") };
 
         Dictionary<char, VoxelProfile> profiles = [];
         if (voxels.TryGetProperty("profiles", out JsonElement authored))
@@ -296,6 +311,8 @@ public sealed class AreaVoxels
             cells)
         {
             InsideSurface = Text(voxels, "inside"),
+            Kit = Text(voxels, "kit"),
+            Pieces = ReadPieces(voxels),
         };
     }
 
@@ -346,6 +363,22 @@ public sealed class AreaVoxels
         }
 
         return props;
+    }
+
+    private static List<VoxelPlacedPiece> ReadPieces(JsonElement voxels)
+    {
+        List<VoxelPlacedPiece> pieces = [];
+        if (voxels.TryGetProperty("pieces", out JsonElement placed))
+        {
+            foreach (JsonElement piece in placed.EnumerateArray())
+            {
+                JsonElement at = piece.GetProperty("at");
+                Facings.TryParse(Text(piece, "wall")!, out Facing side);
+                pieces.Add(new VoxelPlacedPiece(Text(piece, "id")!, Text(piece, "piece")!, at[0].GetInt32(), at[1].GetInt32(), side, Integer(piece, "height", 0)));
+            }
+        }
+
+        return pieces;
     }
 
     private static VoxelDensityBrush ReadBrush(JsonElement json)
@@ -416,7 +449,11 @@ public sealed class AreaVoxels
             open,
             Text(json, "walls") ?? basic.WallSurface,
             Text(json, "floors") ?? basic.FloorSurface,
-            Text(json, "ceilings") ?? basic.CeilingSurface);
+            Text(json, "ceilings") ?? basic.CeilingSurface)
+        {
+            // Rock wears the rooms' style unless it names its own.
+            Style = Text(json, "style") ?? (shape == VoxelShape.Solid ? null : basic.Style),
+        };
     }
 
     private static int Integer(JsonElement json, string field, int fallback) =>

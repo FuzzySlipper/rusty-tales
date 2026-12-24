@@ -83,7 +83,7 @@ internal sealed class VoxelBreaks : IDisposable
         _resolution = voxels.Resolution;
         (_floor, _cap) = Holds(voxels);
         _world = engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0, Gravity, 0)));
-        int places = field.Width * field.Depth * (field.Top - VoxelField.Bottom);
+        int places = field.Width * field.Depth * (field.Top - field.Bottom);
         _seen = new ulong[(places >> 6) + 1];
         _run = new ulong[(places >> 6) + 1];
     }
@@ -747,7 +747,7 @@ internal sealed class VoxelBreaks : IDisposable
 
     private bool Stands(int x, int y, int z) => _field[x, y, z] != 0 && !Stays(x, y, z);
 
-    private int Index(int x, int y, int z) => (((z * _field.Width) + x) * (_field.Top - VoxelField.Bottom)) + (y - VoxelField.Bottom);
+    private int Index(int x, int y, int z) => (((z * _field.Width) + x) * (_field.Top - _field.Bottom)) + (y - _field.Bottom);
 
     private static bool Is(ulong[] bits, int index) => (bits[index >> 6] & (1UL << (index & 63))) != 0;
 
