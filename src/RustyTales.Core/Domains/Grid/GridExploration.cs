@@ -1539,13 +1539,13 @@ public sealed class GridExploration(CampaignRunner runner)
     /// <summary>Returns the edge before player discoveries (secrets/illusions/opened doors), with <c>set_walls</c> edge overrides and edge-wall cell overrides applied.</summary>
     internal Edge BaseEdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
     {
-        string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
-        if (State.EdgeOverrides.TryGetValue(key, out Edge overridden))
+        // Every edge of the map is asked about as light spreads, so a key is written only where something is kept by it.
+        if (State.EdgeOverrides.Count > 0 && State.EdgeOverrides.TryGetValue(State.EdgeKey(area, new AreaEdge(x, y, facing)), out Edge overridden))
         {
             return overridden;
         }
 
-        if (area.Json.TryGetProperty("map", out _))
+        if ((State.ClosedCells.Count > 0 || State.OpenedCells.Count > 0) && area.Json.TryGetProperty("map", out _))
         {
             (int dx, int dy) = Facings.Step(facing);
             int nx = x + dx;
@@ -1573,7 +1573,6 @@ public sealed class GridExploration(CampaignRunner runner)
     {
         Edge edge = BaseEdgeFor(area, map, x, y, facing);
         AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
-        string key = State.EdgeKey(area, canonical);
         if (edge == Edge.Open && HasDeclaredDoor(area, canonical))
         {
             edge = Edge.Door;
@@ -1586,9 +1585,9 @@ public sealed class GridExploration(CampaignRunner runner)
 
         return edge switch
         {
-            Edge.Secret when State.FoundSecrets.Contains(key) => Edge.Door,
-            Edge.Illusory when State.FoundIllusions.Contains(key) => Edge.Open,
-            Edge.Door when State.OpenedDoors.Contains(key) => Edge.Open,
+            Edge.Secret when State.FoundSecrets.Contains(State.EdgeKey(area, canonical)) => Edge.Door,
+            Edge.Illusory when State.FoundIllusions.Contains(State.EdgeKey(area, canonical)) => Edge.Open,
+            Edge.Door when State.OpenedDoors.Contains(State.EdgeKey(area, canonical)) => Edge.Open,
             _ => edge,
         };
     }

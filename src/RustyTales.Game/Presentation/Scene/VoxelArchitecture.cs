@@ -296,14 +296,19 @@ public static class VoxelArchitecture
 
         void Consider(int cx, int cy, Facing side)
         {
+            Edge written = authored.EdgeOf(cx, cy, side);
+            Edge known = playerMap.EdgeOf(cx, cy, side);
+            if (known != Edge.Door && written is not (Edge.Door or Edge.Secret))
+            {
+                return;
+            }
+
             AreaEdge canonical = new AreaEdge(cx, cy, side).Canonical;
             if (!seen.Add(canonical))
             {
                 return;
             }
 
-            Edge written = authored.EdgeOf(cx, cy, side);
-            Edge known = playerMap.EdgeOf(cx, cy, side);
             string edgeKey = state.EdgeKey(area, canonical);
             bool isKnownDoor = known == Edge.Door
                 || (written == Edge.Door && known == Edge.Open)
@@ -452,14 +457,19 @@ public static class VoxelArchitecture
 
         void Consider(int cx, int cy, Facing side)
         {
+            Edge written = authored.EdgeOf(cx, cy, side);
+            Edge known = playerMap.EdgeOf(cx, cy, side);
+            if (known != Edge.Door && written is not (Edge.Door or Edge.Secret))
+            {
+                return;
+            }
+
             AreaEdge canonical = new AreaEdge(cx, cy, side).Canonical;
             if (!seen.Add(canonical))
             {
                 return;
             }
 
-            Edge written = authored.EdgeOf(cx, cy, side);
-            Edge known = playerMap.EdgeOf(cx, cy, side);
             string edgeKey = state.EdgeKey(area, canonical);
             bool isKnownDoor = known == Edge.Door
                 || (written == Edge.Door && known == Edge.Open)
