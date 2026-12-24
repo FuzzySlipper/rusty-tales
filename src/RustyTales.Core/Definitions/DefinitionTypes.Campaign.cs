@@ -571,7 +571,7 @@ public static partial class DefinitionTypes
             new("wall", new EnumKind(Campaigns.Facings.Names), true, "The side of the cell the wall is on."),
             new("height", new IntegerKind(), false, "Its lowest row, in the kit's voxels above the floor. Defaults to 0."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the piece is shot away or has fallen. In a breakable area, as the game shows it."),
-        ])), false, "Single pieces of the kit put on walls by hand, over what the styles lay there. set_voxel_piece changes one in play."),
+        ])), false, "Single pieces of the kit put on walls by hand. Each stands free: no insert and no rib of the style goes where it hangs, and bands end at it. set_voxel_piece changes one in play."),
         new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
         new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
         new("detail", new IntegerKind(), false, "Splits every authored voxel into this many a side, for finer cubes. Defaults to 1. Heights, wall_thickness and radius_voxels stay in authored voxels, so changing it restates nothing."),

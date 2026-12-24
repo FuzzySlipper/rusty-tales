@@ -145,6 +145,7 @@ public sealed class VoxelDressing
     private readonly int _kitResolution;
     private readonly List<VoxelWall> _walls = [];
     private readonly List<VoxelLaid> _laid = [];
+    private readonly Dictionary<VoxelWall, List<Place>> _kept = [];
 
     private VoxelDressing(AreaVoxels voxels, AreaMap map, VoxelKit kit, bool sky, ulong seed, IReadOnlySet<(int X, int Y, Facing Side)> mounted)
     {
@@ -182,6 +183,9 @@ public sealed class VoxelDressing
 
     /// <summary>The lights the laid pieces give.</summary>
     public IReadOnlyList<VoxelLamp> Lamps { get; private set; } = [];
+
+    /// <summary>How many of its own voxels the kit's proudest piece stands out.</summary>
+    public int Proudest => _kit.Pieces.Values.Select(piece => piece.Proud).DefaultIfEmpty().Max();
 
     /// <summary>How many of the area's voxels the kit's deepest cut goes in, whichever of its pieces a wall shows.</summary>
     public int Deepest => _kit.Pieces.Values.Select(piece => piece.Deep).DefaultIfEmpty().Max() * Scale;
@@ -286,6 +290,7 @@ public sealed class VoxelDressing
         }
 
         dressing.FindEnds();
+        dressing.KeepPlaces();
         foreach (VoxelWall wall in dressing._walls)
         {
             if (wall.Style is not null)
@@ -673,9 +678,13 @@ public sealed class VoxelDressing
 
         if (style.Rib is VoxelPiece rib && rib.Fits(rib.Width, wall.Height))
         {
-            foreach (int middle in ribs)
+            List<Place> kept = _kept.GetValueOrDefault(wall) ?? [];
+            foreach (int left in ribs.Select(middle => middle - (rib.Width / 2)))
             {
-                _laid.Add(On(wall, rib, middle - (rib.Width / 2), 0, rib.Width, wall.Height));
+                if (!kept.Exists(place => place.From < left + rib.Width && left < place.To))
+                {
+                    _laid.Add(On(wall, rib, left, 0, rib.Width, wall.Height));
+                }
             }
         }
 
@@ -906,7 +915,7 @@ public sealed class VoxelDressing
     private void LayInserts(VoxelWall wall, VoxelStyle style, List<Place> bays, int solid, Func<Field, string?, string?, bool> belongs)
     {
         double cells = solid / (double)_kitResolution;
-        List<Place> taken = [];
+        List<Place> taken = [.. _kept.GetValueOrDefault(wall) ?? []];
         for (int rule = 0; rule < style.Inserts.Count; rule++)
         {
             VoxelInsert insert = style.Inserts[rule];
@@ -972,21 +981,40 @@ public sealed class VoxelDressing
         Lamps = FindLamps();
     }
 
-    /// <summary>
-    /// Lays a piece an area places by hand on its wall, its middle at the middle of its cell where the wall has room.
-    /// <paramref name="piece"/> is the kit's piece it shows, or null for none.
-    /// </summary>
+    /// <summary>Lays a piece an area places by hand on its wall. <paramref name="piece"/> is the kit's piece it shows, or null for none.</summary>
     private void LayPlaced(VoxelPlacedPiece placed, string? piece)
     {
-        if (piece is null || NoRoomFor(placed, _kit.Pieces[piece]) is not null || WallAt(placed.X, placed.Y, placed.Side) is not (VoxelWall wall, int cell))
+        if (piece is not null && PlaceFor(placed, _kit.Pieces[piece]) is (VoxelWall wall, int left))
         {
-            return;
+            VoxelPiece shown = _kit.Pieces[piece];
+            _laid.Add(On(wall, shown, left, placed.Height, shown.Width, shown.Height) with { Id = placed.Id });
+        }
+    }
+
+    /// <summary>Where on which wall a piece placed by hand goes: its middle at the middle of its cell where the wall has room. Null when there is none.</summary>
+    private (VoxelWall Wall, int Left)? PlaceFor(VoxelPlacedPiece placed, VoxelPiece piece)
+    {
+        if (NoRoomFor(placed, piece) is not null || WallAt(placed.X, placed.Y, placed.Side) is not (VoxelWall wall, int cell))
+        {
+            return null;
         }
 
-        VoxelPiece shown = _kit.Pieces[piece];
         int middle = ((cell * _voxels.Resolution) + (_voxels.Resolution / 2) - wall.Start) / Scale;
-        int left = Math.Clamp(middle - (shown.Width / 2), 0, wall.Length - shown.Width);
-        _laid.Add(On(wall, shown, left, placed.Height, shown.Width, shown.Height) with { Id = placed.Id });
+        return (wall, Math.Clamp(middle - (piece.Width / 2), 0, wall.Length - piece.Width));
+    }
+
+    /// <summary>Keeps the places of the pieces the area puts on its walls by hand, so that no insert and no rib goes there.</summary>
+    private void KeepPlaces()
+    {
+        foreach (VoxelPlacedPiece placed in _voxels.Pieces)
+        {
+            VoxelPiece piece = _kit.Pieces[placed.Piece];
+            if (PlaceFor(placed, piece) is (VoxelWall wall, int left))
+            {
+                List<Place> kept = _kept.TryGetValue(wall, out List<Place>? already) ? already : _kept[wall] = [];
+                kept.Add(new Place(left, left + piece.Width, new Field(placed.Height, placed.Height + piece.Height, null, null)));
+            }
+        }
     }
 
     /// <summary>Why there is no room for <paramref name="piece"/> where an area places one, and which of its fields says so; null when there is.</summary>

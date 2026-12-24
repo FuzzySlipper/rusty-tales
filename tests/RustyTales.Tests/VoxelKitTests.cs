@@ -723,6 +723,41 @@ public sealed class VoxelKitTests
         Assert.Contains("there is nothing of it to break", Refused("$[0].voxels.pieces[0].on_break", Place("[4, 1]", """, "on_break": "smashed" """).Replace("vent", "plate", StringComparison.Ordinal), "", map: Dug), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void WhatIsPutUpByHandStandsFreeOfWhatTheRulesLay()
+    {
+        // Every bay has inserts, a rib stands where the piece goes, and a rail runs across it. The middle of the bay it is in, with that bay's inserts, begins a few columns on.
+        const int ToTheMiddle = 10;
+        string busy = Hull.Replace("\"every\": 4", "\"every\": 1", StringComparison.Ordinal);
+        using TempModules without = new();
+        using TempModules with = new();
+        Place bare = Load(without, Dug, Dressed + Rock, busy);
+        Place place = Load(with, Dug, Dressed + Rock + Panel.Replace("[4, 1]", "[5, 1]", StringComparison.Ordinal).Replace("\"height\": 6", "\"height\": 16", StringComparison.Ordinal), busy);
+        VoxelLaid panel = Assert.Single(place.Dressing!.Laid, laid => laid.Id == "panel");
+        HashSet<string> InItsBay(Place on) =>
+        [
+            .. on.Dressing!.Laid
+                .Where(laid => laid.Id is null && laid.Wall is not null && laid.Face == panel.Face && laid.Left < panel.Left + panel.Width + ToTheMiddle && panel.Left - ToTheMiddle < laid.Left + laid.Width)
+                .Select(laid => laid.Piece.Id),
+        ];
+        Assert.Superset(new HashSet<string> { "rib", "rail", "lamp" }, InItsBay(bare));
+        Assert.Equal(["kerb", "plate", "rail"], InItsBay(place).Order());
+
+        Built built = place.Build();
+        for (int up = 0; up < panel.Height; up++)
+        {
+            for (int across = 0; across < panel.Width; across++)
+            {
+                bool frame = up == 0 || up == panel.Height - 1 || across == 0 || across == panel.Width - 1;
+                for (int outward = 0; outward < 4; outward++)
+                {
+                    (int x, int y, int z) = panel.Face.At(panel.Left + across, panel.Low + up, outward);
+                    Assert.Equal(frame && outward == 0 ? "steel" : "", built[x, y, z]);
+                }
+            }
+        }
+    }
+
     // ---- lights ----
 
     [Fact]

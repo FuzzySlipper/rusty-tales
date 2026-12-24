@@ -61,7 +61,7 @@ public static class VoxelRelief
                     placed[id] = own = [];
                 }
 
-                LayOnWall(field, voxels, laid, wall, dressing.Scale, changed[wall], Fills(laid, slot), own);
+                LayOnWall(field, voxels, laid, wall, dressing.Scale, laid.Id is null ? 0 : dressing.Proudest, changed[wall], Fills(laid, slot), own);
             }
             else
             {
@@ -117,12 +117,14 @@ public static class VoxelRelief
         }
     }
 
+    /// <summary>Lays a piece on its wall, and takes away whatever stands within <paramref name="clears"/> of the wall where it goes.</summary>
     private static void LayOnWall(
         VoxelField field,
         AreaVoxels voxels,
         VoxelLaid laid,
         VoxelWall wall,
         int scale,
+        int clears,
         bool[] changed,
         Dictionary<string, uint> fills,
         HashSet<(int X, int Y, int Z)>? own)
@@ -171,7 +173,13 @@ public static class VoxelRelief
                 int across = laid.Mirrored ? laid.Width - 1 - (source - laid.Left) : source - laid.Left;
                 for (int up = Math.Max(low, wall.Footing[cell] / scale); up < high; up++)
                 {
-                    foreach (VoxelPieceLayer layer in piece.At(across, up - laid.Low, laid.Width, laid.Height))
+                    ReadOnlySpan<VoxelPieceLayer> layers = piece.At(across, up - laid.Low, laid.Width, laid.Height);
+                    for (int n = 0; n < clears && layers.Length > 0; n++)
+                    {
+                        Set(field, laid.Face, column, up, n, scale, 0);
+                    }
+
+                    foreach (VoxelPieceLayer layer in layers)
                     {
                         if (past > 0 && layer.To < past)
                         {
