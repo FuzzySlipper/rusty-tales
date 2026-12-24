@@ -213,6 +213,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     {
         string prefix = $"{area.QualifiedId}|";
         return runner.State.OpenedDoors
+            .Concat(runner.State.Features.BrokenDoors)
             .Where(k => k.Contains(prefix, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
     }

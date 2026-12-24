@@ -1170,7 +1170,8 @@ public static class PresentationCues
 
                     bool protectedVoxel = (preservePerimeter && isPerimeter)
                         || (preserveFloor && vy <= floorTop)
-                        || (minZVoxel is int minZ && vy < minZ);
+                        || (minZVoxel is int minZ && vy < minZ)
+                        || (voxels.Breakable && voxels.IsBreakableProtected(vx, vy, vz));
 
                     if (distSq <= rSq && !protectedVoxel)
                     {

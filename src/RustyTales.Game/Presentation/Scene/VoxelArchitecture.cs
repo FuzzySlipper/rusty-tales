@@ -526,7 +526,9 @@ public static class VoxelArchitecture
                 return;
             }
 
-            bool isOpen = state.OpenedDoors.Contains(edgeKey) || known == Edge.Open;
+            bool isOpen = state.OpenedDoors.Contains(edgeKey)
+                || state.Features.BrokenDoors.Contains(edgeKey)
+                || known == Edge.Open;
             VoxelProfile cell = voxels.At(cx, cy);
             float floorH = (float)cell.Floor / voxels.Resolution;
             float ceilH = (float)cell.Ceiling / voxels.Resolution;

@@ -908,6 +908,7 @@ public sealed class Puzzles(CampaignRunner runner)
         string key = State.EdgeKey(area, edge);
         State.EdgeOverrides[key] = target;
         State.OpenedDoors.Remove(key);
+        State.Features.BrokenDoors.Remove(key);
         State.FoundSecrets.Remove(key);
         State.FoundIllusions.Remove(key);
         State.Features.LockedDoors.Remove(key);
