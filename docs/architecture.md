@@ -200,6 +200,8 @@ lands at an angle stays a body. Floors, ceilings and the outer cells never
 break. `inside` is what solid parts are made of behind their faces. `props`
 are boxes of voxels too, and one tells the game when less than half of it
 stands: its `on_break` event runs once (`VoxelDomain`, step `voxels.props`).
+A prop is one box or one of the area's `prop_shapes`, built from several, with
+parts cut out of it.
 The features section saves the cuts, what fell and the props that broke, the
 cuts and falls as runs (`VoxelRuns`).
 
@@ -208,17 +210,28 @@ door frames and doors, floors and ceilings, all made of the area's own
 voxels. Its *pieces* are small drawings in depth (rows of characters, and a
 legend of layers cut into the face or set out of it), and its *styles* are
 rules that lay them: bands along a wall, ribs between bays, panels
-everywhere, inserts `every` so many cells. An area names `kit` and `style`,
-a profile may name another style, and `voxels.pieces` puts single pieces on
-walls by hand, so hand-made and generated areas are dressed alike.
+everywhere, inserts `every` so many cells, and what frames a doorway and
+hangs in it as its leaf (`VoxelLeaves`, which swings or lifts). An area names
+`kit` and `style`, a profile may name another style, and `voxels.pieces` puts
+single pieces on walls by hand: the rules leave them free. A generator puts
+pieces beside its features (`emit.voxels.feature_pieces`), so hand-made and
+generated areas are dressed alike.
 `VoxelKit` reads the kit, `VoxelDressing` (both Core, from the map alone)
 finds the straight walls and decides which piece goes where, and
 `VoxelRelief` lays them into the field before it is meshed: relief is cut
 and stacked, not drawn on. Where a piece has no room, or a found secret or a
 script changed the wall, the wall stays plain there. A piece may give light
-(`light`), which joins the area's stationary lights and goes out when it is
-shot away; `set_voxel_piece` swaps one by its `id`. `VoxelKitDomain` checks
-that an area has the surfaces, the depth and the headroom its styles need.
+(`light`), which joins the area's stationary lights and goes out when the
+voxel it shines from is shot away; what still stands of the lamp then turns
+into what `light.spent` says, a tube into dark glass. `set_voxel_piece` swaps
+a piece by its `id`, and the `voxel_pieces` query finds them. `VoxelKitDomain`
+checks that an area has the surfaces, the depth and the headroom its styles
+need.
+
+A surface with `tones` gives every voxel a shade of its own (`VoxelTones`,
+drawn by `modules/voxel_tones.wgsl`): by voxel, by patches of a few and by
+whole stretches, with grime in the corners. The shade goes with the voxel, so
+a piece that breaks off keeps it and faces of one surface still merge.
 
 Bodies don't meet relief. A dressed breakable area holds two collision
 sessions: the shown one takes shots, sight and falling pieces, and a plain
