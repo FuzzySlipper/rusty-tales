@@ -1500,6 +1500,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             return new Transform(pos, rot, new Vector3(spec.Width, spec.Height, spec.Thickness));
         }
 
+        if (string.Equals(motion, "lift", StringComparison.OrdinalIgnoreCase))
+        {
+            Transform shut = ClosedTransformOf(spec);
+            return shut with { Translation = shut.Translation + new Vector3(0, spec.Height * 0.92f, 0) };
+        }
+
         // Default "swing": rotate 90 degrees around the hinge jamb into the adjacent cell.
         Quaternion swingRot = spec.RunsAlongX
             ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI * 0.5f)

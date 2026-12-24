@@ -190,7 +190,7 @@ public sealed class AreaVoxels
     /// <summary>What solid parts are made of behind their faces; null for each part's own surface.</summary>
     public string? InsideSurface { get; private init; }
 
-    /// <summary>How voxel map doors animate when opened: <c>"swing"</c> (hinged 90 deg, default), <c>"slide"</c> (recess into jamb), or <c>"none"</c>.</summary>
+    /// <summary>How voxel map doors animate when opened: <c>"swing"</c> (hinged 90 deg, default), <c>"slide"</c> (recess into jamb), <c>"lift"</c> (into the wall over it), or <c>"none"</c>.</summary>
     public string DoorMotion { get; }
 
     /// <summary>Default surface reconstruction mode for the area: <c>"greedy_cubes"</c> (default), <c>"dual_contouring"</c>, or <c>"marching_cubes"</c>.</summary>

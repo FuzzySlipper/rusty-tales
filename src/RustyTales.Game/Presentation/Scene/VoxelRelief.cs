@@ -34,7 +34,7 @@ public static class VoxelRelief
             changed[wall] = Changed(wall, map, authored);
             if (wall.Style is not null)
             {
-                FillOverWays(field, wall, dressing.Scale, slot(new VoxelBlock(wall.Own)));
+                FillOverWays(field, wall, dressing.Scale, voxels.WallThickness, slot(new VoxelBlock(wall.Own)));
             }
         }
 
@@ -67,16 +67,16 @@ public static class VoxelRelief
     }
 
     /// <summary>Brings the wall over its ways forward to the face of the wall beside them, so that both are one.</summary>
-    private static void FillOverWays(VoxelField field, VoxelWall wall, int scale, uint slot)
+    private static void FillOverWays(VoxelField field, VoxelWall wall, int scale, int thickness, uint slot)
     {
         foreach (VoxelWay way in wall.Ways)
         {
             for (int column = way.From * scale; column < Math.Min(way.To, wall.Length) * scale; column++)
             {
-                for (int n = -1; ; n--)
+                for (int n = -1; n >= -thickness; n--)
                 {
                     (int x, int y, int z) = wall.Face.At(column, way.Head * scale, n);
-                    if (field[x, y, z] != 0 || !field.Contains(x, y, z) || n < -scale * 8)
+                    if (field[x, y, z] != 0 || !field.Contains(x, y, z))
                     {
                         break;
                     }

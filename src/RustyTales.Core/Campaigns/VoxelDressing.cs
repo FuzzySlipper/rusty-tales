@@ -233,6 +233,12 @@ public sealed class VoxelDressing
     private readonly record struct Side(int X, int Y, int? Head, int Floor, int Ceiling, VoxelStyle? Style, string Own, int Backing)
     {
         public bool IsWay => Head is not null;
+
+        /// <summary>Whether the way is a door, with a jamb on either side in its own cell.</summary>
+        public bool IsDoor { get; init; }
+
+        /// <summary>Whether a wall stands here, its face the wall's thickness into the cell. Over an open way it ends at the cell's edge.</summary>
+        public bool Stands => Head is null || IsDoor;
     }
 
     private bool InMap(int x, int y) => x >= 0 && y >= 0 && x < _map.Width && y < _map.Height;
@@ -263,7 +269,7 @@ public sealed class VoxelDressing
         VoxelStyle? style = StyleOf(cell);
         if (edge == Edge.Door)
         {
-            return new Side(x, y, Math.Min(cell.Floor + _voxels.DoorHeight, cell.Ceiling), cell.Floor, cell.Ceiling, style, cell.WallSurface, thin);
+            return new Side(x, y, Math.Min(cell.Floor + _voxels.DoorHeight, cell.Ceiling), cell.Floor, cell.Ceiling, style, cell.WallSurface, thin) { IsDoor = true };
         }
 
         if (edge != Edge.Open)
@@ -326,17 +332,17 @@ public sealed class VoxelDressing
         return next.IsWay || run.TrueForAll(side => side.IsWay || (side.Style == next.Style && side.Own == next.Own));
     }
 
-    /// <summary>Adds a run of wall. Ways at an end of it where no other wall meets it are a wall of their own, above them alone.</summary>
+    /// <summary>Adds a run of wall. Open ways at an end of it where no other wall meets it are a wall of their own, above them alone.</summary>
     private void AddRun(List<Side> run, Facing facing)
     {
-        int first = run.FindIndex(side => !side.IsWay);
+        int first = run.FindIndex(side => side.Stands);
         if (first < 0)
         {
             AddWall(run, facing, afterWall: false, beforeWall: false);
             return;
         }
 
-        int last = run.FindLastIndex(side => !side.IsWay);
+        int last = run.FindLastIndex(side => side.Stands);
         bool meetsLeft = Closed(run[0].X, run[0].Y, Facings.Turn(facing, -1));
         bool meetsRight = Closed(run[^1].X, run[^1].Y, Facings.Turn(facing, 1));
         int from = meetsLeft ? 0 : first;
@@ -357,7 +363,7 @@ public sealed class VoxelDressing
     {
         int resolution = _voxels.Resolution;
         int thickness = _voxels.WallThickness;
-        bool standing = run.Exists(side => !side.IsWay);
+        bool standing = run.Exists(side => side.Stands);
         int plane = standing ? thickness : 0;
         (Side left, Side right) = (run[0], run[^1]);
         (Facing toLeft, Facing toRight) = (Facings.Turn(facing, -1), Facings.Turn(facing, 1));
@@ -396,7 +402,7 @@ public sealed class VoxelDressing
     private bool GoesOnBeside(Side end, Facing toward, Facing facing, bool standing)
     {
         (int x, int y) = _map.StepFrom(end.X, end.Y, toward);
-        return SideAt(x, y, facing) is Side beside && (!standing || !beside.IsWay);
+        return SideAt(x, y, facing) is Side beside && (!standing || beside.Stands);
     }
 
     private VoxelFace FaceOf(int x, int y, Facing facing, int start, int floor, int plane)
@@ -412,7 +418,7 @@ public sealed class VoxelDressing
         };
     }
 
-    /// <summary>The ways through a wall, neighbouring cells of one height as one, between the posts beside them.</summary>
+    /// <summary>The ways through a wall between the posts beside them, neighbouring open cells of one height as one.</summary>
     private List<VoxelWay> WaysOf(List<Side> run, int start, int end, int floor)
     {
         List<VoxelWay> ways = [];
@@ -426,13 +432,15 @@ public sealed class VoxelDressing
             }
 
             int first = i;
-            while (i + 1 < run.Count && run[i + 1].Head == head)
+            while (!run[first].IsDoor && i + 1 < run.Count && run[i + 1].Head == head && !run[i + 1].IsDoor)
             {
                 i++;
             }
 
-            int from = Math.Max(start, (first * resolution) + (first > 0 && !run[first - 1].IsWay ? thickness : 0));
-            int to = Math.Min(end, ((i + 1) * resolution) - (i + 1 < run.Count && !run[i + 1].IsWay ? thickness : 0));
+            bool postBefore = run[first].IsDoor || (first > 0 && run[first - 1].Stands);
+            bool postAfter = run[first].IsDoor || (i + 1 < run.Count && run[i + 1].Stands);
+            int from = Math.Max(start, (first * resolution) + (postBefore ? thickness : 0));
+            int to = Math.Min(end, ((i + 1) * resolution) - (postAfter ? thickness : 0));
             ways.Add(new VoxelWay((from - start) / Scale, (to - start + Scale - 1) / Scale, (head - floor) / Scale));
         }
 

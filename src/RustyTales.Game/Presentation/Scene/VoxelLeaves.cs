@@ -113,6 +113,9 @@ internal sealed class VoxelLeaves(IEngineContext engine, int resolution, Func<Vo
         public bool Visible { get; set; } = true;
     }
 
+    /// <summary>A leaf is this much of its place, so that its faces never lie in those of the wall it goes into.</summary>
+    private const float Play = 0.995f;
+
     private readonly Dictionary<string, Hung> _hung = new(StringComparer.Ordinal);
     private VoxelBodyPresentation? _look;
 
@@ -142,7 +145,7 @@ internal sealed class VoxelLeaves(IEngineContext engine, int resolution, Func<Vo
             hung.Body.Dispose();
         }
 
-        float size = (float)leaf.Scale / resolution;
+        float size = Play * leaf.Scale / resolution;
         VoxelBody body = engine.VoxelBodies.Create(new VoxelBodyCreateRequest(
             new VoxelBodyCell((uint)leaf.Width, (uint)leaf.Height, (uint)leaf.Depth),
             size,
@@ -237,7 +240,8 @@ internal sealed class VoxelLeaves(IEngineContext engine, int resolution, Func<Vo
     /// <summary>A body's place is its corner; a door's is the foot of its hinge, in the middle of the wall.</summary>
     private Transform CornerOf(VoxelLeaf leaf, Transform hinge)
     {
-        float half = leaf.Half * (float)leaf.Scale / resolution;
-        return new Transform(hinge.Translation - Vector3.Transform(new Vector3(0, 0, half), hinge.Rotation), hinge.Rotation, Vector3.One);
+        float cell = (float)leaf.Scale / resolution;
+        Vector3 corner = new(leaf.Width * cell * (1 - Play) / 2, 0, -leaf.Half * cell * Play);
+        return new Transform(hinge.Translation + Vector3.Transform(corner, hinge.Rotation), hinge.Rotation, Vector3.One);
     }
 }

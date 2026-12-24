@@ -594,6 +594,11 @@ public sealed class VoxelKitDomain : ITalesDomain
                 Problem(stylePath, $"The door '{leaf.Id}' of the style '{style.Id}' is {leaf.Width} by {leaf.Height} voxels, and doors here are {doorWidth} by {doorHeight}. Give it \"repeat\" with columns and rows, so that it grows with them, or draw it as large.");
             }
 
+            if (style.DoorLeaf is VoxelPiece moved && (moved.Proud + 1) * dressing.Scale > read.WallThickness && read.DoorMotion is "slide" or "lift")
+            {
+                Problem(stylePath, $"The door '{moved.Id}' of the style '{style.Id}' stands {moved.Proud} voxels out of its middle on either side, and door_motion \"{read.DoorMotion}\" takes it into a wall only {read.WallThickness / dressing.Scale} thick on either side. Make it flatter by {moved.Proud + 1 - (read.WallThickness / dressing.Scale)}, or \"wall_thickness\" larger.");
+            }
+
             foreach (VoxelPiece piece in TilesOf(style.Floor))
             {
                 // Feet stand on the floor as it is without relief.
