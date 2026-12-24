@@ -1162,7 +1162,7 @@ public static partial class DefinitionTypes
         new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light, an area's lamp or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
         new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a spot takes 1, a sun 4, a point light 6)."),
         new("steady_sun_shadows", new BooleanKind(), false, "If true, a sun's shadows hold still on the world while the camera turns and moves, instead of being fitted anew to each view (defaults to false)."),
-        new("gpu_culling", new BooleanKind(), false, "If true, the graphics card finds out which parts are in view, and the processor needn't list them anew whenever the camera moves: worth it for areas of thousands of parts, such as halls of small voxels (defaults to false)."),
+        new("gpu_culling", new BooleanKind(), false, "If true, the graphics card finds out which parts are in view, and the processor needn't list them anew whenever the camera moves: worth trying for areas of thousands of parts, such as halls of small voxels, though it helps some machines and not others (defaults to false)."),
         new("ambient_occlusion", new EnumKind(["off", "screen_space"]), false, "Ambient occlusion darkening creases and corners (defaults to off)."),
         new("ambient_occlusion_strength", new NumberKind(), false, "How dark ambient occlusion makes a crease (>= 0; defaults to 1)."),
         new("ambient_occlusion_radius", new NumberKind(), false, "How far ambient occlusion looks for what closes a crease in, in world units, a cell being 1 wide (> 0; defaults to 0.75)."),
