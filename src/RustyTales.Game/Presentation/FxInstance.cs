@@ -168,7 +168,7 @@ internal sealed class FxEmitter : IDisposable
 
     public void Dispose() => _emitter.Dispose();
 
-    private PresentationParticleDescriptor Describe() => new(
+    private PresentationParticleDescriptor Describe() => new PresentationParticleDescriptor(
         _id,
         _signal,
         new PresentationAnchor(PresentationAnchorKind.World, _position, 0, Vector3.Zero),
@@ -188,14 +188,16 @@ internal sealed class FxEmitter : IDisposable
         _id,
         _layer.MaxParticles,
         _visible,
-        HasCollision: false,
+        false,
         new PresentationParticleCollision(),
         ReadOnlyMemory<PresentationParticleCollisionVolume>.Empty,
         _layer.SizeMode,
         _layer.Blend,
         _layer.Softness,
-        _layer.Backdrop,
-        _layer.Lit);
+        _layer.Backdrop) with
+    {
+        Lit = _layer.Lit,
+    };
 }
 
 /// <summary>One sprite layer: its appearance, and its place from the fx's anchor.</summary>
