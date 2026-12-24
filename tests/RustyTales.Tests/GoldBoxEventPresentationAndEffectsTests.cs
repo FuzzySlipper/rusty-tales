@@ -116,6 +116,33 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Null(pairRunner.State.PendingMenu);
         Assert.Empty(pairRunner.State.CallStack);
         Assert.Empty(pairRunner.State.PendingEvents);
+
+        // R12266-2: Ending the first menu via option 2 ("Leave", NO next event) must still unwind call 1 (A-after)
+        // BEFORE activating queued call 2 (sub_c + after_b), even across a mid-wait save/load!
+        pairRunner.State.Variables["trace"] = Value.Of("");
+        pairRunner.Execute("script-call-pair", Random);
+        byte[] leaveSaved = Encoding.UTF8.GetBytes(SaveFile.ToJson(pairRunner.State, set));
+        List<ModuleDiagnostic> leaveProblems = [];
+        CampaignState? leaveReloaded = SaveFile.Read(leaveSaved, "sub_leave.json", set, leaveProblems);
+        Assert.Empty(leaveProblems);
+        CampaignRunner leaveRunner = new(rules, leaveReloaded!);
+
+        List<PlayFact> leaveAnswer = leaveRunner.Execute("choose 2", Random);
+        string leaveText = Describe(leaveAnswer);
+        Assert.Contains("A-after", leaveText, StringComparison.Ordinal);
+        Assert.DoesNotContain("B-after", leaveText, StringComparison.Ordinal);
+        Assert.NotNull(leaveRunner.State.PendingMenu);
+        Assert.Equal(["camp:after_b"], leaveRunner.State.CallStack.Select(e => e.QualifiedId).ToArray());
+        Assert.Empty(leaveRunner.State.PendingEvents);
+
+        List<PlayFact> afterLeaveSecond = leaveRunner.Execute("choose 1", Random);
+        string afterLeaveText = Describe(afterLeaveSecond);
+        Assert.Contains("C-done", afterLeaveText, StringComparison.Ordinal);
+        Assert.Contains("B-after", afterLeaveText, StringComparison.Ordinal);
+        Assert.DoesNotContain("A-after", afterLeaveText, StringComparison.Ordinal);
+        Assert.Null(leaveRunner.State.PendingMenu);
+        Assert.Empty(leaveRunner.State.CallStack);
+        Assert.Empty(leaveRunner.State.PendingEvents);
     }
 
     [Fact]
@@ -322,6 +349,25 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
         Assert.Equal("art:walls_b", AreaPresentation.EffectiveWallSet(rules, reloaded.State, reloaded.State.Area)?.QualifiedId);
         Assert.Equal("art:sheet_b", AreaView2D.ResolveForParty(reloaded)?.Asset.QualifiedId);
         Assert.Equal(3, reloaded.Grid.Map(reloaded.State.Area).Width);
+
+        // R12268-4: Resetting or clearing map_area while standing on the added column [2, 0] must be refused,
+        // retaining alt_hall without moving the party so the resulting save still reloads cleanly!
+        List<PlayFact> refusedReset = reloaded.Execute("reset-presentation", Random);
+        Assert.Contains(refusedReset, f => f is ScriptFailedFact);
+        Assert.Equal((2, 0), (reloaded.State.X, reloaded.State.Y));
+        Assert.Equal(3, reloaded.Grid.Map(reloaded.State.Area).Width);
+        Assert.Equal("camp:alt_hall", AreaPresentation.OverrideOf(reloaded.State, reloaded.State.Area)?.MapAreaId);
+
+        List<PlayFact> refusedClearMap = reloaded.Execute("clear-wall-set", Random);
+        Assert.Contains(refusedClearMap, f => f is ScriptFailedFact);
+        Assert.Equal((2, 0), (reloaded.State.X, reloaded.State.Y));
+        Assert.Equal("camp:alt_hall", AreaPresentation.OverrideOf(reloaded.State, reloaded.State.Area)?.MapAreaId);
+
+        byte[] afterRefusedResetSave = Encoding.UTF8.GetBytes(SaveFile.ToJson(reloaded.State, set));
+        List<ModuleDiagnostic> afterRefusedProblems = [];
+        CampaignState? afterRefusedReloaded = SaveFile.Read(afterRefusedResetSave, "pres_after_refused.json", set, afterRefusedProblems);
+        Assert.Empty(afterRefusedProblems);
+        Assert.Equal((2, 0), (afterRefusedReloaded!.X, afterRefusedReloaded.Y));
 
         // Step back into [0, 0] before clearing map_area/resetting.
         reloaded.Execute("west", Random);
@@ -732,7 +778,7 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
               { "type": "event", "id": "call_b", "kind": "call", "event": "sub_b", "next": "after_a" },
               { "type": "event", "id": "sub_b", "kind": "text", "text": "B-start", "next": "call_c" },
               { "type": "event", "id": "call_c", "kind": "call", "event": "sub_c", "next": "after_b" },
-              { "type": "event", "id": "sub_c", "kind": "menu", "text": "C-ask", "options": [{ "label": "Confirm", "next": "c_finish" }] },
+              { "type": "event", "id": "sub_c", "kind": "menu", "text": "C-ask", "options": [{ "label": "Confirm", "next": "c_finish" }, { "label": "Leave" }] },
               { "type": "event", "id": "c_finish", "kind": "set", "variable": "trace", "value": "'C'", "next": "c_say" },
               { "type": "event", "id": "c_say", "kind": "text", "text": "C-done", "next": "c_ret" },
               { "type": "event", "id": "c_ret", "kind": "return" },

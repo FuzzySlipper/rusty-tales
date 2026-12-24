@@ -576,7 +576,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         if (campaign.Runner.IsWorldHeld())
         {
-            campaign.Campaign.PendingEvents.Add(new PendingEvent(callee, returnNext));
+            campaign.Campaign.PendingEvents.Add(new PendingEvent(callee, returnNext, IsCall: true));
         }
         else
         {

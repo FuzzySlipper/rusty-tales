@@ -7,7 +7,7 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains;
 
 /// <summary>An event queued while something waited, paired with an optional subroutine return frame to activate when it starts (#12266).</summary>
-public sealed record PendingEvent(Definition Event, Definition? ReturnNext = null);
+public sealed record PendingEvent(Definition Event, Definition? ReturnNext = null, bool IsCall = false);
 
 /// <summary>What an event chain keeps between commands.</summary>
 public sealed class ChainState
@@ -128,11 +128,20 @@ public sealed class EventsSection : StateSection<ChainState>
             writer.WriteStartArray("pending");
             foreach (PendingEvent queued in state.Pending)
             {
-                if (queued.ReturnNext is Definition returnNext)
+                if (queued.ReturnNext is not null || queued.IsCall)
                 {
                     writer.WriteStartObject();
                     writer.WriteString("event", queued.Event.QualifiedId);
-                    writer.WriteString("next", returnNext.QualifiedId);
+                    if (queued.ReturnNext is Definition returnNext)
+                    {
+                        writer.WriteString("next", returnNext.QualifiedId);
+                    }
+
+                    if (queued.IsCall)
+                    {
+                        writer.WriteBoolean("call", true);
+                    }
+
                     writer.WriteEndObject();
                 }
                 else
@@ -264,7 +273,9 @@ public sealed class EventsSection : StateSection<ChainState>
 
                             if (validNext)
                             {
-                                chain.Pending.Add(new PendingEvent(callee, returnNext));
+                                bool isCall = returnNext is not null
+                                    || (entry.TryGetProperty("call", out JsonElement callEl) && callEl.ValueKind == JsonValueKind.True);
+                                chain.Pending.Add(new PendingEvent(callee, returnNext, isCall));
                             }
                         }
                     }

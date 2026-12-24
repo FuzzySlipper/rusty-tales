@@ -244,6 +244,11 @@ public static class PresentationCues
         FeatureState features = state.Features;
         if (json.OptionalBoolean("reset") == true)
         {
+            if (CheckPartyFitsInResultingMap(rules, state, area, resultingMapAreaId: null) is string resetProblem)
+            {
+                return resetProblem;
+            }
+
             features.AreaPresentationOverrides.Remove(area.QualifiedId);
             features.PresentationRevision++;
             return null;
@@ -392,6 +397,11 @@ public static class PresentationCues
         if (hasView2dFallbackFrame) entry.View2dFallbackFrame = view2dFallbackFrame;
         if (hasMapArea) entry.MapAreaId = mapAreaId;
 
+        if (CheckPartyFitsInResultingMap(rules, state, area, entry.MapAreaId) is string mapProblem)
+        {
+            return mapProblem;
+        }
+
         if (entry.IsEmpty)
         {
             features.AreaPresentationOverrides.Remove(area.QualifiedId);
@@ -402,6 +412,36 @@ public static class PresentationCues
         }
 
         features.PresentationRevision++;
+        return null;
+    }
+
+    private static string? CheckPartyFitsInResultingMap(
+        RustyTales.Core.Rules.RuleSet rules,
+        CampaignState state,
+        Definition area,
+        string? resultingMapAreaId)
+    {
+        if (state.Area != area)
+        {
+            return null;
+        }
+
+        Definition resultingMapArea = resultingMapAreaId is string id
+            && rules.Find(DefinitionTypes.Area, id, out _) is Definition swapped
+            && (swapped.Json.TryGetProperty("map", out _) || rules.AreaTilemaps.ContainsKey(swapped))
+                ? swapped
+                : area;
+        if (!resultingMapArea.Json.TryGetProperty("map", out _) && !rules.AreaTilemaps.ContainsKey(resultingMapArea))
+        {
+            return null;
+        }
+
+        AreaMap map = AutoTiler.MapOf(rules, resultingMapArea);
+        if (!map.Contains(state.X, state.Y))
+        {
+            return $"set_area_presentation cannot switch '{area.QualifiedId}' to map '{resultingMapArea.QualifiedId}' ({map.Width}x{map.Height}) while the party stands at [{state.X}, {state.Y}].";
+        }
+
         return null;
     }
 

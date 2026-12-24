@@ -40,7 +40,9 @@ public sealed class EventChain(CampaignRunner runner)
     {
         while (!State.Ended && !runner.NeedsPlayer() && HasContinuations)
         {
-            if (State.PendingEvents.Count > 0)
+            // A queued subroutine call waits until any active CallStack frames from the previous
+            // wait finish unwinding, even when that wait ended without a next event (R12266-2).
+            if (State.PendingEvents.Count > 0 && (State.CallStack.Count == 0 || !State.PendingEvents[0].IsCall))
             {
                 PendingEvent queued = State.PendingEvents[0];
                 State.PendingEvents.RemoveAt(0);
@@ -49,7 +51,7 @@ public sealed class EventChain(CampaignRunner runner)
                     State.CallStack.Add(returnNext);
                 }
 
-                runner.Separately(() => Run(queued.Event, dice, facts, drainQueueBeforeUnwind: queued.ReturnNext is null));
+                runner.Separately(() => Run(queued.Event, dice, facts, drainQueueBeforeUnwind: !queued.IsCall));
             }
             else
             {
