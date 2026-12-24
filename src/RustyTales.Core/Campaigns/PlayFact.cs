@@ -41,13 +41,13 @@ public sealed record LookFact(string Area, int X, int Y, Facing Facing, IReadOnl
     }
 }
 
-public sealed record MediaFact(Definition? Picture, Definition? Sound, Definition? Music) : PlayFact
+public sealed record MediaFact(Definition? Picture, Definition? Sound, Definition? Music, bool ClearPicture = false) : PlayFact
 {
     public override string Kind => "media";
 
     public override string Describe() => string.Join(" ", new[]
     {
-        Picture is null ? null : $"[picture {Picture.QualifiedId}]",
+        ClearPicture ? "[picture cleared]" : Picture is null ? null : $"[picture {Picture.QualifiedId}]",
         Sound is null ? null : $"[sound {Sound.QualifiedId}]",
         Music is null ? null : $"[music {Music.QualifiedId}]",
     }.Where(part => part is not null));

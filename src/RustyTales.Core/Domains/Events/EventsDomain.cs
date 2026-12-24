@@ -15,6 +15,9 @@ public sealed class ChainState
     /// <summary>Events queued while something waited, run in order once nothing does.</summary>
     public List<Definition> Pending { get; } = [];
 
+    /// <summary>LIFO stack of saved caller continuation events pushed by <c>call</c>/<c>call_event</c> (#12266).</summary>
+    public List<Definition> CallStack { get; } = [];
+
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture { get; set; }
 
@@ -100,7 +103,7 @@ public sealed class EventsDomain : ITalesDomain
 /// </summary>
 public sealed class EventsSection : StateSection<ChainState>
 {
-    private static readonly string[] Fields = ["fired", "pending", "picture", "music", "view_event"];
+    private static readonly string[] Fields = ["fired", "pending", "call_stack", "picture", "music", "view_event"];
 
     public override string Id => "events";
 
@@ -123,6 +126,17 @@ public sealed class EventsSection : StateSection<ChainState>
             foreach (Definition queued in state.Pending)
             {
                 writer.WriteStringValue(queued.QualifiedId);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (state.CallStack.Count > 0)
+        {
+            writer.WriteStartArray("call_stack");
+            foreach (Definition caller in state.CallStack)
+            {
+                writer.WriteStringValue(caller.QualifiedId);
             }
 
             writer.WriteEndArray();
@@ -203,6 +217,35 @@ public sealed class EventsSection : StateSection<ChainState>
                     else
                     {
                         chain.Pending.Add(queued);
+                    }
+
+                    index++;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("call_stack", out JsonElement callStack))
+        {
+            if (callStack.ValueKind != JsonValueKind.Array)
+            {
+                context.Error("$.call_stack", "call_stack must be an array of event IDs.");
+            }
+            else
+            {
+                int index = 0;
+                foreach (JsonElement entry in callStack.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.String)
+                    {
+                        context.Error($"$.call_stack[{index}]", "Each call_stack entry must be an event ID.");
+                    }
+                    else if (rules.Find(DefinitionTypes.Event, entry.GetString()!, out string? problem) is not Definition caller)
+                    {
+                        context.Dropped($"$.call_stack[{index}]", problem!);
+                    }
+                    else
+                    {
+                        chain.CallStack.Add(caller);
                     }
 
                     index++;

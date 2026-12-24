@@ -62,6 +62,33 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "run_event", "event": "crypt:collapse" }""");
 
+    /// <summary><c>{ "op": "call_event", "event": "camp:sub", "next": "camp:after" }</c>.</summary>
+    public static DefinitionType CallEventOp { get; } = new(
+        "call_event",
+        "Calls an event chain as a subroutine, pushing \"next\" (if given) onto the saved call stack so returning resumes the caller across player waits and saves.",
+        [
+            new("event", new ReferenceKind("event"), true, "The subroutine event (module:id)."),
+            new("next", new ReferenceKind("event"), false, "Optional caller continuation event resumed when the subroutine finishes or returns."),
+        ],
+        """{ "op": "call_event", "event": "camp:shrine_sub", "next": "camp:after_shrine" }""");
+
+    /// <summary><c>{ "op": "return_event" }</c>.</summary>
+    public static DefinitionType ReturnEventOp { get; } = new(
+        "return_event",
+        "Pops and resumes the top caller continuation on the saved event call stack (queues it if the world is currently held by a wait).",
+        [],
+        """{ "op": "return_event" }""");
+
+    /// <summary><c>{ "op": "set_picture", "picture": "art:shrine" }</c> or <c>{ "op": "set_picture", "clear": true }</c>.</summary>
+    public static DefinitionType SetPictureOp { get; } = new(
+        "set_picture",
+        "Sets or clears the displayed event picture independent of text and waiting; clearing restores the area/3D or view_2d scene.",
+        [
+            new("picture", new ReferenceKind("asset", "picture"), false, "Picture asset ID to display (required unless clear is true)."),
+            new("clear", new BooleanKind(), false, "If true, clears the displayed event picture and restores the area view (cannot be combined with picture)."),
+        ],
+        """{ "op": "set_picture", "picture": "art:shrine" }""");
+
     /// <summary><c>{ "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }</c>.</summary>
     public static DefinitionType StartActionOp { get; } = new(
         "start_action",
@@ -458,6 +485,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(RunOperationsOp, (context, json) =>
             Refused(context.RunOperations(Text(json, "operations"), Text(json, "creature")))));
         domain.ScriptOperation(new ScriptOperation(RunEventOp, (context, json) => Refused(context.RunEvent(Text(json, "event")))));
+        domain.ScriptOperation(new ScriptOperation(CallEventOp, ApplyCallEvent));
+        domain.ScriptOperation(new ScriptOperation(ReturnEventOp, ApplyReturnEvent));
+        domain.ScriptOperation(new ScriptOperation(SetPictureOp, ApplySetPicture));
         domain.ScriptOperation(new ScriptOperation(StartActionOp, (context, json) =>
             Refused(context.StartAction(Text(json, "actor"), Text(json, "action"), json.OptionalText("at")))));
         domain.ScriptOperation(new ScriptOperation(DefeatPartyOp, ApplyDefeatParty));
@@ -522,6 +552,99 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             throw new ScriptRefusedException(why);
         }
+    }
+
+    private static void ApplyCallEvent(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        string calleeId = Text(json, "event");
+        if (campaign.Rules.Find(DefinitionTypes.Event, calleeId, out string? calleeProblem) is not Definition callee)
+        {
+            throw new ScriptRefusedException(calleeProblem!);
+        }
+
+        Definition? returnNext = null;
+        if (json.OptionalText("next") is string nextId)
+        {
+            if (campaign.Rules.Find(DefinitionTypes.Event, nextId, out string? nextProblem) is not Definition foundNext)
+            {
+                throw new ScriptRefusedException(nextProblem!);
+            }
+
+            returnNext = foundNext;
+        }
+
+        if (returnNext is not null)
+        {
+            campaign.Campaign.CallStack.Add(returnNext);
+        }
+
+        if (campaign.Runner.IsWorldHeld())
+        {
+            campaign.Campaign.PendingEvents.Add(callee);
+        }
+        else
+        {
+            campaign.RunChain(callee);
+        }
+    }
+
+    private static void ApplyReturnEvent(DomainContext context, JsonElement _)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        List<Definition> stack = campaign.Campaign.CallStack;
+        if (stack.Count <= campaign.Runner.Chain.UnwindFloor)
+        {
+            return;
+        }
+
+        int top = stack.Count - 1;
+        Definition resumed = stack[top];
+        stack.RemoveAt(top);
+        if (campaign.Runner.IsWorldHeld())
+        {
+            campaign.Campaign.PendingEvents.Add(resumed);
+        }
+        else
+        {
+            campaign.RunChain(resumed);
+        }
+    }
+
+    private static void ApplySetPicture(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        bool clear = json.OptionalBoolean("clear") == true;
+        string? picId = json.OptionalText("picture");
+        if (!clear && picId is null)
+        {
+            throw new ScriptValueException("set_picture needs either \"picture\" or \"clear\": true.");
+        }
+
+        if (clear && picId is not null)
+        {
+            throw new ScriptValueException("set_picture cannot specify both \"picture\" and \"clear\": true.");
+        }
+
+        if (clear)
+        {
+            campaign.Campaign.Picture = null;
+            campaign.FactSink.Add(new MediaFact(null, null, null, ClearPicture: true));
+            return;
+        }
+
+        if (campaign.Rules.Find(DefinitionTypes.Asset, picId!, out string? problem) is not Definition asset)
+        {
+            throw new ScriptRefusedException(problem!);
+        }
+
+        if (Media.Problem("picture", asset) is string mediaProblem)
+        {
+            throw new ScriptValueException($"set_picture '{asset.QualifiedId}': {mediaProblem}");
+        }
+
+        campaign.Campaign.Picture = asset;
+        campaign.FactSink.Add(new MediaFact(asset, null, null));
     }
 
     private static void ApplySetVariable(DomainContext context, JsonElement json)

@@ -1894,7 +1894,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             text = fact.Describe(),
             rolls = fact.Rolls.Select(RollJson),
             combat = fact is FightFact fight ? fight.Facts.Select(combatFact => new { kind = combatFact.Kind, text = combatFact.Describe(), rolls = combatFact.Rolls.Select(RollJson) }) : null,
-            media = fact is MediaFact shown ? new { picture = shown.Picture?.QualifiedId, sound = shown.Sound?.QualifiedId, music = shown.Music?.QualifiedId } : null,
+            media = fact is MediaFact shown
+                ? (shown.ClearPicture
+                    ? (object)new { picture = shown.Picture?.QualifiedId, clear_picture = true, sound = shown.Sound?.QualifiedId, music = shown.Music?.QualifiedId }
+                    : new { picture = shown.Picture?.QualifiedId, sound = shown.Sound?.QualifiedId, music = shown.Music?.QualifiedId })
+                : null,
             perception = fact is PerceptionFact perception ? new
             {
                 member = perception.Member,

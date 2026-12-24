@@ -790,7 +790,7 @@ public sealed partial class CampaignRunner
                 _state.Area.QualifiedId,
                 _state.ElapsedSteps));
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && Chain.HasContinuations)
             {
                 Chain.RunQueued(dice, facts);
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -835,7 +835,7 @@ public sealed partial class CampaignRunner
                 _state.ElapsedTurns,
                 _state.ElapsedSteps));
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+            if (!_state.Ended && _state.PendingCombat is null && !IsAwaitingInput() && Chain.HasContinuations)
             {
                 Chain.RunQueued(dice, facts);
                 PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);

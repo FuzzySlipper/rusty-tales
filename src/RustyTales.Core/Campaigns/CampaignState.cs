@@ -366,6 +366,9 @@ public sealed class CampaignState
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<Definition> PendingEvents => Events.Pending;
 
+    /// <summary>LIFO stack of caller continuation events pushed by <c>call</c>/<c>call_event</c>, preserved across waits and saves (#12266).</summary>
+    public List<Definition> CallStack => Events.CallStack;
+
     /// <summary>The fight waiting for a command, saved in the combat section; null without the combat domain.</summary>
     public PendingCombatState? PendingCombat
     {

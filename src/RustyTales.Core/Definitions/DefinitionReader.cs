@@ -825,7 +825,9 @@ public static partial class DefinitionReader
             // (a condition's each_turn) "to" can only be self; outside a check, no
             // check; outside a nested check, no outer. Operations targeting an item
             // copy (set_item_state, enchant_item) retain Roots.Item on their value fields.
-            bool preserveItemRoot = operation == OperationTypes.SetItemState || operation == OperationTypes.EnchantItem;
+            bool preserveItemRoot = operation == OperationTypes.SetItemState
+                || operation == OperationTypes.EnchantItem
+                || operation == OperationTypes.RemoveRandomItems;
             List<Field> fields = [new("op", new TextKind(), true, "The operation.")];
             foreach (Field field in operation.Fields)
             {

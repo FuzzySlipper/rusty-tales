@@ -63,6 +63,25 @@ public sealed partial class CampaignRunner
                 Definition area = json.TryGetProperty("generator", out _) ? AreaGeneration.GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
                 MovePartyToArea(area, json.GetProperty("entry").GetString()!, dice, facts);
                 return Chain.Next(evt, "$.next");
+            case "call":
+                if (Chain.Next(evt, "$.next") is Definition returnNext)
+                {
+                    _state.CallStack.Add(returnNext);
+                }
+
+                return _rules.Reference(evt, "$.event");
+            case "return":
+                if (_state.CallStack.Count > Chain.UnwindFloor)
+                {
+                    int top = _state.CallStack.Count - 1;
+                    Definition resumed = _state.CallStack[top];
+                    _state.CallStack.RemoveAt(top);
+                    return resumed;
+                }
+
+                return null;
+            case "picture":
+                return Chain.Next(evt, "$.next");
             case "end":
                 string endText = json.GetProperty("text").GetString()!;
                 _state.Ended = true;

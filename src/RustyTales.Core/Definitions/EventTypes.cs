@@ -83,13 +83,39 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "stairs", "kind": "teleport", "area": "depths", "entry": "stairs_down" }""");
 
+    public static DefinitionType Call { get; } = new(
+        "call",
+        "Invokes another event chain as a subroutine, pushing \"next\" (if given) onto the saved call stack so returning resumes the caller across waits and saves.",
+        [
+            new("event", new ReferenceKind("event"), true, "The subroutine event to call."),
+            new("next", new ReferenceKind("event"), false, "The caller continuation event resumed when the subroutine finishes or runs a return event (omit for a tail call)."),
+            Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "visit_shrine", "kind": "call", "event": "shrine_blessing", "next": "after_shrine" }""");
+
+    public static DefinitionType Return { get; } = new(
+        "return",
+        "Ends the current subroutine and resumes the top caller continuation on the saved call stack (or ends the chain if the stack is empty).",
+        [Picture, Sound, Music],
+        """{ "type": "event", "id": "shrine_done", "kind": "return" }""");
+
+    public static DefinitionType PictureEvent { get; } = new(
+        "picture",
+        "Sets or clears the displayed event picture without emitting text or opening a wait; clearing restores the area/3D or view_2d scene.",
+        [
+            Picture,
+            new("clear", new BooleanKind(), false, "If true, clears the current event picture and restores the area view (cannot be combined with \"picture\")."),
+            Sound, Music, Next,
+        ],
+        """{ "type": "event", "id": "show_crest", "kind": "picture", "picture": "art:crest", "next": "set_visited" }""");
+
     public static DefinitionType End { get; } = new(
         "end",
         "Ends the adventure.",
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, Branch, Teleport, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, Branch, Teleport, Call, Return, PictureEvent, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

@@ -67,7 +67,7 @@ interface Definitions {
     "derived": DefinitionBase<"derived", string> & { readonly name: string; readonly value: string; readonly show_on_sheet?: boolean; };
     "economy": DefinitionBase<"economy", string> & { readonly sell_fraction: number; readonly exchange?: Readonly<Record<string, number>>; };
     "encounter": DefinitionBase<"encounter", Ids["encounter"]> & { readonly name: string; readonly members: readonly ({ readonly character: Ids["character"]; readonly count: string; readonly group?: number; readonly chance?: number; readonly row?: number; readonly level?: number; readonly identified?: boolean; })[]; readonly terrain?: readonly (string)[]; readonly tilemap?: { readonly tileset: string; readonly layers?: readonly (readonly (string)[])[]; readonly layers_file?: string; readonly size?: readonly (number)[]; readonly roof_layer?: number; readonly zoom?: number; }; readonly layout?: "open" | "from_area"; readonly triggers?: readonly ({ readonly id?: string; readonly at: readonly (number)[]; readonly side?: "any" | "party" | "enemies"; readonly when?: string; readonly once?: boolean; readonly text?: string; readonly open?: readonly (readonly (number)[])[]; readonly set?: Readonly<Record<string, string>>; readonly event?: Ids["event"]; })[]; readonly loot_table?: string; };
-    "event": DefinitionBase<"event", Ids["event"]> & { readonly kind: "text" | "perception" | "set" | "branch" | "teleport" | "end"; readonly opening_hours?: { readonly open: number; readonly close: number; readonly closed_days?: readonly (string)[]; readonly closed_text?: string; readonly closed_event?: Ids["event"]; }; readonly [key: string]: unknown; };
+    "event": DefinitionBase<"event", Ids["event"]> & { readonly kind: "text" | "perception" | "set" | "branch" | "teleport" | "call" | "return" | "picture" | "end"; readonly opening_hours?: { readonly open: number; readonly close: number; readonly closed_days?: readonly (string)[]; readonly closed_text?: string; readonly closed_event?: Ids["event"]; }; readonly [key: string]: unknown; };
     "feature": DefinitionBase<"feature", string> & { readonly name: string; readonly kind: string; readonly description?: string; readonly requirements?: string; readonly repeatable?: boolean; readonly skills?: readonly (string)[]; readonly tags?: readonly (string)[]; readonly modifiers?: readonly (unknown)[]; readonly actions?: readonly (unknown)[]; readonly reactions?: readonly (string)[]; readonly boosts?: readonly ({ readonly from?: readonly (string)[]; })[]; };
     "figure": DefinitionBase<"figure", string> & { readonly character?: Ids["character"]; readonly class?: string; readonly body?: string; readonly item?: Ids["item"]; readonly spell?: Ids["spell"]; readonly condition?: Ids["condition"]; readonly action?: string; readonly track?: string; readonly currency?: Ids["currency"]; readonly event?: Ids["event"]; readonly combat?: string; readonly terrain?: string; readonly sprite?: string; readonly icon?: string; readonly unknown_sprite?: string; readonly unknown_icon?: string; readonly wears?: Readonly<Record<string, string>>; readonly attachment?: string; readonly attachments?: Readonly<Record<string, string>>; readonly fx?: Ids["fx"]; readonly viewmodel?: { readonly sheet: string; readonly muzzle_flash?: string; readonly clips?: Readonly<Record<string, string>>; readonly scale?: number; readonly bob_amplitude?: number; readonly offset_x?: number; readonly offset_y?: number; readonly sway_amplitude?: number; readonly motion_profile?: "none" | "slash_arc" | "thrust" | "overhead_slam" | "bow_draw" | "wand_recoil"; }; readonly world_mesh?: string; readonly world_scale?: number; readonly portrait?: string; readonly portrait_states?: Readonly<Record<string, string>>; readonly wardrobe_portraits?: Readonly<Record<string, string>>; readonly animations?: Readonly<Record<string, { readonly frames: readonly (number)[]; readonly fps?: number; readonly frame_delays_ms?: readonly (number)[]; readonly loop?: boolean; readonly loop_from?: number; readonly directional?: boolean; readonly clip?: string; }>>; };
     "formation": DefinitionBase<"formation", string> & { readonly name: string; readonly positions: readonly ({ readonly at: readonly (number)[]; readonly label?: string; readonly roles?: readonly (string)[]; readonly fixed?: boolean; readonly vital?: boolean; })[]; readonly fill?: readonly (readonly (number)[])[]; readonly change?: Ids["timed_action"]; readonly strikeable?: string; readonly first_person?: { readonly view_from?: readonly (number)[]; readonly positions?: readonly (readonly (number)[])[]; readonly distance?: number; readonly spread?: number; readonly scale?: number; readonly vertical_offset?: number; }; };
@@ -324,6 +324,26 @@ interface WorldThing {
     readonly anchor_distance: number;
     /** True when it is in line of sight from the asked point. */
     readonly visible: boolean;
+}
+
+/** An area's effective presentation (authored defaults overlaid with any runtime set_area_presentation override). */
+interface WorldAreaPresentation {
+    /** The area's qualified ID. */
+    readonly area: string;
+    /** Effective wall_set asset ID, or null. */
+    readonly wall_set: string | null;
+    /** Runtime wall_style override ("slab" or "sprite_quads"), or null when using authored style. */
+    readonly wall_style: string | null;
+    /** Effective view_2d sheet asset ID, or null. */
+    readonly view_2d_sheet: string | null;
+    /** Effective view_2d fallback picture asset ID, or null. */
+    readonly view_2d_fallback: string | null;
+    /** Effective view_2d fallback frame index, or null. */
+    readonly view_2d_fallback_frame: number | null;
+    /** Swapped presentation map area ID, or null when using the area's own map. */
+    readonly map_area: string | null;
+    /** True when the area currently has a saved runtime presentation override. */
+    readonly overridden: boolean;
 }
 
 /** One deterministic key-value entry from a persistent keyed numeric map. */
@@ -1534,10 +1554,13 @@ type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: ne
     | { op: "give_item"; item: Ids["item"]; count?: string; name?: string; unknown_name?: string; cost?: number; weight?: number; props?: Record<string, number | boolean | string>; spells?: Array<Ids["spell"]>; identified?: boolean; cursed?: boolean; charges?: number; level?: number; owner?: string; state?: Record<string, string>; to?: string; member?: string; place?: string; silent?: boolean; }
     | { op: "take_item"; place?: string; item?: Ids["item"]; count?: string; to?: "target" | "self"; silent?: boolean; }
     | { op: "clear_inventory"; scope?: "pack" | "equipment" | "all"; keep_tags?: Array<string>; keep_items?: Array<Ids["item"]>; to?: "target" | "self"; }
+    | { op: "remove_random_items"; chance: string; roll?: string; scope?: "pack" | "equipment" | "all"; when?: string; keep_tags?: Array<string>; keep_items?: Array<Ids["item"]>; max_count?: string; include_shared_pack?: boolean; member?: string; to?: "target" | "self"; silent?: boolean; }
     | { op: "give_currency"; currency: Ids["currency"]; amount: string; member?: string; to?: "target" | "self"; place?: string; }
-    | { op: "take_currency"; currency: Ids["currency"]; amount: string; place?: string; }
+    | { op: "take_currency"; currency: Ids["currency"]; amount: string; place?: string; member?: string; to?: "target" | "self"; clamp?: boolean; convert?: boolean; silent?: boolean; }
     | { op: "give_xp"; amount: string; each?: boolean; member?: string; to?: "target" | "self"; }
     | { op: "learn_spell"; spell: Ids["spell"]; member?: string; bypass_checks?: boolean; to?: "target" | "self"; }
+    | { op: "set_picture"; picture?: never; clear?: boolean; }
+    | { op: "set_area_presentation"; area?: Ids["area"]; wall_set?: never; wall_style?: "slab" | "sprite_quads"; wall_slots?: Record<string, string>; view_2d_sheet?: never; view_2d_fallback?: never; view_2d_fallback_frame?: number; map_area?: Ids["area"]; clear?: Array<"wall_set" | "wall_style" | "wall_slots" | "view_2d_sheet" | "view_2d_fallback" | "view_2d_fallback_frame" | "map_area">; reset?: boolean; }
     | { op: "set_variable"; variable: Ids["variable"]; value: string; }
     | { op: "map_set"; scope?: string; map: string; key: string; value: string; }
     | { op: "map_add"; scope?: string; map: string; key: string; amount: string; }
@@ -1569,6 +1592,9 @@ type InlineEvent = { kind: "text"; text: string; message_id?: string; page_wait?
     | { kind: "set"; variable: Ids["variable"]; value: string; next?: Ids["event"]; }
     | { kind: "branch"; branches: Array<{ when: string; next: Ids["event"]; }>; otherwise?: Ids["event"]; }
     | { kind: "teleport"; area?: Ids["area"]; generator?: never; instance?: string; params?: Record<string, string>; entry: string; next?: Ids["event"]; }
+    | { kind: "call"; event: Ids["event"]; next?: Ids["event"]; picture?: never; sound?: never; music?: never; }
+    | { kind: "return"; picture?: never; sound?: never; music?: never; }
+    | { kind: "picture"; picture?: never; clear?: boolean; sound?: never; music?: never; next?: Ids["event"]; }
     | { kind: "end"; text: string; }
     | { kind: "vault"; text: string; currencies?: Array<Ids["currency"]>; next?: Ids["event"]; picture?: never; sound?: never; music?: never; }
     | { kind: "observe"; fault: "theft" | "trespass" | "door_force" | "pickpocket" | "attack" | "kill" | "custom"; owner?: string; by?: string; subject?: string; radius?: number; los?: boolean; at?: Array<number>; witness_state?: string; on_observed?: Ids["event"]; on_unseen?: Ids["event"]; next?: Ids["event"]; }
@@ -1702,6 +1728,9 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "set_variable"; variable: Ids["variable"]; value: number | boolean | string; }
     | { op: "run_operations"; operations: Ids["operations"]; creature: string; }
     | { op: "run_event"; event: Ids["event"]; }
+    | { op: "call_event"; event: Ids["event"]; next?: Ids["event"]; }
+    | { op: "return_event"; }
+    | { op: "set_picture"; picture?: never; clear?: boolean; }
     | { op: "start_action"; actor: string; action: Ids["timed_action"]; at?: string; }
     | { op: "defeat_party"; reason?: string; }
     | { op: "command"; line: string; }
@@ -1746,6 +1775,7 @@ type Operation = { op: "vault_deposit_coin"; amount: number; currency?: Ids["cur
     | { op: "carve_voxels"; pos: { x: number; y: number; z?: number; }; radius_voxels: number; min_z_voxel?: number; preserve_floor?: boolean; preserve_perimeter?: boolean; scorch_surface?: string; smooth?: boolean; area?: Ids["area"]; }
     | { op: "sculpt_voxels"; shape?: "sphere" | "box"; operation?: "add" | "subtract" | "smooth" | "paint"; pos?: { x: number; y: number; z?: number; }; radius?: number; min?: Array<number>; max?: Array<number>; surface?: string; strength?: number; preserve_floor?: boolean; reset?: boolean; area?: Ids["area"]; }
     | { op: "set_voxels"; edits?: Array<{ at: Array<number>; surface?: string; clear?: boolean; }>; reset?: boolean; area?: Ids["area"]; }
+    | { op: "set_area_presentation"; area?: Ids["area"]; wall_set?: never; wall_style?: "slab" | "sprite_quads"; wall_slots?: Record<string, string>; view_2d_sheet?: never; view_2d_fallback?: never; view_2d_fallback_frame?: number; map_area?: Ids["area"]; clear?: Array<"wall_set" | "wall_style" | "wall_slots" | "view_2d_sheet" | "view_2d_fallback" | "view_2d_fallback_frame" | "map_area">; reset?: boolean; }
     | { op: "move_character"; character: string; at?: Array<number>; direction?: "north" | "east" | "south" | "west" | "toward_party" | "away_from_party"; steps?: number; check_collision?: boolean; }
     | { op: "push_party"; direction: "north" | "east" | "south" | "west" | "facing" | "back" | "left" | "right"; distance?: number; failed_text?: string; }
     | { op: "set_behavior"; character: string; state?: string; sprite?: string; passable?: boolean; acts_every_turns?: number; follow?: string; }
@@ -2238,4 +2268,6 @@ declare namespace world {
     function nearby(pos: readonly number[], radius: number, filter?: { readonly kinds?: readonly string[] | null; readonly in_sight?: boolean | null; readonly area?: string | null; } | null): readonly (WorldThing)[];
     /** Returns the IDs of everyone who can perceive a place now: townsfolk, creatures and the party's members alike, unless they are down. Each one's own awareness_radius (8 cells when its behavior doesn't say) and radius bound how far, in steps on a grid and straight in a continuous area; in_sight: false leaves out line of sight. The place is { x, y }, with area (default the party's) and z when it needs them, so a character's position will do. Example: `const saw = world.witnesses(character("camp.town.smith").position, { radius: 6 });` */
     function witnesses(place: { readonly area?: string | null; readonly x: number; readonly y: number; readonly z?: number | null; readonly facing?: string | null; }, filter?: { readonly radius?: number | null; readonly in_sight?: boolean | null; } | null): readonly (string)[];
+    /** Returns an area's current effective presentation (wall_set, wall_style, view_2d_sheet, view_2d_fallback, view_2d_fallback_frame, map_area, and wall_slots), combining authored defaults with any saved set_area_presentation override. area defaults to the party's current area. Example: `const pres = world.area_presentation(); if (pres.view_2d_sheet) say(pres.view_2d_sheet);` */
+    function area_presentation(area?: string | null): WorldAreaPresentation;
 }

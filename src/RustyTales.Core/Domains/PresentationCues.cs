@@ -215,6 +215,194 @@ public static class PresentationCues
         domain.ScriptOperation(new ScriptOperation(CarveVoxelsOp, ApplyCarveVoxels));
         domain.ScriptOperation(new ScriptOperation(SculptVoxelsOp, ApplySculptVoxels));
         domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
+        domain.ScriptOperation(new ScriptOperation(OperationTypes.SetAreaPresentation, ApplySetAreaPresentation));
+    }
+
+    private static void ApplySetAreaPresentation(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = Area(campaign, json);
+        string? problem = ApplyAreaPresentationOverride(campaign.Rules, campaign.Campaign, area, json);
+        if (problem is not null)
+        {
+            throw new ScriptValueException(problem);
+        }
+    }
+
+    /// <summary>
+    /// Applies a <c>set_area_presentation</c> payload to <paramref name="area"/>'s runtime override state,
+    /// returning an error string if any referenced asset/area or value is invalid (leaving state unchanged on error).
+    /// </summary>
+    internal static string? ApplyAreaPresentationOverride(
+        RustyTales.Core.Rules.RuleSet rules,
+        CampaignState state,
+        Definition area,
+        JsonElement json,
+        Definition? owner = null,
+        string? opPath = null)
+    {
+        FeatureState features = state.Features;
+        if (json.OptionalBoolean("reset") == true)
+        {
+            features.AreaPresentationOverrides.Remove(area.QualifiedId);
+            features.PresentationRevision++;
+            return null;
+        }
+
+        string? wallSetId = null;
+        bool hasWallSet = json.TryGetProperty("wall_set", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String;
+        if (hasWallSet)
+        {
+            Definition? wsDef = owner is not null && opPath is not null
+                ? rules.TryReference(owner, $"{opPath}.wall_set")
+                : rules.Find(DefinitionTypes.Asset, wsEl.GetString()!, out _);
+            if (wsDef is null)
+            {
+                return $"set_area_presentation wall_set '{wsEl.GetString()}' was not found.";
+            }
+
+            if (Media.Problem("wall_set", wsDef) is string wsProblem)
+            {
+                return $"set_area_presentation wall_set '{wsDef.QualifiedId}': {wsProblem}";
+            }
+
+            wallSetId = wsDef.QualifiedId;
+        }
+
+        string? wallStyle = null;
+        bool hasWallStyle = json.TryGetProperty("wall_style", out JsonElement styleEl) && styleEl.ValueKind == JsonValueKind.String;
+        if (hasWallStyle)
+        {
+            wallStyle = styleEl.GetString()!;
+            if (wallStyle is not ("slab" or "sprite_quads"))
+            {
+                return $"set_area_presentation wall_style must be 'slab' or 'sprite_quads', not '{wallStyle}'.";
+            }
+        }
+
+        Dictionary<string, string>? wallSlots = null;
+        bool hasWallSlots = json.TryGetProperty("wall_slots", out JsonElement slotsEl) && slotsEl.ValueKind == JsonValueKind.Object;
+        if (hasWallSlots)
+        {
+            wallSlots = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in slotsEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.String)
+                {
+                    return $"set_area_presentation wall_slots.{prop.Name} must be text.";
+                }
+
+                wallSlots[prop.Name] = prop.Value.GetString()!;
+            }
+        }
+
+        string? view2dSheetId = null;
+        bool hasView2dSheet = json.TryGetProperty("view_2d_sheet", out JsonElement sheetEl) && sheetEl.ValueKind == JsonValueKind.String;
+        if (hasView2dSheet)
+        {
+            Definition? sheetDef = owner is not null && opPath is not null
+                ? rules.TryReference(owner, $"{opPath}.view_2d_sheet")
+                : rules.Find(DefinitionTypes.Asset, sheetEl.GetString()!, out _);
+            if (sheetDef is null)
+            {
+                return $"set_area_presentation view_2d_sheet '{sheetEl.GetString()}' was not found.";
+            }
+
+            if (Media.Problem("tileset", sheetDef) is string sheetProblem)
+            {
+                return $"set_area_presentation view_2d_sheet '{sheetDef.QualifiedId}': {sheetProblem}";
+            }
+
+            view2dSheetId = sheetDef.QualifiedId;
+        }
+
+        string? view2dFallbackId = null;
+        bool hasView2dFallback = json.TryGetProperty("view_2d_fallback", out JsonElement fbEl) && fbEl.ValueKind == JsonValueKind.String;
+        if (hasView2dFallback)
+        {
+            Definition? fbDef = owner is not null && opPath is not null
+                ? rules.TryReference(owner, $"{opPath}.view_2d_fallback")
+                : rules.Find(DefinitionTypes.Asset, fbEl.GetString()!, out _);
+            if (fbDef is null)
+            {
+                return $"set_area_presentation view_2d_fallback '{fbEl.GetString()}' was not found.";
+            }
+
+            if (Media.Problem("picture", fbDef) is string fbProblem)
+            {
+                return $"set_area_presentation view_2d_fallback '{fbDef.QualifiedId}': {fbProblem}";
+            }
+
+            view2dFallbackId = fbDef.QualifiedId;
+        }
+
+        int? view2dFallbackFrame = null;
+        bool hasView2dFallbackFrame = json.TryGetProperty("view_2d_fallback_frame", out JsonElement fbfEl) && fbfEl.ValueKind == JsonValueKind.Number;
+        if (hasView2dFallbackFrame)
+        {
+            if (!fbfEl.TryGetInt32(out int frame) || frame < 0)
+            {
+                return "set_area_presentation view_2d_fallback_frame must be a non-negative integer.";
+            }
+
+            view2dFallbackFrame = frame;
+        }
+
+        string? mapAreaId = null;
+        bool hasMapArea = json.TryGetProperty("map_area", out JsonElement mapEl) && mapEl.ValueKind == JsonValueKind.String;
+        if (hasMapArea)
+        {
+            Definition? mapDef = owner is not null && opPath is not null
+                ? rules.TryReference(owner, $"{opPath}.map_area")
+                : rules.Find(DefinitionTypes.Area, mapEl.GetString()!, out _);
+            if (mapDef is null)
+            {
+                return $"set_area_presentation map_area '{mapEl.GetString()}' was not found.";
+            }
+
+            mapAreaId = mapDef.QualifiedId;
+        }
+
+        AreaPresentationOverride entry = features.AreaPresentationOverrides.TryGetValue(area.QualifiedId, out AreaPresentationOverride? existing)
+            ? existing.Copy()
+            : new AreaPresentationOverride();
+
+        if (json.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in clearEl.EnumerateArray())
+            {
+                switch (item.GetString())
+                {
+                    case "wall_set": entry.WallSetId = null; break;
+                    case "wall_style": entry.WallStyle = null; break;
+                    case "wall_slots": entry.WallSlots = null; break;
+                    case "view_2d_sheet": entry.View2dSheetId = null; break;
+                    case "view_2d_fallback": entry.View2dFallbackId = null; break;
+                    case "view_2d_fallback_frame": entry.View2dFallbackFrame = null; break;
+                    case "map_area": entry.MapAreaId = null; break;
+                }
+            }
+        }
+
+        if (hasWallSet) entry.WallSetId = wallSetId;
+        if (hasWallStyle) entry.WallStyle = wallStyle;
+        if (hasWallSlots) entry.WallSlots = wallSlots!.Count > 0 ? wallSlots : null;
+        if (hasView2dSheet) entry.View2dSheetId = view2dSheetId;
+        if (hasView2dFallback) entry.View2dFallbackId = view2dFallbackId;
+        if (hasView2dFallbackFrame) entry.View2dFallbackFrame = view2dFallbackFrame;
+        if (hasMapArea) entry.MapAreaId = mapAreaId;
+
+        if (entry.IsEmpty)
+        {
+            features.AreaPresentationOverrides.Remove(area.QualifiedId);
+        }
+        else
+        {
+            features.AreaPresentationOverrides[area.QualifiedId] = entry;
+        }
+
+        features.PresentationRevision++;
+        return null;
     }
 
     private static void ApplySetAtmosphere(DomainContext context, JsonElement json)

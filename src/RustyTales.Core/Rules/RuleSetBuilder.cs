@@ -759,6 +759,20 @@ public sealed partial class RuleSetBuilder
                 Error(definition, "operation.take-item", path, "take_item needs either \"place\" (opaque EntityPlace handle) or \"item\" (item definition ID).");
             }
 
+            if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "set_picture")
+            {
+                bool hasPic = element.TryGetProperty("picture", out _);
+                bool clearPic = element.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+                if (!hasPic && !clearPic)
+                {
+                    Error(definition, "operation.set-picture", path, "set_picture needs either \"picture\" (asset ID) or \"clear\": true.");
+                }
+                else if (hasPic && clearPic)
+                {
+                    Error(definition, "operation.set-picture", $"{path}.clear", "set_picture cannot specify both \"picture\" and \"clear\": true.");
+                }
+            }
+
             if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "grant_budget"
                 && _rules.References.TryGetValue((definition, $"{path}.track"), out Definition? resource)
                 && resource.Type != DefinitionTypes.Track)

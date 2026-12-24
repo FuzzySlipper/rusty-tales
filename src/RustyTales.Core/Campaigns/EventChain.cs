@@ -23,18 +23,36 @@ public sealed class EventChain(CampaignRunner runner)
 
     private int _activeRunDepth;
     private int _activeRunSteps;
+    private int _unwindFloor;
 
     private CampaignState State => runner.State;
 
     private RuleSet Rules => runner.Rules;
 
-    /// <summary>Runs the queued events, in order, while nothing waits and the adventure goes on.</summary>
+    /// <summary>Whether there are queued events or saved subroutine return frames waiting to resume.</summary>
+    internal bool HasContinuations => State.PendingEvents.Count > 0 || State.CallStack.Count > 0;
+
+    /// <summary>Bottom call-stack index that the active <see cref="Run"/> may unwind to.</summary>
+    internal int UnwindFloor => _unwindFloor;
+
+    /// <summary>Runs the queued events and resumes any saved call-stack continuations while nothing waits and the adventure goes on.</summary>
     internal void RunQueued(DiceRoller dice, List<PlayFact> facts)
     {
-        while (!State.Ended && !runner.NeedsPlayer() && State.PendingEvents.Count > 0)
+        while (!State.Ended && !runner.NeedsPlayer() && HasContinuations)
         {
-            Definition next = State.PendingEvents[0];
-            State.PendingEvents.RemoveAt(0);
+            Definition next;
+            if (State.PendingEvents.Count > 0)
+            {
+                next = State.PendingEvents[0];
+                State.PendingEvents.RemoveAt(0);
+            }
+            else
+            {
+                int top = State.CallStack.Count - 1;
+                next = State.CallStack[top];
+                State.CallStack.RemoveAt(top);
+            }
+
             runner.Separately(() => Run(next, dice, facts));
         }
     }
@@ -48,6 +66,8 @@ public sealed class EventChain(CampaignRunner runner)
         }
 
         _activeRunDepth++;
+        int previousFloor = _unwindFloor;
+        _unwindFloor = _activeRunDepth == 1 ? 0 : State.CallStack.Count;
         try
         {
             Definition? current = start;
@@ -75,10 +95,17 @@ public sealed class EventChain(CampaignRunner runner)
                 }
 
                 current = Step(current, dice, facts);
+                if (current is null && !State.Ended && !runner.NeedsPlayer() && State.PendingEvents.Count == 0 && State.CallStack.Count > _unwindFloor)
+                {
+                    int top = State.CallStack.Count - 1;
+                    current = State.CallStack[top];
+                    State.CallStack.RemoveAt(top);
+                }
             }
         }
         finally
         {
+            _unwindFloor = previousFloor;
             _activeRunDepth--;
             if (_activeRunDepth == 0)
             {
@@ -87,20 +114,31 @@ public sealed class EventChain(CampaignRunner runner)
         }
     }
 
-    /// <summary>Shows the event's picture, plays its sound and starts its music, as it begins.</summary>
+    /// <summary>Shows or clears the event's picture, plays its sound and starts its music, as it begins.</summary>
     private void Present(Definition evt, List<PlayFact> facts)
     {
+        bool clearPicture = string.Equals(evt.Json.GetProperty("kind").GetString(), "picture", StringComparison.Ordinal)
+            && evt.Json.TryGetProperty("clear", out JsonElement clearEl)
+            && clearEl.ValueKind == JsonValueKind.True;
         Definition? picture = evt.Json.TryGetProperty("picture", out _) ? Rules.Reference(evt, "$.picture") : null;
         Definition? sound = evt.Json.TryGetProperty("sound", out _) ? Rules.Reference(evt, "$.sound") : null;
         Definition? music = evt.Json.TryGetProperty("music", out _) ? Rules.Reference(evt, "$.music") : null;
-        if (picture is null && sound is null && music is null)
+        if (!clearPicture && picture is null && sound is null && music is null)
         {
             return;
         }
 
-        State.Picture = picture ?? State.Picture;
+        if (clearPicture)
+        {
+            State.Picture = null;
+        }
+        else if (picture is not null)
+        {
+            State.Picture = picture;
+        }
+
         State.Music = music ?? State.Music;
-        facts.Add(new MediaFact(picture, sound, music));
+        facts.Add(new MediaFact(picture, sound, music, clearPicture));
     }
 
     /// <summary>Runs one event and returns the next, or null when the chain stops here.</summary>

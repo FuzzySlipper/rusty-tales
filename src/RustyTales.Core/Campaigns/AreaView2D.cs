@@ -61,20 +61,32 @@ public static class AreaView2D
         int y,
         Facing facing)
     {
-        if (!area.Json.TryGetProperty("view_2d", out JsonElement view2d) || view2d.ValueKind != JsonValueKind.Object)
+        AreaPresentationOverride? ov = runner is null ? null : AreaPresentation.OverrideOf(runner.State, area);
+        Definition provider = ov?.MapAreaId is string mapAreaId
+            && rules.Find(DefinitionTypes.Area, mapAreaId, out _) is Definition mappedArea
+            && mappedArea.Json.TryGetProperty("view_2d", out JsonElement mappedView2d)
+            && mappedView2d.ValueKind == JsonValueKind.Object
+                ? mappedArea
+                : area;
+
+        bool hasAuthoredView2d = provider.Json.TryGetProperty("view_2d", out JsonElement view2d) && view2d.ValueKind == JsonValueKind.Object;
+        if (!hasAuthoredView2d && ov?.View2dFallbackId is null && !(ov?.View2dSheetId is not null && ov.View2dFallbackFrame is not null))
         {
             return null;
         }
 
-        if (view2d.TryGetProperty("when", out _) && runner is not null && !runner.IsTrue(area, "$.view_2d.when"))
+        if (hasAuthoredView2d && view2d.TryGetProperty("when", out _) && runner is not null && !runner.IsTrue(provider, "$.view_2d.when"))
         {
             return null;
         }
 
         string facingKey = Facings.Name(facing);
-        Definition? areaSheet = rules.TryReference(area, "$.view_2d.sheet");
+        Definition? areaSheet = ov?.View2dSheetId is string overrideSheetId
+            && rules.Find(DefinitionTypes.Asset, overrideSheetId, out _) is Definition overrideSheet
+                ? overrideSheet
+                : (hasAuthoredView2d ? rules.TryReference(provider, "$.view_2d.sheet") : null);
 
-        if (view2d.TryGetProperty("cells", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
+        if (hasAuthoredView2d && view2d.TryGetProperty("cells", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
         {
             int index = 0;
             foreach (JsonElement cell in cells.EnumerateArray())
@@ -88,7 +100,7 @@ public static class AreaView2D
                     if (cell.TryGetProperty("views", out JsonElement views)
                         && views.ValueKind == JsonValueKind.Object
                         && views.TryGetProperty(facingKey, out _)
-                        && rules.TryReference(area, $"$.view_2d.cells[{index}].views.{facingKey}") is Definition viewAsset)
+                        && rules.TryReference(provider, $"$.view_2d.cells[{index}].views.{facingKey}") is Definition viewAsset)
                     {
                         return new ResolvedView2D(viewAsset, null);
                     }
@@ -98,7 +110,9 @@ public static class AreaView2D
                         && frames.TryGetProperty(facingKey, out JsonElement frameEl)
                         && frameEl.ValueKind == JsonValueKind.Number)
                     {
-                        Definition? cellSheet = rules.TryReference(area, $"$.view_2d.cells[{index}].sheet") ?? areaSheet;
+                        Definition? cellSheet = ov?.View2dSheetId is not null
+                            ? areaSheet
+                            : (rules.TryReference(provider, $"$.view_2d.cells[{index}].sheet") ?? areaSheet);
                         if (cellSheet is not null)
                         {
                             return new ResolvedView2D(cellSheet, frameEl.GetInt32());
@@ -112,13 +126,26 @@ public static class AreaView2D
             }
         }
 
-        if (view2d.TryGetProperty("fallback", out _)
-            && rules.TryReference(area, "$.view_2d.fallback") is Definition fallbackAsset)
+        if (ov?.View2dFallbackId is string overrideFallbackId
+            && rules.Find(DefinitionTypes.Asset, overrideFallbackId, out _) is Definition overrideFallback)
+        {
+            return new ResolvedView2D(overrideFallback, null);
+        }
+
+        if (areaSheet is not null && ov?.View2dFallbackFrame is int overrideFallbackFrame)
+        {
+            return new ResolvedView2D(areaSheet, overrideFallbackFrame);
+        }
+
+        if (hasAuthoredView2d
+            && view2d.TryGetProperty("fallback", out _)
+            && rules.TryReference(provider, "$.view_2d.fallback") is Definition fallbackAsset)
         {
             return new ResolvedView2D(fallbackAsset, null);
         }
 
         if (areaSheet is not null
+            && hasAuthoredView2d
             && view2d.TryGetProperty("fallback_frame", out JsonElement fallbackFrame)
             && fallbackFrame.ValueKind == JsonValueKind.Number)
         {

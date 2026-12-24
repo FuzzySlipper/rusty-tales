@@ -125,7 +125,8 @@ public static class AreaBuildKey
             : "";
         IReadOnlyList<string> cutawayRoofs = runner.Grid.ActiveCutawayRoofs(area);
         string roofsKey = cutawayRoofs.Count > 0 ? string.Join(',', cutawayRoofs) : "";
-        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{tileOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}@{roofsKey}";
+        string presKey = AreaPresentation.CacheKey(state, area);
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{tileOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}@{roofsKey}@{presKey}";
     }
 
     /// <summary>
@@ -144,7 +145,8 @@ public static class AreaBuildKey
                 .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => $"{entry.Key}={entry.Value.JambSurface}"))
             : "";
-        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{jambOverridesKey}";
+        string presKey = AreaPresentation.CacheKey(state, area);
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{jambOverridesKey}@{presKey}";
     }
 }
 

@@ -1186,6 +1186,7 @@ internal sealed class SessionProjectionCache
         h = Mix(h, (ulong)state.ClosedCells.Count);
         h = Mix(h, (ulong)state.TileOverrides.Count);
         h = Mix(h, (ulong)state.Features.ObjectStates.Count);
+        h = Mix(h, state.Features.PresentationRevision);
         h = Mix(h, (ulong)state.Values.CampaignMaps.Count);
         h = Mix(h, (ulong)state.Values.CampaignBitsets.Count);
         return h;

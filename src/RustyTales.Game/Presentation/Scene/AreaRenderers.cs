@@ -95,12 +95,12 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
     {
         RuleSet rules = ctx.Rules;
         Definition area = ctx.Area;
-        Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+        Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, ctx.Runner.State, area);
         SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(ctx.Set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
         bool includeCeiling = !hasSky && scene.View == AreaViewMode.FirstPerson;
-        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
+        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet, AreaPresentation.EffectiveWallStyleName(ctx.Runner.State, area));
         bool spriteQuads = wallStyle == AreaWallStyle.SpriteQuads;
         bool separateFlats = spriteQuads || (art is not null && art.AlphaMode != MaterialAlphaMode.Opaque);
         AreaGeometry geometry = AreaMesh.Build(
@@ -333,7 +333,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         ModuleSet set = ctx.Set;
         CampaignRunner runner = ctx.Runner;
         Definition area = ctx.Area;
-        string areaKey = $"{scene.View}|{AreaBuildKey.AreaIdentity(set, runner, area)}";
+        string areaKey = $"{scene.View}|{AreaBuildKey.AreaIdentity(set, runner, area)}|{AreaPresentation.CacheKey(runner.State, area)}";
         if (areaKey != _chunkAreaKey)
         {
             Leave();
@@ -354,7 +354,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 
             if (scene.View == AreaViewMode.FirstPerson)
             {
-                Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+                Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, runner.State, area);
                 SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
                 _chunkWallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
                 _chunkWallMaterial = wallArt?.Material ?? _chunkTileMaterial;
@@ -601,12 +601,13 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
             return;
         }
 
-        Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+        Definition? wallSet = AreaPresentation.EffectiveWallSet(rules, runner.State, area);
         SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
         Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
-        bool hasMap = area.Json.TryGetProperty("map", out _);
+        Definition mapSource = AreaPresentation.EffectiveMapSource(rules, runner.State, area);
+        bool hasMap = mapSource.Json.TryGetProperty("map", out _);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
-        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet);
+        AreaWallStyle wallStyle = AreaMaterials.ResolveWallStyle(area, wallSet, AreaPresentation.EffectiveWallStyleName(runner.State, area));
         bool spriteQuads = hasMap && wallStyle == AreaWallStyle.SpriteQuads;
         bool separateFlats = hasMap && (spriteQuads || (wallArt is not null && wallArt.AlphaMode != MaterialAlphaMode.Opaque));
         AreaGeometry wallGeo = hasMap
@@ -728,14 +729,14 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
 internal static class AreaMaterials
 {
     /// <summary>Resolves the effective edge-wall style (<c>area.wall_style</c>, else <c>wall_set.wall_style</c>, else <see cref="AreaWallStyle.Slab"/>).</summary>
-    public static AreaWallStyle ResolveWallStyle(Definition area, Definition? wallSet)
+    public static AreaWallStyle ResolveWallStyle(Definition area, Definition? wallSet, string? styleOverride = null)
     {
-        string? raw = null;
-        if (area.Json.TryGetProperty("wall_style", out JsonElement areaStyle) && areaStyle.ValueKind == JsonValueKind.String)
+        string? raw = !string.IsNullOrWhiteSpace(styleOverride) ? styleOverride : null;
+        if (raw is null && area.Json.TryGetProperty("wall_style", out JsonElement areaStyle) && areaStyle.ValueKind == JsonValueKind.String)
         {
             raw = areaStyle.GetString();
         }
-        else if (wallSet is not null && wallSet.Json.TryGetProperty("wall_style", out JsonElement wsStyle) && wsStyle.ValueKind == JsonValueKind.String)
+        else if (raw is null && wallSet is not null && wallSet.Json.TryGetProperty("wall_style", out JsonElement wsStyle) && wsStyle.ValueKind == JsonValueKind.String)
         {
             raw = wsStyle.GetString();
         }

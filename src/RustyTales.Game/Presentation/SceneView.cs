@@ -599,9 +599,9 @@ internal sealed class SceneView : IDisposable
                     id => LiveLook(rules, session.Set, state, pending, live, id),
                     key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? new CombatLook(rules, session.Set, sprite!, NoWardrobe) : null,
                     field,
-                    Floor(rules, session.Set, state.Area),
+                    Floor(rules, session.Set, state, state.Area),
                     CombatBackdrop(rules, session.Set, state, pending.Event),
-                    RoomWalls(rules, session.Set, state.Area),
+                    RoomWalls(rules, session.Set, state, state.Area),
                     facts,
                     tiledFloor,
                     jointAttachments,
@@ -3514,27 +3514,25 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>The area's wall set floor, which combat in the area stands on.</summary>
-    private (Material Material, UvRect Frame)? Floor(RuleSet rules, ModuleSet set, Definition area)
+    private (Material Material, UvRect Frame)? Floor(RuleSet rules, ModuleSet set, CampaignState state, Definition area)
     {
-        if (!area.Json.TryGetProperty("wall_set", out _))
+        if (AreaPresentation.EffectiveWallSet(rules, state, area) is not Definition wallSet)
         {
             return null;
         }
 
-        Definition wallSet = rules.Reference(area, "$.wall_set");
         Dictionary<string, UvRect> frames = SceneArt.Regions(wallSet, rules.ImageSizes[wallSet]);
         return frames.TryGetValue("floor", out UvRect floor) && _art.ArtFor(set, wallSet) is SceneArt.Art art ? (art.GetOpaqueMaterial(_engine.Graphics), floor) : null;
     }
 
     /// <summary>The area's wall and cap frames for perimeter walls around an orthographic tactical arena.</summary>
-    private (Material Material, UvRect Wall, UvRect? Cap)? RoomWalls(RuleSet rules, ModuleSet set, Definition area)
+    private (Material Material, UvRect Wall, UvRect? Cap)? RoomWalls(RuleSet rules, ModuleSet set, CampaignState state, Definition area)
     {
-        if (!area.Json.TryGetProperty("wall_set", out _))
+        if (AreaPresentation.EffectiveWallSet(rules, state, area) is not Definition wallSet)
         {
             return null;
         }
 
-        Definition wallSet = rules.Reference(area, "$.wall_set");
         Dictionary<string, UvRect> frames = SceneArt.Regions(wallSet, rules.ImageSizes[wallSet]);
         if (!frames.TryGetValue("wall", out UvRect wall) || _art.ArtFor(set, wallSet) is not SceneArt.Art art)
         {
@@ -3557,9 +3555,8 @@ internal sealed class SceneView : IDisposable
             return (pictureArt.Material, new UvRect(0, 0, 1, 1), false);
         }
 
-        if (state.Area.Json.TryGetProperty("wall_set", out _))
+        if (AreaPresentation.EffectiveWallSet(rules, state, state.Area) is Definition wallSet)
         {
-            Definition wallSet = rules.Reference(state.Area, "$.wall_set");
             Dictionary<string, UvRect> frames = SceneArt.Regions(wallSet, rules.ImageSizes[wallSet]);
             if (frames.TryGetValue("wall", out UvRect wall) && _art.ArtFor(set, wallSet) is SceneArt.Art wallArt)
             {

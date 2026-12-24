@@ -1867,16 +1867,17 @@ public sealed class GridExploration(CampaignRunner runner)
     /// <summary>The area's map as written (or generated), before the party's discoveries; <see cref="PlayerMap"/> is the map as the party knows it.</summary>
     public AreaMap Map(Definition area)
     {
-        if (!area.Json.TryGetProperty("map", out _)
-            && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+        Definition mapSource = AreaPresentation.EffectiveMapSource(Rules, State, area);
+        if (!mapSource.Json.TryGetProperty("map", out _)
+            && Rules.AreaTilemaps.TryGetValue(mapSource, out ResolvedTilemap? tilemap)
             && (tilemap.HasConditionalPassability
                 || State.HasOpenedCellsIn(area)
                 || State.HasClosedCellsIn(area)
                 || State.HasTileOverridesIn(area)
-                || (area == State.Area && AutoTiler.IsTopDownView(area) && ActiveTransportTerrain() == "all")))
+                || (area == State.Area && AutoTiler.IsTopDownView(mapSource) && ActiveTransportTerrain() == "all")))
         {
-            bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
-            (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);
+            bool wrap = mapSource.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+            (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(mapSource);
             return AreaMap.FromPassabilityLive(
                 tilemap.Width,
                 tilemap.Height,
@@ -1890,10 +1891,10 @@ public sealed class GridExploration(CampaignRunner runner)
                 tilemap.HasDirectionalPassability ? tilemap.DirectionalEdge : null);
         }
 
-        if (!_maps.TryGetValue(area, out AreaMap? map))
+        if (!_maps.TryGetValue(mapSource, out AreaMap? map))
         {
-            map = AutoTiler.MapOf(Rules, area);
-            _maps[area] = map;
+            map = AutoTiler.MapOf(Rules, mapSource);
+            _maps[mapSource] = map;
         }
 
         return map;

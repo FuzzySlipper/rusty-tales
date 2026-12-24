@@ -623,6 +623,44 @@ public sealed class AtmosphereOverride
     public AtmosphereOverride Copy() => (AtmosphereOverride)MemberwiseClone();
 }
 
+/// <summary>Saved runtime presentation override for an area set by <c>set_area_presentation</c> (#12268).</summary>
+public sealed class AreaPresentationOverride
+{
+    public string? WallSetId { get; set; }
+
+    public string? WallStyle { get; set; }
+
+    public Dictionary<string, string>? WallSlots { get; set; }
+
+    public string? View2dSheetId { get; set; }
+
+    public string? View2dFallbackId { get; set; }
+
+    public int? View2dFallbackFrame { get; set; }
+
+    public string? MapAreaId { get; set; }
+
+    public bool IsEmpty =>
+        WallSetId is null
+        && WallStyle is null
+        && (WallSlots is null || WallSlots.Count == 0)
+        && View2dSheetId is null
+        && View2dFallbackId is null
+        && View2dFallbackFrame is null
+        && MapAreaId is null;
+
+    public AreaPresentationOverride Copy() => new()
+    {
+        WallSetId = WallSetId,
+        WallStyle = WallStyle,
+        WallSlots = WallSlots is null ? null : new Dictionary<string, string>(WallSlots, StringComparer.Ordinal),
+        View2dSheetId = View2dSheetId,
+        View2dFallbackId = View2dFallbackId,
+        View2dFallbackFrame = View2dFallbackFrame,
+        MapAreaId = MapAreaId,
+    };
+}
+
 /// <summary>A saved stamp of an fx definition's decals (and its lights and emitters) at a cell, from <c>set_decal</c>.</summary>
 public sealed record ScriptDecal(string Fx, int X, int Y, double Rotation);
 
@@ -792,6 +830,9 @@ public sealed class FeatureState
     /// <summary>Runtime atmosphere overrides set by <c>set_atmosphere</c>, keyed by the area's qualified ID.</summary>
     public Dictionary<string, AtmosphereOverride> AtmosphereOverrides { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Runtime area presentation overrides (wall set, wall style, wall slots, view_2d sheet/fallback, presentation map area) set by <c>set_area_presentation</c>, keyed by area qualified ID (#12268).</summary>
+    public Dictionary<string, AreaPresentationOverride> AreaPresentationOverrides { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Saved fx decal stamps placed by <c>set_decal</c>, keyed by "module:area@decalId".</summary>
     public Dictionary<string, ScriptDecal> ScriptDecals { get; } = new(StringComparer.Ordinal);
 
@@ -933,7 +974,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_edits", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -955,6 +996,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteObjectTransforms(writer, state.ObjectTransforms);
         WriteLightOverrides(writer, state.LightOverrides);
         WriteAtmosphereOverrides(writer, state.AtmosphereOverrides);
+        WriteAreaPresentationOverrides(writer, state.AreaPresentationOverrides);
         WriteScriptDecals(writer, state.ScriptDecals);
         WriteFigureHiddenParts(writer, state.FigureHiddenParts);
         WriteFigureClipOverrides(writer, state.FigureClipOverrides);
@@ -1098,6 +1140,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadObjectTransforms(json, state.ObjectTransforms, context);
         ReadLightOverrides(json, state.LightOverrides);
         ReadAtmosphereOverrides(json, state.AtmosphereOverrides);
+        ReadAreaPresentationOverrides(json, state.AreaPresentationOverrides, rules, context);
         ReadScriptDecals(json, state.ScriptDecals);
         ReadFigureHiddenParts(json, state.FigureHiddenParts);
         ReadFigureClipOverrides(json, state.FigureClipOverrides);
@@ -3055,6 +3098,184 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             }
 
             overrides[area.Name] = entry;
+        }
+    }
+
+    private static void WriteAreaPresentationOverrides(Utf8JsonWriter writer, Dictionary<string, AreaPresentationOverride> overrides)
+    {
+        if (overrides.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("area_presentation_overrides");
+        foreach ((string area, AreaPresentationOverride entry) in overrides.OrderBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (entry.IsEmpty)
+            {
+                continue;
+            }
+
+            writer.WriteStartObject(area);
+            if (entry.WallSetId is not null)
+            {
+                writer.WriteString("wall_set", entry.WallSetId);
+            }
+
+            if (entry.WallStyle is not null)
+            {
+                writer.WriteString("wall_style", entry.WallStyle);
+            }
+
+            if (entry.WallSlots is { Count: > 0 })
+            {
+                writer.WriteStartObject("wall_slots");
+                foreach ((string slot, string value) in entry.WallSlots.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    writer.WriteString(slot, value);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (entry.View2dSheetId is not null)
+            {
+                writer.WriteString("view_2d_sheet", entry.View2dSheetId);
+            }
+
+            if (entry.View2dFallbackId is not null)
+            {
+                writer.WriteString("view_2d_fallback", entry.View2dFallbackId);
+            }
+
+            if (entry.View2dFallbackFrame is int frame)
+            {
+                writer.WriteNumber("view_2d_fallback_frame", frame);
+            }
+
+            if (entry.MapAreaId is not null)
+            {
+                writer.WriteString("map_area", entry.MapAreaId);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void ReadAreaPresentationOverrides(
+        JsonElement json,
+        Dictionary<string, AreaPresentationOverride> overrides,
+        RuleSet rules,
+        StateReadContext context)
+    {
+        if (!json.TryGetProperty("area_presentation_overrides", out JsonElement element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (JsonProperty area in element.EnumerateObject())
+        {
+            if (area.Value.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            if (rules.Find(DefinitionTypes.Area, area.Name, out string? areaProblem) is null)
+            {
+                context.Dropped($"$.area_presentation_overrides.{area.Name}", areaProblem!);
+                continue;
+            }
+
+            AreaPresentationOverride entry = new();
+            if (area.Value.TryGetProperty("wall_set", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String)
+            {
+                string wsId = wsEl.GetString()!;
+                if (rules.Find(DefinitionTypes.Asset, wsId, out string? p) is Definition wsDef)
+                {
+                    entry.WallSetId = wsDef.QualifiedId;
+                }
+                else
+                {
+                    context.Dropped($"$.area_presentation_overrides.{area.Name}.wall_set", p!);
+                }
+            }
+
+            if (area.Value.TryGetProperty("wall_style", out JsonElement styleEl) && styleEl.ValueKind == JsonValueKind.String)
+            {
+                string style = styleEl.GetString()!;
+                if (style is "slab" or "sprite_quads")
+                {
+                    entry.WallStyle = style;
+                }
+            }
+
+            if (area.Value.TryGetProperty("wall_slots", out JsonElement slotsEl) && slotsEl.ValueKind == JsonValueKind.Object)
+            {
+                Dictionary<string, string> slots = new(StringComparer.Ordinal);
+                foreach (JsonProperty sp in slotsEl.EnumerateObject())
+                {
+                    if (sp.Value.ValueKind == JsonValueKind.String)
+                    {
+                        slots[sp.Name] = sp.Value.GetString()!;
+                    }
+                }
+
+                if (slots.Count > 0)
+                {
+                    entry.WallSlots = slots;
+                }
+            }
+
+            if (area.Value.TryGetProperty("view_2d_sheet", out JsonElement sheetEl) && sheetEl.ValueKind == JsonValueKind.String)
+            {
+                string sheetId = sheetEl.GetString()!;
+                if (rules.Find(DefinitionTypes.Asset, sheetId, out string? p) is Definition sheetDef)
+                {
+                    entry.View2dSheetId = sheetDef.QualifiedId;
+                }
+                else
+                {
+                    context.Dropped($"$.area_presentation_overrides.{area.Name}.view_2d_sheet", p!);
+                }
+            }
+
+            if (area.Value.TryGetProperty("view_2d_fallback", out JsonElement fbEl) && fbEl.ValueKind == JsonValueKind.String)
+            {
+                string fbId = fbEl.GetString()!;
+                if (rules.Find(DefinitionTypes.Asset, fbId, out string? p) is Definition fbDef)
+                {
+                    entry.View2dFallbackId = fbDef.QualifiedId;
+                }
+                else
+                {
+                    context.Dropped($"$.area_presentation_overrides.{area.Name}.view_2d_fallback", p!);
+                }
+            }
+
+            if (area.Value.TryGetProperty("view_2d_fallback_frame", out JsonElement fbfEl) && fbfEl.ValueKind == JsonValueKind.Number && fbfEl.TryGetInt32(out int frame) && frame >= 0)
+            {
+                entry.View2dFallbackFrame = frame;
+            }
+
+            if (area.Value.TryGetProperty("map_area", out JsonElement mapEl) && mapEl.ValueKind == JsonValueKind.String)
+            {
+                string mapId = mapEl.GetString()!;
+                if (rules.Find(DefinitionTypes.Area, mapId, out string? p) is Definition mapDef)
+                {
+                    entry.MapAreaId = mapDef.QualifiedId;
+                }
+                else
+                {
+                    context.Dropped($"$.area_presentation_overrides.{area.Name}.map_area", p!);
+                }
+            }
+
+            if (!entry.IsEmpty)
+            {
+                overrides[area.Name] = entry;
+            }
         }
     }
 

@@ -550,7 +550,7 @@ public sealed partial class CampaignRunner
     private void RunRest(CommandRest rest, DiceRoller dice, List<PlayFact> facts)
     {
         string verb = SplitWords(rest.Text) is [string first, ..] ? first.ToLowerInvariant() : "";
-        if (!_state.Ended && !NeedsPlayer() && _state.PendingEvents.Count > 0)
+        if (!_state.Ended && !NeedsPlayer() && Chain.HasContinuations)
         {
             Chain.RunQueued(dice, facts);
             PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -590,7 +590,7 @@ public sealed partial class CampaignRunner
     /// <summary>The rest of a command that began an activity, now that it has ended. It waits if time stopped.</summary>
     private void FinishCommand(CommandRest rest, ITalesRandom random, List<PlayFact> facts)
     {
-        while (!Halted && !_state.Ended && (!rest.Passed || (_state.PendingEvents.Count > 0 && !NeedsPlayer())))
+        while (!Halted && !_state.Ended && (!rest.Passed || (Chain.HasContinuations && !NeedsPlayer())))
         {
             // What the activity refused is not the command's, whether or not time stopped in between.
             List<PlayFact> said = [];

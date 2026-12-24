@@ -201,6 +201,62 @@ internal static class WorldScriptQueries
             new ScriptField("ids", ExprType.Text, "Character IDs, in order.", List: true),
             (context, args) => WitnessesOf(CampaignContext.Of(context), args),
             OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "area_presentation",
+            "Returns an area's current effective presentation (wall_set, wall_style, view_2d_sheet, view_2d_fallback, view_2d_fallback_frame, map_area, and wall_slots), combining authored defaults with any saved set_area_presentation override. area defaults to the party's current area.",
+            "const pres = world.area_presentation(); if (pres.view_2d_sheet) say(pres.view_2d_sheet);",
+            [new("area", OptionalText)],
+            ScriptField.RecordOf("presentation", AreaPresentationInfo, "The effective presentation state for the area."),
+            (context, args) => AreaPresentationOf(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+    }
+
+    public static ScriptRecord AreaPresentationInfo { get; } = new(
+        "WorldAreaPresentation",
+        "An area's effective presentation (authored defaults overlaid with any runtime set_area_presentation override).",
+        [
+            new("area", ExprType.Text, "The area's qualified ID."),
+            new("wall_set", ExprType.Text, "Effective wall_set asset ID, or null.", Nullable: true),
+            new("wall_style", ExprType.Text, "Runtime wall_style override (\"slab\" or \"sprite_quads\"), or null when using authored style.", Nullable: true),
+            new("view_2d_sheet", ExprType.Text, "Effective view_2d sheet asset ID, or null.", Nullable: true),
+            new("view_2d_fallback", ExprType.Text, "Effective view_2d fallback picture asset ID, or null.", Nullable: true),
+            new("view_2d_fallback_frame", ExprType.Number, "Effective view_2d fallback frame index, or null.", Nullable: true),
+            new("map_area", ExprType.Text, "Swapped presentation map area ID, or null when using the area's own map.", Nullable: true),
+            new("overridden", ExprType.Boolean, "True when the area currently has a saved runtime presentation override."),
+        ]);
+
+    private static ScriptArg AreaPresentationOf(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[0], "world.area_presentation");
+        AreaPresentationOverride? ov = AreaPresentation.OverrideOf(campaign.Campaign, area);
+        Definition? wallSet = AreaPresentation.EffectiveWallSet(campaign.Rules, campaign.Campaign, area);
+        Definition provider = ov?.MapAreaId is string mId
+            && campaign.Rules.Find(DefinitionTypes.Area, mId, out _) is Definition mArea
+            && mArea.Json.TryGetProperty("view_2d", out _)
+                ? mArea
+                : area;
+        string? sheetId = ov?.View2dSheetId
+            ?? (provider.Json.TryGetProperty("view_2d", out _) ? campaign.Rules.TryReference(provider, "$.view_2d.sheet")?.QualifiedId : null);
+        string? fallbackId = ov?.View2dFallbackId
+            ?? (provider.Json.TryGetProperty("view_2d", out _) ? campaign.Rules.TryReference(provider, "$.view_2d.fallback")?.QualifiedId : null);
+        int? fallbackFrame = ov?.View2dFallbackFrame
+            ?? (provider.Json.TryGetProperty("view_2d", out JsonElement v2d)
+                && v2d.ValueKind == JsonValueKind.Object
+                && v2d.TryGetProperty("fallback_frame", out JsonElement ff)
+                && ff.ValueKind == JsonValueKind.Number
+                    ? ff.GetInt32()
+                    : null);
+        return ScriptArg.Record(
+            ("area", ScriptArg.Of(area.QualifiedId)),
+            ("wall_set", wallSet is null ? ScriptArg.Null : ScriptArg.Of(wallSet.QualifiedId)),
+            ("wall_style", ov?.WallStyle is null ? ScriptArg.Null : ScriptArg.Of(ov.WallStyle)),
+            ("view_2d_sheet", sheetId is null ? ScriptArg.Null : ScriptArg.Of(sheetId)),
+            ("view_2d_fallback", fallbackId is null ? ScriptArg.Null : ScriptArg.Of(fallbackId)),
+            ("view_2d_fallback_frame", fallbackFrame is int f ? ScriptArg.Of(f) : ScriptArg.Null),
+            ("map_area", ov?.MapAreaId is null ? ScriptArg.Null : ScriptArg.Of(ov.MapAreaId)),
+            ("overridden", ScriptArg.Of(ov is not null && !ov.IsEmpty)));
     }
 
     private static ScriptArg WitnessesOf(CampaignContext campaign, IReadOnlyList<JsonElement> args)

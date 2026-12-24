@@ -210,6 +210,7 @@ public sealed class PartyStatus(CampaignRunner runner)
 
         State.PendingLootTables.Clear();
         State.PendingEvents.Clear();
+        State.CallStack.Clear();
         if (TryRespawn(dice, facts))
         {
             return;

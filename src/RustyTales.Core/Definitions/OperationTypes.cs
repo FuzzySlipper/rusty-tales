@@ -755,11 +755,16 @@ public static class OperationTypes
 
     public static DefinitionType TakeCurrency { get; } = new(
         "take_currency",
-        "Deducts currency from the party's pooled balances (using economy exchange rates when declared).",
+        "Deducts currency from the party's pooled balances (using economy exchange rates when declared), or from a specific character/target's own purse when \"member\", \"to\", or \"place\" is set.",
         [
             new("currency", new ReferenceKind("currency"), true, "The currency definition to spend."),
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount to deduct (>= 0)."),
             new("place", new TextKind(), false, "Take it from someone outside the party or from an object instead: \"character:<id>\", \"party:<id>\" for what a party holds in common, or \"object:<area>@<id>\"."),
+            TargetMember,
+            To,
+            new("clamp", new BooleanKind(), false, "If true, deducts at most the target's available balance instead of refusing when funds are short (default false)."),
+            new("convert", new BooleanKind(), false, "If false, deducts strictly from the named currency without converting other denominations via economy exchange rates (default true)."),
+            SilentOp,
         ],
         """{ "op": "take_currency", "currency": "rules:gold", "amount": "50" }""");
 
@@ -992,6 +997,50 @@ public static class OperationTypes
         ],
         """{ "op": "clear_inventory", "scope": "all", "keep_tags": ["soulbound"] }""");
 
+    public static DefinitionType RemoveRandomItems { get; } = new(
+        "remove_random_items",
+        "Rolls deterministically per carried/equipped item copy on the target character and removes each copy whose roll meets its chance expression (supports reading item.* per copy).",
+        [
+            new("chance", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), true, "Per-copy removal threshold evaluated with item bound to each candidate copy (for example \"max(0, 50 - item.weight)\"). With default roll \"1d100\", a copy is removed when rolled <= chance (and chance > 0)."),
+            new("roll", new ExpressionKind(ExprType.Number, ActionRoots | Roots.Item), false, "Optional deterministic roll expression evaluated per candidate copy (default \"1d100\")."),
+            new("scope", new EnumKind(["pack", "equipment", "all"]), false, "Which holdings on the target character to inspect: \"pack\" (default), \"equipment\", or \"all\"."),
+            new("when", new ExpressionKind(ExprType.Boolean, ActionRoots | Roots.Item), false, "Optional per-copy filter expression; only matching copies are eligible."),
+            new("keep_tags", new ListKind(new TextKind()), false, "Optional item tags never removed."),
+            new("keep_items", new ListKind(new ReferenceKind("item")), false, "Optional item definitions (module:id) never removed."),
+            new("max_count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional maximum number of copies to remove from this character."),
+            new("include_shared_pack", new BooleanKind(), false, "If true, also inspects the shared party inventory when shared inventory is active (default false; inspects only the target character's own pack/equipment)."),
+            TargetMember,
+            To,
+            SilentOp,
+        ],
+        """{ "op": "remove_random_items", "to": "self", "chance": "max(5, 40 - item.weight)", "scope": "pack" }""");
+
+    public static DefinitionType SetPicture { get; } = new(
+        "set_picture",
+        "Sets or clears the displayed event picture independent of text and waiting; clearing restores the area/3D or view_2d scene.",
+        [
+            new("picture", new ReferenceKind("asset", "picture"), false, "Picture asset to display (required unless clear is true)."),
+            new("clear", new BooleanKind(), false, "If true, clears the displayed event picture and restores the area view (cannot be combined with picture)."),
+        ],
+        """{ "op": "set_picture", "picture": "art:shrine" }""");
+
+    public static DefinitionType SetAreaPresentation { get; } = new(
+        "set_area_presentation",
+        "Replaces or restores an area's runtime presentation (wall_set, wall_style, wall_slots, view_2d sheet/fallback, or presentation map_area) without moving the party. Persisted across saves.",
+        [
+            new("area", new ReferenceKind("area"), false, "Target area (defaults to the current area)."),
+            new("wall_set", new ReferenceKind("asset", "wall_set"), false, "Replacement wall_set asset ID."),
+            new("wall_style", new EnumKind(["slab", "sprite_quads"]), false, "Replacement wall rendering style (\"slab\" or \"sprite_quads\")."),
+            new("wall_slots", new MapKind(new TextKind(), new TextKind()), false, "Optional wall-set slot overrides (slot name -> asset/region ID)."),
+            new("view_2d_sheet", new ReferenceKind("asset", "tileset"), false, "Replacement view_2d sheet asset ID."),
+            new("view_2d_fallback", new ReferenceKind("asset", "picture"), false, "Replacement view_2d fallback picture asset ID."),
+            new("view_2d_fallback_frame", new IntegerKind(), false, "Replacement view_2d fallback frame index (>= 0)."),
+            new("map_area", new ReferenceKind("area"), false, "Replacement area definition ID supplying the swapped presentation map / view_2d block without changing party area or position."),
+            new("clear", new ListKind(new EnumKind(["wall_set", "wall_style", "wall_slots", "view_2d_sheet", "view_2d_fallback", "view_2d_fallback_frame", "map_area"])), false, "Presentation override fields to clear back to the area's authored values."),
+            new("reset", new BooleanKind(), false, "If true, removes the entire runtime presentation override and restores the area's authored presentation."),
+        ],
+        """{ "op": "set_area_presentation", "view_2d_sheet": "art:dungeon_b", "wall_set": "art:walls_b" }""");
+
     public static DefinitionType InscribeSpell { get; } = new(
         "inscribe_spell",
         "Inscribes a spell into a carried physical spellbook item (spellbook: true) in the recipient's pack, equipment, or shared party inventory so the spell travels with the book and persists across saves.",
@@ -1062,10 +1111,13 @@ public static class OperationTypes
         (GiveItem, OperationScope.Creature),
         (TakeItem, OperationScope.Creature),
         (ClearInventory, OperationScope.Creature),
+        (RemoveRandomItems, OperationScope.Creature),
         (GiveCurrency, OperationScope.Creature),
         (TakeCurrency, OperationScope.Creature),
         (GiveXp, OperationScope.Creature),
         (LearnSpell, OperationScope.Creature),
+        (SetPicture, OperationScope.World),
+        (SetAreaPresentation, OperationScope.World),
         (SetVariable, OperationScope.World),
         (MapSet, OperationScope.World),
         (MapAdd, OperationScope.World),

@@ -2484,6 +2484,21 @@ public sealed partial class RuleSetBuilder
             case "teleport":
                 CheckTeleport(definition);
                 break;
+            case "picture":
+            {
+                bool hasPic = definition.Json.TryGetProperty("picture", out _);
+                bool clearPic = definition.Json.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+                if (!hasPic && !clearPic)
+                {
+                    Error(definition, "event.picture", "$", "A picture event needs either \"picture\" (asset ID) or \"clear\": true.");
+                }
+                else if (hasPic && clearPic)
+                {
+                    Error(definition, "event.picture", "$.clear", "A picture event cannot specify both \"picture\" and \"clear\": true.");
+                }
+
+                break;
+            }
         }
     }
 

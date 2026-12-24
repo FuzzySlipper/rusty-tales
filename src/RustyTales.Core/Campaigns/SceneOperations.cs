@@ -1284,6 +1284,161 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "remove_random_items":
+                {
+                    string scope = operation.TryGetProperty("scope", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.String
+                        ? scEl.GetString()!.Trim().ToLowerInvariant()
+                        : "pack";
+                    bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
+                    bool includeShared = operation.TryGetProperty("include_shared_pack", out JsonElement sharedEl) && sharedEl.ValueKind == JsonValueKind.True;
+                    HashSet<string>? keepTags = ReadStringSet(operation, "keep_tags");
+                    HashSet<Definition>? keepItems = null;
+                    if (operation.TryGetProperty("keep_items", out JsonElement keepItemsEl) && keepItemsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        keepItems = [];
+                        for (int ki = 0; ki < keepItemsEl.GetArrayLength(); ki++)
+                        {
+                            Definition? keepDef = Rules.TryReference(owner, $"{path}.keep_items[{ki}]")
+                                ?? (keepItemsEl[ki].ValueKind == JsonValueKind.String
+                                    ? Rules.Find(DefinitionTypes.Item, keepItemsEl[ki].GetString()!, out _)
+                                    : null);
+                            if (keepDef is not null)
+                            {
+                                keepItems.Add(keepDef);
+                            }
+                        }
+                    }
+
+                    int? maxCount = null;
+                    if (operation.TryGetProperty("max_count", out _))
+                    {
+                        maxCount = Math.Max(0, (int)decimal.Truncate(CampaignRunner.Located(owner, $"{path}.max_count", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.max_count"), CurrentScope()).Number)));
+                    }
+
+                    (bool hasExplicitMember, Character? explicitTarget, _) = ResolveExplicitMember(operation);
+                    if (hasExplicitMember && explicitTarget is null)
+                    {
+                        facts.Add(new RefusedFact("remove_random_items could not resolve the targeted member."));
+                        break;
+                    }
+
+                    Character? recipient = explicitTarget ?? ResolveRecipient(operation).AffectedCharacter;
+                    if (recipient is null || maxCount == 0)
+                    {
+                        break;
+                    }
+
+                    CompiledExpression chanceExpr = Rules.Expression(owner, $"{path}.chance");
+                    CompiledExpression? rollExpr = operation.TryGetProperty("roll", out _) ? Rules.Expression(owner, $"{path}.roll") : null;
+                    CompiledExpression? whenExpr = operation.TryGetProperty("when", out _) ? Rules.Expression(owner, $"{path}.when") : null;
+
+                    bool ShouldRemove(ItemCopy copy, ref int removedSoFar)
+                    {
+                        if (maxCount is int cap && removedSoFar >= cap)
+                        {
+                            return false;
+                        }
+
+                        if (keepItems is not null && keepItems.Contains(copy.Item))
+                        {
+                            return false;
+                        }
+
+                        if (keepTags is not null && Rules.Tags.TryGetValue(copy.Item, out HashSet<string>? itemTags) && itemTags.Overlaps(keepTags))
+                        {
+                            return false;
+                        }
+
+                        Scope itemScope = CurrentScope() with { Item = copy };
+                        if (whenExpr is not null && !CampaignRunner.Located(owner, $"{path}.when", () => evaluator.Evaluate(whenExpr, itemScope).Boolean))
+                        {
+                            return false;
+                        }
+
+                        decimal threshold = CampaignRunner.Located(owner, $"{path}.chance", () => evaluator.Evaluate(chanceExpr, itemScope).Number);
+                        decimal rolled = rollExpr is not null
+                            ? CampaignRunner.Located(owner, $"{path}.roll", () => evaluator.Evaluate(rollExpr, itemScope).Number)
+                            : dice.Roll(1, 100);
+                        if (threshold > 0m && rolled <= threshold)
+                        {
+                            removedSoFar++;
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    int removedCount = 0;
+                    List<string> removedNames = [];
+                    bool checkPack = scope is "pack" or "all";
+                    bool checkEquipment = scope is "equipment" or "all";
+
+                    if (checkPack)
+                    {
+                        List<int> packRemove = [];
+                        for (int i = 0; i < recipient.Pack.CopyCells.Count; i++)
+                        {
+                            if (recipient.Pack.CopyCells[i] is ItemCopy copy && ShouldRemove(copy, ref removedCount))
+                            {
+                                packRemove.Add(i);
+                                removedNames.Add(copy.DisplayName);
+                            }
+                        }
+
+                        for (int i = packRemove.Count - 1; i >= 0; i--)
+                        {
+                            recipient.Pack.RemoveAt(packRemove[i]);
+                        }
+
+                        if (includeShared && runner.Packs.SharesIn(State, recipient))
+                        {
+                            List<int> sharedRemove = [];
+                            for (int i = 0; i < State.Inventory.CopyCells.Count; i++)
+                            {
+                                if (State.Inventory.CopyCells[i] is ItemCopy copy && ShouldRemove(copy, ref removedCount))
+                                {
+                                    sharedRemove.Add(i);
+                                    removedNames.Add(copy.DisplayName);
+                                }
+                            }
+
+                            for (int i = sharedRemove.Count - 1; i >= 0; i--)
+                            {
+                                State.Inventory.RemoveAt(sharedRemove[i]);
+                            }
+                        }
+                    }
+
+                    if (checkEquipment)
+                    {
+                        List<ItemCopy> keptEquip = [];
+                        foreach (ItemCopy copy in recipient.Equipment.Copies)
+                        {
+                            if (ShouldRemove(copy, ref removedCount))
+                            {
+                                removedNames.Add(copy.DisplayName);
+                            }
+                            else
+                            {
+                                keptEquip.Add(copy);
+                            }
+                        }
+
+                        if (keptEquip.Count != recipient.Equipment.Copies.Count)
+                        {
+                            recipient.Equipment.Clear();
+                            recipient.Equipment.AddCopies(keptEquip);
+                        }
+                    }
+
+                    if (removedNames.Count > 0 && !silent)
+                    {
+                        facts.Add(new TextFact($"{recipient.Name} loses {string.Join(", ", removedNames)}."));
+                    }
+
+                    RefreshSheets();
+                    break;
+                }
                 case "give_currency":
                 {
                     Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
@@ -1383,24 +1538,118 @@ public sealed class SceneOperations(CampaignRunner runner)
                 {
                     Definition currencyDef = Rules.Reference(owner, $"{path}.currency");
                     decimal amount = Math.Max(0m, CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    bool clamp = operation.TryGetProperty("clamp", out JsonElement clampEl) && clampEl.ValueKind == JsonValueKind.True;
+                    bool convert = !operation.TryGetProperty("convert", out JsonElement convEl) || convEl.ValueKind != JsonValueKind.False;
+                    bool silent = operation.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
                     if (operation.TryGetProperty("place", out JsonElement kept))
                     {
                         PayAt(kept.GetString()!, currencyDef, -amount, facts);
                     }
                     else if (amount > 0m)
                     {
-                        IReadOnlyDictionary<string, decimal> exchange = Rules.CurrencyExchange;
-                        if (!CurrencyLedger.CanPay(State.Party, currencyDef.Id, amount, exchange))
+                        bool perCharacter = operation.TryGetProperty("member", out _) || operation.TryGetProperty("to", out _);
+                        IReadOnlyDictionary<string, decimal> exchange = convert
+                            ? Rules.CurrencyExchange
+                            : new Dictionary<string, decimal>(StringComparer.Ordinal);
+                        if (perCharacter)
                         {
-                            facts.Add(new RefusedFact($"The party cannot pay {amount} {currencyDef.Name}."));
-                            break;
-                        }
+                            (bool hasExplicitMember, Character? explicitRecipient, _) = ResolveExplicitMember(operation);
+                            if (hasExplicitMember && explicitRecipient is null)
+                            {
+                                facts.Add(new RefusedFact("take_currency could not resolve the targeted member."));
+                                break;
+                            }
 
-                        CurrencyLedger.Pay(State.Party, currencyDef.Id, amount, exchange);
-                        facts.Add(new TextFact($"Paid {amount} {currencyDef.Name}."));
+                            Character? recipient = explicitRecipient ?? ResolveRecipient(operation).AffectedCharacter;
+                            if (recipient is null)
+                            {
+                                break;
+                            }
+
+                            IReadOnlyList<Character> singlePayer = [recipient];
+                            decimal toTake = amount;
+                            if (clamp)
+                            {
+                                decimal available = convert
+                                    ? CurrencyLedger.EquivalentTotal(singlePayer, currencyDef.Id, exchange)
+                                    : recipient.Balances.GetValueOrDefault(currencyDef.Id);
+                                toTake = Math.Min(toTake, Math.Max(0m, available));
+                            }
+
+                            if (toTake > 0m)
+                            {
+                                if (!CurrencyLedger.CanPay(singlePayer, currencyDef.Id, toTake, exchange))
+                                {
+                                    facts.Add(new RefusedFact($"{recipient.Name} cannot pay {toTake} {currencyDef.Name}."));
+                                    break;
+                                }
+
+                                CurrencyLedger.Pay(singlePayer, currencyDef.Id, toTake, exchange);
+                                if (!silent)
+                                {
+                                    facts.Add(new TextFact($"{recipient.Name} pays {toTake} {currencyDef.Name}."));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            decimal toTake = amount;
+                            if (clamp)
+                            {
+                                decimal available = convert
+                                    ? CurrencyLedger.EquivalentTotal(State.Party, currencyDef.Id, exchange)
+                                    : State.Party.Sum(c => c.Balances.GetValueOrDefault(currencyDef.Id));
+                                toTake = Math.Min(toTake, Math.Max(0m, available));
+                            }
+
+                            if (toTake > 0m)
+                            {
+                                if (!CurrencyLedger.CanPay(State.Party, currencyDef.Id, toTake, exchange))
+                                {
+                                    facts.Add(new RefusedFact($"The party cannot pay {toTake} {currencyDef.Name}."));
+                                    break;
+                                }
+
+                                CurrencyLedger.Pay(State.Party, currencyDef.Id, toTake, exchange);
+                                if (!silent)
+                                {
+                                    facts.Add(new TextFact($"Paid {toTake} {currencyDef.Name}."));
+                                }
+                            }
+                        }
                     }
 
                     RefreshSheets();
+                    break;
+                }
+                case "set_picture":
+                {
+                    bool clear = operation.TryGetProperty("clear", out JsonElement clearEl) && clearEl.ValueKind == JsonValueKind.True;
+                    if (clear)
+                    {
+                        State.Picture = null;
+                        facts.Add(new MediaFact(null, null, null, ClearPicture: true));
+                    }
+                    else
+                    {
+                        Definition pic = Rules.Reference(owner, $"{path}.picture");
+                        State.Picture = pic;
+                        facts.Add(new MediaFact(pic, null, null));
+                    }
+
+                    break;
+                }
+                case "set_area_presentation":
+                {
+                    Definition targetArea = operation.TryGetProperty("area", out _)
+                        ? Rules.Reference(owner, $"{path}.area")
+                        : State.Area;
+                    string? problem = Domains.PresentationCues.ApplyAreaPresentationOverride(Rules, State, targetArea, operation, owner, path);
+                    if (problem is not null)
+                    {
+                        facts.Add(new RefusedFact(problem));
+                    }
+
                     break;
                 }
                 case "set_variable":

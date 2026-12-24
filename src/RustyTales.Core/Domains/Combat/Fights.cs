@@ -1041,6 +1041,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         {
             State.PendingLootTables.Clear();
             State.PendingEvents.Clear();
+            State.CallStack.Clear();
             if (runner.PartyStatus.TryRespawn(dice, facts))
             {
                 return null;
