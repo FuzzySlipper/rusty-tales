@@ -161,6 +161,7 @@ public static class PresentationCues
             new("preserve_floor", new BooleanKind(), false, "When true (default), floor voxels at or below each cell's floor height are never carved."),
             new("preserve_perimeter", new BooleanKind(), false, "When true (default), outer map perimeter wall voxels are never carved so the area stays watertight."),
             new("scorch_surface", new TextKind(), false, "Optional surface ID from the area's voxels.surfaces set painted onto surviving rim voxels bordering the crater."),
+            new("scorch_share", new NumberKind(), false, "How much of the rim is scorched, above 0 up to 1: in ragged patches, between which what the walls are made of shows. Defaults to 1. Not with \"smooth\"."),
             new("smooth", new BooleanKind(), false, "When true, applies a smooth signed-density sphere brush (for dual_contouring / marching_cubes surfaces) instead of clearing discrete cubes, and applies scorch_surface as a density paint brush."),
             new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
         ],
@@ -1051,6 +1052,12 @@ public static class PresentationCues
             }
         }
 
+        float scorchShare = json.TryGetProperty("scorch_share", out JsonElement shareEl) ? shareEl.GetSingle() : 1f;
+        if (scorchShare is <= 0 or > 1)
+        {
+            throw new ScriptValueException($"carve_voxels $.scorch_share must be above 0 and at most 1, not {scorchShare}.");
+        }
+
         AreaMap map = campaign.Runner.Grid.Map(area);
         AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         int r = voxels.Resolution;
@@ -1172,7 +1179,7 @@ public static class PresentationCues
                             changed = true;
                         }
                     }
-                    else if (scorchSurface is not null)
+                    else if (scorchSurface is not null && (scorchShare >= 1 || VoxelPatches.Takes(vx, vy, vz, scorchShare)))
                     {
                         // Paint surviving rim/protected voxels without overwriting already-carved voids.
                         if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing))

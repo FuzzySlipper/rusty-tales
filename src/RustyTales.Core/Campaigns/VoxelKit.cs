@@ -150,6 +150,12 @@ public sealed class VoxelStyle
     /// <summary>What stands about a way through a wall; its repeating columns and rows are the way itself.</summary>
     public VoxelPiece? DoorFrame { get; init; }
 
+    /// <summary>What runs along the wall's lower edge over a way that has no frame.</summary>
+    public VoxelPiece? DoorLip { get; init; }
+
+    /// <summary>The door itself, the same on both sides; "main" is the door's own surface.</summary>
+    public VoxelPiece? DoorLeaf { get; init; }
+
     public VoxelTiles? Floor { get; init; }
 
     public VoxelTiles? Ceiling { get; init; }
@@ -246,6 +252,8 @@ public sealed class VoxelKit
     {
         VoxelPiece? Piece(JsonElement from, string field) => Text(from, field) is string name ? pieces[name] : null;
 
+        VoxelPiece? Doorway(string field) => json.TryGetProperty("doorway", out JsonElement doorway) ? Piece(doorway, field) : null;
+
         VoxelTiles? Tiles(string field)
         {
             if (!json.TryGetProperty(field, out JsonElement tiles))
@@ -292,7 +300,9 @@ public sealed class VoxelKit
                     Text(insert, "under"),
                     (VoxelStand)Math.Max(0, StandNames.ToList().IndexOf(Text(insert, "stand") ?? "middle")))),
             ],
-            DoorFrame = json.TryGetProperty("doorway", out JsonElement doorway) ? Piece(doorway, "frame") : null,
+            DoorFrame = Doorway("frame"),
+            DoorLip = Doorway("lip"),
+            DoorLeaf = Doorway("leaf"),
             Floor = Tiles("floor"),
             Ceiling = Tiles("ceiling"),
         };

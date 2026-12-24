@@ -98,6 +98,9 @@ internal sealed class VoxelBreaks : IDisposable
 
     public required Func<string, uint> SlotOf { get; init; }
 
+    /// <summary>Told where voxels fell away or came to rest, once the area's field has it.</summary>
+    public required Action<IEnumerable<VoxelAddress>> Changed { get; init; }
+
     /// <summary>The pieces that are not voxels of the scene now, as a save keeps them.</summary>
     public List<FallenPiece> Kept() =>
     [
@@ -233,25 +236,18 @@ internal sealed class VoxelBreaks : IDisposable
         return result;
     }
 
-    public void SetLook(VoxelSceneMaterialBinding[] materials, VoxelSceneFaceMaterialBinding[] faces, float occlusion)
+    /// <summary>Draws the pieces in <paramref name="look"/>, which knows the slots of all their voxels.</summary>
+    public void Show(VoxelBodyPresentation look)
     {
-        VoxelBodyPresentationCreateRequest look = new VoxelBodyPresentationCreateRequest(materials) with
+        if (ReferenceEquals(_look, look))
         {
-            FaceMaterials = faces,
-            Drawing = VoxelBodyDrawing.Automatic,
-            CornerOcclusion = occlusion,
-        };
-        if (_look is null)
-        {
-            _look = _engine.VoxelBodies.CreatePresentation(look);
-            foreach (VoxelBody body in _falling.Select(piece => piece.Body).Concat(_lying.Select(piece => piece.Body)))
-            {
-                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, body));
-            }
+            return;
         }
-        else
+
+        _look = look;
+        foreach (VoxelBody body in _falling.Select(piece => piece.Body).Concat(_lying.Select(piece => piece.Body)))
         {
-            _engine.VoxelBodies.UpdatePresentation(new VoxelBodyPresentationUpdateRequest(_look, look));
+            _engine.VoxelBodies.Show(new VoxelBodyShowRequest(look, body));
         }
     }
 
@@ -342,6 +338,7 @@ internal sealed class VoxelBreaks : IDisposable
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, gone.ToArray()));
         }
 
+        Changed(loose.SelectMany(piece => piece));
         VoxelAreaRenderer.Costs["break.pieces"] = VoxelAreaRenderer.Costs.GetValueOrDefault("break.pieces") + loose.Count;
         VoxelAreaRenderer.Costs["break.detach_ms"] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         VoxelAreaRenderer.Costs["break.detach_worst_ms"] = Math.Max(VoxelAreaRenderer.Costs.GetValueOrDefault("break.detach_worst_ms"), VoxelAreaRenderer.Costs["break.detach_ms"]);
@@ -459,7 +456,6 @@ internal sealed class VoxelBreaks : IDisposable
         }
 
         _lying.Clear();
-        _look?.Dispose();
         _world.Dispose();
     }
 
@@ -666,6 +662,8 @@ internal sealed class VoxelBreaks : IDisposable
                 _field[x, y, z] = cell.Value.MaterialSlot;
                 Falls[(x, y, z)] = NameOf(cell.Value.MaterialSlot);
             }
+
+            Changed(back.Placed.ToArray().Select(cell => cell.Address));
         }
 
         piece.Dynamics.Dispose();

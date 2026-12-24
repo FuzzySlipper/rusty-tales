@@ -76,7 +76,9 @@ public sealed class VoxelKitDomain : ITalesDomain
         ])), false, "Pieces set among the panels now and then, each in a bay of its own: vents, pipes, alcoves, torches. Where one doesn't fit, or something is mounted on the wall, the panels stay."),
         new("doorway", new ObjectKind(
         [
-            new("frame", new TextKind(), true, "The piece about the opening, its last row the lowest above the floor. The opening is its repeating columns up to its highest repeating row, and stays blank."),
+            new("frame", new TextKind(), false, "The piece about the opening, its last row the lowest above the floor. The opening is its repeating columns up to its highest repeating row, and stays blank."),
+            new("lip", new TextKind(), false, "The piece that runs along the wall's lower edge over an opening without a frame, as where a high room opens into a low one."),
+            new("leaf", new TextKind(), false, "The door itself, hinged on its left: 0 and above stands out of it, on both its sides. \"main\" is the door's own surface. Without it doors are flat."),
         ]), false, "What goes about doors and passages."),
         new("floor", TilesKind, false, "The pattern on the floor."),
         new("ceiling", TilesKind, false, "The pattern on the ceiling, seen from above."),
@@ -345,9 +347,15 @@ public sealed class VoxelKitDomain : ITalesDomain
             Beside(insert, at);
         }
 
-        if (style.TryGetProperty("doorway", out JsonElement doorway) && Piece(doorway, "frame", $"{path}.doorway") is VoxelPiece frame)
+        if (style.TryGetProperty("doorway", out JsonElement doorway))
         {
-            CheckFrame(frame, $"{path}.doorway.frame", report);
+            if (Piece(doorway, "frame", $"{path}.doorway") is VoxelPiece frame)
+            {
+                CheckFrame(frame, $"{path}.doorway.frame", report);
+            }
+
+            Piece(doorway, "lip", $"{path}.doorway");
+            Piece(doorway, "leaf", $"{path}.doorway");
         }
 
         foreach (string field in new[] { "floor", "ceiling" })
@@ -580,6 +588,12 @@ public sealed class VoxelKitDomain : ITalesDomain
                 }
             }
 
+            (int doorWidth, int doorHeight) = ((resolution - (2 * read.WallThickness)) / dressing.Scale, read.DoorHeight / dressing.Scale);
+            if (style.DoorLeaf is VoxelPiece leaf && !leaf.Fits(doorWidth, doorHeight))
+            {
+                Problem(stylePath, $"The door '{leaf.Id}' of the style '{style.Id}' is {leaf.Width} by {leaf.Height} voxels, and doors here are {doorWidth} by {doorHeight}. Give it \"repeat\" with columns and rows, so that it grows with them, or draw it as large.");
+            }
+
             foreach (VoxelPiece piece in TilesOf(style.Floor))
             {
                 // Feet stand on the floor as it is without relief.
@@ -627,7 +641,7 @@ public sealed class VoxelKitDomain : ITalesDomain
         style.Bands.Select(band => band.Piece)
             .Concat(style.Panels.Select(panel => panel.Piece))
             .Concat(style.Inserts.Select(insert => insert.Piece))
-            .Concat(new[] { style.Rib, style.Post, style.Edge, style.DoorFrame }.OfType<VoxelPiece>())
+            .Concat(new[] { style.Rib, style.Post, style.Edge, style.DoorFrame, style.DoorLip, style.DoorLeaf }.OfType<VoxelPiece>())
             .Distinct();
 
     private static IEnumerable<VoxelPiece> TilesOf(VoxelTiles? tiles) =>

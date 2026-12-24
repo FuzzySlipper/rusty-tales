@@ -65,6 +65,9 @@ public sealed class VoxelWall
     /// <summary>For each of its cells, how many of the area's voxels may be cut out of it there.</summary>
     public required IReadOnlyList<int> Backing { get; init; }
 
+    /// <summary>For each of its cells, how many of the area's voxels its floor lies above the wall's lowest.</summary>
+    public required IReadOnlyList<int> Footing { get; init; }
+
     /// <summary>The cell that a column of the wall lies in, counted from the left.</summary>
     public int CellAt(int column, int scale, int resolution) => Math.Clamp(((column * scale) + Start) / resolution, 0, Cells - 1);
 
@@ -138,6 +141,9 @@ public sealed class VoxelDressing
 
     /// <summary>Every piece in the order they are laid, later ones over earlier ones.</summary>
     public IReadOnlyList<VoxelLaid> Laid => _laid;
+
+    /// <summary>How many of the area's voxels the deepest cut goes into a wall.</summary>
+    public int Deepest => _laid.Where(laid => laid.Wall is not null).Select(laid => laid.Piece.Deep).DefaultIfEmpty().Max() * Scale;
 
     /// <summary>The dressing of an area by the kit its <c>voxels</c> block names, over its <paramref name="map"/> as written; null when it names none.</summary>
     public static VoxelDressing? Read(RuleSet rules, Definition area, AreaVoxels voxels, AreaMap map) =>
@@ -382,6 +388,7 @@ public sealed class VoxelDressing
             MeetsLeft = meetsLeft,
             MeetsRight = meetsRight,
             Backing = [.. run.Select(side => side.Backing)],
+            Footing = [.. run.Select(side => side.Floor - floor)],
         });
     }
 
@@ -533,7 +540,34 @@ public sealed class VoxelDressing
 
         AtEnds(style.Post, wall.MeetsLeft, wall.MeetsRight, turns: false);
         AtEnds(style.Edge, wall.TurnsLeft, wall.TurnsRight, turns: true);
+        foreach (VoxelWay way in wall.Ways)
+        {
+            if (style.DoorLip is VoxelPiece lip && way.Head < wall.Height && !frames.Exists(frame => frame.Left <= way.From && frame.Left + frame.Width >= way.To))
+            {
+                _laid.Add(On(wall, lip, way.From, way.Head, way.To - way.From, Math.Min(lip.Height, wall.Height - way.Head)) with
+                {
+                    TurnsLeft = wall.TurnsLeft && way.From == 0,
+                    TurnsRight = wall.TurnsRight && way.To == wall.Length,
+                });
+            }
+        }
+
         _laid.AddRange(frames);
+    }
+
+    /// <summary>The leaf that the door on an edge has, by the style of the cell on either side of it; null for a flat door.</summary>
+    public (VoxelPiece Piece, VoxelStyle Style)? LeafAt(AreaEdge edge)
+    {
+        (int X, int Y)[] sides = [(edge.X, edge.Y), _map.StepFrom(edge.X, edge.Y, edge.Facing)];
+        foreach ((int x, int y) in sides)
+        {
+            if (InMap(x, y) && StyleOf(_voxels.At(x, y)) is { DoorLeaf: VoxelPiece leaf } style)
+            {
+                return (leaf, style);
+            }
+        }
+
+        return null;
     }
 
     private static VoxelLaid On(VoxelWall wall, VoxelPiece piece, int left, int low, int width, int height) =>
@@ -571,8 +605,8 @@ public sealed class VoxelDressing
     }
 
     /// <summary>
-    /// Cuts the wall between its ways into bays, and each bay's fields into places. Over a way the fields that clear it
-    /// have places too. Also the columns the ribs stand on, and how many columns of the wall are solid.
+    /// Cuts the wall between its ways into bays, and each bay's fields into places. What of a field is left over a way or
+    /// its frame is a place too. Also the columns the ribs stand on, and how many columns of the wall are solid.
     /// </summary>
     private (List<Place> Places, List<int> Ribs, int Solid) PlacesOn(VoxelWall wall, VoxelStyle style, List<Field> fields, List<(int From, int To, int Head)> gone)
     {
@@ -626,9 +660,9 @@ public sealed class VoxelDressing
         foreach ((int from, int to, int head) in spans)
         {
             Part(at, from);
-            foreach (Field field in fields.Where(field => field.Low >= head))
+            foreach (Field field in fields.Where(field => field.High > head))
             {
-                places.Add(new Place(from, to, field));
+                places.Add(new Place(from, to, field with { Low = Math.Max(field.Low, head) }));
             }
 
             at = to;

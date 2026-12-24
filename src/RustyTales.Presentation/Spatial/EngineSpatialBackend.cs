@@ -15,23 +15,33 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
     public ISpatialSession OpenSession(SpatialSessionOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        SpatialSession session = spatial.CreateSession(new SpatialSessionConfig(
+        SpatialSessionConfig config = new(
             CollisionVoxelSize: options.VoxelSize,
             CollisionChunkSize: Math.Max(4u, (uint)Math.Round(options.ChunkSize)),
-            VoxelSurfaceMode: VoxelSurfaceMode.GreedyCubes));
-        return new EngineSpatialSession(spatial, session);
+            VoxelSurfaceMode: VoxelSurfaceMode.GreedyCubes);
+        return new EngineSpatialSession(spatial, spatial.CreateSession(config), options.WalkedApart ? spatial.CreateSession(config) : null);
     }
 
     /// <summary>Returns the underlying Engine <see cref="SpatialSession"/> if <paramref name="session"/> was opened by this backend.</summary>
     public static SpatialSession? NativeSessionOf(ISpatialSession? session) =>
         session is EngineSpatialSession engineSession ? engineSession.NativeSession : null;
 
-    private sealed class EngineSpatialSession(ISpatialService spatial, SpatialSession session) : ISpatialSession
+    /// <summary>The Engine session bodies walk in, where it is one of its own (<see cref="SpatialSessionOptions.WalkedApart"/>); else null.</summary>
+    public static SpatialSession? NativeWalkedOf(ISpatialSession? session) =>
+        session is EngineSpatialSession engineSession ? engineSession.NativeWalked : null;
+
+    /// <param name="session">What is shown, and what lines of sight and shots meet.</param>
+    /// <param name="walked">What bodies and their routes meet, or null for <paramref name="session"/> itself.</param>
+    private sealed class EngineSpatialSession(ISpatialService spatial, SpatialSession session, SpatialSession? walked) : ISpatialSession
     {
         private readonly Dictionary<ulong, string> _partSurfaces = [];
+        private readonly SpatialSession _walked = walked ?? session;
+        private readonly SpatialSession[] _all = walked is null ? [session] : [session, walked];
         private bool _disposed;
 
         internal SpatialSession? NativeSession => _disposed ? null : session;
+
+        internal SpatialSession? NativeWalked => _disposed ? null : walked;
 
         public void ReplaceCollision(SpatialCollisionMesh mesh)
         {
@@ -41,12 +51,16 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
 
             if (mesh.Vertices.Count == 0 || mesh.Triangles.Count == 0)
             {
-                spatial.ReplaceCollision(new CollisionReplaceRequest(
-                    session,
-                    ReadOnlyMemory<StaticMeshAsset>.Empty,
-                    ReadOnlyMemory<Vector3>.Empty,
-                    ReadOnlyMemory<Triangle>.Empty,
-                    ReadOnlyMemory<StaticMeshInstance>.Empty));
+                foreach (SpatialSession each in _all)
+                {
+                    spatial.ReplaceCollision(new CollisionReplaceRequest(
+                        each,
+                        ReadOnlyMemory<StaticMeshAsset>.Empty,
+                        ReadOnlyMemory<Vector3>.Empty,
+                        ReadOnlyMemory<Triangle>.Empty,
+                        ReadOnlyMemory<StaticMeshInstance>.Empty));
+                }
+
                 return;
             }
 
@@ -91,7 +105,10 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 }
             }
 
-            spatial.ReplaceCollision(new CollisionReplaceRequest(session, assets, positions, localTriangles, instances));
+            foreach (SpatialSession each in _all)
+            {
+                spatial.ReplaceCollision(new CollisionReplaceRequest(each, assets, positions, localTriangles, instances));
+            }
         }
 
         public void ApplyCollisionResidency(SpatialCollisionResidency update)
@@ -148,14 +165,17 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 }
             }
 
-            spatial.ApplyCollisionResidency(new CollisionResidencyRequest(
-                session,
-                assets,
-                positions,
-                localTriangles,
-                instances,
-                removed,
-                removed));
+            foreach (SpatialSession each in _all)
+            {
+                spatial.ApplyCollisionResidency(new CollisionResidencyRequest(
+                    each,
+                    assets,
+                    positions,
+                    localTriangles,
+                    instances,
+                    removed,
+                    removed));
+            }
         }
 
         public SpatialStepResult ProposeCharacterStep(
@@ -273,7 +293,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             try
             {
                 receipt = spatial.ProposeCharacterStep(new CharacterStepRequest(
-                    session,
+                    _walked,
                     new Vector3((float)bodyCenter.X, (float)bodyCenter.Y, (float)bodyCenter.Z),
                     motion,
                     default,
@@ -312,7 +332,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 if (_partSurfaces.Count > 0)
                 {
                     SpatialHit groundHit = spatial.CastSegment(new SpatialSegmentCastRequest(
-                        session,
+                        _walked,
                         gp + new Vector3(0f, 0.12f, 0f),
                         gp - new Vector3(0f, 0.12f, 0f),
                         new SpatialQueryFilter(0, 0),
@@ -383,7 +403,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             ObjectDisposedException.ThrowIf(_disposed, this);
             Vector3 toCap = new(0f, (float)Math.Max(0.0, (height * 0.5) - radius), 0f);
             SpatialContactResult result = spatial.SweepContacts(SpatialContactQueryRequest.Sweep(
-                session,
+                _walked,
                 SpatialShape.Capsule(-toCap, toCap, radius),
                 SpatialPose.At(new Vector3((float)from.X, (float)from.Y, (float)from.Z)),
                 SpatialPose.At(new Vector3((float)to.X, (float)to.Y, (float)to.Z))));
@@ -473,7 +493,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             try
             {
                 CollisionNavigationReplaceReceipt receipt = spatial.ReplaceCollisionNavigation(
-                    new CollisionNavigationReplaceRequest(session, min, max, navConfig));
+                    new CollisionNavigationReplaceRequest(_walked, min, max, navConfig));
                 return receipt.WalkableCellCount > 0;
             }
             catch (EngineCallException error) when (error.Diagnostics.Span.ToArray().Any(d => d.Code == "CSHARP_COLLISION_NAVIGATION_BUDGET"))
@@ -486,7 +506,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             NavigationStepResult nav = spatial.EvaluateNavigationStep(new NavigationStepRequest(
-                session,
+                _walked,
                 new Vector3((float)fromGround.X, (float)fromGround.Y, (float)fromGround.Z),
                 new Vector3((float)toGround.X, (float)toGround.Y, (float)toGround.Z),
                 (float)Math.Max(0.1, steeringStep),
@@ -522,7 +542,10 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             }
 
             _disposed = true;
-            session.Dispose();
+            foreach (SpatialSession each in _all)
+            {
+                each.Dispose();
+            }
         }
 
         private static SpatialVec3 ToVec3(Vector3 v) => new(v.X, v.Y, v.Z);

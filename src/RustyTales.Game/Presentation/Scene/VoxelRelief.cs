@@ -105,7 +105,7 @@ public static class VoxelRelief
 
             void LayColumn(int low, int high, int source, int past)
             {
-                if (laid.StopsAtWays && WayAt(wall, column) is VoxelWay way && low < way.Head)
+                if (laid.StopsAtWays && WayAt(wall, past > 0 ? source : column) is VoxelWay way && low < way.Head)
                 {
                     // Over the way it goes on. Beside it, it ends round the way's corners.
                     int split = Math.Min(high, way.Head);
@@ -116,7 +116,7 @@ public static class VoxelRelief
 
                     int left = way.From > 0 ? column - way.From + 1 : int.MaxValue;
                     int right = way.To < wall.Length ? way.To - column : int.MaxValue;
-                    if (Math.Min(left, right) <= piece.Proud)
+                    if (past == 0 && Math.Min(left, right) <= piece.Proud)
                     {
                         LayRows(low, split, left <= right ? way.From - 1 : way.To, Math.Min(left, right));
                     }
@@ -131,7 +131,7 @@ public static class VoxelRelief
             void LayRows(int low, int high, int source, int past)
             {
                 int across = laid.Mirrored ? laid.Width - 1 - (source - laid.Left) : source - laid.Left;
-                for (int up = low; up < high; up++)
+                for (int up = Math.Max(low, wall.Footing[cell] / scale); up < high; up++)
                 {
                     foreach (VoxelPieceLayer layer in piece.At(across, up - laid.Low, laid.Width, laid.Height))
                     {
@@ -218,7 +218,7 @@ public static class VoxelRelief
     /// </summary>
     public static void Wear(VoxelField field, IReadOnlyDictionary<ushort, ushort> worn)
     {
-        const float Swell = 0.13f;
+        const float Share = 0.5f;
         ushort[] to = new ushort[ushort.MaxValue + 1];
         foreach ((ushort from, ushort into) in worn)
         {
@@ -243,34 +243,12 @@ public static class VoxelRelief
                     }
 
                     int ways = (west[y] == 0 || east[y] == 0 ? 1 : 0) + (here[y - 1] == 0 || here[y + 1] == 0 ? 1 : 0) + (north[y] == 0 || south[y] == 0 ? 1 : 0);
-                    if (ways >= 2 && Chance(x, y, z) < (Swells(x * Swell, y * Swell, z * Swell) - 0.45f) * 2.2f)
+                    if (ways >= 2 && VoxelPatches.Takes(x, y, z, Share))
                     {
                         here[y] = to[here[y]];
                     }
                 }
             }
         });
-    }
-
-    /// <summary>A number from 0 to 1 that belongs to a place.</summary>
-    private static float Chance(int x, int y, int z)
-    {
-        uint h = unchecked(((uint)x * 0x9E3779B1u) ^ ((uint)y * 0x85EBCA77u) ^ ((uint)z * 0xC2B2AE3Du));
-        h = unchecked((h ^ (h >> 15)) * 0x2C1B3C6Du);
-        h = unchecked((h ^ (h >> 12)) * 0x297A2D39u);
-        return ((h ^ (h >> 15)) >> 8) / 16777216f;
-    }
-
-    /// <summary>The same, changing smoothly from one place to the next.</summary>
-    private static float Swells(float x, float y, float z)
-    {
-        (int x0, int y0, int z0) = ((int)MathF.Floor(x), (int)MathF.Floor(y), (int)MathF.Floor(z));
-        (float u, float v, float w) = (Ease(x - x0), Ease(y - y0), Ease(z - z0));
-        return float.Lerp(
-            float.Lerp(float.Lerp(Chance(x0, y0, z0), Chance(x0 + 1, y0, z0), u), float.Lerp(Chance(x0, y0 + 1, z0), Chance(x0 + 1, y0 + 1, z0), u), v),
-            float.Lerp(float.Lerp(Chance(x0, y0, z0 + 1), Chance(x0 + 1, y0, z0 + 1), u), float.Lerp(Chance(x0, y0 + 1, z0 + 1), Chance(x0 + 1, y0 + 1, z0 + 1), u), v),
-            w);
-
-        static float Ease(float t) => t * t * (3 - (2 * t));
     }
 }

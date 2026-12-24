@@ -80,7 +80,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             config = ContinuousAreaConfig.Read(area);
             if (HostFillsVoxels && VoxelsOf(area) is { Breakable: true } voxels)
             {
-                config = config with { VoxelWalls = voxels.Resolution };
+                config = config with { VoxelWalls = voxels.Resolution, DressedWalls = voxels.Kit is not null };
             }
 
             _configs[area] = config;
