@@ -46,13 +46,16 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
         + "Whoever it comes to is hurt by its pressure and not by their distance: radius, falloff and sight count only where it cannot run, such as in tales play.");
 }
 
-/// <summary>What the front of a charge did to someone, as the host that runs it saw.</summary>
+/// <summary>The front of a charge that came to someone, as the host that runs it saw. A charge has one for each.</summary>
 /// <param name="Occupant">Who, by the ID the world knows them by.</param>
 /// <param name="Pressure">The most over the air outside, in kilopascals.</param>
 /// <param name="Wind">The fastest the air went by, in world units a second.</param>
-/// <param name="PushX">How fast it leaves them moving east, in world units a second.</param>
-/// <param name="PushY">The same south.</param>
-public sealed record BlastFront(string Occupant, BlastCharge Charge, double Pressure, double Wind, double PushX, double PushY);
+public sealed record BlastFront(string Occupant, BlastCharge Charge, double Pressure, double Wind);
+
+/// <summary>What the air a charge drives does to someone while it goes by, which is longer than its front takes.</summary>
+/// <param name="X">How much faster it makes them go east, in world units a second.</param>
+/// <param name="Y">The same south.</param>
+public sealed record BlastPush(string Occupant, BlastCharge Charge, double X, double Y);
 
 /// <summary>A box of an area's voxels, by its lowest and the size: X east, Y up, Z south.</summary>
 public readonly record struct VoxelBox(int X, int Y, int Z, int Width, int Height, int Depth);
@@ -95,6 +98,9 @@ public sealed class AreaFlowState
 
     /// <summary>The fronts that came to someone since the last step, which does what they do.</summary>
     public List<BlastFront> Fronts { get; } = [];
+
+    /// <summary>What the air of charges did to someone since the last step.</summary>
+    public List<BlastPush> Pushes { get; } = [];
 
     /// <summary>Those whom a blast threw and who still slide, by the ID the world knows them by: how fast east and south.</summary>
     public SortedDictionary<string, (double X, double Y)> Thrown { get; } = new(StringComparer.Ordinal);

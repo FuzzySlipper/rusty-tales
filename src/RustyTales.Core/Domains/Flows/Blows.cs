@@ -55,6 +55,9 @@ internal static class Blows
     /// <summary>World units a second from which someone is thrown, and under which they stand again.</summary>
     private const double SlowestThrown = 0.4;
 
+    /// <summary>World units a second from which a wind throws people.</summary>
+    private const double ThrowingWind = 20;
+
     /// <summary>World units a second by which someone sliding over a floor slows in each second.</summary>
     private const double Drag = 6;
 
@@ -73,7 +76,7 @@ internal static class Blows
             ]), false, "What a front does to whoever it comes to."),
         ]),
         false,
-        "Charges. Present, even empty, when blast events with a \"charge\" run through the area's rooms. Voxels break when the area's voxels are breakable and their surface says what it \"stands\"; shut doors break as well, locked ones only with \"blasts\".");
+        "Charges. Present, even empty, when blast events with a \"charge\" run through the area's rooms. Voxels break when the area's voxels are breakable and their surface says what it \"stands\"; so do its shut doors, locked ones only with \"blasts\".");
 
     private static readonly Field ReachField = new("reach", new NumberKind(), true, "How far it runs, in world units.");
 
@@ -211,28 +214,24 @@ internal static class Blows
             }
 
             Definition evt = front.Charge.Event;
-            double push = Math.Sqrt((front.PushX * front.PushX) + (front.PushY * front.PushY)), share = rules.Share(front.Pressure);
-            bool spares = front.Charge.By is string by && evt.Json.OptionalBoolean("hits_self") == false && IsSame(context, by, front.Occupant);
-            if (spares || (share <= 0 && push < SlowestThrown))
+            double share = rules.Share(front.Pressure);
+            if (Spares(context, front.Charge, front.Occupant) || (share <= 0 && front.Wind < ThrowingWind))
             {
                 continue;
             }
 
             decimal damage = share > 0 ? HurtByBlast(context, front.Occupant, evt, share) : 0;
-            if (push >= SlowestThrown && ContinuousAreaConfig.IsContinuous(area))
-            {
-                double slowed = Math.Min(1, FastestThrown / push);
-                state.Thrown[front.Occupant] = (front.PushX * slowed, front.PushY * slowed);
-            }
-
             long now = context.Campaign.Clock.ElapsedMs;
             context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Pressure, front.Wind, damage, now));
             context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));
         }
     }
 
-    private static bool IsSame(CampaignContext context, string body, string occupant) =>
-        body == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(body) == true);
+    /// <summary>Whether a charge does nothing to who was its own body.</summary>
+    private static bool Spares(CampaignContext context, BlastCharge charge, string occupant) =>
+        charge.By is string by
+        && charge.Event.Json.OptionalBoolean("hits_self") == false
+        && (by == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(by) == true));
 
     private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share)
     {
@@ -254,20 +253,35 @@ internal static class Blows
         return all;
     }
 
-    /// <summary>Moves on those whom a blast threw, until they stand again or something stops them.</summary>
+    /// <summary>Moves on those whom the air of a charge drives, until they stand again or something stops them. On a grid nobody is moved.</summary>
     private static void Throw(CampaignContext context, ClockTick tick)
     {
         Definition area = context.Campaign.Area;
-        if (!StateOf(context.State).Areas.TryGetValue(area.QualifiedId, out AreaFlowState? state) || state.Thrown.Count == 0)
+        if (!StateOf(context.State).Areas.TryGetValue(area.QualifiedId, out AreaFlowState? state) || (state.Thrown.Count == 0 && state.Pushes.Count == 0))
         {
             return;
         }
+
+        foreach (BlastPush push in state.Pushes.Where(push => ContinuousAreaConfig.IsContinuous(area) && !Spares(context, push.Charge, push.Occupant)))
+        {
+            (double wasX, double wasY) = state.Thrown.GetValueOrDefault(push.Occupant);
+            (double x, double y) = (wasX + push.X, wasY + push.Y);
+            double slowed = FastestThrown / Math.Max(FastestThrown, Math.Sqrt((x * x) + (y * y)));
+            state.Thrown[push.Occupant] = (x * slowed, y * slowed);
+        }
+
+        state.Pushes.Clear();
 
         double seconds = tick.StepMs / MillisecondsPerSecond;
         foreach ((string who, (double x, double y)) in state.Thrown.ToList())
         {
             state.Thrown.Remove(who);
             double speed = Math.Sqrt((x * x) + (y * y)), left = speed - (Drag * seconds);
+            if (speed < SlowestThrown)
+            {
+                continue;
+            }
+
             bool goesOn = who == GridWorld.Party
                 ? ContinuousWorldDomain.Shove(context, (x, y), seconds)
                 : context.World()?.Shove(who, (x, y), seconds) == true;

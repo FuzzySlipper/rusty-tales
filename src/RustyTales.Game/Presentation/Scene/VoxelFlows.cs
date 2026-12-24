@@ -5,13 +5,15 @@ using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Flows;
+using BlastCharge = RustyTales.Core.Domains.Flows.BlastCharge;
 using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>
-/// A voxel area's smoke and water, which the Engine moves through its rooms, open doors and holes. It hands over what
-/// the area's <c>flows</c> and play say gives them, draws both, and tells the rules what is in the air and on the floor.
+/// A voxel area's smoke, water, fire and blasts, which the Engine runs through its rooms, open doors and holes. It hands
+/// over what the area's <c>flows</c> and play say, draws it all, and tells the rules what is in the air, on the floor and
+/// alight. What fire and blasts make of the voxels is the area's renderer's to do.
 /// </summary>
 internal sealed class VoxelFlows : IAreaFlows, IDisposable
 {
@@ -38,15 +40,31 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly VoxelPlace _place;
     private readonly WaterLook? _look;
     private readonly RendererSettingsRequest? _before;
-    private readonly Dictionary<string, (SmokeEmitter Source, ulong Id)> _smoking = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (WaterEmitter Source, ulong Id)> _running = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (VoxelPlaceSolid Solid, ulong Id)> _shut = new(StringComparer.Ordinal);
-    private ulong _nextId = 1;
+    private readonly EngineSources<SmokeEmitter> _smoking = new();
+    private readonly EngineSources<WaterEmitter> _running = new();
+    private readonly EngineSources<(string Name, VoxelPlaceSolid Solid)> _shut = new();
+    private readonly VoxelMatters _matters;
+    private readonly VoxelFire? _fire;
+    private readonly ulong _flashId;
+    private VoxelBlasts? _blasts;
+    private VoxelBreaks? _breaks;
+    private ulong _shocks;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
-    public VoxelFlows(IEngineContext engine, CampaignRunner runner, Definition area, SpatialSession session, VoxelAddress lowest, (uint Width, uint Height, uint Depth) size)
+    /// <param name="resolution">Voxels to a world unit.</param>
+    /// <param name="flashId">The light of a charge that goes off.</param>
+    public VoxelFlows(
+        IEngineContext engine,
+        CampaignRunner runner,
+        Definition area,
+        SpatialSession session,
+        VoxelAddress lowest,
+        (uint Width, uint Height, uint Depth) size,
+        int resolution,
+        VoxelMatters matters,
+        ulong flashId)
     {
-        (_engine, _runner, _definition, Session) = (engine, runner, area, session);
+        (_engine, _runner, _definition, Session, _matters, _flashId) = (engine, runner, area, session, matters, flashId);
         _flows = AreaFlows.Of(area)!;
         _state = FlowsDomain.StateOf(runner.State.Domains);
         AreaFlowState kept = _state.For(area);
@@ -59,7 +77,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             }
             else if (_flows.Fills.Count > 0)
             {
-                engine.PlaceWater.Fill(new PlaceWaterFillRequest(_place, _flows.Fills.Select(box => new PlaceWaterBox(MiddleOf(box), HalfOf(box))).ToArray()));
+                engine.PlaceWater.Fill(new PlaceWaterFillRequest(_place, _flows.Fills.Select(box => new PlaceWaterBox(box.EngineMiddle(), box.EngineHalf())).ToArray()));
             }
 
             _look = new WaterLook(engine, water);
@@ -75,9 +93,11 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             engine.Smoke.Show(_place, FogRegion, new SmokeLook { Hides = (float)smoke.Hides, Albedo = Linear(smoke.Color) });
         }
 
-        _state.KeepStanding = KeepStanding;
+        _fire = _flows.Fire is null ? null : new VoxelFire(engine, runner, Area, session, _place, resolution);
+        _state.Keep = Keep;
         runner.Flows = this;
-        Step();
+        Step(0);
+        _fire?.Relight(kept.Burning);
     }
 
     public string Area => _definition.QualifiedId;
@@ -85,32 +105,51 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }
 
-    /// <summary>What rubble floats in, or null where no water comes.</summary>
-    public VoxelPlace? Water => _flows.Water is null ? null : _place;
+    /// <summary>
+    /// Goes on with what falls in the area, or null where nothing does: it floats in the water, and blasts throw it and
+    /// break what stands.
+    /// </summary>
+    public void Follow(VoxelBreaks? breaks)
+    {
+        if (_blasts is not null && _breaks == breaks)
+        {
+            return;
+        }
+
+        _breaks = breaks;
+        if (breaks is not null)
+        {
+            breaks.Water = _flows.Water is null ? null : _place;
+        }
+
+        _blasts?.Dispose();
+        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _flashId) : null;
+    }
 
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
     public bool Runs(CampaignRunner runner, Definition area, SpatialSession session) =>
         _runner == runner && _definition == area && Session == session && _state == FlowsDomain.StateOf(runner.State.Domains);
 
     /// <summary>Hands over what began, changed or stopped since.</summary>
-    public void Step()
+    public void Step(float seconds)
     {
+        _matters.Follow();
         long now = _runner.State.Clock.ElapsedMs;
-        Match(_smoking, _state.SmokeIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
-            (source, id) => _engine.Smoke.SetSource(_place, new SmokeSource(id, MiddleOf(source.Box), HalfOf(source.Box), (float)source.Heat * WattsPerKilowatt, (float)source.Smoke, source.Heat > 0 ? Radiant : 0)),
+        _smoking.Match(_state.SmokeIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
+            (source, id) => _engine.Smoke.SetSource(_place, new SmokeSource(id, source.Box.EngineMiddle(), source.Box.EngineHalf(), (float)source.Heat * WattsPerKilowatt, (float)source.Smoke, source.Heat > 0 ? Radiant : 0)),
             id => _engine.Smoke.RemoveSource(_place, id));
-        Match(_running, _state.WaterIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
-            (source, id) => _engine.PlaceWater.SetSource(_place, new PlaceWaterSource(id, MiddleOf(source.Box), HalfOf(source.Box), (float)source.Rate / LitresPerCubicMetre)),
+        _running.Match(_state.WaterIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
+            (source, id) => _engine.PlaceWater.SetSource(_place, new PlaceWaterSource(id, source.Box.EngineMiddle(), source.Box.EngineHalf(), (float)source.Rate / LitresPerCubicMetre)),
             id => _engine.PlaceWater.RemoveSource(_place, id));
         AreaFlowState kept = _state.For(_definition);
         foreach (SmokeBurst puff in kept.Puffs)
         {
-            _engine.Smoke.Puff(_place, new SmokePuff(MiddleOf(puff.Box), HalfOf(puff.Box), (float)puff.Smoke, (float)puff.Heat * JoulesPerKilojoule));
+            _engine.Smoke.Puff(_place, new SmokePuff(puff.Box.EngineMiddle(), puff.Box.EngineHalf(), (float)puff.Smoke, (float)puff.Heat * JoulesPerKilojoule));
         }
 
         foreach (WaterPour pour in kept.Pours)
         {
-            _engine.PlaceWater.Pour(_place, MiddleOf(pour.Box), HalfOf(pour.Box), (float)pour.Litres / LitresPerCubicMetre);
+            _engine.PlaceWater.Pour(_place, pour.Box.EngineMiddle(), pour.Box.EngineHalf(), (float)pour.Litres / LitresPerCubicMetre);
         }
 
         kept.Puffs.Clear();
@@ -131,14 +170,29 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             VoxelAreaRenderer.Costs["smoke.grams"] = smoke.Smoke;
             VoxelAreaRenderer.Costs["smoke.load"] = smoke.Load;
         }
+
+        // What a charge lights is lit in the same step.
+        _blasts?.Step(kept, _definition, _matters, seconds, WentOff);
+        _fire?.Step(_state, _definition, _matters, seconds);
     }
 
-    /// <summary>Which doors stand shut now, by name, with the slab each fills.</summary>
-    public void ShutDoors(IEnumerable<(string Name, Vector3 Min, Vector3 Max)> doors) =>
-        Match(_shut, doors.Select(door => (door.Name, Solid: new VoxelPlaceSolid(0, (door.Min + door.Max) / 2, Quaternion.Identity, (door.Max - door.Min) / 2, 0))), door => door.Name,
+    /// <summary>Which doors stand shut now, by name, with the slab each fills and the slot of what it is of, 0 where nothing breaks it.</summary>
+    public void ShutDoors(IEnumerable<(string Name, Vector3 Min, Vector3 Max, uint Slot)> doors) =>
+        _shut.Match(doors.Select(door => (door.Name, new VoxelPlaceSolid(0, (door.Min + door.Max) / 2, Quaternion.Identity, (door.Max - door.Min) / 2, door.Slot))), door => door.Name,
             (door, id) => _engine.VoxelPlace.SetSolid(_place, door.Solid with { Id = id }),
-            id => _engine.VoxelPlace.RemoveSolid(_place, id),
-            door => door.Solid);
+            id => _engine.VoxelPlace.RemoveSolid(_place, id));
+
+    /// <summary>The door that a blast broke as the solid <paramref name="id"/>.</summary>
+    public string? DoorOf(ulong id) => _shut.NameOf(id);
+
+    /// <summary>What the fire made of the voxels and of what fell since the last time.</summary>
+    public ReadOnlyMemory<FireChange> Burnt(float seconds) => _fire?.Changes(seconds) ?? default;
+
+    /// <summary>What blasts broke since the last time.</summary>
+    public ReadOnlyMemory<BlastBreak> Broken() => _blasts?.Breaks() ?? default;
+
+    /// <summary>Shows the splinters of what a blast broke.</summary>
+    public void Shatter(IReadOnlyList<VoxelLump> lumps) => _blasts?.Shatter(lumps);
 
     public AirAt Air(WorldPoint at)
     {
@@ -147,7 +201,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             return default;
         }
 
-        SmokeSample sample = _engine.Smoke.Sample(_place, EnginePoint(at));
+        SmokeSample sample = _engine.Smoke.Sample(_place, at.InEngine());
         return new AirAt(sample.Smoke, sample.Warmth);
     }
 
@@ -158,22 +212,32 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             return default;
         }
 
-        PlaceWaterSample sample = _engine.PlaceWater.Sample(_place, EnginePoint(at));
+        PlaceWaterSample sample = _engine.PlaceWater.Sample(_place, at.InEngine());
         return sample.Wet ? new WaterAt(sample.Depth, sample.Velocity.X, sample.Velocity.Z, sample.Velocity.Y) : default;
     }
 
+    FireAt IAreaFlows.Fire(WorldPoint at) => _fire?.At(at) ?? default;
+
+    public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet)
+    {
+        VoxelPlaceShockResult shock = _engine.VoxelPlace.TraceShock(
+            new VoxelPlaceShockRequest(_place, from.InEngine(), (float)reach, _matters.Conducting.ToArray()) with { Points = feet.Select(EnginePlaces.InEngine).ToArray() });
+        BlastEffects.Spark(_engine, shock.Shocked.Span, ++_shocks << 32);
+        return [.. shock.Points.ToArray().Select(point => point.Reached ? point.Distance : (double?)null)];
+    }
+
     public double SeenThrough(WorldPoint from, WorldPoint to) =>
-        _flows.Smoke is null ? 1 : _engine.Smoke.ReadAlong(new SmokeLineRequest(_place, EnginePoint(from), EnginePoint(to))).Seen;
+        _flows.Smoke is null ? 1 : _engine.Smoke.ReadAlong(new SmokeLineRequest(_place, from.InEngine(), to.InEngine())).Seen;
 
     public void Dispose()
     {
-        // Leaving keeps the water as it stands, unless a load has already brought another state.
+        // Leaving keeps the water and the fire as they are, unless a load has already brought another state.
         if (_state == FlowsDomain.StateOf(_runner.State.Domains))
         {
-            KeepStanding();
+            Keep();
         }
 
-        _state.KeepStanding = null;
+        _state.Keep = null;
         if (_runner.Flows == this)
         {
             _runner.Flows = null;
@@ -184,12 +248,28 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _engine.RendererSettings.Set(_engine.RendererSettings.Read().Requested with { VolumetricFog = before.VolumetricFog });
         }
 
+        _blasts?.Dispose();
+        _fire?.Dispose();
         _place.Dispose();
         _look?.Dispose();
     }
 
-    private void KeepStanding()
+    private void WentOff(BlastCharge charge, Vector3 at)
     {
+        _breaks?.Wake(at, (float)charge.Event.Json.GetProperty("radius").GetDouble());
+        if (charge.Lights > 0)
+        {
+            _fire?.Flare(at, (float)charge.Lights);
+        }
+    }
+
+    private void Keep()
+    {
+        if (_fire is not null)
+        {
+            _state.For(_definition).Burning = _fire.Burning();
+        }
+
         if (_flows.Water is null)
         {
             return;
@@ -222,47 +302,6 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         return cells;
     }
-
-    private void Match<T>(Dictionary<string, (T Value, ulong Id)> has, IEnumerable<T> wanted, Func<T, string> nameOf, Action<T, ulong> set, Action<ulong> remove) =>
-        Match(has, wanted, nameOf, set, remove, value => value);
-
-    /// <summary>Makes what the Engine has the same as what is wanted, touching only what differs.</summary>
-    private void Match<T, TKept>(Dictionary<string, (TKept Value, ulong Id)> has, IEnumerable<T> wanted, Func<T, string> nameOf, Action<T, ulong> set, Action<ulong> remove, Func<T, TKept> keep)
-    {
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        foreach (T value in wanted)
-        {
-            string name = nameOf(value);
-            TKept kept = keep(value);
-            seen.Add(name);
-            bool known = has.TryGetValue(name, out (TKept Value, ulong Id) was);
-            if (known && EqualityComparer<TKept>.Default.Equals(was.Value, kept))
-            {
-                continue;
-            }
-
-            ulong id = known ? was.Id : _nextId++;
-            set(value, id);
-            has[name] = (kept, id);
-        }
-
-        if (seen.Count == has.Count)
-        {
-            return;
-        }
-
-        foreach (string gone in has.Keys.Where(name => !seen.Contains(name)).ToList())
-        {
-            remove(has[gone].Id);
-            has.Remove(gone);
-        }
-    }
-
-    private static Vector3 EnginePoint(WorldPoint at) => new((float)at.X, (float)at.Z, (float)at.Y);
-
-    private static Vector3 MiddleOf(FlowBox box) => new((float)box.X, (float)box.Z, (float)box.Y);
-
-    private static Vector3 HalfOf(FlowBox box) => new((float)box.Width / 2, (float)box.Height / 2, (float)box.Depth / 2);
 
     private static Vector3 Linear(string color)
     {

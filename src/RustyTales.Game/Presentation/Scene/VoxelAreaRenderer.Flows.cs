@@ -1,0 +1,235 @@
+using System.Diagnostics;
+using System.Numerics;
+using Rusty.Engine;
+using RustyTales.Core.Domains.Flows;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>What the smoke, water, fire and blasts of an area's <c>flows</c> need from its voxels and make of them.</summary>
+public sealed partial class VoxelAreaRenderer
+{
+    /// <summary>How wide a lump is, in world units, that a blast breaks a wall into.</summary>
+    private const float LumpSize = 0.4f;
+
+    private readonly ulong _flashId;
+    private VoxelFlows? _flows;
+
+    /// <summary>What the area was last shown with, for what changes its voxels between two times it is shown.</summary>
+    private GameAreaContext? _shown;
+
+    /// <summary>Runs the area's flows, when it has them, through the voxels as they now stand and past the doors that are open.</summary>
+    private void RunFlows(GameAreaContext ctx)
+    {
+        _shown = ctx;
+        if (_field is null || _session is null || AreaFlows.Of(ctx.Area) is null)
+        {
+            return;
+        }
+
+        if (_flows?.Runs(ctx.Runner, ctx.Area, _session) != true)
+        {
+            _flows?.Dispose();
+            _flows = new VoxelFlows(
+                _engine,
+                ctx.Runner,
+                ctx.Area,
+                _session,
+                new VoxelAddress(0, VoxelField.Bottom, 0),
+                ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
+                _voxels!.Resolution,
+                new VoxelMatters(_surfaceSet!, _slots, surface => Slot(new VoxelBlock(surface)), DensityOf, _breaks is not null),
+                _flashId);
+        }
+
+        _flows.Follow(_breaks);
+        TellDoors(ctx);
+        if (_slots.Count != _boundSlots)
+        {
+            // What voxels turn to as they burn.
+            SyncSceneMaterials();
+        }
+    }
+
+    private void TellDoors(GameAreaContext ctx) =>
+        _flows!.ShutDoors(DoorsNow(ctx).Where(door => !door.IsOpen && !ctx.Runner.State.Features.BrokenDoors.Contains(door.EdgeKey)).Select(door =>
+        {
+            (Vector3 min, Vector3 max) = SlabOf(door);
+            uint slot = _breaks is not null && ctx.Runner.Doors.Breaks(ctx.Area, door.Edge, byBlast: true) ? SlotOf(door) : 0;
+            return (door.EdgeKey, min, max, slot);
+        }));
+
+    private void StepFlows(float seconds)
+    {
+        if (_flows is null || _shown is null)
+        {
+            return;
+        }
+
+        _flows.Step(seconds);
+        Burn(_flows.Burnt(seconds));
+        Break(_shown, _flows.Broken());
+    }
+
+    /// <summary>Makes the voxels, and what fell of them, what the fire left.</summary>
+    private void Burn(ReadOnlyMemory<FireChange> changes)
+    {
+        if (changes.IsEmpty)
+        {
+            return;
+        }
+
+        long started = Stopwatch.GetTimestamp();
+        if (_breaks?.Burn(changes) == true)
+        {
+            _runner!.VoxelsChanged();
+        }
+
+        List<VoxelEdit> burnt = [];
+        changes.AddEdits(burnt);
+        List<VoxelEdit> edits = [.. burnt.Where(edit => Turn(edit.Address, edit.Kind == VoxelEditKind.Clear ? 0 : edit.MaterialSlot))];
+        if (edits.Count > 0)
+        {
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()));
+            LetGo([.. edits.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)], apart: false);
+            ShowEdits();
+        }
+
+        Worst("fire.change", started);
+    }
+
+    /// <summary>Takes away what blasts broke: some of it flies, the rest is dust.</summary>
+    private void Break(GameAreaContext ctx, ReadOnlyMemory<BlastBreak> breaks)
+    {
+        if (breaks.IsEmpty || _breaks is null)
+        {
+            return;
+        }
+
+        long started = Stopwatch.GetTimestamp();
+        List<VoxelLump> lumps = [];
+        List<VoxelEdit> stood = [];
+        Dictionary<(long, long, long, uint), (List<VoxelAddress> Voxels, Vector3 At, Vector3 Velocity)> parts = [];
+        int side = Math.Max(2, (int)(LumpSize * _voxels!.Resolution));
+        foreach (BlastBreak broken in breaks.Span)
+        {
+            VoxelAddress at = broken.Address;
+            if (broken.Kind == BlastBreakKind.Solid)
+            {
+                BreakDoor(ctx, broken, stood, lumps);
+            }
+            else if (broken.Kind == BlastBreakKind.Voxel && Turn(at, 0))
+            {
+                (long, long, long, uint) key = (at.X / side, at.Y / side, at.Z / side, broken.MaterialSlot);
+                (List<VoxelAddress> voxels, Vector3 sum, Vector3 speeds) = parts.TryGetValue(key, out var part) ? part : ([], Vector3.Zero, Vector3.Zero);
+                voxels.Add(at);
+                parts[key] = (voxels, sum + broken.Position, speeds + broken.Velocity);
+            }
+        }
+
+        lumps.AddRange(parts.Values.Select(part => new VoxelLump([.. part.Voxels], part.At / part.Voxels.Count, part.Velocity / part.Voxels.Count)));
+        if (lumps.Count == 0)
+        {
+            return;
+        }
+
+        if (stood.Count > 0)
+        {
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, stood.ToArray()));
+        }
+
+        _flows!.Shatter(lumps);
+        VoxelEdit[] dust = [.. _breaks.Throw(lumps).SelectMany(lump => lump.Voxels).Select(at => new VoxelEdit(VoxelEditKind.Clear, at, 0))];
+        if (dust.Length > 0)
+        {
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, dust));
+        }
+
+        LetGo([.. lumps.SelectMany(lump => lump.Voxels)], apart: true);
+        ShowEdits();
+        Worst("blast.break", started);
+    }
+
+    /// <summary>A door goes whole.</summary>
+    private void BreakDoor(GameAreaContext ctx, BlastBreak broken, List<VoxelEdit> stood, List<VoxelLump> lumps)
+    {
+        string? key = _flows!.DoorOf(broken.Id);
+        List<VoxelDoorSpec> doors = DoorsNow(ctx);
+        int at = doors.FindIndex(door => door.EdgeKey == key);
+        if (at < 0 || !ctx.Runner.Doors.Break(ctx.Area, doors[at].Edge, byBlast: true))
+        {
+            return;
+        }
+
+        List<VoxelAddress> voxels = [];
+        StandDoor(_field!, doors[at], (x, y, z, slot) =>
+        {
+            VoxelAddress voxel = new(x, y, z);
+            stood.Add(new VoxelEdit(VoxelEditKind.Set, voxel, slot));
+            voxels.Add(voxel);
+        });
+        foreach (VoxelAddress voxel in voxels)
+        {
+            Turn(voxel, 0);
+        }
+
+        if (voxels.Count > 0)
+        {
+            lumps.Add(new VoxelLump([.. voxels], broken.Position, broken.Velocity));
+        }
+
+        TellDoors(ctx);
+        ctx.Runner.State.Features.PresentationRevision++;
+    }
+
+    /// <summary>
+    /// Writes down that a voxel is of another slot, or of none, for the save as well. False when it is not to be: it is so
+    /// already, or it holds up what stands and stays.
+    /// </summary>
+    private bool Turn(VoxelAddress address, uint slot)
+    {
+        (int X, int Y, int Z) at = ((int)address.X, (int)address.Y, (int)address.Z);
+        uint before = _field![at.X, at.Y, at.Z];
+        if (before == 0 || before == slot || (slot == 0 && _breaks?.Stays(at.X, at.Y, at.Z) != false))
+        {
+            return false;
+        }
+
+        _field[at.X, at.Y, at.Z] = slot;
+        string? name = slot == 0 ? null : NameOf(slot);
+        if (_falls is not null)
+        {
+            _falls[at] = name;
+            return true;
+        }
+
+        Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> all = _features!.VoxelEdits;
+        if (!all.TryGetValue(_areaId!, out Dictionary<(int X, int Y, int Z), string?>? edits))
+        {
+            all[_areaId!] = edits = [];
+        }
+
+        _beforeEdits.TryAdd(at, before);
+        edits[at] = _appliedVoxelEdits[at] = name;
+        return true;
+    }
+
+    /// <summary>Goes on after voxels went: what they held falls, and there are other ways through.</summary>
+    private void LetGo(VoxelAddress[] cleared, bool apart)
+    {
+        if (cleared.Length == 0 || _breaks is null)
+        {
+            return;
+        }
+
+        _breaks.Cut(cleared, apart);
+        _runner!.VoxelsChanged();
+        TellBrokenProps(_shown!);
+    }
+
+    private static void Worst(string name, long started)
+    {
+        double took = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        Costs[name + "_ms"] = took;
+        Costs[name + "_worst_ms"] = Math.Max(Costs.GetValueOrDefault(name + "_worst_ms"), took);
+    }
+}

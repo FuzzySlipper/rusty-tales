@@ -21,7 +21,7 @@ internal static class Fires
     internal static ListKind SavedBurningKind { get; } = new(new IntegerKind(), 6);
 
     /// <summary>A fire source in a save.</summary>
-    internal static ObjectKind SavedKind { get; } = new([.. Fields(placed: true), UntilField]);
+    internal static ObjectKind SavedKind { get; } = new([.. Fields(placed: true), SizeField, UntilField]);
 
     internal static ObjectKind FlareKind { get; } = new(
     [
@@ -51,10 +51,10 @@ internal static class Fires
         false,
         "Fire. Present, even empty, when anything in the area may burn: the surfaces of its surface_set with \"burns\" do. Its smoke shows with flows.smoke, and flows.water puts it out.");
 
-    /// <summary>The fields of a fire source.</summary>
+    /// <summary>The fields of a fire source, which is a flame at a point.</summary>
     internal static Field[] Fields(bool placed) =>
     [
-        .. Placed(placed),
+        .. Placed(placed).Where(field => field != SizeField),
         new("heat", new NumberKind(), false, $"Kilowatts it gives: a torch {FireEmitter.TorchHeat.ToString(CultureInfo.InvariantCulture)} (the default), a cutting torch 25. What it touches catches the sooner."),
         FxField,
         On("Whether it burns."),
