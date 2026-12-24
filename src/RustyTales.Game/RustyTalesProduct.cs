@@ -135,10 +135,19 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             }
 
             // A refusal lasts one step, and an inspection step has no host time: both are shown at once.
-            bool mayWait = !_session.TakePlayerMoment() && onlyClock && _session.LastRefusal is null && _session.RunsRealTime && _session.Table is null && update.Facts.HostElapsedSeconds > 0;
-            if (_uiOwed && (!mayWait || _uiSeconds >= UiSecondsApart))
+            bool mayWait = _session.LastRefusal is null && _session.RunsRealTime && _session.Table is null && update.Facts.HostElapsedSeconds > 0;
+            _uiDue |= _session.TakePlayerMoment() || !onlyClock || _uiSeconds >= UiSecondsApart;
+            if (_uiOwed && (!mayWait || _uiDue))
             {
-                PublishUiProjection();
+                // A step of the clock and a whole view in one update is what made a fight stutter, so the view goes with the next one.
+                if (mayWait && _session.SteppedClock && !_uiPutOff)
+                {
+                    _uiPutOff = true;
+                }
+                else
+                {
+                    PublishUiProjection();
+                }
             }
 
             _view.Tick();
@@ -313,13 +322,15 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     /// <summary>
     /// How often a running clock sends the UI what changed. Building the whole view cost more than the fight it showed
-    /// when every step with news sent one; what a player does, and what befalls them, is still shown at once, and the page
-    /// moves the weapon on between views.
+    /// when every step with news sent one; what a player does, and what befalls them, is still shown at once, or one update
+    /// later when the clock has just stepped, and the page moves the weapon on between views.
     /// </summary>
     private const double UiSecondsApart = 0.1;
 
     private double _uiSeconds;
     private bool _uiOwed;
+    private bool _uiDue;
+    private bool _uiPutOff;
 
     private void Publish()
     {
@@ -353,7 +364,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     private void PublishUiProjection()
     {
-        _uiOwed = false;
+        _uiOwed = _uiDue = _uiPutOff = false;
         _uiSeconds = 0;
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset), ProjectionOptions.ForUi);
         _view.EnrichCameraProjection(projection["camera"] as JsonObject);

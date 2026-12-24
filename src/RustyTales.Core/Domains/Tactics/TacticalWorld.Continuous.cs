@@ -1447,6 +1447,8 @@ internal sealed partial class TacticalWorld
         MaxLeash: 14.0,
         Separation: 0.75);
 
+    private const int CompanionThinkMs = 200;
+
     /// <summary>Built-in default fireteam AI for party-backed companions when no explicit <c>default_behavior</c> is authored.</summary>
     private void ThinkDefaultCompanion(TacticalBody body)
     {
@@ -1456,7 +1458,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        mind.NextMs = NowMs + 200;
+        mind.NextMs = NowMs + CompanionThinkMs;
         SpatialVec3 selfPos = WorldPosOf(body);
         List<(BehaviorFoe Foe, double Dist)> found = [];
         foreach (TacticalBody other in _bodies.Values)
