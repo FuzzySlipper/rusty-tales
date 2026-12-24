@@ -386,7 +386,7 @@ public sealed class LivePlaytestWaveTests
         JsonObject emittedTactics = GenEmitter.Tactics(gen, built.Canvas)!;
 
         // North wall of cell (2, 1) has wallInset = 1/8 = 0.125, mount_offset = 0.06 => y = 1 + 0.185 = 1.185!
-        JsonObject light = emittedArea["place_mesh"]!["lights"]![0]!.AsObject();
+        JsonObject light = emittedArea["lights"]![0]!.AsObject();
         Assert.Equal(2.5, light["pos"]![0]!.GetValue<double>(), 3);
         Assert.Equal(1.185, light["pos"]![1]!.GetValue<double>(), 3);
         Assert.Equal(0.72, light["pos"]![2]!.GetValue<double>(), 3);

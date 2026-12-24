@@ -2108,7 +2108,7 @@ public sealed class PlaceMeshDomain : ITalesDomain
 
         public override IReadOnlyList<string> Syntax => ["light <id> [on|off|toggle]"];
 
-        public override string Description => "Turn a stationary point light on, off, or toggle it in a place_mesh area.";
+        public override string Description => "Turn one of the area's lamps on, off, or toggle it.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string LightId, string Action) parsed)
         {
@@ -2119,11 +2119,6 @@ public sealed class PlaceMeshDomain : ITalesDomain
             }
 
             CampaignContext campaign = CampaignContext.Of(context);
-            if (!HasPlaceMesh(campaign.Campaign.Area))
-            {
-                return false;
-            }
-
             string action = words.Count == 3 ? words[2].ToLowerInvariant() : "toggle";
             if (action is not ("on" or "off" or "toggle"))
             {
@@ -2131,8 +2126,9 @@ public sealed class PlaceMeshDomain : ITalesDomain
             }
 
             // Bare `light <target>` falls through to Systemic.InteractionEngine / AreaObjects
-            // whenever <target> does not match a declared place_mesh / area light ID (#11980).
-            if (words.Count == 2 && !HasNamedLight(campaign.Runner, campaign.Campaign.Area, words[1]))
+            // whenever <target> does not match a declared place_mesh / area light ID (#11980). So does
+            // `light <target> on` in an area without a place_mesh.
+            if ((words.Count == 2 || !HasPlaceMesh(campaign.Campaign.Area)) && !HasNamedLight(campaign.Runner, campaign.Campaign.Area, words[1]))
             {
                 return false;
             }

@@ -296,7 +296,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         Assert.Equal("exit_trim", firstDoor.GetProperty("jamb_surface").GetString());
 
         // Emitted light carries mode, speed, min_intensity verbatim.
-        JsonElement lightsEl = areaJson.GetProperty("place_mesh").GetProperty("lights");
+        JsonElement lightsEl = areaJson.GetProperty("lights");
         Assert.Equal(1, lightsEl.GetArrayLength());
         JsonElement lamp = lightsEl[0];
         Assert.Equal("strobe", lamp.GetProperty("mode").GetString());

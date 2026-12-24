@@ -107,7 +107,7 @@ internal static class TacticsScriptQueries
 
         domain.ScriptQuery(new ScriptQuery(
             "light_at",
-            "Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, active place_mesh lights, and party torches/lighting spells).",
+            "Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, the area's lamps that are on, and party torches/lighting spells).",
             [
                 ("x", ExprType.Number),
                 ("y", ExprType.Number),
@@ -455,28 +455,17 @@ internal static class TacticsScriptQueries
             }
         }
 
-        // Active stationary place_mesh.lights (distance-attenuated).
-        if (PlaceMeshDomain.Find(campaign.State) is PlaceMeshState pmState && CompiledPlaceMesh.HasPlaceMesh(area))
+        // The area's lamps that are on, wherever they come from (weaker with distance).
+        foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(campaign.Runner, area).Where(light => light.On))
         {
-            CompiledPlaceMesh mesh = PlaceMeshDomain.MeshOf(campaign.Runner, area);
-            pmState.Areas.TryGetValue(area.QualifiedId, out PlaceMeshAreaState? areaState);
-            foreach (PlaceLightDef light in mesh.Lights)
+            double range = Math.Max(0.5, light.Range);
+            double dx = x - light.X;
+            double dy = y - light.Y;
+            double dist = Math.Sqrt((dx * dx) + (dy * dy));
+            if (dist < range)
             {
-                bool on = areaState is not null && areaState.Lights.TryGetValue(light.Id, out bool liveOn)
-                    ? liveOn
-                    : light.StartsOn;
-                if (!on) continue;
-                if (light.WhenPath is not null && !campaign.Runner.IsTrue(area, light.WhenPath)) continue;
-
-                double range = Math.Max(0.5, light.Range);
-                double dx = x - light.PositionTales.X;
-                double dy = y - light.PositionTales.Y;
-                double dist = Math.Sqrt((dx * dx) + (dy * dy));
-                if (dist < range)
-                {
-                    double atten = 1.0 - (dist / range);
-                    level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0);
-                }
+                double atten = 1.0 - (dist / range);
+                level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0);
             }
         }
 
