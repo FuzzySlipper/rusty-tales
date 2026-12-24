@@ -103,8 +103,7 @@ public sealed class EnvironmentalFx : IDisposable
         string buildKey = stamps.Count == 0
             ? areaKey
             : $"{areaKey}|{string.Join(";", stamps.Select(stamp => $"{stamp.Key}={stamp.Decal}"))}";
-        FlowState flows = FlowsDomain.StateOf(runner.State.Domains);
-        List<FlowSource> sources = [.. flows.SmokeIn(area).Concat<FlowSource>(flows.WaterIn(area)).Where(source => source.Fx is not null)];
+        List<FlowSource> sources = [.. FlowsDomain.StateOf(runner.State.Domains).SourcesIn(area).Where(source => source.Fx is not null)];
         if (sources.Count > 0)
         {
             buildKey += $"|{string.Join(";", sources.Select(source => $"{source.Fx}@{source.Box}"))}";

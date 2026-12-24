@@ -150,6 +150,9 @@ public sealed class FlowState
     /// <summary>All of an area's fire sources as they are now.</summary>
     public IEnumerable<FireEmitter> FireIn(Definition area) => Now(AreaFlows.Of(area)?.FireSources, Areas.GetValueOrDefault(area.QualifiedId)?.Fire);
 
+    /// <summary>All that gives smoke, water or fire in an area as it is now.</summary>
+    public IEnumerable<FlowSource> SourcesIn(Definition area) => [.. SmokeIn(area), .. WaterIn(area), .. FireIn(area)];
+
     private static IEnumerable<T> Now<T>(IReadOnlyList<T>? authored, SortedDictionary<string, T>? changed)
         where T : FlowSource =>
         changed is null ? authored ?? [] : (authored ?? []).Where(source => !changed.ContainsKey(source.Id)).Concat(changed.Values);
