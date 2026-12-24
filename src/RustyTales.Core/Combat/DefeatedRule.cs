@@ -1,7 +1,9 @@
+using System.Runtime.CompilerServices;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Core.Combat;
 
@@ -65,6 +67,57 @@ public static class DefeatedRule
     }
 
     /// <summary>Whether <paramref name="member"/> is out of the fight, by the ruleset's first combat; read without dice.</summary>
-    public static bool Holds(RuleSet rules, Character member) =>
-        member.Durable.Dead || member.HasVitals && Holds(rules, member.ToLiveCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
+    public static bool Holds(RuleSet rules, Character member)
+    {
+        if (member.Durable.Dead)
+        {
+            return true;
+        }
+
+        if (!member.HasVitals)
+        {
+            return false;
+        }
+
+        // On-map fights ask this of every body in view many times a step, and the usual rule ("self.hp <= 0") reads
+        // nothing of a character's sheet, so the sheet is written only for a rule that needs it.
+        Definition? combat = DefaultCombat(rules);
+        Creature creature = ReadsOnlyTracks(rules, combat, member.Durable) ? new Creature(member.Name, member.Durable) : member.ToLiveCreature(member.Name);
+        return Holds(rules, creature, combat, new Evaluator(rules, null));
+    }
+
+    private static readonly ConditionalWeakTable<CompiledExpression, IReadOnlyList<string>?> TracksRead = [];
+
+    /// <summary>Whether the rule reads nothing but the current values of tracks <paramref name="durable"/> has already started.</summary>
+    private static bool ReadsOnlyTracks(RuleSet rules, Definition? combat, DurableCombatantState durable)
+    {
+        IReadOnlyList<string>? tracks = combat is null
+            ? [rules.Tracks.Values.First().Id]
+            : TracksRead.GetValue(rules.Expression(combat, "$.defeated"), rule =>
+            {
+                List<string> read = [];
+                return Tracks(rules, rule.Root, read) ? read : null;
+            });
+        return tracks is not null && tracks.All(track => durable.Tracks.TryGetValue(track, out TrackValue? value) && value.Current is not null);
+    }
+
+    /// <summary>Adds the tracks <paramref name="expression"/> reads the current value of to <paramref name="read"/>; false when it reads or does anything else.</summary>
+    private static bool Tracks(RuleSet rules, Expr expression, List<string> read)
+    {
+        switch (expression)
+        {
+            case NumberLiteral or BooleanLiteral:
+                return true;
+            case PathExpr { Root: "self", Key: null } path when !RuleSet.BuiltInStats.ContainsKey(path.Name)
+                && rules.TryTrack(path.Name, out Definition? track, out bool maximum) && !maximum:
+                read.Add(track!.Id);
+                return true;
+            case UnaryExpr unary:
+                return Tracks(rules, unary.Operand, read);
+            case BinaryExpr binary:
+                return Tracks(rules, binary.Left, read) && Tracks(rules, binary.Right, read);
+            default:
+                return false;
+        }
+    }
 }

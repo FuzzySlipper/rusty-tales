@@ -641,7 +641,11 @@ public sealed class HotbarDomain : ITalesDomain
             return null;
         }
 
-        SlotPlacement?[] placements = EquipmentSlots.Place(rules, character.Equipment);
+        return InSlot(EquipmentSlots.Place(rules, character.Equipment), character, slotId);
+    }
+
+    private static ItemCopy? InSlot(SlotPlacement?[] placements, Character character, string slotId)
+    {
         for (int i = 0; i < placements.Length && i < character.Equipment.Copies.Count; i++)
         {
             if (placements[i] is SlotPlacement placement
@@ -667,6 +671,10 @@ public sealed class HotbarDomain : ITalesDomain
             ? ContinuousAreaConfig.Read(state.Area).HotbarSlots
             : null;
         HotbarState? hotbar = Find(state.Domains);
+        SlotPlacement?[]? placements = null;
+        ItemCopy? Equipped(string slotId) => string.IsNullOrWhiteSpace(slotId) || rules.Slots.Count == 0 || leader.Equipment.Copies.Count == 0
+            ? null
+            : InSlot(placements ??= EquipmentSlots.Place(rules, leader.Equipment), leader, slotId);
 
         if (hotbar is not null
             && hotbar.ActiveSlots.TryGetValue(leader.Id, out string? selectedSlot)
@@ -675,7 +683,7 @@ public sealed class HotbarDomain : ITalesDomain
             if (configuredSlots is null || configuredSlots.Count == 0
                 || configuredSlots.Any(s => string.Equals(s, selectedSlot, StringComparison.OrdinalIgnoreCase)))
             {
-                ItemCopy? item = EquippedInSlot(rules, leader, selectedSlot);
+                ItemCopy? item = Equipped(selectedSlot);
                 if (item is not null)
                 {
                     activeItem = item;
@@ -688,7 +696,7 @@ public sealed class HotbarDomain : ITalesDomain
         {
             foreach (string slotId in configuredSlots)
             {
-                ItemCopy? item = EquippedInSlot(rules, leader, slotId);
+                ItemCopy? item = Equipped(slotId);
                 if (item is not null)
                 {
                     activeItem = item;

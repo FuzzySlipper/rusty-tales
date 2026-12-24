@@ -21,6 +21,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private long _syncedPlaceRevision;
     private string? _syncedMapStaticKey;
     private HashSet<string> _syncedOpenedDoors = new(StringComparer.Ordinal);
+    private EdgeKnowledge? _syncedEdges;
     private (int X, int Y)? _terrainPatchCenter;
     private int _terrainPatchHalfExtent;
     private bool _navBuilt;
@@ -31,6 +32,13 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
     /// <summary>Diagnostics counter: number of incremental per-door <c>ApplyCollisionResidency</c> updates for the current session.</summary>
     public int DoorResidencyUpdateCount { get; private set; }
+
+    /// <summary>Changes whenever what blocks a sight line in the current session does.</summary>
+    internal (ISpatialSession? Session, int Rebuilds, int Doors, long Place) CollisionVersion =>
+        (_session, FullCollisionRebuildCount, DoorResidencyUpdateCount, _syncedPlaceRevision);
+
+    /// <summary>What the automap's last sweep looked from and through: the same look again finds nothing new.</summary>
+    internal AutomapDomain.Look? LastSweep { get; set; }
 
     public ContinuousAreaConfig ConfigOf(Definition area)
     {
@@ -68,6 +76,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _syncedPlaceRevision = 0;
         _syncedMapStaticKey = MapStaticEdgeKey(area);
         _syncedOpenedDoors = AreaOpenedDoors(area);
+        _syncedEdges = null;
         _terrainPatchCenter = null;
         _terrainPatchHalfExtent = 0;
         FullCollisionRebuildCount = 0;
@@ -119,7 +128,9 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             _navBuilt = false;
         }
 
-        if (area.Json.TryGetProperty("map", out _)
+        // Every sight line comes through here, so what play has changed is compared before anything is built from it.
+        if (_syncedEdges?.Holds(runner.State) != true
+            && area.Json.TryGetProperty("map", out _)
             && !area.Json.TryGetProperty("terrain", out _)
             && (area.Json.TryGetProperty("voxels", out _) || ConfigOf(area).Geometry is null))
         {
@@ -142,6 +153,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
                 DoorResidencyUpdateCount++;
                 _navBuilt = false;
             }
+
+            _syncedEdges = new EdgeKnowledge(runner.State);
         }
 
         PlaceMeshDomain.SyncDynamicCollision(runner, area, session, ref _syncedPlaceRevision, out movingMeshes);
@@ -400,12 +413,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             && mapEl.ValueKind == JsonValueKind.Array
             && runner.Rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
         {
-            List<string> rows = mapEl.EnumerateArray().Select(r => r.GetString()!).ToList();
-            if (AreaMap.Parse(rows, []) is AreaMap parsedMap)
-            {
-                AreaVoxels voxels = AreaVoxels.Read(area, surfDef.QualifiedId, parsedMap.Width, parsedMap.Height);
-                return voxels.GroundAt((float)point.X, (float)point.Y);
-            }
+            AreaMap map = runner.Grid.Map(area);
+            return AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height).GroundAt((float)point.X, (float)point.Y);
         }
 
         ContinuousAreaConfig config = ConfigOf(area);

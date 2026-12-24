@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
@@ -26,6 +27,11 @@ internal sealed partial class TacticalWorld
     private readonly bool _readOnly;
 
     private readonly long _readOnlyNowMs;
+
+    /// <summary>What a read-only view has already found out: nothing moves or falls while it is read, so each is asked once.</summary>
+    private readonly Dictionary<(TacticalBody From, TacticalBody To), (bool Seen, string? BlockedBy)> _sights = [];
+
+    private readonly Dictionary<Character, bool> _down = [];
 
     private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs, bool readOnly = false, bool skipSetup = false)
     {

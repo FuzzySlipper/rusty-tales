@@ -458,110 +458,81 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
         AreaVoxels? voxels = area.Json.TryGetProperty("voxels", out _)
             ? AreaVoxels.Read(area, "", map.Width, map.Height)
             : null;
-        HashSet<AreaEdge> seenEdges = [];
-        for (int cy = 0; cy < map.Height; cy++)
+        foreach (AreaEdge canonical in runner.Grid.ShutDoors(area))
         {
-            for (int cx = 0; cx < map.Width; cx++)
+            (string? descId, _, _, _) = runner.Doors.DescribeEdge(area, canonical);
+            string id = descId ?? $"map_door_{canonical.X}_{canonical.Y}_{Facings.Name(canonical.Facing)}";
+            if (boundDoors.Contains(id) || boundDoors.Contains(canonical.Key))
             {
-                Facing[] dirs = (cx == map.Width - 1, cy == map.Height - 1) switch
-                {
-                    (true, true) => [Facing.North, Facing.West, Facing.South, Facing.East],
-                    (true, false) => [Facing.North, Facing.West, Facing.East],
-                    (false, true) => [Facing.North, Facing.West, Facing.South],
-                    _ => [Facing.North, Facing.West],
-                };
-                foreach (Facing dir in dirs)
-                {
-                    AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
-                    if (!seenEdges.Add(canonical))
-                    {
-                        continue;
-                    }
-
-                    Edge edge = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
-                    string edgeKey = runner.State.EdgeKey(area, canonical);
-                    bool isDoor = edge == Edge.Door
-                        || (edge == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
-                    if (!isDoor || runner.State.OpenedDoors.Contains(edgeKey))
-                    {
-                        continue;
-                    }
-
-                    (string? descId, _, _, _) = runner.Doors.DescribeEdge(area, canonical);
-                    string id = descId ?? $"map_door_{canonical.X}_{canonical.Y}_{Facings.Name(canonical.Facing)}";
-                    if (boundDoors.Contains(id) || boundDoors.Contains(canonical.Key))
-                    {
-                        continue;
-                    }
-
-                    double floorZ = voxels is not null
-                        ? (double)voxels.At(canonical.X, canonical.Y).Floor / voxels.Resolution
-                        : 0.0;
-                    double doorHeight = voxels is not null
-                        ? (double)voxels.DoorHeight / voxels.Resolution
-                        : 1.8;
-                    double centerZ = floorZ + Math.Min(config.EyeHeight, doorHeight * 0.5);
-                    (double dx, double dy) = canonical.Facing switch
-                    {
-                        Facing.North => (canonical.X + 0.5, (double)canonical.Y),
-                        Facing.South => (canonical.X + 0.5, canonical.Y + 1.0),
-                        Facing.West => ((double)canonical.X, canonical.Y + 0.5),
-                        _ => (canonical.X + 1.0, canonical.Y + 0.5),
-                    };
-
-                    string placeKey = DoorPlace(area.QualifiedId, canonical.Key);
-                    ConditionSet conds = state.Conditions.TryGetValue(placeKey, out ConditionSet? existing)
-                        ? existing
-                        : new ConditionSet();
-                    List<string> aliases = [];
-                    if (descId is not null)
-                    {
-                        aliases.Add(descId);
-                    }
-
-                    if (!string.Equals(id, canonical.Key, StringComparison.OrdinalIgnoreCase) && !aliases.Contains(id))
-                    {
-                        aliases.Add(id);
-                    }
-
-                    ResolvedEntity resolved = new()
-                    {
-                        Place = EntityPlace.Custom(placeKey, areaId: area.QualifiedId, targetId: canonical.Key, x: canonical.X, y: canonical.Y),
-                        Name = descId is not null ? $"Door ({descId})" : "Door",
-                        Kind = "door",
-                        DisplayToken = descId ?? canonical.Key,
-                        DefinitionId = placeKey,
-                        LocalId = canonical.Key,
-                        Tags = new HashSet<string>(["door"], StringComparer.OrdinalIgnoreCase),
-                        Conditions = conds,
-                        AreaId = area.QualifiedId,
-                        X = canonical.X,
-                        Y = canonical.Y,
-                        WorldX = dx,
-                        WorldY = dy,
-                        WorldZ = centerZ,
-                        CommitConditions = updated =>
-                        {
-                            if (updated.Count > 0)
-                            {
-                                state.Conditions[placeKey] = updated;
-                            }
-                            else
-                            {
-                                state.Conditions.Remove(placeKey);
-                            }
-                        },
-                    };
-
-                    double surfaceMargin = WorldInteraction.SurfaceMarginFor("door", hasDoor: true, hasSwitch: false, 0.5);
-                    yield return CoreTargetHelpers.WrapResolved(
-                        resolved,
-                        aliases: aliases,
-                        extents: (0.5, 0.5, doorHeight),
-                        positionIsCenter: true,
-                        surfaceMargin: surfaceMargin);
-                }
+                continue;
             }
+
+            double floorZ = voxels is not null
+                ? (double)voxels.At(canonical.X, canonical.Y).Floor / voxels.Resolution
+                : 0.0;
+            double doorHeight = voxels is not null
+                ? (double)voxels.DoorHeight / voxels.Resolution
+                : 1.8;
+            double centerZ = floorZ + Math.Min(config.EyeHeight, doorHeight * 0.5);
+            (double dx, double dy) = canonical.Facing switch
+            {
+                Facing.North => (canonical.X + 0.5, (double)canonical.Y),
+                Facing.South => (canonical.X + 0.5, canonical.Y + 1.0),
+                Facing.West => ((double)canonical.X, canonical.Y + 0.5),
+                _ => (canonical.X + 1.0, canonical.Y + 0.5),
+            };
+
+            string placeKey = DoorPlace(area.QualifiedId, canonical.Key);
+            ConditionSet conds = state.Conditions.TryGetValue(placeKey, out ConditionSet? existing)
+                ? existing
+                : new ConditionSet();
+            List<string> aliases = [];
+            if (descId is not null)
+            {
+                aliases.Add(descId);
+            }
+
+            if (!string.Equals(id, canonical.Key, StringComparison.OrdinalIgnoreCase) && !aliases.Contains(id))
+            {
+                aliases.Add(id);
+            }
+
+            ResolvedEntity resolved = new()
+            {
+                Place = EntityPlace.Custom(placeKey, areaId: area.QualifiedId, targetId: canonical.Key, x: canonical.X, y: canonical.Y),
+                Name = descId is not null ? $"Door ({descId})" : "Door",
+                Kind = "door",
+                DisplayToken = descId ?? canonical.Key,
+                DefinitionId = placeKey,
+                LocalId = canonical.Key,
+                Tags = new HashSet<string>(["door"], StringComparer.OrdinalIgnoreCase),
+                Conditions = conds,
+                AreaId = area.QualifiedId,
+                X = canonical.X,
+                Y = canonical.Y,
+                WorldX = dx,
+                WorldY = dy,
+                WorldZ = centerZ,
+                CommitConditions = updated =>
+                {
+                    if (updated.Count > 0)
+                    {
+                        state.Conditions[placeKey] = updated;
+                    }
+                    else
+                    {
+                        state.Conditions.Remove(placeKey);
+                    }
+                },
+            };
+
+            double surfaceMargin = WorldInteraction.SurfaceMarginFor("door", hasDoor: true, hasSwitch: false, 0.5);
+            yield return CoreTargetHelpers.WrapResolved(
+                resolved,
+                aliases: aliases,
+                extents: (0.5, 0.5, doorHeight),
+                positionIsCenter: true,
+                surfaceMargin: surfaceMargin);
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
@@ -280,8 +281,12 @@ public sealed record ContinuousAreaConfig(
     public static bool IsContinuous(Definition? area) =>
         area is not null && area.Json.TryGetProperty("continuous", out _);
 
-    /// <summary>Reads <c>area.continuous</c> into a typed configuration.</summary>
-    public static ContinuousAreaConfig Read(Definition area)
+    private static readonly ConditionalWeakTable<Definition, ContinuousAreaConfig> Configs = [];
+
+    /// <summary><c>area.continuous</c> as a typed configuration, read once for as long as the area's definition lives.</summary>
+    public static ContinuousAreaConfig Read(Definition area) => Configs.GetValue(area, Parse);
+
+    private static ContinuousAreaConfig Parse(Definition area)
     {
         JsonElement cont = area.Json.GetProperty("continuous");
         (SpatialVec3 min, SpatialVec3 max) = ReadBounds(area, cont);
@@ -641,7 +646,44 @@ public sealed record ContinuousAreaConfig(
             }
         }
 
-        return new SpatialCollisionMesh(vertices, triangles, parts);
+        return Joined(vertices, triangles, parts);
+    }
+
+    /// <summary>
+    /// The same mesh with the parts nothing asks for by ID joined into one a surface. The Engine tries every part's
+    /// bounds for each sight line and step, and searches a part's own triangles as a tree, so a few large parts are
+    /// far cheaper to meet than one a cell.
+    /// </summary>
+    private static SpatialCollisionMesh Joined(List<SpatialVec3> vertices, List<SpatialTriangle> triangles, List<SpatialCollisionPart> parts)
+    {
+        List<SpatialVec3> joinedVertices = new(vertices.Count);
+        List<SpatialTriangle> joinedTriangles = new(triangles.Count);
+        List<SpatialCollisionPart> joined = [];
+        foreach (IGrouping<(ulong PartId, string? SurfaceId), SpatialCollisionPart> group in parts.GroupBy(part => (part.PartId, part.SurfaceId)))
+        {
+            uint firstVertex = (uint)joinedVertices.Count;
+            uint firstTriangle = (uint)joinedTriangles.Count;
+            foreach (SpatialCollisionPart part in group)
+            {
+                uint moved = unchecked((uint)joinedVertices.Count - part.VertexStart);
+                joinedVertices.AddRange(vertices.GetRange((int)part.VertexStart, (int)part.VertexCount));
+                for (int i = 0; i < part.TriangleCount; i++)
+                {
+                    SpatialTriangle t = triangles[(int)part.TriangleStart + i];
+                    joinedTriangles.Add(new SpatialTriangle(unchecked(t.A + moved), unchecked(t.B + moved), unchecked(t.C + moved)));
+                }
+            }
+
+            joined.Add(new SpatialCollisionPart(
+                firstVertex,
+                (uint)joinedVertices.Count - firstVertex,
+                firstTriangle,
+                (uint)joinedTriangles.Count - firstTriangle,
+                group.Key.SurfaceId,
+                group.Key.PartId));
+        }
+
+        return new SpatialCollisionMesh(joinedVertices, joinedTriangles, joined);
     }
 
     public static double NormalizeYaw(double yaw)

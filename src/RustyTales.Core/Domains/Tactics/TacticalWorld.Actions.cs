@@ -31,7 +31,21 @@ internal sealed partial class TacticalWorld
     private bool Down(Actor actor) => actor.Member is Character member && DownNow(member);
 
     /// <summary>Whether <paramref name="member"/> is down, and didn't only fall to something of the moment still being played.</summary>
-    private bool DownNow(Character member) => DefeatedRule.Holds(_context.Rules, member) && _state.Moment?.IsFalling(member.Id) != true;
+    private bool DownNow(Character member)
+    {
+        if (_readOnly && _down.TryGetValue(member, out bool known))
+        {
+            return known;
+        }
+
+        bool down = DefeatedRule.Holds(_context.Rules, member) && _state.Moment?.IsFalling(member.Id) != true;
+        if (_readOnly)
+        {
+            _down[member] = down;
+        }
+
+        return down;
+    }
 
     internal bool IsActorDown(Actor actor) => Down(actor);
 
@@ -365,10 +379,15 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>What every actor (or the one given) is doing and which of its actions it may start now.</summary>
-    public ReadinessFact Readiness(Actor? only)
+    public ReadinessFact Readiness(Actor? only) => Readiness(only, _bodies.Values);
+
+    /// <summary>The same for the party's own bodies alone, which is all the party's panels show.</summary>
+    public ReadinessFact PartyReadiness() => Readiness(null, _bodies.Values.Where(body => PlacementOf(body).Party));
+
+    private ReadinessFact Readiness(Actor? only, IEnumerable<TacticalBody> bodies)
     {
         List<ReadinessFact.Actor> listed = [];
-        foreach (TacticalBody body in _bodies.Values)
+        foreach (TacticalBody body in bodies)
         {
             IReadOnlyList<TimedAction> actions = ActionsOf(body);
             foreach (Actor actor in ActorsOf(body).Where(actor => only is null || (actor.Body == only.Body && actor.Id == only.Id)))

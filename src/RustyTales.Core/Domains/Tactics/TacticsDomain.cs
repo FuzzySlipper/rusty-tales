@@ -788,7 +788,7 @@ public sealed class TacticsDomain : ITalesDomain
 
         TacticsState tacticsState = StateOf(context.State);
         TacticalWorld? readOnlyWorld = TacticalWorld.OpenReadOnly(context, tacticsState.Now(context.Campaign.Clock));
-        ReadinessFact? readiness = readOnlyWorld?.Readiness(null);
+        ReadinessFact? readiness = readOnlyWorld?.PartyReadiness();
         TacticalBody? partyBody = setup.Party is BodyPlacement partyPlacementForSight
             && bodies.TryGetValue(partyPlacementForSight.Id, out TacticalBody? pb)
                 ? pb

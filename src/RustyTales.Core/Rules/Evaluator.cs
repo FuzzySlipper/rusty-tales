@@ -141,6 +141,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             return BuiltIn(creature, name);
         }
 
+        // A track that has started is its own number: nothing to work out, so nothing to guard against.
+        if (creature.Tracks.TryGetValue(name, out TrackValue? started) && started.Current is decimal current && rules.Tracks.ContainsKey(name))
+        {
+            return Value.Of(current);
+        }
+
         if (!_computing.Add((creature, name)))
         {
             throw new ExpressionException(

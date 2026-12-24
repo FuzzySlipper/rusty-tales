@@ -1444,8 +1444,97 @@ public sealed class GridExploration(CampaignRunner runner)
             return map;
         }
 
-        return map.WithEdges((x, y, facing, _) => EdgeFor(area, map, x, y, facing));
+        if (!hasMap)
+        {
+            return map.WithEdges((x, y, facing, _) => EdgeFor(area, map, x, y, facing));
+        }
+
+        if (_playerMap is { } kept && kept.Area == area && kept.Of == map && kept.Known.Holds(State)
+            && kept.OpenWhen.All(door => runner.IsTrue(area, OpenWhenPath(door.Index)) == door.Open))
+        {
+            return kept.Map;
+        }
+
+        Dictionary<int, bool> openWhen = [];
+        _askedOpenWhen = openWhen;
+        try
+        {
+            AreaMap shown = map.WithEdges((x, y, facing, _) => EdgeFor(area, map, x, y, facing));
+            _playerMap = new PlayerMapReading(area, map, new EdgeKnowledge(State), openWhen.Select(door => (door.Key, door.Value)).ToArray(), shown);
+            return shown;
+        }
+        finally
+        {
+            _askedOpenWhen = null;
+        }
     }
+
+    /// <summary>The last player map built, with what it was built from: play's changes to edges, and each <c>open_when</c> it asked with its answer.</summary>
+    private sealed record PlayerMapReading(Definition Area, AreaMap Of, EdgeKnowledge Known, (int Index, bool Open)[] OpenWhen, AreaMap Map);
+
+    private PlayerMapReading? _playerMap;
+    private Dictionary<int, bool>? _askedOpenWhen;
+
+    private static string OpenWhenPath(int doorIndex) => $"$.doors[{doorIndex}].open_when";
+
+    /// <summary>Every door edge of an area with a written map that the party knows and has not opened, west to east and north to south.</summary>
+    internal IReadOnlyList<AreaEdge> ShutDoors(Definition area)
+    {
+        AreaMap map = Map(area);
+        bool kept = area.Json.TryGetProperty("map", out _);
+        if (kept && _shutDoors is { } was && was.Area == area && was.Of == map && was.Known.Holds(State))
+        {
+            return was.Doors;
+        }
+
+        HashSet<AreaEdge> seen = [];
+        List<AreaEdge> doors = [];
+        for (int cy = 0; cy < map.Height; cy++)
+        {
+            for (int cx = 0; cx < map.Width; cx++)
+            {
+                Consider(cx, cy, Facing.North);
+                Consider(cx, cy, Facing.West);
+                if (cy == map.Height - 1)
+                {
+                    Consider(cx, cy, Facing.South);
+                }
+
+                if (cx == map.Width - 1)
+                {
+                    Consider(cx, cy, Facing.East);
+                }
+            }
+        }
+
+        if (kept)
+        {
+            _shutDoors = (area, map, new EdgeKnowledge(State), doors);
+        }
+
+        return doors;
+
+        void Consider(int cx, int cy, Facing side)
+        {
+            AreaEdge canonical = new AreaEdge(cx, cy, side).Canonical;
+            if (!seen.Add(canonical))
+            {
+                return;
+            }
+
+            Edge edge = BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
+            if (edge is Edge.Door or Edge.Secret)
+            {
+                string key = State.EdgeKey(area, canonical);
+                if ((edge == Edge.Door || State.FoundSecrets.Contains(key)) && !State.OpenedDoors.Contains(key))
+                {
+                    doors.Add(canonical);
+                }
+            }
+        }
+    }
+
+    private (Definition Area, AreaMap Of, EdgeKnowledge Known, List<AreaEdge> Doors)? _shutDoors;
 
     /// <summary>Returns the edge before player discoveries (secrets/illusions/opened doors), with <c>set_walls</c> edge overrides and edge-wall cell overrides applied.</summary>
     internal Edge BaseEdgeFor(Definition area, AreaMap map, int x, int y, Facing facing)
@@ -1526,7 +1615,12 @@ public sealed class GridExploration(CampaignRunner runner)
             AreaEdge doorEdge = new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical;
             if (doorEdge.Key == canonical.Key)
             {
-                open = runner.IsTrue(area, $"$.doors[{doorIndex}].open_when");
+                open = runner.IsTrue(area, OpenWhenPath(doorIndex));
+                if (_askedOpenWhen is not null)
+                {
+                    _askedOpenWhen[doorIndex] = open;
+                }
+
                 return true;
             }
         }

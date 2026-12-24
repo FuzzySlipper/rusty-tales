@@ -549,9 +549,9 @@ public sealed class TacticalFigures : IDisposable
             }
 
             // A step, dodge or turn under way: published where it ends, and tweened there from where it began.
-            Pose standing = PoseOf(body.Pose);
             if (body.Motion is BodyMotion motion)
             {
+                Pose standing = PoseOf(body.Pose);
                 Pose shown = Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt);
                 string key = $"{motion.Kind}:{motion.StartMs}";
                 if (drawn.MotionKey != key)
