@@ -1,14 +1,22 @@
 namespace RustyTales.Core.Campaigns;
 
-/// <summary>Which voxels something befalls here and there: worn edges, scorched stone. A place always answers the same.</summary>
-public static class VoxelPatches
+/// <summary>
+/// Which voxels something befalls here and there, <paramref name="share"/> of them in all, above 0 and up to 1: worn
+/// edges, scorched stone. A place always answers the same.
+/// </summary>
+public readonly struct VoxelPatches(float share)
 {
     /// <summary>How much of a patch each voxel along it passes: patches are about eight voxels across.</summary>
     private const float Swell = 0.13f;
 
-    /// <summary>Whether a voxel is one of about this <paramref name="share"/> of them, which keep together in ragged patches.</summary>
-    public static bool Takes(int x, int y, int z, float share) =>
-        Chance(x, y, z) < (Swells(x * Swell, y * Swell, z * Swell) + share - 0.95f) * 2.2f;
+    /// <summary>How quickly a patch thins out toward its rim.</summary>
+    private const float Ragged = 2.2f;
+
+    /// <summary>The swell at which a patch begins, so that the share comes out as asked, by how often each swell occurs: within 0.02 of it.</summary>
+    private readonly float _rim = 0.273f - (0.133f * MathF.Log(share / (1 - share)));
+
+    /// <summary>Whether a voxel is one of them. They keep together in ragged patches.</summary>
+    public bool Takes(int x, int y, int z) => Chance(x, y, z) < (Swells(x * Swell, y * Swell, z * Swell) - _rim) * Ragged;
 
     /// <summary>A number from 0 to 1 that belongs to a place.</summary>
     private static float Chance(int x, int y, int z)

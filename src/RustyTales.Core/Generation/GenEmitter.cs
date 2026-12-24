@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -110,6 +111,99 @@ public static class GenEmitter
 
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
+    }
+
+    /// <summary>Stands a voxel prop at every feature that <c>feature_props</c> names, against a wall or under the ceiling where <c>feature_mounts</c> says so.</summary>
+    private static void AddProps(JsonElement emitVoxels, GenCanvas canvas, JsonObject voxels)
+    {
+        if (!emitVoxels.TryGetProperty("feature_props", out JsonElement shapes))
+        {
+            return;
+        }
+
+        JsonArray props = voxels["props"] as JsonArray ?? [];
+        foreach (GenFeature feature in canvas.Features)
+        {
+            if (!shapes.TryGetProperty(feature.Kind, out JsonElement shape))
+            {
+                continue;
+            }
+
+            string? mount = emitVoxels.TryGetProperty("feature_mounts", out JsonElement mounts) ? mounts.OptionalText(feature.Kind) : null;
+            int turn = FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west" ? 1 : 0;
+            if (mount == "wall" && WallBeside(canvas, feature.X, feature.Y) is int side)
+            {
+                // A quarter turn clockwise for each side on from the north, so that the prop's own north is at the wall.
+                turn = side;
+            }
+
+            JsonObject prop = new()
+            {
+                ["shape"] = shape.GetString(),
+                ["at"] = new JsonArray(feature.X, feature.Y),
+                ["turn"] = turn,
+            };
+            if (mount == "ceiling")
+            {
+                prop["anchor"] = mount;
+            }
+
+            AddBreak(emitVoxels, feature, prop);
+            props.Add((JsonNode?)prop);
+        }
+
+        voxels["props"] = props;
+    }
+
+    /// <summary>Puts a piece of the area's voxel kit on the wall beside every feature that <c>feature_pieces</c> names.</summary>
+    private static void AddPieces(JsonElement emitVoxels, GenCanvas canvas, JsonObject voxels)
+    {
+        if (!emitVoxels.TryGetProperty("feature_pieces", out JsonElement templates))
+        {
+            return;
+        }
+
+        JsonArray pieces = voxels["pieces"] as JsonArray ?? [];
+        HashSet<string> usedIds = pieces.Select(piece => piece!["id"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        foreach (IGrouping<string, GenFeature> kind in canvas.Features.GroupBy(feature => feature.Kind, StringComparer.Ordinal))
+        {
+            if (!templates.TryGetProperty(kind.Key, out JsonElement template))
+            {
+                continue;
+            }
+
+            int ordinal = 1;
+            bool single = kind.Count() == 1;
+            foreach (GenFeature feature in kind)
+            {
+                if (WallBeside(canvas, feature.X, feature.Y) is not int side)
+                {
+                    continue;
+                }
+
+                JsonObject piece = new()
+                {
+                    ["id"] = single && usedIds.Add(kind.Key) ? kind.Key : NextUniqueId(kind.Key, usedIds, ref ordinal),
+                    ["piece"] = template.OptionalText("piece"),
+                    ["at"] = new JsonArray(feature.X, feature.Y),
+                    ["wall"] = WallSides[side].Face,
+                    ["height"] = template.OptionalInt32("height") ?? 0,
+                };
+                AddBreak(emitVoxels, feature, piece);
+                pieces.Add((JsonNode?)piece);
+            }
+        }
+
+        voxels["pieces"] = pieces;
+    }
+
+    /// <summary>Gives a prop or a wall piece the event that <c>feature_breaks</c> has for its feature.</summary>
+    private static void AddBreak(JsonElement emitVoxels, GenFeature feature, JsonObject entry)
+    {
+        if (emitVoxels.TryGetProperty("feature_breaks", out JsonElement breaks) && breaks.OptionalText(feature.Kind) is string onBreak)
+        {
+            entry["on_break"] = onBreak;
+        }
     }
 
     private const string VoxelGlyphAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#!@$%^&*-_+=~?";
@@ -226,30 +320,10 @@ public static class GenEmitter
             }
         }
 
-        if (hasEmitVoxels && emitVoxels.TryGetProperty("feature_props", out JsonElement featureProps))
+        if (hasEmitVoxels)
         {
-            JsonArray props = voxelsObj["props"] as JsonArray ?? [];
-            foreach (GenFeature feature in canvas.Features)
-            {
-                if (featureProps.TryGetProperty(feature.Kind, out JsonElement shape))
-                {
-                    bool acrossEast = FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west";
-                    JsonObject prop = new()
-                    {
-                        ["shape"] = shape.GetString(),
-                        ["at"] = new JsonArray(feature.X, feature.Y),
-                        ["turn"] = acrossEast ? 1 : 0,
-                    };
-                    if (emitVoxels.TryGetProperty("feature_breaks", out JsonElement breaks) && breaks.TryGetProperty(feature.Kind, out JsonElement onBreak))
-                    {
-                        prop["on_break"] = onBreak.GetString();
-                    }
-
-                    props.Add((JsonNode?)prop);
-                }
-            }
-
-            voxelsObj["props"] = props;
+            AddProps(emitVoxels, canvas, voxelsObj);
+            AddPieces(emitVoxels, canvas, voxelsObj);
         }
 
         Dictionary<(int X, int Y), char> featureAtCell = [];
@@ -426,6 +500,41 @@ public static class GenEmitter
         string Facing,
         double Yaw);
 
+    /// <summary>The sides of a cell, clockwise from the north: the step to the cell beyond, and the way its wall faces.</summary>
+    private static readonly (string Face, int Dx, int Dy, string OutFacing, double OutYaw)[] WallSides =
+    [
+        ("north", 0, -1, "south", 180.0),
+        ("east", 1, 0, "west", 270.0),
+        ("south", 0, 1, "north", 0.0),
+        ("west", -1, 0, "east", 90.0),
+    ];
+
+    /// <summary>
+    /// The first of <see cref="WallSides"/> with a wall for something to hang on or stand against: one before rock or the
+    /// map's border, else any, such as the partition between two rooms. Null where the cell has none.
+    /// </summary>
+    private static int? WallBeside(GenCanvas canvas, int x, int y)
+    {
+        int? any = null;
+        for (int i = 0; i < WallSides.Length; i++)
+        {
+            (int nx, int ny) = (x + WallSides[i].Dx, y + WallSides[i].Dy);
+            if (Edge(canvas, (x, y), (nx, ny)) != Side.Wall)
+            {
+                continue;
+            }
+
+            if (!canvas.InBounds(nx, ny) || canvas.TerrainAt(nx, ny).Solid)
+            {
+                return i;
+            }
+
+            any ??= i;
+        }
+
+        return any;
+    }
+
     private static ResolvedWallMount? TryResolveWallMount(GenCanvas canvas, JsonObject? area, int x, int y, JsonElement template, double defaultHeight)
     {
         if (!template.TryGetProperty("mount", out JsonElement mountEl)
@@ -439,64 +548,13 @@ public static class GenEmitter
         string requestedFace = template.TryGetProperty("wall_face", out JsonElement wfEl) && wfEl.ValueKind == JsonValueKind.String
             ? wfEl.GetString()!.ToLowerInvariant()
             : "auto";
-
-        (string Face, int Dx, int Dy, string OutFacing, double OutYaw)[] dirs =
-        [
-            ("north", 0, -1, "south", 180.0),
-            ("east", 1, 0, "west", 270.0),
-            ("south", 0, 1, "north", 0.0),
-            ("west", -1, 0, "east", 90.0),
-        ];
-
-        (string Face, int Dx, int Dy, string OutFacing, double OutYaw)? chosen = null;
-        if (requestedFace != "auto")
-        {
-            foreach (var dir in dirs)
-            {
-                if (dir.Face == requestedFace)
-                {
-                    chosen = dir;
-                    break;
-                }
-            }
-        }
-        else
-        {
-            // First prefer an adjacent solid cell (or map boundary) with a wall edge.
-            foreach (var dir in dirs)
-            {
-                int nx = x + dir.Dx;
-                int ny = y + dir.Dy;
-                if (Edge(canvas, (x, y), (nx, ny)) == Side.Wall
-                    && (!canvas.InBounds(nx, ny) || canvas.TerrainAt(nx, ny).Solid))
-                {
-                    chosen = dir;
-                    break;
-                }
-            }
-
-            // Otherwise pick any adjacent wall edge (such as a partition wall between regions).
-            if (chosen is null)
-            {
-                foreach (var dir in dirs)
-                {
-                    int nx = x + dir.Dx;
-                    int ny = y + dir.Dy;
-                    if (Edge(canvas, (x, y), (nx, ny)) == Side.Wall)
-                    {
-                        chosen = dir;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (chosen is null)
+        int? chosen = requestedFace == "auto" ? WallBeside(canvas, x, y) : Array.FindIndex(WallSides, side => side.Face == requestedFace);
+        if (chosen is not int index)
         {
             return null;
         }
 
-        (string face, int dx, int dy, string outFacing, double outYaw) = chosen.Value;
+        (string face, int dx, int dy, string outFacing, double outYaw) = WallSides[index];
         double inset = WallInset(area) + mountOffset;
         double px = face switch
         {

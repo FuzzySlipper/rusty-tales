@@ -100,6 +100,18 @@ internal static class RpgScriptReads
             new("jamb_surface", ExprType.Text, "Effective voxel doorway jamb/lintel surface override, or null for wall default.", Nullable: true),
         ]);
 
+    public static ScriptRecord VoxelPieceInfo { get; } = new(
+        "VoxelPieceInfo",
+        "One piece of a voxel kit that an area places on a wall by hand, with what it shows now.",
+        [
+            new("id", ExprType.Text, "The piece's id (from area.voxels.pieces[].id)."),
+            new("x", ExprType.Number, "Cell X coordinate."),
+            new("y", ExprType.Number, "Cell Y coordinate."),
+            new("wall", ExprType.Text, "The side of the cell its wall is on (north, east, south, west)."),
+            new("piece", ExprType.Text, "The piece of the kit it shows, or null where set_voxel_piece took it away.", Nullable: true),
+            new("broken", ExprType.Boolean, "True when more than half of it is gone. Only a piece with an on_break event is watched for that."),
+        ]);
+
     public static ScriptRecord AreaLightInfo { get; } = new(
         "AreaLightInfo",
         "One authored or runtime-spawned light in an area, with position, color, intensity, range, animation mode, enabled state, and how it shines.",
@@ -268,6 +280,14 @@ internal static class RpgScriptReads
             [("area", ExprType.Text)],
             ScriptField.RecordOf("doors", DoorInfo, "Authored map doors in the area.", list: true),
             (context, args) => QueryDoors(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "voxel_pieces",
+            "Returns the wall pieces that the current (or named) area places by hand, with what each shows now and whether it is broken.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("pieces", VoxelPieceInfo, "The pieces, in the order the area lists them.", list: true),
+            (context, args) => QueryVoxelPieces(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         domain.ScriptQuery(new ScriptQuery(
@@ -532,6 +552,36 @@ internal static class RpgScriptReads
                 ("jamb_surface", jambSurface is not null ? ScriptArg.Of(jambSurface) : ScriptArg.Null),
             ]);
             idx++;
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryVoxelPieces(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        if (!area.Json.TryGetProperty("voxels", out System.Text.Json.JsonElement voxels) || !voxels.TryGetProperty("pieces", out System.Text.Json.JsonElement pieces))
+        {
+            return ScriptArg.Records(records);
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        Dictionary<string, string?>? shown = features.VoxelPieces.GetValueOrDefault(area.QualifiedId);
+        foreach (System.Text.Json.JsonElement entry in pieces.EnumerateArray())
+        {
+            string id = entry.GetProperty("id").GetString()!;
+            System.Text.Json.JsonElement at = entry.GetProperty("at");
+            string? piece = shown is not null && shown.TryGetValue(id, out string? now) ? now : entry.GetProperty("piece").GetString();
+            records.Add(
+            [
+                ("id", ScriptArg.Of(id)),
+                ("x", ScriptArg.Of((decimal)at[0].GetInt32())),
+                ("y", ScriptArg.Of((decimal)at[1].GetInt32())),
+                ("wall", ScriptArg.Of(entry.GetProperty("wall").GetString()!)),
+                ("piece", piece is null ? ScriptArg.Null : ScriptArg.Of(piece)),
+                ("broken", ScriptArg.Of(features.BrokenProps.Contains(BoardObjects.KeyOf(area.QualifiedId, id)))),
+            ]);
         }
 
         return ScriptArg.Records(records);

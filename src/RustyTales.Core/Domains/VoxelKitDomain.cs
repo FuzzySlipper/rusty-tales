@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -581,36 +582,29 @@ public sealed class VoxelKitDomain : ITalesDomain
         AreaVoxels read = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         bool sky = area.Json.TryGetProperty("sky", out _);
         VoxelDressing dressing = VoxelDressing.Of(read, map, kit, sky, area.QualifiedId);
-        HashSet<string> surfaces = SurfacesOf(surfaceSet);
-        HashSet<string> told = [];
-        // From the wall as it is without relief, a body's middle keeps its radius away; the eye is there.
-        double radius = area.Json.TryGetProperty("continuous", out JsonElement continuous)
-            ? continuous.TryGetProperty("body_radius", out JsonElement wide) ? wide.GetDouble() : 0.4
-            : 0.5 - (read.WallThickness / (double)resolution);
-        int clear = Math.Max(1, (int)(radius * kit.Resolution) - 1);
-        int thickest = (read.WallThickness + (resolution / 2) - 1) / dressing.Scale;
-        foreach (VoxelStyle style in dressing.Laid.Select(laid => laid.Style).OfType<VoxelStyle>().Distinct())
+        CheckHeadroom(area, read, dressing, style => worn.First(entry => entry.Style == style).Path, Problem);
+        foreach (((JsonElement _, string path), VoxelPlacedPiece placed) in Each(voxels, "pieces", "$.voxels").Zip(read.Pieces))
         {
-            string stylePath = worn.First(entry => entry.Style == style.Id).Path;
-            foreach (VoxelPiece piece in PiecesOf(style))
+            VoxelPiece piece = kit.Pieces[placed.Piece];
+            if (dressing.NoRoomFor(placed, piece) is (string field, string why))
             {
-                foreach (string surface in SurfacesOf(piece, style).Where(name => name != VoxelKit.Main && !surfaces.Contains(name)))
-                {
-                    if (told.Add($"{style.Id} {surface}"))
-                    {
-                        Problem(stylePath, $"The style '{style.Id}' of {kitDefinition.QualifiedId} uses the surface '{surface}', which this area's {surfaceSet.QualifiedId} doesn't have.");
-                    }
-                }
+                Problem($"{path}.{field}", why);
+                continue;
+            }
 
-                if (piece.Cut > thickest && told.Add($"{style.Id} cuts {piece.Id}"))
-                {
-                    Problem(stylePath, $"The piece '{piece.Id}' of the style '{style.Id}' is cut {piece.Cut} voxels into the wall, and no wall here holds more than {thickest}. Make it shallower, or \"wall_thickness\" larger.");
-                }
+            foreach (string against in Against(area, read, dressing, surfaceSet, [piece], StyleAt(dressing, placed, kit)))
+            {
+                Problem($"{path}.piece", against);
+            }
+        }
 
-                if (piece.Proud > clear && told.Add($"{style.Id} stands {piece.Id}"))
-                {
-                    Problem(stylePath, $"The piece '{piece.Id}' of the style '{style.Id}' stands {piece.Proud} voxels out of the wall, and whoever walks along it here sees from {clear + 1} away. Make it flatter, or stand it there as a prop.");
-                }
+        HashSet<string> told = [];
+        foreach ((string stylePath, string styleName) in worn.DistinctBy(entry => entry.Style))
+        {
+            VoxelStyle style = kit.Styles[styleName];
+            foreach (string against in Against(area, read, dressing, surfaceSet, PiecesOf(style), style))
+            {
+                Problem(stylePath, against);
             }
 
             (int doorWidth, int doorHeight) = ((resolution - (2 * read.WallThickness)) / dressing.Scale, read.DoorHeight / dressing.Scale);
@@ -637,6 +631,43 @@ public sealed class VoxelKitDomain : ITalesDomain
     }
 
     /// <summary>
+    /// What speaks against pieces of one style on an area's walls: a surface the area doesn't have, a cut deeper than its
+    /// walls, and relief where the eyes of whoever walks along it are.
+    /// </summary>
+    private static IEnumerable<string> Against(Definition area, AreaVoxels voxels, VoxelDressing dressing, Definition surfaceSet, IEnumerable<VoxelPiece> pieces, VoxelStyle style)
+    {
+        // From the wall as it is without relief, a body's middle keeps its radius away; the eye is there.
+        double radius = area.Json.TryGetProperty("continuous", out JsonElement continuous)
+            ? continuous.TryGetProperty("body_radius", out JsonElement wide) ? wide.GetDouble() : 0.4
+            : 0.5 - (voxels.WallThickness / (double)voxels.Resolution);
+        int clear = Math.Max(1, (int)(radius * voxels.Resolution / dressing.Scale) - 1);
+        int thickest = (voxels.WallThickness + (voxels.Resolution / 2) - 1) / dressing.Scale;
+        string of = style.Id.Length == 0 ? "" : $" of the style '{style.Id}'";
+        HashSet<string> told = SurfacesOf(surfaceSet);
+        foreach (VoxelPiece piece in pieces)
+        {
+            foreach (string surface in SurfacesOf(piece, style).Where(name => name != VoxelKit.Main && told.Add(name)))
+            {
+                yield return $"The piece '{piece.Id}'{of} is made of '{surface}', which is no surface of this area's {surfaceSet.QualifiedId}.";
+            }
+
+            if (piece.Cut > thickest)
+            {
+                yield return $"The piece '{piece.Id}'{of} is cut {piece.Cut} voxels into the wall, and no wall here holds more than {thickest}. Make it shallower, or \"wall_thickness\" larger.";
+            }
+
+            if (piece.Proud > clear)
+            {
+                yield return $"The piece '{piece.Id}'{of} stands {piece.Proud} voxels out of the wall, and whoever walks along it here sees from {clear + 1} away. Make it flatter, or stand it there as a prop.";
+            }
+        }
+    }
+
+    /// <summary>The style of the wall that an area's own piece is on.</summary>
+    private static VoxelStyle StyleAt(VoxelDressing dressing, VoxelPlacedPiece placed, VoxelKit kit) =>
+        dressing.WallAt(placed.X, placed.Y, placed.Side)?.Wall.Style ?? kit.Bare;
+
+    /// <summary>
     /// The lights that the pieces on an area's walls, floors and ceilings give. One whose piece was shot away, or whose
     /// wall is no longer the one the area's data wrote, is gone.
     /// </summary>
@@ -649,11 +680,11 @@ public sealed class VoxelKitDomain : ITalesDomain
 
         AreaMap written = runner.Grid.Map(area);
         AreaMap map = runner.Grid.PlayerMap(area);
-        VoxelDressing dressing = VoxelDressing.Read(runner.Rules, area, written)!;
+        VoxelDressing dressing = VoxelDressing.Read(runner.Rules, runner.State, area)!;
         Definition kit = runner.Rules.Reference(area, "$.voxels.kit");
         Dictionary<(int X, int Y, int Z), string?>? cuts = runner.State.Features.VoxelEdits.GetValueOrDefault(area.QualifiedId);
         Dictionary<(int X, int Y, int Z), string?>? falls = runner.State.Features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
-        double cell = dressing.VoxelsPerCell;
+        double cell = dressing.Voxels.Resolution;
         foreach (VoxelLamp lamp in dressing.Lamps)
         {
             // An area's voxels are counted x east, y up and z south; Tales has x east, y south and z up.
@@ -679,6 +710,35 @@ public sealed class VoxelKitDomain : ITalesDomain
         }
     }
 
+    /// <summary>What a script tells to have a wall piece of an area show <paramref name="piece"/> can't be done for, or null when it can.</summary>
+    public static string? ProblemWithPiece(RuleSet rules, Definition area, string id, string? piece)
+    {
+        List<string> ids = area.Json.TryGetProperty("voxels", out JsonElement voxels)
+            ? Each(voxels, "pieces", "$.voxels").Select(entry => entry.Item.GetProperty("id").GetString()!).ToList()
+            : [];
+        if (!ids.Contains(id, StringComparer.Ordinal))
+        {
+            return $"'{id}' is not one of {area.QualifiedId}'s voxels.pieces{(ids.Count == 0 ? ", which has none" : $" ({Listed(ids)})")}.";
+        }
+
+        if (piece is null)
+        {
+            return null;
+        }
+
+        Definition kitDefinition = rules.Reference(area, "$.voxels.kit");
+        VoxelKit kit = VoxelKit.Read(kitDefinition);
+        if (!kit.Pieces.TryGetValue(piece, out VoxelPiece? drawn))
+        {
+            return $"'{piece}' is not a piece of {kitDefinition.QualifiedId}, which has {Listed(kit.Pieces.Keys)}.";
+        }
+
+        VoxelDressing dressing = VoxelDressing.Read(rules, area)!;
+        VoxelPlacedPiece placed = dressing.Voxels.Pieces.First(one => one.Id == id);
+        return dressing.NoRoomFor(placed, drawn)?.Why
+            ?? Against(area, dressing.Voxels, dressing, rules.Reference(area, "$.voxels.surfaces"), [drawn], StyleAt(dressing, placed, kit)).FirstOrDefault();
+    }
+
     private static void CheckPlaced(JsonElement voxels, AreaMap map, VoxelKit kit, Definition kitDefinition, Action<string, string> problem)
     {
         HashSet<string> ids = new(StringComparer.Ordinal);
@@ -690,9 +750,13 @@ public sealed class VoxelKitDomain : ITalesDomain
             }
 
             string piece = placed.GetProperty("piece").GetString()!;
-            if (!kit.Pieces.ContainsKey(piece))
+            if (!kit.Pieces.TryGetValue(piece, out VoxelPiece? drawn))
             {
                 problem($"{path}.piece", $"'{piece}' is not a piece of {kitDefinition.QualifiedId}, which has {Listed(kit.Pieces.Keys)}.");
+            }
+            else if (placed.TryGetProperty("on_break", out _) && !drawn.Materials.Any())
+            {
+                problem($"{path}.on_break", $"The piece '{piece}' only cuts into the wall, so there is nothing of it to break.");
             }
 
             JsonElement at = placed.GetProperty("at");
@@ -702,9 +766,34 @@ public sealed class VoxelKitDomain : ITalesDomain
             {
                 problem($"{path}.at", $"[{x}, {y}] is outside the map, which is {map.Width} by {map.Height}.");
             }
-            else if (map.EdgeOf(x, y, side) == Edge.Open)
+            else if (map.EdgeOf(x, y, side) is Edge.Open or Edge.Door)
             {
-                problem($"{path}.wall", $"The cell [{x}, {y}] has no wall to the {Facings.Name(side)}.");
+                problem($"{path}.wall", $"The cell [{x}, {y}] has no wall to the {Facings.Name(side)}{(map.EdgeOf(x, y, side) == Edge.Door ? ", but a door" : "")}.");
+            }
+        }
+    }
+
+    /// <summary>Checks that no ceiling piece hangs down to the eyes of whoever stands under it, who would look into it.</summary>
+    private static void CheckHeadroom(Definition area, AreaVoxels read, VoxelDressing dressing, Func<string, string> pathOf, Action<string, string> problem)
+    {
+        double eyes = (ContinuousAreaConfig.IsContinuous(area) ? ContinuousAreaConfig.Read(area).EyeHeight : read.EyeHeightInCells) * read.Resolution;
+        HashSet<(string, string)> told = [];
+        foreach (VoxelLaid laid in dressing.Laid)
+        {
+            if (laid.Wall is not null || laid.Face.Out.Y > 0)
+            {
+                continue;
+            }
+
+            (int x, int y) = (laid.Face.Corner.X / read.Resolution, laid.Face.Corner.Z / read.Resolution);
+            VoxelProfile cell = read.At(x, y);
+            double over = (cell.Ceiling - Math.Max(cell.FloorAt(0.5, 0.5), Math.Max(cell.FloorAt(0, 0), cell.FloorAt(1, 1))) - (laid.Piece.Proud * dressing.Scale)) / dressing.Scale;
+            double eyesUp = eyes / dressing.Scale;
+            if (over < eyesUp + 1 && told.Add((laid.Style.Id, laid.Piece.Id)))
+            {
+                problem(
+                    pathOf(laid.Style.Id),
+                    $"The ceiling piece '{laid.Piece.Id}' of the style '{laid.Style.Id}' hangs {laid.Piece.Proud} voxels down over the cell [{x}, {y}], to {over:0.#} above its floor, and whoever stands there sees from {eyesUp:0.#}. Make it flatter, or give low ceilings a style of their own.");
             }
         }
     }

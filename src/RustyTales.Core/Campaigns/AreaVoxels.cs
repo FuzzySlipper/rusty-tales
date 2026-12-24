@@ -104,17 +104,18 @@ public sealed record VoxelDensityBrush(
 /// <summary>One round cut, in cells' widths: X east, Y south, Z up.</summary>
 public readonly record struct VoxelCarve(string Area, double X, double Y, double Z, double Radius);
 
-/// <summary>One box of a voxel prop, in cells' widths from the middle of its cell at the floor: X east, Y south, Z up. Without a surface it cuts.</summary>
+/// <summary>One box of a voxel prop, in cells' widths from the middle of its cell at the floor (or down from the ceiling): X east, Y south, Z up. Without a surface it cuts.</summary>
 public readonly record struct VoxelPropBox(double MinX, double MinY, double MinZ, double MaxX, double MaxY, double MaxZ, string? Surface);
 
 /// <summary>
 /// A kit's piece an area puts on a wall itself: on the <paramref name="Side"/> of a cell, its bottom
 /// <paramref name="Height"/> of the kit's voxels above the floor.
 /// </summary>
-public sealed record VoxelPlacedPiece(string Id, string Piece, int X, int Y, Facing Side, int Height);
+/// <param name="TellsBreak">Whether it names an event that runs when it breaks.</param>
+public sealed record VoxelPlacedPiece(string Id, string Piece, int X, int Y, Facing Side, int Height, bool TellsBreak = false);
 
-/// <summary>A voxel prop standing in a cell. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
-public sealed record VoxelProp(int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak);
+/// <summary>A voxel prop standing in a cell, or hanging from its ceiling. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
+public sealed record VoxelProp(int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak, bool Hangs = false);
 
 /// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
@@ -349,17 +350,29 @@ public sealed class AreaVoxels
                 {
                     JsonElement min = box.GetProperty("min");
                     JsonElement max = box.GetProperty("max");
-                    boxes.Add(new VoxelPropBox(
-                        min[0].GetDouble(), min[1].GetDouble(), min[2].GetDouble(),
-                        max[0].GetDouble(), max[1].GetDouble(), max[2].GetDouble(),
-                        Text(box, "surface")));
+                    (double X, double Y, double Z) by = default;
+                    int times = 1;
+                    if (box.TryGetProperty("repeat", out JsonElement repeat))
+                    {
+                        JsonElement step = repeat.GetProperty("by");
+                        by = (step[0].GetDouble(), step[1].GetDouble(), step[2].GetDouble());
+                        times = repeat.GetProperty("times").GetInt32();
+                    }
+
+                    for (int i = 0; i < times; i++)
+                    {
+                        boxes.Add(new VoxelPropBox(
+                            min[0].GetDouble() + (i * by.X), min[1].GetDouble() + (i * by.Y), min[2].GetDouble() + (i * by.Z),
+                            max[0].GetDouble() + (i * by.X), max[1].GetDouble() + (i * by.Y), max[2].GetDouble() + (i * by.Z),
+                            Text(box, "surface")));
+                    }
                 }
 
                 read[name] = boxes;
             }
 
             JsonElement at = prop.GetProperty("at");
-            props.Add(new VoxelProp(at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _)));
+            props.Add(new VoxelProp(at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _), Text(prop, "anchor") == "ceiling"));
         }
 
         return props;
@@ -374,7 +387,7 @@ public sealed class AreaVoxels
             {
                 JsonElement at = piece.GetProperty("at");
                 Facings.TryParse(Text(piece, "wall")!, out Facing side);
-                pieces.Add(new VoxelPlacedPiece(Text(piece, "id")!, Text(piece, "piece")!, at[0].GetInt32(), at[1].GetInt32(), side, Integer(piece, "height", 0)));
+                pieces.Add(new VoxelPlacedPiece(Text(piece, "id")!, Text(piece, "piece")!, at[0].GetInt32(), at[1].GetInt32(), side, Integer(piece, "height", 0), piece.TryGetProperty("on_break", out _)));
             }
         }
 

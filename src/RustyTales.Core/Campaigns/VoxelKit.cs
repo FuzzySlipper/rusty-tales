@@ -247,6 +247,9 @@ public sealed class VoxelKit
 
     public required IReadOnlyDictionary<string, VoxelStyle> Styles { get; init; }
 
+    /// <summary>What an area's own pieces wear on a wall without a style: only what the kit names its materials.</summary>
+    public required VoxelStyle Bare { get; init; }
+
     /// <summary>The kit of a checked definition.</summary>
     public static VoxelKit Read(Definition kit) => Kits.GetValue(kit, static definition => Parse(definition.Json));
 
@@ -262,7 +265,7 @@ public sealed class VoxelKit
             styles[style.Name] = ReadStyle(style.Name, style.Value, pieces, shared, resolution);
         }
 
-        return new VoxelKit { Resolution = resolution, Pieces = pieces, Styles = styles };
+        return new VoxelKit { Resolution = resolution, Pieces = pieces, Styles = styles, Bare = new VoxelStyle { Id = "", Materials = shared } };
     }
 
     /// <summary>A piece from its checked rows and legend.</summary>

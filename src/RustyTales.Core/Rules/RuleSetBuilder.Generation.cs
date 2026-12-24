@@ -877,6 +877,8 @@ public sealed partial class RuleSetBuilder
                     CheckProfileKey("$.emit.voxels.solid_profile", spEl.GetString()!);
                 }
 
+                CheckEmittedVoxelThings(generator, emitVoxels, emitAreaEl.GetProperty("voxels"));
+
                 foreach (string chField in new[] { "floor_channel", "ceiling_channel" })
                 {
                     if (emitVoxels.TryGetProperty(chField, out JsonElement chEl) && !DefinitionIds.IsValid(chEl.GetString()!))
@@ -925,6 +927,63 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(generator, "generator.emit", $"$.emit.tactics.bodies.{entry.Name}.patrol", "patrol is at least 2 cells.");
                 }
+            }
+        }
+    }
+
+    /// <summary>Checks the props and wall pieces that features put into an emitted voxel area, whose own block is <paramref name="area"/>.</summary>
+    private void CheckEmittedVoxelThings(Definition generator, JsonElement emitted, JsonElement area)
+    {
+        const string At = "$.emit.voxels";
+        HashSet<string> things = new(StringComparer.Ordinal);
+        if (emitted.TryGetProperty("feature_props", out JsonElement props))
+        {
+            List<string> shapes = area.TryGetProperty("prop_shapes", out JsonElement drawn) ? drawn.EnumerateObject().Select(shape => shape.Name).ToList() : [];
+            foreach (JsonProperty entry in props.EnumerateObject())
+            {
+                things.Add(entry.Name);
+                CheckFeatureName(generator, $"{At}.feature_props.{entry.Name}", entry.Name);
+                if (!shapes.Contains(entry.Value.GetString()!, StringComparer.Ordinal))
+                {
+                    Error(generator, "generator.emit", $"{At}.feature_props.{entry.Name}", $"'{entry.Value.GetString()}' is not one of emit.area.voxels.prop_shapes{(shapes.Count == 0 ? ", which has none" : $" ({string.Join(", ", shapes.Order(StringComparer.Ordinal))})")}.");
+                }
+            }
+        }
+
+        if (emitted.TryGetProperty("feature_mounts", out JsonElement mounts))
+        {
+            foreach (JsonProperty entry in mounts.EnumerateObject().Where(entry => !things.Contains(entry.Name)))
+            {
+                Error(generator, "generator.emit", $"{At}.feature_mounts.{entry.Name}", $"feature_mounts says how a prop stands, and feature_props has none for '{entry.Name}'.");
+            }
+        }
+
+        if (emitted.TryGetProperty("feature_pieces", out JsonElement pieces))
+        {
+            Definition? kit = _rules.References.GetValueOrDefault((generator, "$.emit.area.voxels.kit"));
+            if (kit is null)
+            {
+                Error(generator, "generator.emit", $"{At}.feature_pieces", "These are pieces of a voxel kit. Name the kit in emit.area.voxels.kit.");
+            }
+
+            List<string> known = kit?.Json.GetProperty("pieces").EnumerateObject().Select(piece => piece.Name).ToList() ?? [];
+            foreach (JsonProperty entry in pieces.EnumerateObject())
+            {
+                things.Add(entry.Name);
+                CheckFeatureName(generator, $"{At}.feature_pieces.{entry.Name}", entry.Name);
+                string piece = entry.Value.GetProperty("piece").GetString()!;
+                if (kit is not null && !known.Contains(piece, StringComparer.Ordinal))
+                {
+                    Error(generator, "generator.emit", $"{At}.feature_pieces.{entry.Name}.piece", $"'{piece}' is not a piece of {kit.QualifiedId}, which has {string.Join(", ", known.Order(StringComparer.Ordinal))}.");
+                }
+            }
+        }
+
+        if (emitted.TryGetProperty("feature_breaks", out JsonElement breaks))
+        {
+            foreach (JsonProperty entry in breaks.EnumerateObject().Where(entry => !things.Contains(entry.Name)))
+            {
+                Error(generator, "generator.emit", $"{At}.feature_breaks.{entry.Name}", $"Neither feature_props nor feature_pieces has anything for '{entry.Name}' that could break.");
             }
         }
     }

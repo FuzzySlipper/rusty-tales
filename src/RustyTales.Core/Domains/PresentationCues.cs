@@ -1130,6 +1130,7 @@ public static class PresentationCues
         }
 
         bool changed = false;
+        VoxelPatches patches = new(scorchShare);
         double rSq = radius * radius;
         double outerSq = outerRadius * outerRadius;
         for (int vz = z0; vz <= z1; vz++)
@@ -1179,7 +1180,7 @@ public static class PresentationCues
                             changed = true;
                         }
                     }
-                    else if (scorchSurface is not null && (scorchShare >= 1 || VoxelPatches.Takes(vx, vy, vz, scorchShare)))
+                    else if (scorchSurface is not null && patches.Takes(vx, vy, vz))
                     {
                         // Paint surviving rim/protected voxels without overwriting already-carved voids.
                         if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing))

@@ -87,7 +87,7 @@ public sealed class VoxelWall
 }
 
 /// <summary>One piece laid on a face: which columns and rows of the face it covers, in the kit's voxels.</summary>
-public sealed record VoxelLaid(VoxelPiece Piece, VoxelStyle? Style, string Own, VoxelFace Face, int Left, int Low, int Width, int Height)
+public sealed record VoxelLaid(VoxelPiece Piece, VoxelStyle Style, string Own, VoxelFace Face, int Left, int Low, int Width, int Height)
 {
     /// <summary>The wall it is on; null for a piece on a floor or a ceiling.</summary>
     public VoxelWall? Wall { get; init; }
@@ -107,7 +107,7 @@ public sealed record VoxelLaid(VoxelPiece Piece, VoxelStyle? Style, string Own, 
     public string? Id { get; init; }
 
     /// <summary>The surface a material of the piece shows here.</summary>
-    public string Surface(string material) => Style?.Surface(material, Own) ?? (material == VoxelKit.Main ? Own : material);
+    public string Surface(string material) => Style.Surface(material, Own);
 }
 
 /// <summary>
@@ -128,7 +128,8 @@ public sealed record VoxelLamp(
 /// </summary>
 public sealed class VoxelDressing
 {
-    private sealed record Kept(Definition Kit, VoxelDressing Dressing);
+    /// <summary>An area's dressing over the map of <paramref name="Map"/>, as written and as play last had it.</summary>
+    private sealed record Kept(Definition Kit, Definition Map, VoxelDressing Written, IReadOnlyDictionary<string, string?> Shown, VoxelDressing Now);
 
     private static readonly ConditionalWeakTable<Definition, Kept> Dressings = [];
 
@@ -160,8 +161,8 @@ public sealed class VoxelDressing
     /// <summary>The area's voxels across one of the kit's.</summary>
     public int Scale { get; }
 
-    /// <summary>The area's voxels across one of its cells.</summary>
-    public int VoxelsPerCell => _voxels.Resolution;
+    /// <summary>What it dresses.</summary>
+    public AreaVoxels Voxels => _voxels;
 
     /// <summary>
     /// Whether an edge of the party's <paramref name="map"/> is no longer what the area's data wrote: a found secret, an
@@ -182,25 +183,51 @@ public sealed class VoxelDressing
     /// <summary>The lights the laid pieces give.</summary>
     public IReadOnlyList<VoxelLamp> Lamps { get; private set; } = [];
 
-    /// <summary>How many of the area's voxels the deepest cut goes into a wall.</summary>
-    public int Deepest => _laid.Where(laid => laid.Wall is not null).Select(laid => laid.Piece.Deep).DefaultIfEmpty().Max() * Scale;
+    /// <summary>How many of the area's voxels the kit's deepest cut goes in, whichever of its pieces a wall shows.</summary>
+    public int Deepest => _kit.Pieces.Values.Select(piece => piece.Deep).DefaultIfEmpty().Max() * Scale;
 
-    /// <summary>The dressing of an area by the kit its <c>voxels</c> block names, over its <paramref name="map"/> as written; null when it names none.</summary>
-    public static VoxelDressing? Read(RuleSet rules, Definition area, AreaMap map)
+    /// <summary>The dressing of an area by the kit its <c>voxels</c> block names, as the area is written; null when it names none.</summary>
+    public static VoxelDressing? Read(RuleSet rules, Definition area) => Read(rules, area, area, AsWritten);
+
+    /// <summary>The same as play has it by now: over the map the area is played on, its own pieces showing what scripts had them show.</summary>
+    public static VoxelDressing? Read(RuleSet rules, CampaignState state, Definition area) =>
+        Read(rules, area, AreaPresentation.EffectiveMapSource(rules, state, area), state.Features.VoxelPieces.GetValueOrDefault(area.QualifiedId) ?? AsWritten);
+
+    private static VoxelDressing? Read(RuleSet rules, Definition area, Definition mapOf, Dictionary<string, string?> shown)
     {
         if (rules.TryReference(area, "$.voxels.kit") is not Definition kit)
         {
             return null;
         }
 
-        if (!Dressings.TryGetValue(area, out Kept? kept) || kept.Kit != kit)
+        if (!Dressings.TryGetValue(area, out Kept? kept) || kept.Kit != kit || kept.Map != mapOf)
         {
+            AreaMap map = AutoTiler.MapOf(rules, mapOf);
             AreaVoxels voxels = AreaVoxels.Read(area, rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
-            kept = new Kept(kit, Of(voxels, map, VoxelKit.Read(kit), area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area)));
+            VoxelDressing written = Of(voxels, map, VoxelKit.Read(kit), area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area));
+            kept = new Kept(kit, mapOf, written, AsWritten, written);
             Dressings.AddOrUpdate(area, kept);
         }
 
-        return kept.Dressing;
+        if (kept.Shown.Count != shown.Count || kept.Shown.Any(piece => !shown.TryGetValue(piece.Key, out string? now) || now != piece.Value))
+        {
+            kept = kept with { Shown = new Dictionary<string, string?>(shown), Now = shown.Count == 0 ? kept.Written : kept.Written.With(shown) };
+            Dressings.AddOrUpdate(area, kept);
+        }
+
+        return kept.Now;
+    }
+
+    private static readonly Dictionary<string, string?> AsWritten = [];
+
+    /// <summary>The same dressing with the pieces placed by hand showing what <paramref name="shown"/> says.</summary>
+    private VoxelDressing With(IReadOnlyDictionary<string, string?> shown)
+    {
+        VoxelDressing changed = new(_voxels, _map, _kit, _sky, _seed, _mounted);
+        changed._walls.AddRange(_walls);
+        changed._laid.AddRange(_laid.Where(laid => laid.Id is null));
+        changed.LayPlaced(shown);
+        return changed;
     }
 
     /// <summary>The walls an area's lights and things to use hang on.</summary>
@@ -254,12 +281,7 @@ public sealed class VoxelDressing
             }
         }
 
-        foreach (VoxelPlacedPiece placed in voxels.Pieces)
-        {
-            dressing.LayPlaced(placed, placed.Piece);
-        }
-
-        dressing.Lamps = dressing.FindLamps();
+        dressing.LayPlaced(AsWritten);
         return dressing;
     }
 
@@ -695,11 +717,11 @@ public sealed class VoxelDressing
         return null;
     }
 
-    private static VoxelLaid On(VoxelWall wall, VoxelPiece piece, int left, int low, int width, int height) =>
-        new(piece, wall.Style, wall.Own, wall.Face, left, low, width, height) { Wall = wall };
+    private VoxelLaid On(VoxelWall wall, VoxelPiece piece, int left, int low, int width, int height) =>
+        new(piece, wall.Style ?? _kit.Bare, wall.Own, wall.Face, left, low, width, height) { Wall = wall };
 
     /// <summary>The frames about the ways that have wall on both sides for them.</summary>
-    private static List<VoxelLaid> Frames(VoxelWall wall, VoxelStyle style)
+    private List<VoxelLaid> Frames(VoxelWall wall, VoxelStyle style)
     {
         List<VoxelLaid> frames = [];
         if (style.DoorFrame is not VoxelPiece frame)
@@ -926,21 +948,51 @@ public sealed class VoxelDressing
         }
     }
 
+    /// <summary>Lays the pieces the area places by hand, showing what <paramref name="shown"/> says, and finds the lights.</summary>
+    private void LayPlaced(IReadOnlyDictionary<string, string?> shown)
+    {
+        foreach (VoxelPlacedPiece placed in _voxels.Pieces)
+        {
+            LayPlaced(placed, shown.TryGetValue(placed.Id, out string? piece) ? piece : placed.Piece);
+        }
+
+        Lamps = FindLamps();
+    }
+
     /// <summary>
     /// Lays a piece an area places by hand on its wall, its middle at the middle of its cell where the wall has room.
-    /// <paramref name="piece"/> is the kit's piece it shows, which play may change, or null for none.
+    /// <paramref name="piece"/> is the kit's piece it shows, or null for none.
     /// </summary>
     private void LayPlaced(VoxelPlacedPiece placed, string? piece)
     {
-        if (piece is null || WallAt(placed.X, placed.Y, placed.Side) is not (VoxelWall wall, int cell))
+        if (piece is null || NoRoomFor(placed, _kit.Pieces[piece]) is not null || WallAt(placed.X, placed.Y, placed.Side) is not (VoxelWall wall, int cell))
         {
             return;
         }
 
         VoxelPiece shown = _kit.Pieces[piece];
         int middle = ((cell * _voxels.Resolution) + (_voxels.Resolution / 2) - wall.Start) / Scale;
-        int left = Math.Clamp(middle - (shown.Width / 2), 0, Math.Max(0, wall.Length - shown.Width));
+        int left = Math.Clamp(middle - (shown.Width / 2), 0, wall.Length - shown.Width);
         _laid.Add(On(wall, shown, left, placed.Height, shown.Width, shown.Height) with { Id = placed.Id });
+    }
+
+    /// <summary>Why there is no room for <paramref name="piece"/> where an area places one, and which of its fields says so; null when there is.</summary>
+    public (string Field, string Why)? NoRoomFor(VoxelPlacedPiece placed, VoxelPiece piece)
+    {
+        if (WallAt(placed.X, placed.Y, placed.Side) is not (VoxelWall wall, _))
+        {
+            return ("at", $"The cell [{placed.X}, {placed.Y}] is no room with straight walls, so no piece goes on its {Facings.Name(placed.Side)} side.");
+        }
+
+        if (piece.Width > wall.Length)
+        {
+            return ("piece", $"The piece '{piece.Id}' is {piece.Width} voxels wide, and the wall on the {Facings.Name(placed.Side)} side of [{placed.X}, {placed.Y}] {wall.Length}.");
+        }
+
+        int most = wall.Height - piece.Height;
+        return placed.Height < 0 || placed.Height > most
+            ? ("height", $"The piece '{piece.Id}' is {piece.Height} voxels high, and this wall {wall.Height}{(most < 0 ? "" : $": \"height\" is from 0 to {most}")}.")
+            : null;
     }
 
     /// <summary>The wall on one side of a cell and which of its cells that is, or null where there is none.</summary>

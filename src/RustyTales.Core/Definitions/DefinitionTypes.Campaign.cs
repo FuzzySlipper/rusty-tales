@@ -543,9 +543,14 @@ public static partial class DefinitionTypes
 
     internal static readonly ObjectKind AreaVoxelBoxFieldKind = new(
     [
-        new("min", new ListKind(new NumberKind(), 3), true, "The box's low corner [east, south, up] in cells' widths from the middle of the prop's cell at its floor."),
+        new("min", new ListKind(new NumberKind(), 3), true, "The box's low corner [east, south, up] in cells' widths from the middle of the prop's cell at its floor. For a prop that hangs from the ceiling, up counts down from there."),
         new("max", new ListKind(new NumberKind(), 3), true, "The box's high corner [east, south, up]."),
         new("surface", new TextKind(), false, "The surface it is made of. Without one the box is cut out of those before it."),
+        new("repeat", new ObjectKind(
+        [
+            new("by", new ListKind(new NumberKind(), 3), true, "The step [east, south, up] from each box to the next, in cells' widths."),
+            new("times", new IntegerKind(), true, "How many boxes there are, with the first."),
+        ]), false, "Stands the box more than once: a ladder's rungs, a crate's slats."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelsFieldKind = new(
@@ -565,7 +570,8 @@ public static partial class DefinitionTypes
             new("at", new ListKind(new IntegerKind(), 2), true, "The cell [x, y] whose wall it is on."),
             new("wall", new EnumKind(Campaigns.Facings.Names), true, "The side of the cell the wall is on."),
             new("height", new IntegerKind(), false, "Its lowest row, in the kit's voxels above the floor. Defaults to 0."),
-        ])), false, "Single pieces of the kit put on walls by hand, over what the styles lay there."),
+            new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the piece is shot away or has fallen. In a breakable area, as the game shows it."),
+        ])), false, "Single pieces of the kit put on walls by hand, over what the styles lay there. set_voxel_piece changes one in play."),
         new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
         new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
         new("detail", new IntegerKind(), false, "Splits every authored voxel into this many a side, for finer cubes. Defaults to 1. Heights, wall_thickness and radius_voxels stay in authored voxels, so changing it restates nothing."),
@@ -586,6 +592,7 @@ public static partial class DefinitionTypes
             new("shape", new TextKind(), true, "The prop's name in prop_shapes."),
             new("at", new ListKind(new IntegerKind(), 2), true, "The cell it stands in, on its floor."),
             new("turn", new IntegerKind(), false, "Quarter turns clockwise. Defaults to 0."),
+            new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (the default) stands the prop on its cell's floor; \"ceiling\" hangs it from the cell's ceiling, and its boxes' heights count down from there."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
         ])), false, "Where the area's voxel props stand."),
     ]);

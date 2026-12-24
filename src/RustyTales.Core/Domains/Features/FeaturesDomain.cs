@@ -878,14 +878,20 @@ public sealed class FeatureState
     /// <summary>Saved: the pieces of a breakable area that lie at an angle or are still falling, per area qualified ID.</summary>
     public Dictionary<string, List<FallenPiece>> FallenPieces { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Saved: the cells whose voxel prop has broken, so that its event ran.</summary>
+    /// <summary>Saved: the voxel props and placed wall pieces that have broken, so that their events ran: a prop by its cell, a piece by its id.</summary>
     public HashSet<string> BrokenProps { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Props the host saw break, by their place in the area's list, for the next step to run their events. Not saved: the host
-    /// sees again what is broken and not in <see cref="BrokenProps"/>.
+    /// Props and placed wall pieces the host saw break, by their list in the area's "voxels" and their place in it, for the
+    /// next step to run their events. Not saved: the host sees again what is broken and not in <see cref="BrokenProps"/>.
     /// </summary>
-    public List<(Definition Area, int Prop)> PropsToBreak { get; } = [];
+    public List<(Definition Area, string List, int Index)> PropsToBreak { get; } = [];
+
+    /// <summary>
+    /// Saved: what <c>set_voxel_piece</c> made wall pieces show, per area qualified ID and the piece's id: another piece of the
+    /// area's kit, or null for none.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, string?>> VoxelPieces { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Brings <see cref="FallenPieces"/> up to date before a save. The host that shows the area sets it; not saved.</summary>
     public Action? KeepFallenPieces { get; set; }
@@ -1010,7 +1016,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "voxel_pieces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -1030,6 +1036,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         WriteEdgeOverrides(writer, state.EdgeOverrides);
         WriteDoorTraps(writer, state.DoorTraps);
         WriteDoorSurfaces(writer, state.DoorSurfaceOverrides);
+        WriteVoxelPieces(writer, state.VoxelPieces);
         WriteObjectStates(writer, state.ObjectStates);
         WriteObjectTransforms(writer, state.ObjectTransforms);
         WriteLightOverrides(writer, state.LightOverrides);
@@ -1178,6 +1185,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdgeOverrides(json, state.EdgeOverrides, rules, context);
         ReadDoorTraps(json, state.DoorTraps, context);
         ReadDoorSurfaces(json, state.DoorSurfaceOverrides);
+        ReadVoxelPieces(json, state.VoxelPieces, rules, context);
         ReadObjectStates(json, state.ObjectStates, rules, context);
         ReadObjectTransforms(json, state.ObjectTransforms, context);
         ReadLightOverrides(json, state.LightOverrides);
@@ -2482,6 +2490,64 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (entry.Surface is not null || entry.JambSurface is not null)
             {
                 overrides[prop.Name] = entry;
+            }
+        }
+    }
+
+    private static void WriteVoxelPieces(Utf8JsonWriter writer, Dictionary<string, Dictionary<string, string?>> areas)
+    {
+        if (areas.Values.All(pieces => pieces.Count == 0))
+        {
+            return;
+        }
+
+        writer.WriteStartObject("voxel_pieces");
+        foreach ((string area, Dictionary<string, string?> pieces) in areas.Where(entry => entry.Value.Count > 0).OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            writer.WriteStartObject(area);
+            foreach ((string id, string? piece) in pieces.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+            {
+                writer.WriteString(id, piece);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Reads what wall pieces show. One that its area or its kit no longer has is dropped with a warning.</summary>
+    private static void ReadVoxelPieces(JsonElement json, Dictionary<string, Dictionary<string, string?>> areas, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty("voxel_pieces", out JsonElement written))
+        {
+            return;
+        }
+
+        foreach (JsonProperty entry in written.EnumerateObject())
+        {
+            string path = $"$.voxel_pieces['{entry.Name}']";
+            if (rules.Find(DefinitionTypes.Area, entry.Name, out string? problem) is not Definition area)
+            {
+                context.Dropped(path, problem!);
+                continue;
+            }
+
+            foreach (JsonProperty shown in entry.Value.EnumerateObject())
+            {
+                string? piece = shown.Value.GetString();
+                if (VoxelKitDomain.ProblemWithPiece(rules, area, shown.Name, piece) is string wrong)
+                {
+                    context.Dropped($"{path}['{shown.Name}']", wrong);
+                    continue;
+                }
+
+                if (!areas.TryGetValue(area.QualifiedId, out Dictionary<string, string?>? pieces))
+                {
+                    areas[area.QualifiedId] = pieces = new(StringComparer.Ordinal);
+                }
+
+                pieces[shown.Name] = piece;
             }
         }
     }

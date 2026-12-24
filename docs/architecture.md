@@ -201,6 +201,28 @@ stands: its `on_break` event runs once (`VoxelDomain`, step `voxels.props`).
 The features section saves the cuts, what fell and the props that broke, the
 cuts and falls as runs (`VoxelRuns`).
 
+A `voxel_kit` dresses such an area in relief: panels, ribs, vents, lamps,
+door frames and doors, floors and ceilings, all made of the area's own
+voxels. Its *pieces* are small drawings in depth (rows of characters, and a
+legend of layers cut into the face or set out of it), and its *styles* are
+rules that lay them: bands along a wall, ribs between bays, panels
+everywhere, inserts `every` so many cells. An area names `kit` and `style`,
+a profile may name another style, and `voxels.pieces` puts single pieces on
+walls by hand, so hand-made and generated areas are dressed alike.
+`VoxelKit` reads the kit, `VoxelDressing` (both Core, from the map alone)
+finds the straight walls and decides which piece goes where, and
+`VoxelRelief` lays them into the field before it is meshed: relief is cut
+and stacked, not drawn on. Where a piece has no room, or a found secret or a
+script changed the wall, the wall stays plain there. A piece may give light
+(`light`), which joins the area's stationary lights and goes out when it is
+shot away; `set_voxel_piece` swaps one by its `id`. `VoxelKitDomain` checks
+that an area has the surfaces, the depth and the headroom its styles need.
+
+Bodies don't meet relief. A dressed breakable area holds two collision
+sessions: the shown one takes shots, sight and falling pieces, and a plain
+one (`VoxelWalked`: the walls without their dressing, with the same holes)
+takes steps, sweeps and navigation, so nobody catches on a rivet.
+
 The game owns this field, not Core. Falling pieces need the Engine's
 physics, which `tales play` doesn't have, so there a breakable area's map
 stands for its walls and nothing breaks.

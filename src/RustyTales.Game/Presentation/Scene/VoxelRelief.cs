@@ -24,9 +24,17 @@ public static class VoxelRelief
 
     /// <summary>
     /// Lays the pieces into <paramref name="field"/>. Where the party's map no longer has what <paramref name="authored"/>
-    /// writes on an edge (a found secret, an opened passage), the wall stays plain.
+    /// writes on an edge (a found secret, an opened passage), the wall stays plain. <paramref name="placed"/> takes where the
+    /// voxels of each piece placed by hand stand, by its id.
     /// </summary>
-    public static void Lay(VoxelField field, AreaVoxels voxels, VoxelDressing dressing, AreaMap map, AreaMap authored, Func<VoxelBlock, uint> slot)
+    public static void Lay(
+        VoxelField field,
+        AreaVoxels voxels,
+        VoxelDressing dressing,
+        AreaMap map,
+        AreaMap authored,
+        Func<VoxelBlock, uint> slot,
+        Dictionary<string, HashSet<(int X, int Y, int Z)>>? placed = null)
     {
         Dictionary<VoxelWall, bool[]> changed = [];
         foreach (VoxelWall wall in dressing.Walls)
@@ -42,14 +50,24 @@ public static class VoxelRelief
         {
             if (laid.Wall is VoxelWall wall)
             {
-                LayOnWall(field, voxels, laid, wall, dressing.Scale, changed[wall], slot);
+                HashSet<(int X, int Y, int Z)>? own = null;
+                if (laid.Id is string id && placed is not null)
+                {
+                    placed[id] = own = [];
+                }
+
+                LayOnWall(field, voxels, laid, wall, dressing.Scale, changed[wall], Fills(laid, slot), own);
             }
             else
             {
-                LayTile(field, laid, dressing.Scale, slot);
+                LayTile(field, laid, dressing.Scale, Fills(laid, slot));
             }
         }
     }
+
+    /// <summary>The slot of everything a piece is made of where it lies.</summary>
+    private static Dictionary<string, uint> Fills(VoxelLaid laid, Func<VoxelBlock, uint> slot) =>
+        laid.Piece.Materials.ToDictionary(material => material, material => slot(new VoxelBlock(laid.Surface(material))), StringComparer.Ordinal);
 
     /// <summary>For each cell of a wall, whether its edge is no longer what the area's data wrote.</summary>
     private static bool[] Changed(VoxelWall wall, AreaMap map, AreaMap authored)
@@ -85,7 +103,15 @@ public static class VoxelRelief
         }
     }
 
-    private static void LayOnWall(VoxelField field, AreaVoxels voxels, VoxelLaid laid, VoxelWall wall, int scale, bool[] changed, Func<VoxelBlock, uint> slot)
+    private static void LayOnWall(
+        VoxelField field,
+        AreaVoxels voxels,
+        VoxelLaid laid,
+        VoxelWall wall,
+        int scale,
+        bool[] changed,
+        Dictionary<string, uint> fills,
+        HashSet<(int X, int Y, int Z)>? own)
     {
         VoxelPiece piece = laid.Piece;
         int from = laid.Left - (laid.TurnsLeft ? piece.Proud : 0);
@@ -138,11 +164,11 @@ public static class VoxelRelief
                             continue;
                         }
 
-                        uint fill = layer.Material is string material ? slot(new VoxelBlock(laid.Surface(material))) : 0;
+                        uint fill = layer.Material is string material ? fills[material] : 0;
                         int deepest = past > 0 ? 0 : -(wall.Backing[cell] / scale) - (fill == 0 ? 0 : 1);
                         for (int n = Math.Max(layer.From, deepest); n < layer.To; n++)
                         {
-                            Set(field, laid.Face, column, up, n, scale, fill);
+                            Set(field, laid.Face, column, up, n, scale, fill, own);
                         }
                     }
                 }
@@ -164,7 +190,7 @@ public static class VoxelRelief
     }
 
     /// <summary>Lays a tile where its cell's floor or ceiling is bare: not under a wall, a post or a pillar.</summary>
-    private static void LayTile(VoxelField field, VoxelLaid laid, int scale, Func<VoxelBlock, uint> slot)
+    private static void LayTile(VoxelField field, VoxelLaid laid, int scale, Dictionary<string, uint> fills)
     {
         for (int row = 0; row < laid.Height; row++)
         {
@@ -178,7 +204,7 @@ public static class VoxelRelief
 
                 foreach (VoxelPieceLayer layer in layers)
                 {
-                    uint fill = layer.Material is string material ? slot(new VoxelBlock(laid.Surface(material))) : 0;
+                    uint fill = layer.Material is string material ? fills[material] : 0;
                     for (int n = layer.From; n < layer.To; n++)
                     {
                         Set(field, laid.Face, column, row, n, scale, fill);
@@ -195,8 +221,8 @@ public static class VoxelRelief
         return field[x, y, z] == 0 && field[bx, by, bz] != 0;
     }
 
-    /// <summary>Sets one voxel of the kit, which is <paramref name="scale"/> of the area's a side.</summary>
-    private static void Set(VoxelField field, VoxelFace face, int right, int up, int outward, int scale, uint slot)
+    /// <summary>Sets one voxel of the kit, which is <paramref name="scale"/> of the area's a side, and keeps it in <paramref name="own"/> while it stands.</summary>
+    private static void Set(VoxelField field, VoxelFace face, int right, int up, int outward, int scale, uint slot, HashSet<(int X, int Y, int Z)>? own = null)
     {
         for (int n = outward * scale; n < (outward + 1) * scale; n++)
         {
@@ -206,6 +232,19 @@ public static class VoxelRelief
                 {
                     (int x, int y, int z) = face.At(u, v, n);
                     field[x, y, z] = slot;
+                    if (own is null)
+                    {
+                        continue;
+                    }
+
+                    if (slot == 0)
+                    {
+                        own.Remove((x, y, z));
+                    }
+                    else
+                    {
+                        own.Add((x, y, z));
+                    }
                 }
             }
         }
@@ -216,7 +255,8 @@ public static class VoxelRelief
     /// </summary>
     public static void Wear(VoxelField field, IReadOnlyDictionary<ushort, ushort> worn)
     {
-        const float Share = 0.5f;
+        const float Share = 0.23f;
+        VoxelPatches patches = new(Share);
         ushort[] to = new ushort[ushort.MaxValue + 1];
         foreach ((ushort from, ushort into) in worn)
         {
@@ -241,7 +281,7 @@ public static class VoxelRelief
                     }
 
                     int ways = (west[y] == 0 || east[y] == 0 ? 1 : 0) + (here[y - 1] == 0 || here[y + 1] == 0 ? 1 : 0) + (north[y] == 0 || south[y] == 0 ? 1 : 0);
-                    if (ways >= 2 && VoxelPatches.Takes(x, y, z, Share))
+                    if (ways >= 2 && patches.Takes(x, y, z))
                     {
                         here[y] = to[here[y]];
                     }

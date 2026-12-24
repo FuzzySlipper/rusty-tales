@@ -1,19 +1,25 @@
 using System.Globalization;
+using System.Numerics;
+using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Generation;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation.Scene;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Tests;
 
@@ -41,12 +47,16 @@ public sealed class VoxelKitTests
           "rows": ["LLLL", "LLLL"], "legend": { "L": [{ "from": 0, "to": 2, "surface": "lamp" }] },
           "light": { "at": [1, 0], "color": "#ffffff", "intensity": 4, "range": 5, "kind": "spot", "angle": 90 }
         },
+        "column": { "rows": ["C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C", "C"], "legend": { "C": [{ "from": 0, "to": 1, "surface": "main" }] } },
         "frame": {
           "rows": ["FFF", "F F"], "legend": { "F": [{ "from": 0, "to": 2, "surface": "steel" }] },
           "repeat": { "columns": [1, 1], "rows": [1, 1] }
         },
         "lip": { "rows": ["l"], "legend": { "l": [{ "from": 0, "to": 1, "surface": "dark" }] } },
-        "leaf": { "rows": ["DDb", "DDD"], "legend": { "D": [{ "from": 0, "to": 1 , "surface": "main" }], "b": [{ "from": 0, "to": 1, "surface": "lamp" }] }, "repeat": { "columns": [0, 0], "rows": [1, 1] } }
+        "leaf": {
+          "rows": ["DDDD", "DDbD", "DDDD"], "legend": { "D": [{ "from": 0, "to": 1, "surface": "main" }], "b": [{ "from": 0, "to": 1, "surface": "lamp" }] },
+          "repeat": { "columns": [0, 0], "rows": [2, 2] }
+        }
         """;
 
     private const string Hull = """
@@ -157,12 +167,26 @@ public sealed class VoxelKitTests
             }
             """);
         string script = """
-            command("cut", () => { op({ op: "carve_voxels", pos: { x: 4.0, y: 1.125, z: 0.75 }, radius_voxels: 5, preserve_floor: true }); });
+            const carve = (x: number, y: number, z: number, radius: number) => op({ op: "carve_voxels", pos: { x, y, z }, radius_voxels: radius, preserve_floor: true });
+            command("cut", () => { carve(4.0, 1.125, 0.75, 5); });
+            command("hit-panel", () => { carve(4.5, 1.125, 0.5, 5); });
+            command("hit-door", () => { carve(4.0, 1.5, 1.0, 1.5); });
+            const scorch = (share: number) => op({ op: "carve_voxels", pos: { x: 4.5, y: 1.125, z: 0.75 }, radius_voxels: 5, scorch_surface: "dark", scorch_share: share });
+            command("scorch-all", () => { scorch(1); });
+            command("scorch-some", () => { scorch(0.4); });
             command("dim", () => { op({ op: "set_light", id: lights()[0]!.id, on: false }); });
             command("lamps", () => { say(lights().map((l) => `${l.id}=${l.on}`).join(" ")); });
+            command("show-lamp", () => { op({ op: "set_voxel_piece", id: "panel", piece: "lamp" }); });
+            command("show-none", () => { op({ op: "set_voxel_piece", id: "panel", piece: null }); });
+            command("show-written", () => { op({ op: "set_voxel_piece", id: "panel", reset: true }); });
+            command("wrong-piece", () => { op({ op: "set_voxel_piece", id: "panel", piece: "nothing" }); });
+            command("too-high", () => { op({ op: "set_voxel_piece", id: "panel", piece: "column" }); });
+            command("wrong-id", () => { op({ op: "set_voxel_piece", id: "nobody", piece: "lamp" }); });
+            command("no-piece", () => { op({ op: "set_voxel_piece", id: "panel" }); });
+            command("pieces", () => { say(voxel_pieces().map((p) => `${p.id}=${p.piece} at ${p.x},${p.y} ${p.wall}${p.broken ? " broken" : ""}`).join("; ")); });
             """;
         scratch.Write("relief-run/scripts/run.ts", script);
-        scratch.Write("relief-run/scripts/out/run.js", script.Replace("]!.", "].", StringComparison.Ordinal));
+        scratch.Write("relief-run/scripts/out/run.js", script.Replace("]!.", "].", StringComparison.Ordinal).Replace(": number", "", StringComparison.Ordinal));
         scratch.Write("relief-run/all.json", $$"""
             [
               {
@@ -175,6 +199,7 @@ public sealed class VoxelKitTests
                 "map": {{JsonSerializer.Serialize(map)}},
                 "entries": { "start": { "at": [0, 0], "facing": "east" } }{{area}}
               },
+              { "type": "event", "id": "smashed", "kind": "treasure", "currency": "relief-rules:coin", "amount": "7" },
               {
                 "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
                 "progression": { "creation": "relief-rules:std", "levels": [{ "class": "relief-rules:delver", "gain": 30 }], "experience": 0 }
@@ -204,7 +229,7 @@ public sealed class VoxelKitTests
             hall,
             written,
             AreaVoxels.Read(hall, set.Rules.Reference(hall, "$.voxels.surfaces").QualifiedId, written.Width, written.Height),
-            VoxelDressing.Read(set.Rules, hall, written));
+            VoxelDressing.Read(set.Rules, hall));
     }
 
     /// <summary>What the loader says of a mistake: one problem, at <paramref name="path"/>.</summary>
@@ -226,6 +251,28 @@ public sealed class VoxelKitTests
     }
 
     private static string[] Corridor(int cells) => Rooms(1, cells);
+
+    /// <summary>A corridor of eleven cells. The outermost cells never break, so it lies within a ring of rock.</summary>
+    private static readonly string[] Dug =
+    [
+        "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+        "|  |  |  |  |  |  |  |  |  |  |  |  |  |",
+        "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+        "|  |                                |  |",
+        "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+        "|  |  |  |  |  |  |  |  |  |  |  |  |  |",
+        "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+    ];
+
+    /// <summary>A corridor within rock with a door in its middle, between its third and fourth cells.</summary>
+    private static readonly string[] Doored = [.. Dug.Select((row, at) => at == 3 ? "|  |        D                       |  |" : row)];
+
+    private static AreaEdge Middle => new AreaEdge(3, 1, Facing.East).Canonical;
+
+    private const string Rock = """, "profiles": { "#": { "shape": "solid" } }, "cells": ["#############", "#...........#", "#############"] """;
+
+    /// <summary>A vent in the northern wall of the corridor's fourth cell, columns 68 to 75 and rows 6 to 10 of the area.</summary>
+    private const string Panel = """, "pieces": [{ "id": "panel", "piece": "vent", "at": [4, 1], "wall": "north", "height": 6, "on_break": "smashed" }] """;
 
     private static IEnumerable<VoxelLaid> Of(Place place, string piece) => place.Dressing!.Laid.Where(laid => laid.Piece.Id == piece);
 
@@ -443,18 +490,491 @@ public sealed class VoxelKitTests
         Assert.Equal(fresh.Solid().Count(), worn.Solid().Count());
     }
 
-    // ---- mistakes ----
+    // ---- pieces placed by hand ----
 
     [Fact]
-    public void AKitsMistakesNameTheirPlace()
+    public void AScriptHasAWallPieceShowAnotherAndASaveKeepsIt()
     {
-        Assert.Contains("'nothing' is not a piece", Refused("$[2].styles.hull.rib", style: """ "rib": "nothing" """), StringComparison.Ordinal);
+        using TempModules scratch = new();
+        Place place = Load(scratch, Dug, Dressed + Rock + Panel, style: "");
+        CampaignRunner runner = Start(place.Set);
+        string Shown(CampaignRunner of) =>
+            VoxelDressing.Read(of.Rules, of.State, place.Area)!.Laid.SingleOrDefault(laid => laid.Id == "panel")?.Piece.Id ?? "none";
+
+        Assert.Equal(("panel=vent at 4,1 north", "vent", ""), (Say(runner, "pieces"), Shown(runner), Say(runner, "lamps")));
+        Say(runner, "show-lamp");
+        Assert.Equal(("panel=lamp at 4,1 north", "lamp", "panel=true"), (Say(runner, "pieces"), Shown(runner), Say(runner, "lamps")));
+
+        List<ModuleDiagnostic> problems = [];
+        byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, place.Set));
+        CampaignRunner loaded = Start(place.Set, SaveFile.Read(saved, "save.json", place.Set, problems, problems)!);
+        Assert.Empty(problems);
+        Assert.Equal(("lamp", "panel=true"), (Shown(loaded), Say(loaded, "lamps")));
+
+        Say(runner, "show-none");
+        Assert.Equal(("panel=null at 4,1 north", "none", ""), (Say(runner, "pieces"), Shown(runner), Say(runner, "lamps")));
+        Say(runner, "show-written");
+        Assert.Equal(("panel=vent at 4,1 north", "vent"), (Say(runner, "pieces"), Shown(runner)));
+
+        Assert.Contains("'nothing' is not a piece of relief-art:hull, which has ", Fails(runner, "wrong-piece"), StringComparison.Ordinal);
+        Assert.Contains("The piece 'column' is 36 voxels high, and this wall 40: \"height\" is from 0 to 4.", Fails(runner, "too-high"), StringComparison.Ordinal);
+        Assert.Contains("'nobody' is not one of relief-run:hall's voxels.pieces (panel)", Fails(runner, "wrong-id"), StringComparison.Ordinal);
+        Assert.Contains("needs \"piece\"", Fails(runner, "no-piece"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASaveWhoseWallPieceIsGoneLoadsWithoutIt()
+    {
+        using TempModules scratch = new();
+        Place place = Load(scratch, Dug, Dressed + Rock + Panel, style: "");
+        CampaignRunner runner = Start(place.Set);
+        Say(runner, "show-lamp");
+        byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, place.Set));
+
+        using TempModules later = new();
+        Place without = Load(later, Dug, Dressed + Rock, style: "");
+        List<ModuleDiagnostic> problems = [];
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState loaded = SaveFile.Read(saved, "save.json", without.Set, problems, warnings)!;
+        Assert.Empty(problems);
+        Assert.Contains("'panel'", Assert.Single(warnings).Message, StringComparison.Ordinal);
+        Assert.Empty(loaded.Features.VoxelPieces);
+    }
+
+    [Fact]
+    public void TheWallStandsAsThePieceItShowsAndTellsOnceThatItBroke()
+    {
+        Play(
+            Dug,
+            Dressed + Rock + Panel,
+            stage =>
+            {
+                // The vent's frame, its middle cut in, and the plain wall beside it.
+                CampaignRunner runner = stage.Runner;
+                double[] Shots() => [ShotAt(runner, 68, 8), ShotAt(runner, 71, 8), ShotAt(runner, 71, 6), ShotAt(runner, 66, 8)];
+                Assert.Equal([1, -3, 1, 0], Shots());
+                Say(runner, "show-lamp");
+                stage.Show();
+                Assert.Equal([0, 0, 2, 0], Shots());
+                Say(runner, "show-none");
+                stage.Show();
+                Assert.Equal([0, 0, 0, 0], Shots());
+                Say(runner, "show-written");
+                stage.Show();
+                Assert.Equal([1, -3, 1, 0], Shots());
+
+                List<PlayFact> Next() => runner.Advance(100, DeterministicRandom.Shared);
+                Assert.Empty(Next().OfType<TreasureFact>());
+                Say(runner, "hit-panel");
+                stage.Show();
+                Assert.Single(Next().OfType<TreasureFact>());
+                Assert.Equal("panel=vent at 4,1 north broken", Say(runner, "pieces"));
+                stage.Show();
+                Assert.Empty(Next().OfType<TreasureFact>());
+            },
+            style: "");
+    }
+
+    [Fact]
+    public void AWallPieceFitsTheWallItIsOn()
+    {
+        string Place(string at, string more = "") => Dressed + Rock + $$""", "pieces": [{ "id": "panel", "piece": "vent", "at": {{at}}, "wall": "north"{{more}} }] """;
+        Assert.Contains("\"height\" is from 0 to 35", Refused("$[0].voxels.pieces[0].height", Place("[4, 1]", """, "height": 36"""), "", map: Dug), StringComparison.Ordinal);
+        Assert.Contains("is no room with straight walls", Refused("$[0].voxels.pieces[0].at", Place("[4, 0]"), "", map: Dug), StringComparison.Ordinal);
+        Assert.Contains("has no wall to the east", Refused("$[0].voxels.pieces[0].wall", Place("[4, 1]").Replace("north", "east", StringComparison.Ordinal), "", map: Dug), StringComparison.Ordinal);
+        Assert.Contains("there is nothing of it to break", Refused("$[0].voxels.pieces[0].on_break", Place("[4, 1]", """, "on_break": "smashed" """).Replace("vent", "plate", StringComparison.Ordinal), "", map: Dug), StringComparison.Ordinal);
+    }
+
+    // ---- lights ----
+
+    [Fact]
+    public void APiecesLightShinesFromBeforeItAndGoesOutWithIt()
+    {
+        // The lamp fills columns 70 to 73 and rows 6 and 7, two voxels out of the wall, whose face is 18 voxels south of the
+        // map's edge. Its light is at the second column of the upper row.
+        string lamp = Panel.Replace("vent", "lamp", StringComparison.Ordinal);
+        Play(
+            Dug,
+            Dressed + Rock + lamp,
+            stage =>
+            {
+                CampaignRunner runner = stage.Runner;
+                AreaLight light = Assert.Single(PlaceMeshDomain.ActiveLights(runner, stage.Area));
+                Assert.Equal("panel", light.Id);
+                Assert.Equal(new Vector3(71.5f, 7.5f, 20.5f) / Cell, light.Position);
+                Assert.Equal(Vector3.UnitZ, light.Aim);
+
+                Say(runner, "dim");
+                Assert.Equal("panel=false", Say(runner, "lamps"));
+                Assert.Empty(PlaceMeshDomain.ActiveLights(runner, stage.Area));
+            },
+            style: "");
+        Play(
+            Dug,
+            Dressed + Rock + lamp,
+            stage =>
+            {
+                Say(stage.Runner, "hit-panel");
+                stage.Show();
+                Assert.Equal("panel=false", Say(stage.Runner, "lamps"));
+                Assert.Empty(PlaceMeshDomain.ActiveLights(stage.Runner, stage.Area));
+            },
+            style: "");
+    }
+
+    [Fact]
+    public void EveryLampAStyleLaysHasALightWithANameOfItsOwn()
+    {
+        using TempModules scratch = new();
+        Place place = Load(scratch, Rooms(12, 2), style: """ "inserts": [{ "piece": "lamp", "every": 1 }]""");
+        Assert.True(place.Dressing!.Lamps.Count > 12);
+        Assert.Equal(Of(place, "lamp").Count(), place.Dressing.Lamps.Count);
+        Assert.Equal(place.Dressing.Lamps.Count, place.Dressing.Lamps.Select(lamp => lamp.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(place.Dressing.Lamps, lamp =>
+        {
+            // It shines out of its wall into its own cell.
+            (int dx, int dy) = Facings.Step(lamp.Wall!.Value.Side);
+            Assert.Equal((-dx, 0, -dy), ((int)lamp.Aim.X, (int)lamp.Aim.Y, (int)lamp.Aim.Z));
+            Assert.Equal((lamp.Wall.Value.X, lamp.Wall.Value.Y), ((int)(lamp.From.X / Cell), (int)(lamp.From.Z / Cell)));
+        });
+    }
+
+    [Theory]
+    [InlineData("false", "")]
+    [InlineData("true", "panel")]
+    public void APiecesLightShinesWhileItsGuardHolds(string when, string lit)
+    {
+        using TempModules scratch = new();
+        string guarded = Pieces.Replace("\"kind\": \"spot\"", $"\"when\": \"{when}\", \"kind\": \"spot\"", StringComparison.Ordinal);
+        Place place = Load(scratch, Dug, Dressed + Rock + Panel.Replace("vent", "lamp", StringComparison.Ordinal), style: "", pieces: guarded);
+        CampaignRunner runner = Start(place.Set);
+        Assert.Equal(lit, string.Join(" ", PlaceMeshDomain.ActiveLights(runner, place.Area).Select(light => light.Id)));
+    }
+
+    // ---- doors ----
+
+    [Theory]
+    [InlineData("lift", 0, 27.6, 0)]
+    [InlineData("slide", 0, 0, -11.04)]
+    [InlineData("swing", 0, 0, 0)]
+    public void ADressedDoorMovesAsItsAreaSays(string motion, double east, double up, double south)
+    {
+        Play(
+            Doored,
+            Dressed + Rock + $$""", "door_motion": "{{motion}}" """,
+            stage =>
+            {
+                Transform shut = Assert.Single(stage.Bodies.OfType<VoxelBodyCreateRequest>()).Transform;
+                stage.Runner.State.OpenedDoors.Add(stage.Runner.State.EdgeKey(stage.Area, Middle));
+                stage.Show();
+                stage.Renderer.Step(0.05f);
+                Transform moving = stage.Bodies.OfType<VoxelBodyPoseRequest>().Last().Transform;
+                stage.Renderer.Step(5);
+                Transform open = stage.Bodies.OfType<VoxelBodyPoseRequest>().Last().Transform;
+                Assert.NotEqual(shut, moving);
+                Assert.NotEqual(open, moving);
+                if (motion == "swing")
+                {
+                    // A quarter turn about its hinge, so that its width runs along the corridor.
+                    Assert.Equal(1, MathF.Abs(Vector3.Transform(Vector3.UnitX, open.Rotation).X), 3);
+                    Assert.Equal(0, Vector3.Transform(Vector3.UnitX, shut.Rotation).X, 3);
+                }
+                else
+                {
+                    Assert.Equal(shut.Rotation, open.Rotation);
+                    Vector3 way = (open.Translation - shut.Translation) * Cell;
+                    Assert.Equal((east, up, south), (Math.Round(way.X, 2), Math.Round(way.Y, 2), Math.Round(way.Z, 2)));
+                }
+            },
+            style: """ "doorway": { "leaf": "leaf" } """);
+    }
+
+    [Fact]
+    public void ADressedDoorBreaksAsItStood()
+    {
+        Play(
+            Doored,
+            Dressed + Rock,
+            stage =>
+            {
+                // Where its voxels are drawn is where they stand once it breaks, but for the gap at its rim.
+                CampaignRunner runner = stage.Runner;
+                VoxelBodyCreateRequest drawn = Assert.Single(stage.Bodies.OfType<VoxelBodyCreateRequest>());
+                Dictionary<(int X, int Y, int Z), uint> seen = [];
+                (int wide, int high, int deep) = ((int)drawn.Size.X, (int)drawn.Size.Y, (int)drawn.Size.Z);
+                uint[] slots = drawn.MaterialSlots.ToArray();
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    Vector3 middle = new Vector3((i % wide) + 0.5f, (i / wide % high) + 0.5f, (i / wide / high) + 0.5f) * (float)drawn.CellSize;
+                    Vector3 at = (drawn.Transform.Translation + Vector3.Transform(middle, drawn.Transform.Rotation)) * Cell;
+                    seen.Add(((int)MathF.Floor(at.X), (int)MathF.Floor(at.Y), (int)MathF.Floor(at.Z)), slots[i]);
+                }
+
+                Assert.Equal((12, 30, 4), (wide, high, deep));
+                AreaVoxels voxels = AreaVoxels.Read(stage.Area, "relief-art:set", 13, 3);
+                AreaMap map = runner.Grid.Map(stage.Area);
+                VoxelDoorSpec door = Assert.Single(VoxelArchitecture.DoorsOf(voxels, map, map, stage.Area, runner.State));
+                (VoxelPiece piece, VoxelStyle style) = VoxelDressing.Read(runner.Rules, stage.Area)!.LeafAt(door.Edge)!.Value;
+                VoxelLeaf leaf = new(piece, style, "door", wide, high, 1);
+                Dictionary<uint, VoxelBlock> blocks = [];
+                foreach ((int x, int y, int z, VoxelBlock block) in leaf.Standing(door, Cell))
+                {
+                    uint slot = seen[(x, y, z)];
+                    Assert.True(slot != 0 && (!blocks.TryGetValue(slot, out VoxelBlock known) || known == block), $"({x}, {y}, {z}) is {block}");
+                    blocks[slot] = block;
+                }
+
+                Assert.Equal(["door", "lamp"], blocks.Values.Select(block => block.Sides).Order(StringComparer.Ordinal));
+
+                // Shot through at half its height, it stands on below the hole, which goes from room to room. What held bodies
+                // back while it was shut goes with the game's next step.
+                Say(runner, "hit-door");
+                stage.Show();
+                runner.Advance(100, DeterministicRandom.Shared);
+                Assert.Contains(door.EdgeKey, runner.State.Features.BrokenDoors);
+                Vector3 Before(int up) => new(56, up + 0.5f, 24.5f);
+                Vector3 Behind(int up) => new(72, up + 0.5f, 24.5f);
+                Assert.Null(stage.Shot(Before(15), Behind(15)));
+                Assert.Equal(62, stage.Shot(Before(4), Behind(4))!.Value.X, 3);
+                Assert.Equal(66, stage.Shot(Behind(4), Before(4))!.Value.X, 3);
+            },
+            style: """ "doorway": { "leaf": "leaf" } """);
+    }
+
+    [Fact]
+    public void ALipRunsAlongTheWallsLowerEdgeOverADoor()
+    {
+        using TempModules scratch = new();
+        Built lipped = Load(scratch, Doored, Dressed + Rock, style: """ "doorway": { "lip": "lip" } """).Build();
+        using TempModules other = new();
+        Built bare = Load(other, Doored, Dressed + Rock, style: "").Build();
+
+        // One voxel out of the wall on either side, right over the door's thirty and as wide as the way.
+        IEnumerable<(int X, int Y, int Z)> along = Enumerable.Range(18, 12).SelectMany(z => new[] { (61, 30, z), (66, 30, z) });
+        Assert.Equal(along, lipped.Solid().Where(at => bare[at.X, at.Y, at.Z] == ""));
+        Assert.All(along, at => Assert.Equal("dark", lipped[at.X, at.Y, at.Z]));
+    }
+
+    [Fact]
+    public void AShareOfARimIsScorchedInPatches()
+    {
+        using TempModules scratch = new();
+        Place place = Load(scratch, Dug, Rock);
+        Dictionary<(int X, int Y, int Z), string?> After(string command)
+        {
+            CampaignRunner runner = Start(place.Set);
+            Say(runner, command);
+            return runner.State.Features.VoxelEdits[place.Area.QualifiedId];
+        }
+
+        Dictionary<(int X, int Y, int Z), string?> all = After("scorch-all");
+        Dictionary<(int X, int Y, int Z), string?> some = After("scorch-some");
+        Assert.All(some, edit => Assert.Equal(all[edit.Key], edit.Value));
+        Assert.Equal(all.Count(edit => edit.Value is null), some.Count(edit => edit.Value is null));
+        (int whole, int patches) = (all.Count(edit => edit.Value == "dark"), some.Count(edit => edit.Value == "dark"));
+        Assert.InRange(patches / (double)whole, 0.25, 0.55);
+
+        // Patches, not grains: most scorched voxels have another beside them.
+        Assert.True(some.Count(edit => edit.Value == "dark" && (some.GetValueOrDefault((edit.Key.X + 1, edit.Key.Y, edit.Key.Z)) == "dark"
+            || some.GetValueOrDefault((edit.Key.X - 1, edit.Key.Y, edit.Key.Z)) == "dark"
+            || some.GetValueOrDefault((edit.Key.X, edit.Key.Y + 1, edit.Key.Z)) == "dark"
+            || some.GetValueOrDefault((edit.Key.X, edit.Key.Y - 1, edit.Key.Z)) == "dark")) > patches * 0.7);
+    }
+
+    // ---- generated areas ----
+
+    /// <summary>Adds a generator to the campaign: a room of five by three cells with lockers, a cable and panels.</summary>
+    private static string WithWorks(TempModules scratch, string emitted, string kit = """ "kit": "relief-art:hull", "style": "hull", """)
+    {
+        (_, _, string run) = Write(scratch, Corridor(4), Dressed);
+        scratch.Write("relief-run/works.json", $$"""
+            {
+              "type": "generator", "id": "works", "size": [7, 5],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "layers": [
+                { "id": "hall", "step": "fill", "terrain": "floor", "where": "cell.x >= 1 and cell.x <= 5 and cell.y >= 1 and cell.y <= 3" },
+                { "id": "entry", "step": "place", "feature": "entry", "where": "cell.x == 1 and cell.y == 2" },
+                { "id": "east", "step": "place", "feature": "locker", "where": "cell.x == 5 and cell.y == 2" },
+                { "id": "north", "step": "place", "feature": "locker", "where": "cell.x == 3 and cell.y == 1" },
+                { "id": "free", "step": "place", "feature": "locker", "where": "cell.x == 3 and cell.y == 2" },
+                { "id": "cable", "step": "place", "feature": "cable", "where": "cell.x == 4 and cell.y == 2" },
+                { "id": "panel", "step": "place", "feature": "panel", "where": "cell.x == 2 and cell.y == 3" },
+                { "id": "lost", "step": "place", "feature": "panel", "where": "cell.x == 2 and cell.y == 2" }
+              ],
+              "emit": {
+                "view": "first_person",
+                "area": {
+                  "name": "Works", "renderer": "voxels",
+                  "voxels": {
+                    "surfaces": "relief-art:set", {{kit}} "walls": "stone", "floors": "floor", "resolution": 8, "detail": 2, "cell_size": 1, "ceiling": 20, "breakable": true,
+                    "prop_shapes": {
+                      "locker": [{ "min": [-0.3, -0.375, 0], "max": [0.3, -0.125, 1.5], "surface": "steel" }],
+                      "cable": [{ "min": [-0.0625, -0.0625, 0], "max": [0.0625, 0.0625, 0.5], "surface": "dark" }]
+                    }
+                  }
+                },
+                "voxels": { {{emitted}} },
+                "entries": { "start": "entry" }
+              }
+            }
+            """);
+        scratch.Write("relief-run/made.json", """{ "type": "area", "id": "made", "name": "Made", "generate": { "generator": "works", "seed": 5 } }""");
+        return run;
+    }
+
+    private const string Furnished = """
+        "feature_props": { "locker": "locker", "cable": "cable" }, "feature_mounts": { "locker": "wall", "cable": "ceiling" },
+        "feature_pieces": { "panel": { "piece": "vent", "height": 6 } }, "feature_breaks": { "locker": "smashed", "panel": "smashed" }
+        """;
+
+    [Fact]
+    public void AGeneratorStandsPropsAtWallsHangsThemAndPutsPiecesOnWalls()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = ModuleLoader.Load(WithWorks(scratch, Furnished), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(problem => $"{problem.JsonPath}: {problem.Message}")));
+        Definition made = set.Rules!.OfType(DefinitionTypes.Area).Single(area => area.Id == "made");
+        JsonElement voxels = made.Json.GetProperty("voxels");
+        Assert.Equal(
+            [
+                """{"shape":"locker","at":[5,2],"turn":1,"on_break":"smashed"}""",
+                """{"shape":"locker","at":[3,1],"turn":0,"on_break":"smashed"}""",
+                """{"shape":"locker","at":[3,2],"turn":0,"on_break":"smashed"}""",
+                """{"shape":"cable","at":[4,2],"turn":0,"anchor":"ceiling"}""",
+            ],
+            voxels.GetProperty("props").EnumerateArray().Select(prop => JsonSerializer.Serialize(prop)));
+
+        // The second panel stands in the open, where no wall is beside it.
+        Assert.Equal(
+            ["""{"id":"panel_1","piece":"vent","at":[2,3],"wall":"south","height":6,"on_break":"smashed"}"""],
+            voxels.GetProperty("pieces").EnumerateArray().Select(piece => JsonSerializer.Serialize(piece)));
+
+        // A locker's back is drawn to the north, and stands at the wall it was turned to.
+        AreaVoxels read = AreaVoxels.Read(made, "relief-art:set", 7, 5);
+        Assert.All(VoxelArchitecture.PlacesOf(read, read.Props[0]), at => Assert.InRange(at.X, (5 * Cell) + 10, (6 * Cell) - 3));
+        Assert.All(VoxelArchitecture.PlacesOf(read, read.Props[1]), at => Assert.InRange(at.Z, Cell + 2, Cell + 5));
+        Assert.Contains(VoxelDressing.Read(set.Rules, made)!.Laid, laid => laid.Id == "panel_1");
+        Assert.Contains(VoxelDressing.Read(set.Rules, made)!.Laid, laid => laid.Piece.Id == "rib");
+    }
+
+    [Theory]
+    [InlineData(""" "feature_props": { "locker": "barrel" } """, "feature_props.locker", "'barrel' is not one of emit.area.voxels.prop_shapes (cable, locker).")]
+    [InlineData(""" "feature_mounts": { "locker": "wall" } """, "feature_mounts.locker", "feature_props has none for 'locker'")]
+    [InlineData(""" "feature_pieces": { "panel": { "piece": "door" } } """, "feature_pieces.panel.piece", "'door' is not a piece of relief-art:hull")]
+    [InlineData(""" "feature_breaks": { "panel": "smashed" } """, "feature_breaks.panel", "Neither feature_props nor feature_pieces has anything for 'panel'")]
+    [InlineData(""" "feature_pieces": { "panel": { "piece": "vent" } } """, "feature_pieces", "Name the kit in emit.area.voxels.kit.", "")]
+    public void AGeneratorsMistakeNamesItsPlace(string emitted, string path, string says, string? kit = null)
+    {
+        using TempModules scratch = new();
+        string run = kit is null ? WithWorks(scratch, emitted) : WithWorks(scratch, emitted, kit);
+        ModuleDiagnostic problem = Assert.Single(ModuleLoader.Load(run, [scratch.Root]).Diagnostics, problem => problem.Rule == "generator.emit");
+        Assert.Equal($"$.emit.voxels.{path}", problem.JsonPath);
+        Assert.Contains(says, problem.Message, StringComparison.Ordinal);
+    }
+
+    // ---- mistakes ----
+
+    /// <summary>Each case's own piece, "odd", drawn in one mark, and the style or the area that uses it.</summary>
+    [Theory]
+    [InlineData("pieces.odd.legend['o'][0]", "isn't below", """ "rows": ["o"], "legend": { "o": [{ "from": 1, "to": 1 }] } """)]
+    [InlineData("pieces.odd.rows[1]", "as long as its first, 2", """ "rows": ["oo", "o"], "legend": { "o": [{ "from": 0, "to": 1 }] } """)]
+    [InlineData("pieces.odd.rows[0]", "'x' is not in the piece's legend", """ "rows": ["ox"], "legend": { "o": [{ "from": 0, "to": 1 }] } """)]
+    [InlineData("pieces.odd.legend['oo']", "keyed by the one character", """ "rows": ["o"], "legend": { "o": [{ "from": 0, "to": 1 }], "oo": [] } """)]
+    [InlineData("pieces.odd.repeat.columns", "from 0 to 1, not [0, 2]", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "repeat": { "columns": [0, 2] } """)]
+    [InlineData("pieces.odd.size[1]", "Only repeating rows", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "repeat": { "columns": [0, 1] }, "size": [6, 3] """)]
+    [InlineData("pieces.odd.light.at", "lies outside the piece", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "light": { "at": [2, 0] } """)]
+    [InlineData("pieces.odd.legend['o'][0].surface", "'copper' is neither one of the kit's materials", """ "rows": ["o"], "legend": { "o": [{ "from": 0, "to": 1, "surface": "copper" }] } """)]
+    [InlineData("styles.hull.rib", "'nothing' is not a piece", null, """ "rib": "nothing" """)]
+    [InlineData("styles.hull.rib", "Give it \"repeat\"", null, """ "rib": "kerb" """)]
+    [InlineData("styles.hull.panels[0].piece", "needs \"repeat\" with both", null, """ "panels": [{ "piece": "rib" }] """)]
+    [InlineData("styles.hull.panels[0].over", "not a band of this style, which has kerb", null, """ "bands": [{ "id": "kerb", "piece": "kerb" }], "panels": [{ "piece": "plate", "over": "rail" }] """)]
+    [InlineData("styles.hull.bands[1].id", "Another band", null, """ "bands": [{ "id": "kerb", "piece": "kerb" }, { "id": "kerb", "piece": "rail", "at": 9 }] """)]
+    [InlineData("styles.hull.inserts[0].every", "above 0", null, """ "inserts": [{ "piece": "vent", "every": 0 }] """)]
+    [InlineData("styles.hull.inserts[0].piece", "a bay of 0.25 cells is never wider than 2", null, """ "bay": 0.25, "rib": "rib", "inserts": [{ "piece": "vent", "every": 2 }] """)]
+    [InlineData("styles.hull.doorway.frame", "A frame grows with the opening", null, """ "doorway": { "frame": "kerb" } """)]
+    [InlineData("styles.hull.doorway.frame", "so they stay blank there", null, """ "doorway": { "frame": "plate" } """)]
+    [InlineData("styles.hull.floor.tiles['f'][0].piece", "16 by 16 voxels, and 'kerb' is 4 by 2", null, """ "floor": { "rows": ["f"], "tiles": { "f": [{ "piece": "kerb" }] } } """)]
+    public void AKitsMistakesNameTheirPlace(string path, string says, string? odd, string style = "") =>
+        Assert.Contains(says, Refused($"$[2].{path}", style: style, pieces: odd is null ? Pieces : $"{Pieces}, \"odd\": {{ {odd} }}"), StringComparison.Ordinal);
+
+    /// <summary>A kit's piece that the area is too low, too thin or too narrow for.</summary>
+    [Theory]
+    [InlineData("style", "'crypt' is not a style of relief-art:hull, which has hull", "", """, "kit": "relief-art:hull", "style": "crypt" """)]
+    [InlineData("style", "sees from 5 away", """ "rib": "far" """)]
+    [InlineData("style", "is cut 12 voxels into the wall", """ "inserts": [{ "piece": "deep", "every": 2 }] """)]
+    [InlineData("style", "is 4 by 1 voxels, and doors here are 12 by 30", """ "doorway": { "leaf": "small" } """)]
+    [InlineData("style", "takes it into a wall only 2 thick", """ "doorway": { "leaf": "thick" } """, Dressed + """, "door_motion": "slide" """)]
+    [InlineData("style", "hangs 14 voxels down over the cell [0, 0], to 26 above its floor, and whoever stands there sees from 25.6", """ "ceiling": { "rows": ["h"], "tiles": { "h": [{ "piece": "hung" }] } } """)]
+    [InlineData("style", "stands 3 voxels up, and feet go through", """ "floor": { "rows": ["h"], "tiles": { "h": [{ "piece": "step" }] } } """)]
+    public void AnAreaSaysWhichPieceItHasNoRoomFor(string path, string says, string style, string voxels = Dressed)
+    {
+        string tile = string.Join(", ", Enumerable.Repeat("\"oooooooooooooooo\"", 16));
+        string pieces = Pieces + $$"""
+            , "far": { "rows": ["oooo"], "legend": { "o": [{ "from": 0, "to": 5 }] }, "repeat": { "rows": [0, 0] } },
+            "small": { "rows": ["oooo"], "legend": { "o": [{ "from": 0, "to": 1 }] } },
+            "deep": { "rows": ["oo"], "legend": { "o": [{ "from": -12, "to": 0 }] } },
+            "thick": { "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 2 }] }, "repeat": { "columns": [0, 1], "rows": [0, 0] } },
+            "hung": { "rows": [{{tile}}], "legend": { "o": [{ "from": 0, "to": 14 }] } },
+            "step": { "rows": [{{tile}}], "legend": { "o": [{ "from": 0, "to": 3 }] } }
+            """;
+        Assert.Contains(says, Refused($"$[0].voxels.{path}", voxels, style, pieces, ["+--+--+--+--+", "|     D     |", "+--+--+--+--+"]), StringComparison.Ordinal);
+    }
+
+    /// <summary>Changes the kit's own fields in the module that has been written.</summary>
+    private static void EditKit(TempModules scratch, string was, string now)
+    {
+        string art = Path.Combine(scratch.Root, "relief-art", "art.json");
+        string written = File.ReadAllText(art);
+        Assert.Contains(was, written, StringComparison.Ordinal);
+        File.WriteAllText(art, written.Replace(was, now, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnAreaIsAsFineAsItsKitIsDrawn()
+    {
+        using TempModules scratch = new();
+        (_, _, string run) = Write(scratch, Corridor(4), Dressed);
+        EditKit(scratch, "\"resolution\": 16,", "\"resolution\": 12,");
+        ModuleDiagnostic problem = Assert.Single(ModuleLoader.Load(run, [scratch.Root]).Diagnostics);
+        Assert.Equal("$[0].voxels.kit", problem.JsonPath);
+        Assert.Contains("drawn at 12 voxels to a cell, and this area has 16", problem.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A placed piece on a wall without a style is made of what the kit itself names.</summary>
+    [Fact]
+    public void APieceOnABareWallWearsTheKitsOwnMaterials()
+    {
+        using TempModules scratch = new();
+        (_, _, string run) = Write(scratch, Corridor(4), """, "kit": "relief-art:hull", "pieces": [{ "id": "panel", "piece": "kerb", "at": [1, 0], "wall": "north" }] """, pieces: Pieces.Replace("\"dark\"", "\"soot\"", StringComparison.Ordinal));
+        EditKit(scratch, "\"resolution\": 16,", "\"resolution\": 16, \"materials\": { \"soot\": \"dark\" },");
+        ModuleSet set = ModuleLoader.Load(run, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(problem => $"{problem.JsonPath}: {problem.Message}")));
+        VoxelLaid laid = Assert.Single(VoxelDressing.Read(set.Rules!, set.Rules!.OfType(DefinitionTypes.Area).Single())!.Laid);
+        Assert.Equal("dark", laid.Surface("soot"));
     }
 
     // ---- who meets it ----
 
-    /// <summary>Starts the campaign in the Engine's test host and shows its area, as the game does.</summary>
-    private static void Play(string[] map, string voxels, Action<IEngineContext, CampaignRunner, Action> play, string style = Hull, string pieces = Pieces)
+    /// <summary>The campaign in the Engine's test host, its area shown as the game shows it.</summary>
+    private sealed record Stage(CampaignRunner Runner, ModuleSet Set, VoxelAreaRenderer Renderer, List<object> Bodies)
+    {
+        public Definition Area => Runner.State.Area;
+
+        public void Show() => Renderer.Show(
+            GameAreaScene.Create(Runner.Rules, Set, Runner, Area, AreaViewMode.FirstPerson, false, Runner.Lighting.EvaluateLighting(Area)),
+            new SceneFacts([], []));
+
+        /// <summary>What a shot from one place to another, in voxels, meets; null when it meets nothing.</summary>
+        public Vector3? Shot(Vector3 from, Vector3 to)
+        {
+            static SpatialVec3 InCells(Vector3 at) => new(at.X / Cell, at.Y / Cell, at.Z / Cell);
+            SpatialSegmentHit hit = Runner.VoxelSession(Area)!.CastSegment(InCells(from), InCells(to));
+            return hit.Hit ? new Vector3((float)hit.Point.X, (float)hit.Point.Y, (float)hit.Point.Z) * Cell : null;
+        }
+    }
+
+    /// <summary>Starts the campaign and shows its area. The stage keeps what is asked of the Engine's voxel bodies.</summary>
+    private static void Play(string[] map, string voxels, Action<Stage> play, string style = Hull, string pieces = Pieces)
     {
         using TempModules scratch = new();
         (string rules, string art, string run) = Write(scratch, map, voxels, style, pieces);
@@ -469,20 +989,44 @@ public sealed class VoxelKitTests
             runner.DisposeSpatial();
             runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
             using SceneArt pictures = new(engine, library);
-            using VoxelAreaRenderer renderer = new(new SceneServices(engine, new SceneIds(), pictures));
-            void Show()
+            List<object> asked = [];
+            object bodies = Relay.Of(engine.VoxelBodies, (_, arguments) =>
             {
-                Definition area = runner.State.Area;
-                renderer.Show(
-                    GameAreaScene.Create(runner.Rules, session.Set!, runner, area, AreaViewMode.FirstPerson, false, runner.Lighting.EvaluateLighting(area)),
-                    new SceneFacts([], []));
-            }
-
-            Show();
-            play(engine, runner, Show);
+                asked.AddRange(arguments.OfType<object>());
+                return null;
+            });
+            IEngineContext watched = Relay.Of(engine, (method, _) => method.Name == "get_VoxelBodies" ? bodies : null);
+            using VoxelAreaRenderer renderer = new(new SceneServices(watched, new SceneIds(), pictures));
+            Stage stage = new(runner, session.Set!, renderer, asked);
+            stage.Show();
+            play(stage);
             renderer.Leave();
             runner.DisposeSpatial();
         });
+    }
+
+    /// <summary>What a command of the campaign's script says.</summary>
+    private static string Say(CampaignRunner runner, string command)
+    {
+        List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, fact => fact is ScriptFailedFact or RefusedFact);
+        return string.Join("\n", facts.OfType<ScriptSaidFact>().Select(said => said.Text));
+    }
+
+    /// <summary>Why a command of the campaign's script fails.</summary>
+    private static string Fails(CampaignRunner runner, string command) =>
+        Assert.Single(runner.Execute(command, DeterministicRandom.Shared).OfType<ScriptFailedFact>()).Reason;
+
+    private static CampaignRunner Start(ModuleSet set, CampaignState? saved = null)
+    {
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(set.Rules, saved ?? CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 3));
+        if (saved is null)
+        {
+            runner.Begin(DeterministicRandom.Shared);
+        }
+
+        return runner;
     }
 
     /// <summary>Walks from a point for a while, its heading in degrees from the north, and gives the way it took.</summary>
@@ -519,39 +1063,29 @@ public sealed class VoxelKitTests
     public void BodiesPassReliefAsIfItWereNotThereAndShotsMeetIt()
     {
         // Ribs four voxels out at every cell, and the plates between them grooved. A body is five and a half wide to a side.
-        // The outermost cells never break, so the corridor lies within a ring of rock.
-        string[] map =
-        [
-            "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
-            "|  |  |  |  |  |  |  |  |  |  |  |  |  |",
-            "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
-            "|  |                                |  |",
-            "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
-            "|  |  |  |  |  |  |  |  |  |  |  |  |  |",
-            "+--+--+--+--+--+--+--+--+--+--+--+--+--+",
-        ];
-        const string Rock = """, "profiles": { "#": { "shape": "solid" } }, "cells": ["#############", "#...........#", "#############"] """;
         const string Ribbed = """ "bay": 1, "rib": "rib", "panels": [{ "piece": "plate" }]""";
         List<(double X, double Y)>[] plain = [];
         List<(double X, double Y)>[] dressed = [];
-        List<(double X, double Y)>[] Walks(CampaignRunner runner, Action show)
+        List<(double X, double Y)>[] Walks(Stage stage)
         {
             // Pressed against the northern wall, then the southern, then the northern once a hole is shot in it.
+            CampaignRunner runner = stage.Runner;
             List<(double X, double Y)> north = Walk(runner, 1.6, 1.5, 70, 45);
             List<(double X, double Y)> south = Walk(runner, 1.6, 1.5, 110, 45);
-            runner.Execute("cut", DeterministicRandom.Shared);
-            show();
+            Say(runner, "cut");
+            stage.Show();
             return [north, south, Walk(runner, 1.6, 1.5, 70, 45)];
         }
 
-        Play(map, Rock, (_, runner, show) => plain = Walks(runner, show));
+        Play(Dug, Rock, stage => plain = Walks(stage));
         Play(
-            map,
+            Dug,
             Dressed + Rock,
-            (_, runner, show) =>
+            stage =>
             {
-                Definition area = runner.State.Area;
-                VoxelDressing dressing = VoxelDressing.Read(runner.Rules, area, runner.Grid.Map(area))!;
+                CampaignRunner runner = stage.Runner;
+                Definition area = stage.Area;
+                VoxelDressing dressing = VoxelDressing.Read(runner.Rules, area)!;
                 List<int> ribs = [.. dressing.Laid.Where(laid => laid.Piece.Id == "rib" && laid.Wall!.Side == Facing.North).Select(laid => laid.Face.At(laid.Left + 1, 0, 0).X)];
                 Assert.True(ribs.Count >= 8);
                 int groove = Enumerable.Range(0, 13 * Cell).First(x => dressing.Laid.Any(laid => laid.Piece.Id == "plate" && laid.Wall!.Side == Facing.North && laid.Face.At(laid.Left + laid.Width - 1, 0, 0).X == x));
@@ -559,7 +1093,7 @@ public sealed class VoxelKitTests
                 Assert.Equal(-1, ShotAt(runner, groove, 12), 3);
                 Assert.Equal(0, ShotAt(runner, groove - 1, 12), 3);
 
-                dressed = Walks(runner, show);
+                dressed = Walks(stage);
 
                 // Rib and wall alike are gone where the hole is, down to the rock of the outermost cells.
                 int hit = ribs.MinBy(rib => Math.Abs(rib - (4 * Cell)));

@@ -64,8 +64,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private Dictionary<(int X, int Y, int Z), string?>? _falls;
     private FeatureState? _features;
 
-    /// <summary>The props whose breaking is told and hasn't been yet: their place in the area's list, and where their voxels stood.</summary>
-    private readonly List<(int Prop, List<(int X, int Y, int Z)> Places)> _wholeProps = [];
+    /// <summary>The props and wall pieces whose breaking is told and hasn't been yet: their list in the area's data, their place in it, and where their voxels stood.</summary>
+    private readonly List<(string List, int Index, IReadOnlyCollection<(int X, int Y, int Z)> Places)> _whole = [];
     private string? _areaId;
     private bool _ownsSession;
     private CampaignRunner? _runner;
@@ -328,7 +328,6 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres, withTones: true);
-        _dressing = VoxelDressing.Read(ctx.Rules, area, ctx.Runner.Grid.Map(area));
         ReadSurfaceConfigs(surfaceSet);
         EnsureDoorAppearance(ctx, _voxels.DoorSurface);
 
@@ -472,24 +471,37 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         Dictionary<AreaEdge, string> jambSurfaces = FilterValidJambSurfaces(
             VoxelArchitecture.DoorJambSurfacesOf(playerMap, authoredMap, ctx.Area, ctx.Runner.State));
         EditMilliseconds.Clear();
+        _dressing = VoxelDressing.Read(ctx.Rules, ctx.Runner.State, ctx.Area);
+        Dictionary<string, HashSet<(int X, int Y, int Z)>> placed = new(StringComparer.Ordinal);
         (AreaVoxels voxels, bool sky) = (_voxels, _sky);
         Task<VoxelField>? plain = _walkedSession is null
             ? null
             : Task.Run(() => VoxelArchitecture.BuildField(voxels, playerMap, authoredMap, sky, null, _ => VoxelWalked.Slot));
-        VoxelField built = Timed("load.generate_ms", () => VoxelArchitecture.BuildField(_voxels!, playerMap, authoredMap, _sky, jambSurfaces, Slot, _dressing, WornOf(_surfaceSet!)));
+        VoxelField built = Timed("load.generate_ms", () => VoxelArchitecture.BuildField(_voxels!, playerMap, authoredMap, _sky, jambSurfaces, Slot, _dressing, WornOf(_surfaceSet!), placed));
         List<(int X, int Y, int Z)> changed = [];
         foreach (VoxelDoorSpec door in DoorsNow(ctx).Where(door => ctx.Runner.State.Features.BrokenDoors.Contains(door.EdgeKey)))
         {
             StandDoor(built, door, (x, y, z, _) => changed.Add((x, y, z)));
         }
 
-        _wholeProps.Clear();
+        _whole.Clear();
         for (int i = 0; breaks && i < _voxels.Props.Count; i++)
         {
             VoxelProp prop = _voxels.Props[i];
             if (prop.TellsBreak && !features.BrokenProps.Contains(ctx.Runner.State.CellKey(ctx.Area, prop.X, prop.Y)))
             {
-                _wholeProps.Add((i, VoxelArchitecture.PlacesOf(_voxels, prop)));
+                _whole.Add(("props", i, VoxelArchitecture.PlacesOf(_voxels, prop)));
+            }
+        }
+
+        for (int i = 0; breaks && i < _voxels.Pieces.Count; i++)
+        {
+            VoxelPlacedPiece piece = _voxels.Pieces[i];
+            if (piece.TellsBreak
+                && placed.TryGetValue(piece.Id, out HashSet<(int X, int Y, int Z)>? places)
+                && !features.BrokenProps.Contains(BoardObjects.KeyOf(areaId, piece.Id)))
+            {
+                _whole.Add(("pieces", i, places));
             }
         }
 
@@ -930,14 +942,14 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>Hands the game each prop of which less than half still stands in its place.</summary>
+    /// <summary>Hands the game each prop and wall piece of which less than half still stands in its place.</summary>
     private void TellBrokenProps(GameAreaContext ctx) =>
-        _wholeProps.RemoveAll(prop =>
+        _whole.RemoveAll(whole =>
         {
-            bool broken = prop.Places.Count(at => _field![at.X, at.Y, at.Z] != 0) * 2 < prop.Places.Count;
+            bool broken = whole.Places.Count(at => _field![at.X, at.Y, at.Z] != 0) * 2 < whole.Places.Count;
             if (broken)
             {
-                ctx.Runner.State.Features.PropsToBreak.Add((ctx.Area, prop.Prop));
+                ctx.Runner.State.Features.PropsToBreak.Add((ctx.Area, whole.List, whole.Index));
             }
 
             return broken;

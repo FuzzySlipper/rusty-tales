@@ -158,7 +158,13 @@ public static partial class DefinitionTypes
             new("ceiling_offset", new IntegerKind(), false, "Base voxel offset added to ceiling_channel * ceiling_scale (defaults to area.voxels.ceiling or resolution)."),
             new("terrain_profiles", new MapKind(new TextKind(), new TextKind()), false, "Terrain names to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
             new("feature_props", new MapKind(new TextKind(), new TextKind()), false, "Feature names to the emit.area.voxels.prop_shapes entry that stands at every feature of that kind."),
-            new("feature_breaks", new MapKind(new TextKind(), new ReferenceKind("event")), false, "Feature names to the event that runs when their prop breaks (the prop's on_break)."),
+            new("feature_mounts", new MapKind(new TextKind(), new EnumKind(["floor", "wall", "ceiling"])), false, "How the props of feature_props stand: \"floor\" (the default) in the middle of the cell, turned across its first open side; \"wall\" turned so that the prop's north side is at a wall beside the cell, before rock if there is one (without a wall, as on the floor); \"ceiling\" hanging from the cell's ceiling."),
+            new("feature_pieces", new MapKind(new TextKind(), new ObjectKind(
+            [
+                new("piece", new TextKind(), true, "The piece of emit.area.voxels.kit."),
+                new("height", new IntegerKind(), false, "Its lowest row, in the kit's voxels above the floor. Defaults to 0."),
+            ])), false, "Feature names to the piece of the area's voxel kit that goes on a wall beside every feature of that kind, before rock if there is one. Each is an entry of area.voxels.pieces, its id the feature's name, numbered when there are more. A feature without a wall beside it gets none."),
+            new("feature_breaks", new MapKind(new TextKind(), new ReferenceKind("event")), false, "Feature names to the event that runs when their prop or piece breaks (its on_break)."),
             new("feature_profiles", new MapKind(new TextKind(), new TextKind()), false, "Feature kinds to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
             new("solid_profile", new TextKind(), false, "Optional single-character profile key for solid terrains (default: auto-synthesized { \"shape\": \"solid\" } profile)."),
         ]);

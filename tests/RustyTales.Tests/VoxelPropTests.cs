@@ -35,6 +35,8 @@ public sealed class VoxelPropTests
                   "prop_shapes": { "crate": [
                     { "min": [-0.4, -0.4, 0], "max": [0.4, 0.4, 0.8], "surface": "wood" },
                     { "min": [-0.25, -0.25, 0.1], "max": [0.25, 0.25, 0.7] }
+                  ], "chain": [
+                    { "min": [-0.125, -0.125, 0.125], "max": [0.125, 0.125, 0.25], "surface": "wood", "repeat": { "by": [0, 0, 0.25], "times": 3 } }
                   ] },
                   "props": [{ "shape": "crate", "at": [0, 0], "on_break": "smashed" }, { "shape": "crate", "at": [1, 0] }{{moreProps}}]
                 },
@@ -91,6 +93,29 @@ public sealed class VoxelPropTests
     }
 
     [Fact]
+    public void APropHangsFromTheCeilingAndABoxStandsAsOftenAsItIsRepeated()
+    {
+        // Links of one voxel with one between them: from the floor at 1, 3 and 5, and as far under the ceiling at 8.
+        using TempModules modules = new();
+        Definition area = Load(modules, """, { "shape": "chain", "at": [1, 0] }, { "shape": "chain", "at": [1, 0], "anchor": "ceiling" }""").Rules!.OfType(DefinitionTypes.Area).Single();
+        AreaVoxels voxels = AreaVoxels.Read(area, "prop-test:set", 3, 1);
+        int[] Heights(int prop) => [.. VoxelArchitecture.PlacesOf(voxels, voxels.Props[prop]).Select(at => at.Y).Distinct().Order()];
+        Assert.Equal([1, 3, 5], Heights(2));
+        Assert.Equal([2, 4, 6], Heights(3));
+    }
+
+    [Theory]
+    [InlineData("""{ "shape": "barrel", "at": [1, 0] }""", ".shape", "'barrel' is not one of this area's prop_shapes, which are chain, crate.")]
+    [InlineData("""{ "shape": "crate", "at": [3, 0] }""", ".at", "[3, 0] is outside the map, which is 3 by 1.")]
+    public void AMistakenPropNamesItsPlace(string prop, string path, string says)
+    {
+        using TempModules modules = new();
+        ModuleDiagnostic problem = Assert.Single(Load(modules, $", {prop}", valid: false).Diagnostics);
+        Assert.EndsWith($"voxels.props[2]{path}", problem.JsonPath, StringComparison.Ordinal);
+        Assert.Equal(says, problem.Message);
+    }
+
+    [Fact]
     public void ABrokenPropRunsItsEventOnceAlsoAfterALoad()
     {
         using TempModules modules = new();
@@ -107,7 +132,7 @@ public sealed class VoxelPropTests
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
-        state.Features.PropsToBreak.Add((area, 0));
+        state.Features.PropsToBreak.Add((area, "props", 0));
         Assert.Single(runner.Advance(200, DeterministicRandom.Shared).OfType<TreasureFact>());
         Assert.Empty(state.Features.PropsToBreak);
 
@@ -115,7 +140,7 @@ public sealed class VoxelPropTests
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "save.json", set, problems);
         Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
         Assert.Equal(state.Features.BrokenProps, loaded.Features.BrokenProps);
-        loaded.Features.PropsToBreak.Add((area, 0));
+        loaded.Features.PropsToBreak.Add((area, "props", 0));
         Assert.Empty(new CampaignRunner(rules, loaded).Advance(200, DeterministicRandom.Shared).OfType<TreasureFact>());
         Assert.Empty(loaded.Features.PropsToBreak);
     }

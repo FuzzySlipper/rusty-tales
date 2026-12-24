@@ -83,6 +83,9 @@ public sealed class VoxelDomain : ITalesDomain
 
     public string Description => "Voxel areas: the voxels area renderer kind and the surface sets its faces are textured with.";
 
+    /// <summary>How often one box of a prop may stand: more would be a mistake in the data.</summary>
+    private const int MostRepeats = 64;
+
     public void Register(DomainRegistration domain)
     {
         domain.DefinitionType(SurfaceSet);
@@ -98,7 +101,7 @@ public sealed class VoxelDomain : ITalesDomain
             + "No ceiling under a \"sky\". The camera and figures stand on each cell's floor."));
     }
 
-    /// <summary>Runs the events of the props the host saw break since the last step, each once.</summary>
+    /// <summary>Runs the events of the props and wall pieces the host saw break since the last step, each once.</summary>
     private static void BreakProps(CampaignContext context)
     {
         FeatureState features = context.Campaign.Features;
@@ -107,13 +110,16 @@ public sealed class VoxelDomain : ITalesDomain
             return;
         }
 
-        (Definition Area, int Prop)[] broken = [.. features.PropsToBreak];
+        (Definition Area, string List, int Index)[] broken = [.. features.PropsToBreak];
         features.PropsToBreak.Clear();
-        foreach ((Definition area, int prop) in broken)
+        foreach ((Definition area, string list, int index) in broken)
         {
-            JsonElement at = area.Json.GetProperty("voxels").GetProperty("props")[prop].GetProperty("at");
-            if (features.BrokenProps.Add(context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32()))
-                && context.Rules.TryReference(area, $"$.voxels.props[{prop}].on_break") is Definition onBreak)
+            JsonElement entry = area.Json.GetProperty("voxels").GetProperty(list)[index];
+            JsonElement at = entry.GetProperty("at");
+            string key = entry.TryGetProperty("id", out JsonElement id)
+                ? BoardObjects.KeyOf(area.QualifiedId, id.GetString()!)
+                : context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32());
+            if (features.BrokenProps.Add(key) && context.Rules.TryReference(area, $"$.voxels.{list}[{index}].on_break") is Definition onBreak)
             {
                 context.RunChain(onBreak);
             }
@@ -320,6 +326,25 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
+        HashSet<string> shapes = new(StringComparer.Ordinal);
+        if (voxels.TryGetProperty("prop_shapes", out JsonElement propShapes))
+        {
+            foreach (JsonProperty shape in propShapes.EnumerateObject())
+            {
+                shapes.Add(shape.Name);
+                int boxIndex = 0;
+                foreach (JsonElement box in shape.Value.EnumerateArray())
+                {
+                    string boxPath = $"$.voxels.prop_shapes.{shape.Name}[{boxIndex++}]";
+                    Surface(box, "surface", boxPath);
+                    if (box.TryGetProperty("repeat", out JsonElement repeat) && repeat.GetProperty("times").GetInt32() is < 1 or > MostRepeats)
+                    {
+                        problem($"{boxPath}.repeat.times", $"times is how many boxes there are, with the first: 1 to {MostRepeats}.");
+                    }
+                }
+            }
+        }
+
         if (voxels.TryGetProperty("props", out JsonElement props))
         {
             HashSet<(int X, int Y)> telling = [];
@@ -327,6 +352,21 @@ public sealed class VoxelDomain : ITalesDomain
             foreach (JsonElement prop in props.EnumerateArray())
             {
                 JsonElement at = prop.GetProperty("at");
+                if (!shapes.Contains(prop.GetProperty("shape").GetString()!))
+                {
+                    problem($"$.voxels.props[{propIndex}].shape", $"'{prop.GetProperty("shape").GetString()}' is not one of this area's prop_shapes{(shapes.Count == 0 ? "" : $", which are {string.Join(", ", shapes.Order(StringComparer.Ordinal))}")}.");
+                }
+
+                if (!map.Contains(at[0].GetInt32(), at[1].GetInt32()))
+                {
+                    problem($"$.voxels.props[{propIndex}].at", $"[{at[0].GetInt32()}, {at[1].GetInt32()}] is outside the map, which is {map.Width} by {map.Height}.");
+                }
+
+                if (prop.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
+                {
+                    problem($"$.voxels.props[{propIndex}].anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
+                }
+
                 if (prop.TryGetProperty("on_break", out _) && !telling.Add((at[0].GetInt32(), at[1].GetInt32())))
                 {
                     problem($"$.voxels.props[{propIndex}].on_break", $"Another prop in cell [{at[0].GetInt32()}, {at[1].GetInt32()}] has an on_break event, and a save knows a broken prop by its cell, so only one of them would run. Move one of the props to another cell, or run both effects from one event.");
