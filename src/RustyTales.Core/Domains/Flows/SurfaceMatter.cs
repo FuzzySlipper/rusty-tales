@@ -29,7 +29,7 @@ public sealed record SurfaceMatter(double? Stands, SurfaceBurns? Burns, bool Con
     /// <summary>The fields a surface of a <c>surface_set</c> says it with.</summary>
     internal static IReadOnlyList<Field> Fields { get; } =
     [
-        new("stands", new NumberKind(), false, "The kilopascals over the air outside that a wall of it one voxel thick stands, in a breakable area with flows.blasts: a window 2.5, boards 8, brick 25, concrete 120. Twice as thick stands four times that. Without it no blast breaks it."),
+        new("stands", new NumberKind(), false, "The kilopascals over the air outside that a wall of it one voxel thick stands, in a breakable area with flows.blasts: a window 2.5, boards 8, brick 25, concrete 120. Twice as thick stands four times that, and what is over four voxels thick loses only its face. Weight counts too: the \"density\" of a hollow door or a thin panel is not that of steel. Without it no blast breaks it, nor floors and ceilings with it."),
         new("burns", new ObjectKind(
         [
             new("like", new EnumKind(Burning), true, "What it burns like, where the other fields are left out: timber chars as it burns and goes on for minutes, cloth and thatch go up fast, oil burns off its ground, char glows."),

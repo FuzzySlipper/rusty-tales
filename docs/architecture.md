@@ -205,26 +205,57 @@ The game owns this field, not Core. Falling pieces need the Engine's
 physics, which `tales play` doesn't have, so there a breakable area's map
 stands for its walls and nothing breaks.
 
-`flows` puts smoke, heat and water into a voxel area. The Engine moves them
-through its rooms, past open doors and through whatever hole play makes
-(`VoxelFlows.cs`, over the Engine's `VoxelPlace`, `Smoke` and `PlaceWater`), and
-rubble lighter than water floats. `FlowsDomain` (Core) has the rest: the sources
-and fills of the `area.flows` block or of a generator's `emit.flows`, the
-`set_smoke`, `set_water`, `puff_smoke` and `pour_water` operations with the
+`flows` puts smoke, heat, water, fire and the fronts of charges into a voxel
+area. The Engine moves them through its rooms, past open doors and through
+whatever hole play makes (`VoxelFlows.cs`, over the Engine's `VoxelPlace`,
+`Smoke`, `PlaceWater`, `Fire` and `Blast`), and rubble lighter than water floats.
+`FlowsDomain` (Core) has the rest: the sources and fills of the `area.flows`
+block or of a generator's `emit.flows`, the `set_smoke`, `set_water`,
+`set_fire`, `puff_smoke`, `pour_water`, `flare` and `douse` operations with the
 `set_flows` event, the `flows` command, how much smoke hides a target
 (`sight_threshold`), and how water slows whoever wades (`wading`). Nobody, the
 player's figures included, picks a target that smoke hides; a shot along the way
 the player looks still strikes whoever stands in it. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
-`world.water_at` and `world.seen_through`. A unit of the world counts as a metre.
+`world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world
+counts as a metre.
 
-The features section saves the sources as play left them, the water as it stands
-and what is still to be poured in: water poured into an area the party is not in
-waits there for them. The smoke in the air is not saved: it comes again from what
-still burns.
-`tales play` has nothing to run them in, so there the air is clear and the floors
-dry, and the sources are only kept. After an area is shown its smoke and water
-start as soon as the Engine has read its rooms, a few seconds for a large one.
+What a surface does stands with it on `surface_set.surfaces.<name>`, beside
+`density` (`SurfaceMatter.cs`): `burns` says that it catches fire, how long it
+lasts and which surface it leaves behind; `stands` the pressure that one voxel of
+it stands; `conducts` that a current runs in it. `VoxelMatters.cs` hands these to
+the Engine for each voxel slot. On a floor its own surface counts, not that of the
+wall beside it.
+
+- **Fire** (`Fires.cs`, `VoxelFire.cs`). It spreads by itself over what burns,
+  smokes where the area has `smoke`, warms and lights the rooms, and water puts
+  it out. `fire.hurts` runs its operations on whoever stands in more heat than
+  its `from`. Voxels that char or burn away are cuts like any other, so what they
+  held up falls. A `flare` is over in a moment and most of its heat goes into the
+  room, so it leaves fuel burning on what lies in its box for its `seconds`: five
+  light boards. A load or a way back into the area lights what burned the same way.
+- **Charges** (`Blows.cs`, `VoxelBlasts.cs`). A `blast` event with a `charge`
+  sets it off where the area has `flows.blasts`: a front runs through the rooms
+  and breaks what does not stand it, shut doors with it, and `blasts.hurts` says
+  how its pressure turns into the event's damage. Floors and ceilings stand
+  whatever comes, and of a wall over four voxels thick only the face goes. With
+  `lights` it throws burning fuel about, which burns once the front is past. The front and the damage come
+  some moments after the event, as `blast_hit` facts and the `flows.blast_hit`
+  hook. In a continuous area the wind behind the front throws bodies. A locked
+  door stands unless it says `"blasts": true`. Everywhere else, and in `tales
+  play`, the same event hurts by its `radius`.
+- **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
+  a point through water and what `conducts`, and run operations on everyone it
+  comes to.
+
+The features section saves the sources as play left them, the water as it stands,
+what burns and what is still to be poured in: water poured into an area the party
+is not in waits there for them. The smoke in the air is not saved: it comes again
+from what still burns.
+`tales play` has nothing to run them in, so there the air is clear, the floors
+dry and nothing burns, and the sources are only kept. After an area is shown its
+flows start as soon as the Engine has read its rooms, a few seconds for a large
+one.
 
 `terrain` (`TerrainAreaRenderer.cs`) draws open country from an area's
 `terrain` block over the Engine's `Heightfield` and `Vegetation` services.
@@ -489,7 +520,8 @@ over creatures, objects, items, actors and tiles, the derived cross-area
 hotbar bindings + generalized `ui-drop` drag-and-drop dispatch and `ui.drop`
 script hooks), `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block), `FlowsDomain`
-(an area's `flows`: its smoke and water, and what they do to sight and walking),
+(an area's `flows`: its smoke, water, fire, charges and shocks, and what they do
+to sight, walking and whoever they come to),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the
 reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`

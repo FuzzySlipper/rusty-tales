@@ -28,6 +28,28 @@ internal sealed class VoxelFire : IDisposable
     /// <summary>Watts a square metre under which nothing in the rules looks at a fire, and no sight line is worth it.</summary>
     private const float LeastGlare = 200f;
 
+    /// <summary>The slot that burning fuel on the ground has, which no voxel is of.</summary>
+    private const uint Fuel = ushort.MaxValue;
+
+    /// <summary>What a flare leaves burning on the ground: it catches at once and burns a second for each of its amount.</summary>
+    private static readonly FireMatter FuelMatter = FireMatters.Oil(Fuel) with { Skin = 8, Seconds = 1, Power = 500_000, Smoke = 0.1f };
+
+    /// <summary>The joules in a cubic metre of the flames that light it: enough for that, and hardly any for the room.</summary>
+    private const float LightJoules = 150_000;
+
+    /// <summary>How long after a charge what it lights burns: before that its front blows every flame out.</summary>
+    private const float AfterFront = 0.3f;
+
+    /// <summary>How long what a charge throws about burns.</summary>
+    private const float SplashSeconds = 7f;
+
+    /// <summary>How many splashes a charge throws round the one under it, how far out of its reach they lie and how wide they are.</summary>
+    private const int Splashes = 9;
+    private static readonly (float Least, float Most) SplashAt = (0.4f, 0.9f), SplashSize = (0.1f, 0.28f);
+
+    /// <summary>How long fuel burns on what a save says burned: long enough to light boards again.</summary>
+    private const float RelightSeconds = 5f;
+
     private readonly IEngineContext _engine;
     private readonly CampaignRunner _runner;
     private readonly string _area;
@@ -38,32 +60,33 @@ internal sealed class VoxelFire : IDisposable
     private readonly List<(Vector3 At, float Watts)> _hearths = [];
     private int _toldMatters;
     private float _sinceChange;
+    private readonly List<(Vector3 At, float Reach, float Wait)> _thrown = [];
+    private readonly Random _chance = new(1);
 
     public VoxelFire(IEngineContext engine, CampaignRunner runner, string area, SpatialSession session, VoxelPlace place, int resolution)
     {
         (_engine, _runner, _area, _resolution) = (engine, runner, area, resolution);
         _fire = engine.Fire.Create(new FireCreateRequest(session));
         engine.Fire.SetPlaces(_fire, place);
+        engine.Fire.SetMatters(_fire, FuelMatter);
         _flames = new FirePresentation(engine, _fire, new FireLook { Session = session, VoxelSize = 1f / resolution });
     }
 
-    /// <summary>Lights again what a save says burned.</summary>
+    /// <summary>Lights again what a save says burned, from above.</summary>
     public void Relight(IReadOnlyList<VoxelBox> burning)
     {
-        if (burning.Count == 0)
+        FireCover[] covers = [.. burning.Select(box => new FireCover(MiddleOf(box), new Vector3(box.Width, box.Height, box.Depth) / (2 * _resolution), Fuel, RelightSeconds))];
+        if (covers.Length > 0)
         {
-            return;
+            // Flames stand in the air beside what burns, so they reach a voxel farther.
+            _engine.Fire.Cover(new FireCoversRequest(_fire, covers));
+            _engine.Fire.Flare(new FireFlaresRequest(_fire, covers.Select(cover => Light(cover.Center, cover.HalfExtents + new Vector3(1f / _resolution))).ToArray()));
         }
 
-        // Flames stand in the air beside what burns, so each box reaches a voxel farther than its voxels.
-        FireFlare[] flares = [.. burning.Select(box =>
-        {
-            Vector3 size = new Vector3(box.Width + 2, box.Height + 2, box.Depth + 2) / _resolution;
-            Vector3 middle = (new Vector3(box.X, box.Y, box.Z) + (new Vector3(box.Width, box.Height, box.Depth) / 2)) / _resolution;
-            return new FireFlare(middle, size / 2, (float)FireBurst.DefaultHeat * JoulesPerKilojoule * size.X * size.Y * size.Z);
-        })];
-        _engine.Fire.Flare(new FireFlaresRequest(_fire, flares));
+        Vector3 MiddleOf(VoxelBox box) => new Vector3(box.X + (box.Width / 2f), box.Y + (box.Height / 2f), box.Z + (box.Depth / 2f)) / _resolution;
     }
+
+    private static FireFlare Light(Vector3 middle, Vector3 reach) => new(middle, reach, LightJoules * 8 * reach.X * reach.Y * reach.Z);
 
     /// <summary>Hands over what play lit and put out since, and draws what burns.</summary>
     public void Step(FlowState state, Definition area, VoxelMatters matters, float seconds)
@@ -82,6 +105,10 @@ internal sealed class VoxelFire : IDisposable
         foreach (FireBurst flare in kept.Flares)
         {
             _engine.Fire.Flare(_fire, flare.Box.EngineMiddle(), flare.Box.EngineHalf(), (float)flare.Heat * JoulesPerKilojoule);
+            if (flare.Seconds > 0)
+            {
+                Spill([(flare.Box.EngineMiddle(), flare.Box.EngineHalf(), (float)flare.Seconds)]);
+            }
         }
 
         foreach (WaterPour douse in kept.Douses)
@@ -92,16 +119,61 @@ internal sealed class VoxelFire : IDisposable
 
         kept.Flares.Clear();
         kept.Douses.Clear();
+        for (int i = _thrown.Count - 1; i >= 0; i--)
+        {
+            (Vector3 at, float reach, float wait) = _thrown[i];
+            _thrown[i] = (at, reach, wait - seconds);
+            if (wait <= seconds)
+            {
+                _thrown.RemoveAt(i);
+                Splash(at, reach);
+            }
+        }
+
         _flames.Update(seconds);
         FireReadout read = _engine.Fire.Read(_fire);
         VoxelAreaRenderer.Costs["fire.burning"] = read.Burning;
-        VoxelAreaRenderer.Costs["fire.kw"] = read.Watts / WattsPerKilowatt;
+        VoxelAreaRenderer.Costs["fire.kw"] = Math.Max(0, read.Watts) / WattsPerKilowatt;
         VoxelAreaRenderer.Costs["fire.load"] = read.Load;
     }
 
-    /// <summary>Fills a ball about a point with flames.</summary>
-    public void Flare(Vector3 at, float reach) =>
-        _engine.Fire.Flare(_fire, at, new Vector3(reach), (float)FireBurst.DefaultHeat * JoulesPerKilojoule * MathF.Pow(2 * reach, 3));
+    /// <summary>Lets a charge throw fire as far as <paramref name="reach"/> once its front has gone by.</summary>
+    public void Throw(Vector3 at, float reach) => _thrown.Add((at, reach, AfterFront));
+
+    private void Splash(Vector3 at, float reach)
+    {
+        List<(Vector3 Middle, Vector3 Half, float Seconds)> spills = [(at, new Vector3(reach * SplashAt.Least, reach, reach * SplashAt.Least), SplashSeconds)];
+        for (int i = 0; i < Splashes; i++)
+        {
+            float round = (i + _chance.NextSingle()) * MathF.Tau / Splashes, away = reach * Between(SplashAt), size = reach * Between(SplashSize);
+            spills.Add((at + new Vector3(MathF.Cos(round) * away, 0, MathF.Sin(round) * away), new Vector3(size, reach, size), SplashSeconds * (0.5f + _chance.NextSingle())));
+        }
+
+        Spill(spills);
+
+        float Between((float Least, float Most) range) => float.Lerp(range.Least, range.Most, _chance.NextSingle());
+    }
+
+    /// <summary>Lays burning fuel on all that is solid under the open air in round patches with ragged edges.</summary>
+    private void Spill(IReadOnlyList<(Vector3 Middle, Vector3 Half, float Seconds)> patches)
+    {
+        const float ragged = 0.25f;
+        List<FireCover> rows = [];
+        List<FireFlare> flames = [];
+        float half = 0.5f / _resolution;
+        foreach ((Vector3 middle, Vector3 reach, float seconds) in patches)
+        {
+            flames.Add(Light(middle, reach));
+            for (float z = half - reach.Z; z < reach.Z; z += 2 * half)
+            {
+                float across = reach.X * MathF.Sqrt(1 - (z * z / (reach.Z * reach.Z))) * (1 - (ragged * _chance.NextSingle()));
+                rows.Add(new FireCover(middle + new Vector3(0, 0, z), new Vector3(across, reach.Y, half * 0.5f), Fuel, seconds));
+            }
+        }
+
+        _engine.Fire.Cover(new FireCoversRequest(_fire, rows.ToArray()));
+        _engine.Fire.Flare(new FireFlaresRequest(_fire, flames.ToArray()));
+    }
 
     /// <summary>What it made of the voxels and of what fell since the last time, a few times a second.</summary>
     public ReadOnlyMemory<FireChange> Changes(float seconds)

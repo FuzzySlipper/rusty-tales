@@ -7,18 +7,22 @@ namespace RustyTales.Presentation.Scene;
 
 /// <summary>
 /// What an area's voxels are of, by material slot: how they burn, what blast they stand and whether a current runs through
-/// them. The surface on a slot's sides says so in the area's <c>surface_set</c>.
+/// them. The slot's surface says so in the area's <c>surface_set</c>: the floor's on a floor, the ceiling's over a room, and
+/// on all else that of its sides.
 /// </summary>
 /// <param name="slots">The area's slots, numbered from 1 as they come into use.</param>
 /// <param name="densityOf">Kilograms in a cubic metre of a slot.</param>
-/// <param name="breakable">Whether its voxels can go. Where they can't, what burns out stays as it is.</param>
-internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock, uint> slots, Func<string, uint> slotOf, Func<uint, float> densityOf, bool breakable)
+/// <param name="breakable">Whether its voxels can go, but for floors and ceilings, which never do. What burns out there stays as it is.</param>
+internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock, uint> slots, Func<VoxelBlock, uint> slotOf, Func<uint, float> densityOf, bool breakable)
 {
     private const float PascalsPerKilopascal = 1000f;
     private const float WattsPerKilowatt = 1000f;
 
-    /// <summary>Grams of dust a kilogram of a broken wall leaves in the air: boards 8, brick 25.</summary>
-    private const float Dust = 12f;
+    /// <summary>
+    /// Grams of dust a cubic metre of a broken wall leaves in the air: a haze round the hole for some seconds. A real one
+    /// leaves thousands of times that, in which nobody sees their hand. What conducts is metal and leaves none.
+    /// </summary>
+    private const float Dust = 3f;
 
     private uint _known;
 
@@ -37,26 +41,32 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
         while (_known < slots.Count)
         {
             uint slot = ++_known;
-            SurfaceMatter matter = SurfaceMatter.Of(surfaces.GetProperty(slots.First(entry => entry.Value == slot).Key.Sides));
+            VoxelBlock block = slots.First(entry => entry.Value == slot).Key;
+            SurfaceMatter matter = SurfaceMatter.Of(surfaces.GetProperty(block.Top ?? block.Bottom ?? block.Sides));
+
+            // The Engine takes away at once what it breaks, so a floor it thought weak would take the front with it.
+            bool goes = breakable && block is { Top: null, Bottom: null };
             if (matter.Conducts)
             {
                 Conducting.Add(slot);
             }
 
-            if (breakable && matter.Stands is double stands)
+            if (goes && matter.Stands is double stands)
             {
-                Blasts.Add(new BlastMatter(slot, (float)stands * PascalsPerKilopascal, densityOf(slot), Dust));
+                Blasts.Add(new BlastMatter(slot, (float)stands * PascalsPerKilopascal, densityOf(slot), matter.Conducts ? 0 : Dust / densityOf(slot)));
             }
 
             if (matter.Burns is SurfaceBurns burns)
             {
-                Fires.Add(FireOf(slot, burns));
+                Fires.Add(FireOf(slot, burns, goes, SlotLike));
             }
+
+            uint SlotLike(string surface) => slotOf(new VoxelBlock(surface, block.Top is null ? null : surface, block.Bottom is null ? null : surface));
         }
     }
 
     /// <summary>Timber is as char is until it chars, which the surface says itself.</summary>
-    private FireMatter FireOf(uint slot, SurfaceBurns burns)
+    private static FireMatter FireOf(uint slot, SurfaceBurns burns, bool goes, Func<string, uint> slotOf)
     {
         FireMatter like = burns.Like switch
         {
@@ -73,7 +83,7 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
             Smoke = (float?)burns.Smoke ?? like.Smoke,
             Chars = burns.Chars is not null,
             CharSlot = burns.Chars is string charred ? slotOf(charred) : 0,
-            Remains = burns.Leaves is not null ? FireRemains.Slot : breakable ? FireRemains.Nothing : FireRemains.Same,
+            Remains = burns.Leaves is not null ? FireRemains.Slot : goes ? FireRemains.Nothing : FireRemains.Same,
             RemainsSlot = burns.Leaves is string left ? slotOf(left) : 0,
         };
     }

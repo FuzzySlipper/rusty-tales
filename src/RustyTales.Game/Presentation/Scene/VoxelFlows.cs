@@ -130,6 +130,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public bool Runs(CampaignRunner runner, Definition area, SpatialSession session) =>
         _runner == runner && _definition == area && Session == session && _state == FlowsDomain.StateOf(runner.State.Domains);
 
+    /// <summary>Whether its rooms went, as they do when the party leaves the area: nothing in it can be asked or told any more.</summary>
+    public bool Gone => _state.Keep is null;
+
     /// <summary>Hands over what began, changed or stopped since.</summary>
     public void Step(float seconds)
     {
@@ -234,7 +237,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         // Leaving keeps the water and the fire as they are, unless a load has already brought another state.
         if (_state == FlowsDomain.StateOf(_runner.State.Domains))
         {
-            Keep();
+            _state.LetGo();
         }
 
         _state.Keep = null;
@@ -259,7 +262,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         _breaks?.Wake(at, (float)charge.Event.Json.GetProperty("radius").GetDouble());
         if (charge.Lights > 0)
         {
-            _fire?.Flare(at, (float)charge.Lights);
+            _fire?.Throw(at, (float)charge.Lights);
         }
     }
 

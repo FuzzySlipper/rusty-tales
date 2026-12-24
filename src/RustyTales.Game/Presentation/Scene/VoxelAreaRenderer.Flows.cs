@@ -11,6 +11,9 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>How wide a lump is, in world units, that a blast breaks a wall into.</summary>
     private const float LumpSize = 0.4f;
 
+    /// <summary>Metres a second that the front of a charge throws a door with at the least.</summary>
+    private const float SlowestDoor = 3f;
+
     private readonly ulong _flashId;
     private VoxelFlows? _flows;
 
@@ -37,7 +40,7 @@ public sealed partial class VoxelAreaRenderer
                 new VoxelAddress(0, VoxelField.Bottom, 0),
                 ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
                 _voxels!.Resolution,
-                new VoxelMatters(_surfaceSet!, _slots, surface => Slot(new VoxelBlock(surface)), DensityOf, _breaks is not null),
+                new VoxelMatters(_surfaceSet!, _slots, Slot, DensityOf, _breaks is not null),
                 _flashId);
         }
 
@@ -60,7 +63,7 @@ public sealed partial class VoxelAreaRenderer
 
     private void StepFlows(float seconds)
     {
-        if (_flows is null || _shown is null)
+        if (_flows is null || _flows.Gone || _shown is null)
         {
             return;
         }
@@ -108,6 +111,7 @@ public sealed partial class VoxelAreaRenderer
         long started = Stopwatch.GetTimestamp();
         List<VoxelLump> lumps = [];
         List<VoxelEdit> stood = [];
+        List<VoxelDoorSpec>? doors = null;
         Dictionary<(long, long, long, uint), (List<VoxelAddress> Voxels, Vector3 At, Vector3 Velocity)> parts = [];
         int side = Math.Max(2, (int)(LumpSize * _voxels!.Resolution));
         foreach (BlastBreak broken in breaks.Span)
@@ -115,7 +119,8 @@ public sealed partial class VoxelAreaRenderer
             VoxelAddress at = broken.Address;
             if (broken.Kind == BlastBreakKind.Solid)
             {
-                BreakDoor(ctx, broken, stood, lumps);
+                doors ??= DoorsNow(ctx);
+                BreakDoor(ctx, broken, doors, stood, lumps);
             }
             else if (broken.Kind == BlastBreakKind.Voxel && Turn(at, 0))
             {
@@ -135,6 +140,7 @@ public sealed partial class VoxelAreaRenderer
         if (stood.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, stood.ToArray()));
+            TellDoors(ctx);
         }
 
         _flows!.Shatter(lumps);
@@ -149,11 +155,10 @@ public sealed partial class VoxelAreaRenderer
         Worst("blast.break", started);
     }
 
-    /// <summary>A door goes whole.</summary>
-    private void BreakDoor(GameAreaContext ctx, BlastBreak broken, List<VoxelEdit> stood, List<VoxelLump> lumps)
+    /// <summary>A door goes whole, and fast enough to leave its frame: a heavy one would stand in it on its own, and shut it.</summary>
+    private void BreakDoor(GameAreaContext ctx, BlastBreak broken, List<VoxelDoorSpec> doors, List<VoxelEdit> stood, List<VoxelLump> lumps)
     {
         string? key = _flows!.DoorOf(broken.Id);
-        List<VoxelDoorSpec> doors = DoorsNow(ctx);
         int at = doors.FindIndex(door => door.EdgeKey == key);
         if (at < 0 || !ctx.Runner.Doors.Break(ctx.Area, doors[at].Edge, byBlast: true))
         {
@@ -174,10 +179,11 @@ public sealed partial class VoxelAreaRenderer
 
         if (voxels.Count > 0)
         {
-            lumps.Add(new VoxelLump([.. voxels], broken.Position, broken.Velocity));
+            float speed = broken.Velocity.Length();
+            Vector3 velocity = speed is > 0 and < SlowestDoor ? broken.Velocity * (SlowestDoor / speed) : broken.Velocity;
+            lumps.Add(new VoxelLump([.. voxels], broken.Position, velocity));
         }
 
-        TellDoors(ctx);
         ctx.Runner.State.Features.PresentationRevision++;
     }
 

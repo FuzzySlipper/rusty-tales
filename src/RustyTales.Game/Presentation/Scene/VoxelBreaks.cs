@@ -43,6 +43,9 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>How many pieces fly and fall at once, at the most, when a blast adds to them. The rest of what it broke is dust.</summary>
     private const int MostThrown = 32;
 
+    /// <summary>How many of them begin in one update, at the most: each takes a good part of a millisecond, and a front breaks things for several updates.</summary>
+    private const int MostThrownAtOnce = 6;
+
     /// <summary>World units a second a piece is thrown at, at the most.</summary>
     private const float FastestThrown = 18f;
 
@@ -289,7 +292,7 @@ internal sealed class VoxelBreaks : IDisposable
     /// </summary>
     public List<VoxelLump> Throw(IEnumerable<VoxelLump> lumps)
     {
-        int room = MostThrown - _falling.Count;
+        int room = Math.Min(MostThrownAtOnce, MostThrown - _falling.Count);
         List<VoxelLump> dust = [];
         foreach (VoxelLump lump in lumps.OrderByDescending(lump => lump.Voxels.Length))
         {

@@ -26,7 +26,8 @@ internal static class Fires
     internal static ObjectKind FlareKind { get; } = new(
     [
         .. Box,
-        new("heat", new NumberKind(), false, $"Kilojoules it gives what it touches. Defaults to {FireBurst.DefaultHeat.ToString(CultureInfo.InvariantCulture)} for each cubic unit of the box, which lights wood."),
+        new("heat", new NumberKind(), false, $"Kilojoules in the flames that fill the box and are gone at once, most of which warm the room. Defaults to {FireBurst.DefaultHeat.ToString(CultureInfo.InvariantCulture)} for each cubic unit of it."),
+        new("seconds", new NumberKind(), false, $"How long it burns on, on whatever is solid in the box with air over it. Defaults to {FireBurst.DefaultSeconds.ToString(CultureInfo.InvariantCulture)}, which lights boards; 0 leaves nothing burning on stone."),
     ]);
 
     internal static ObjectKind DouseKind { get; } = new(
@@ -119,7 +120,7 @@ internal static class Fires
         if (HostRuns(campaign, area))
         {
             FlowBox box = AreaFlows.BoxOf(json, null);
-            StateOf(campaign.State).For(area).Flares.Add(new FireBurst(box, json.OptionalDouble("heat") ?? FireBurst.DefaultHeat * box.Width * box.Depth * box.Height));
+            StateOf(campaign.State).For(area).Flares.Add(new FireBurst(box, json.OptionalDouble("heat") ?? FireBurst.DefaultHeat * box.Width * box.Depth * box.Height, json.OptionalDouble("seconds") ?? FireBurst.DefaultSeconds));
         }
     }
 

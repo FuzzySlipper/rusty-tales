@@ -243,7 +243,8 @@ public sealed class FireAndBlastTests
         Run(runner, "lamp_falls");
         long now = runner.State.Clock.ElapsedMs;
         Assert.Equal([("hearth", 20.0), ("lamp", 9.0)], flows.FireIn(area).Where(source => source.RunsAt(now)).Select(source => (source.Id, source.Heat)));
-        Assert.Equal(FireBurst.DefaultHeat, Assert.Single(state.Flares).Heat);
+        FireBurst flare = Assert.Single(state.Flares);
+        Assert.Equal((FireBurst.DefaultHeat, FireBurst.DefaultSeconds), (flare.Heat, flare.Seconds));
         Assert.Equal(20, Assert.Single(state.Douses).Litres);
         VoxelBox[] burning = [new(3, 0, 4, 2, 1, 3), new(40, 8, 1, 1, 1, 1)];
         flows.Keep = () => state.Burning = burning;
@@ -306,6 +307,25 @@ public sealed class FireAndBlastTests
     }
 
     [Fact]
+    public void AFloorBurnsAsItsOwnSurfaceAndNeverGoes() => Play((_, runner, _, _) =>
+    {
+        const string wood = "oak", stone = "brick";
+        Dictionary<VoxelBlock, uint> slots = [];
+        uint wall = Slot(new VoxelBlock(wood)), floor = Slot(new VoxelBlock(stone, Top: wood)), ceiling = Slot(new VoxelBlock(wood, Bottom: stone));
+        VoxelMatters matters = new((Definition)((IDefinitionLookup)runner.Rules).Find("surface_set", "foundry:set")!, slots, Slot, _ => 1000, breakable: true);
+        matters.Follow();
+
+        Assert.Contains(matters.Blasts, matter => matter.MaterialSlot == wall);
+        Assert.DoesNotContain(matters.Blasts, matter => matter.MaterialSlot == floor || matter.MaterialSlot == ceiling);
+        Assert.DoesNotContain(matters.Fires, matter => matter.MaterialSlot == ceiling);
+        FireMatter burns = matters.Fires.Single(matter => matter.MaterialSlot == floor);
+        Assert.Equal(new VoxelBlock("coal", Top: "coal"), slots.Single(entry => entry.Value == burns.CharSlot).Key);
+        Assert.Equal((FireRemains.Same, FireRemains.Nothing), (burns.Remains, matters.Fires.Single(matter => matter.MaterialSlot == wall).Remains));
+
+        uint Slot(VoxelBlock block) => slots.TryGetValue(block, out uint slot) ? slot : slots[block] = (uint)slots.Count + 1;
+    });
+
+    [Fact]
     public void TheEngineTakesWhatIsLitAndSetOff()
     {
         using TempModules scratch = new();
@@ -343,10 +363,13 @@ public sealed class FireAndBlastTests
             Assert.Empty(here.Charges);
             Assert.InRange(flows.Fire(new WorldPoint(Forge, 7.5, 0.5, 1)).Heat, 0, 1);
             Assert.Equal([null], flows.Shock(new WorldPoint(Forge, 7.5, 0.5, 1), 1, [new WorldPoint(Forge, 0.5, 0.5, 0)]));
+
+            // A load and a way to another area close the rooms first, and the renderer leaves them after.
+            runner.DisposeSpatial();
+            Assert.Null(state.Keep);
+            renderer.Step(step);
             renderer.Leave();
             Assert.Null(runner.Flows);
-            Assert.Null(state.Keep);
-            runner.DisposeSpatial();
         });
     }
 }

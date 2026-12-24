@@ -283,7 +283,7 @@ public sealed class DomainContractTests
         Assert.Contains("vault", clash.Message, StringComparison.Ordinal);
 
         DomainRegistry clocked = TalesDomains.Build([new Imposter(sectionId: "imposter"), new BeaconDomain()]);
-        Assert.Equal(["tactics.party_fell", "tactics.held", "imposter.input", "tactics.think", "tactics.routes", "tactics.act", "tactics.move", "tactics.fly", "continuous.movement", "beacons.smoulder", "automap.sweep", "voxels.props", "tactics.meet", "imposter.events"], clocked.ClockSteps.Select(step => step.Name));
+        Assert.Equal(["tactics.party_fell", "tactics.held", "imposter.input", "tactics.think", "tactics.routes", "tactics.act", "flows.thrown", "tactics.move", "tactics.fly", "continuous.movement", "beacons.smoulder", "automap.sweep", "voxels.props", "flows.fire", "flows.fronts", "tactics.meet", "imposter.events"], clocked.ClockSteps.Select(step => step.Name));
         Assert.Equal(clocked.ClockWorkItems.OrderBy(work => work.Phase).Select(work => work.Name), clocked.ClockWorkItems.Select(work => work.Name));
         Assert.Equal(["scripts.timers", "simulations.groups"], clocked.ClockWorkItems.Where(work => work.Phase == ClockPhase.Events).TakeLast(2).Select(work => work.Name));
         Assert.Equal(GridWorldDomain.WorldId, clocked.World!.Id);

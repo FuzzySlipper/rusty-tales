@@ -18,10 +18,14 @@ public sealed record WaterPour(FlowBox Box, double Litres)
 
 /// <summary>Flames that fill a box at once.</summary>
 /// <param name="Heat">Kilojoules.</param>
-public sealed record FireBurst(FlowBox Box, double Heat)
+/// <param name="Seconds">How long what they leave on the ground burns on, about.</param>
+public sealed record FireBurst(FlowBox Box, double Heat, double Seconds)
 {
-    /// <summary>Kilojoules in a cubic unit of flames that light wood.</summary>
-    public const double DefaultHeat = 6000;
+    /// <summary>Kilojoules in a cubic unit of flames: a third of what the best mix of gas and air has.</summary>
+    public const double DefaultHeat = 1000;
+
+    /// <summary>Seconds of burning that light boards.</summary>
+    public const double DefaultSeconds = 5;
 }
 
 /// <summary>A charge that goes off.</summary>
@@ -29,7 +33,7 @@ public sealed record FireBurst(FlowBox Box, double Heat)
 /// <param name="By">The body it was, or null.</param>
 /// <param name="Kilograms">Of TNT.</param>
 /// <param name="Smoke">Grams of smoke it leaves.</param>
-/// <param name="Lights">How far round it what burns catches, in world units.</param>
+/// <param name="Lights">How far it throws burning fuel, in world units.</param>
 public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, double Kilograms, double Smoke, double Lights)
 {
     /// <summary>The <c>charge</c> field of the event.</summary>
@@ -38,8 +42,8 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
         new ObjectKind(
         [
             new("kilograms", new NumberKind(), true, "What it weighs, in TNT: a firecracker 0.001, a hand grenade 0.1, a propane bottle 1, a satchel charge 9."),
-            new("smoke", new NumberKind(), false, "Grams of smoke it leaves, which shows with flows.smoke (default 0)."),
-            new("lights", new NumberKind(), false, "How far round it what burns catches, in world units (default 0: it lights nothing)."),
+            new("smoke", new NumberKind(), false, "Grams of smoke it leaves, which show with flows.smoke: one hazes a small room, ten fill it (default 0)."),
+            new("lights", new NumberKind(), false, "How far it throws burning fuel, in world units, which lights what burns there (default 0: it lights nothing)."),
         ]),
         false,
         "What goes off, in an area with flows.blasts. Its front runs through rooms, doors and holes, turns round corners and breaks what its surface's \"stands\" does not hold. "
@@ -119,6 +123,13 @@ public sealed class FlowState
     /// that runs the area sets it; not saved.
     /// </summary>
     public Action? Keep { get; set; }
+
+    /// <summary>Has the host bring them up to date for the last time: the rooms that all of it runs through are about to go.</summary>
+    public void LetGo()
+    {
+        Keep?.Invoke();
+        Keep = null;
+    }
 
     public AreaFlowState For(Definition area)
     {

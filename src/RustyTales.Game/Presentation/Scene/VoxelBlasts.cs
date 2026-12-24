@@ -92,6 +92,7 @@ internal sealed class VoxelBlasts : IDisposable
         BlastReadout read = _engine.Blast.Read(_blast);
         VoxelAreaRenderer.Costs["blast.cells"] = read.Cells;
         VoxelAreaRenderer.Costs["blast.work_ms"] = read.WorkMicroseconds / 1000.0;
+        VoxelAreaRenderer.Costs["blast.behind_ms"] = read.PendingSeconds * 1000;
         VoxelAreaRenderer.Costs["blast.duds"] = read.Duds;
         VoxelAreaRenderer.Costs["blast.broken"] = read.Broken;
         foreach ((string who, Sdk.WorldPoint feet) in FlowsDomain.Everyone(_runner, area))
