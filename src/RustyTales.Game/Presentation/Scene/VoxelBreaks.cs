@@ -18,7 +18,12 @@ internal sealed class VoxelBreaks : IDisposable
     private const float StepSeconds = 1f / 60f;
     private const float MostSecondsAtOnce = 0.1f;
     private const float Gravity = -14f;
-    private const float Density = 700f;
+
+    /// <summary>Kilograms in a cubic metre of water: a lighter piece floats in it.</summary>
+    private const float WaterDensity = 1000f;
+
+    /// <summary>How far under its middle, as a share of its thinnest side, a floating piece is looked for water.</summary>
+    private const float FloatsAt = 0.3f;
 
     /// <summary>A piece under this many cells' widths cubed is dust.</summary>
     private const double SmallestPiece = 0.008;
@@ -100,6 +105,14 @@ internal sealed class VoxelBreaks : IDisposable
     public required Func<uint, string> NameOf { get; init; }
 
     public required Func<string, uint> SlotOf { get; init; }
+
+    /// <summary>Kilograms in a cubic metre of what a slot is made of.</summary>
+    public required Func<uint, float> DensityOf { get; init; }
+
+    /// <summary>The place whose water pieces float in, sink in and drift with, or null.</summary>
+    public VoxelPlace? Water { get; set; }
+
+    private int _nextLying;
 
     /// <summary>The pieces that are not voxels of the scene now, as a save keeps them.</summary>
     public List<FallenPiece> Kept() =>
@@ -317,7 +330,7 @@ internal sealed class VoxelBreaks : IDisposable
             away.Y = 0;
             if (away.LengthSquared() > 1e-4f)
             {
-                float mass = Density * piece.Length / (_resolution * _resolution * (float)_resolution);
+                float mass = Weigh(body) * piece.Length / (_resolution * _resolution * (float)_resolution);
                 _engine.Dynamics.ApplyPointImpulse(new DynamicsPointImpulseRequest(dynamics, middle, Vector3.Normalize(away) * mass * PushSpeed));
             }
 
@@ -343,8 +356,55 @@ internal sealed class VoxelBreaks : IDisposable
 
     private VoxelBodyBindRequest Moving(VoxelBody body)
     {
-        VoxelBodyBindRequest request = new(body, _world, Density);
+        VoxelBodyBindRequest request = new(body, _world, Weigh(body));
         return request with { Properties = request.Properties with { ContinuousCollision = Swept } };
+    }
+
+    /// <summary>Kilograms in a cubic metre of a piece, over all its voxels.</summary>
+    private float Weigh(VoxelBody body)
+    {
+        double weight = 0;
+        int solid = 0;
+        foreach (VoxelBodyCellValue cell in _engine.VoxelBodies.ReadCells(body).Span)
+        {
+            if (cell.MaterialSlot != 0)
+            {
+                weight += DensityOf(cell.MaterialSlot);
+                solid++;
+            }
+        }
+
+        return (float)(weight / Math.Max(1, solid));
+    }
+
+    /// <summary>Whether water bears a piece up where it is.</summary>
+    private bool Floats(VoxelBody body)
+    {
+        if (Water is null)
+        {
+            return false;
+        }
+
+        VoxelBodyReadout read = _engine.VoxelBodies.Read(body);
+        Vector3 size = new Vector3(read.Size.X, read.Size.Y, read.Size.Z) * (float)read.CellSize;
+        Vector3 low = Vector3.Transform(size / 2, read.Transform.Rotation) + read.Transform.Translation;
+        low.Y -= MathF.Min(size.X, MathF.Min(size.Y, size.Z)) * FloatsAt;
+        return _engine.PlaceWater.Sample(Water, low).Wet && Weigh(body) < WaterDensity;
+    }
+
+    /// <summary>Lifts a leaning piece that water has reached and can bear. Looks at one piece a call.</summary>
+    private void Lift()
+    {
+        if (Water is null || _lying.Count == 0)
+        {
+            return;
+        }
+
+        _nextLying = (_nextLying + 1) % _lying.Count;
+        if (Floats(_lying[_nextLying].Body))
+        {
+            Wake(_lying[_nextLying]);
+        }
     }
 
     /// <summary>The slowest physics calls so far, each with what it had to do.</summary>
@@ -374,6 +434,7 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>Moves what is falling. True when a piece came to rest and is voxels of the scene again.</summary>
     public bool Step(float seconds)
     {
+        Lift();
         if (_falling.Count == 0)
         {
             _owed = 0;
@@ -400,6 +461,11 @@ internal sealed class VoxelBreaks : IDisposable
             _stepsSinceBind = 0;
         }
 
+        if (Water is not null)
+        {
+            _engine.Dynamics.SetWater(new DynamicsWaterRequest(_world, Water, _falling.Select(piece => piece.Dynamics).ToArray()));
+        }
+
         Timed("fall.solve", () => _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, ReadOnlyMemory<DynamicsAction>.Empty)));
         NoteSolve(VoxelAreaRenderer.Costs["fall.solve_ms"], steps);
         _stepsSinceBind += steps;
@@ -418,7 +484,7 @@ internal sealed class VoxelBreaks : IDisposable
                 continue;
             }
 
-            if (now.Sleeping || piece.Still > StillSeconds || piece.Age > LongestFall)
+            if ((now.Sleeping || piece.Still > StillSeconds || piece.Age > LongestFall) && !Floats(piece.Body))
             {
                 Timed("fall.settle", () =>
                 {

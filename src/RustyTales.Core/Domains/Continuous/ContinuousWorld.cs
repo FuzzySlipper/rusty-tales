@@ -337,7 +337,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
 
         ISpatialSession session = SyncPlaceCollision(area, out _);
         SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
-        return !hit.Hit;
+        return !hit.Hit && !Flows.FlowsDomain.Hidden(runner, area, from, to);
     }
 
     public SightLine Trace(WorldPoint from, WorldPoint to)

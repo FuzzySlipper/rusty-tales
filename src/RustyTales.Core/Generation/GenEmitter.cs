@@ -18,7 +18,7 @@ namespace RustyTales.Core.Generation;
 /// tilemap for overhead, with entries and cells from features. The result is
 /// read and checked like any authored area.
 /// </summary>
-public static class GenEmitter
+public static partial class GenEmitter
 {
     private static readonly (string Name, int Dx, int Dy)[] Facings = [("north", 0, -1), ("east", 1, 0), ("south", 0, 1), ("west", -1, 0)];
 
@@ -86,6 +86,7 @@ public static class GenEmitter
         ApplyEmittedCharacters(emit, canvas, area);
         ApplyEmittedInteractables(emit, canvas, area);
         ApplyEmittedLights(emit, canvas, area);
+        ApplyEmittedFlows(emit, canvas, area);
         ApplyMeshKitCells(emit, canvas, area);
         if (canvas.Rooms.Count > 0 && area["rooms"] is null)
         {
@@ -229,12 +230,11 @@ public static class GenEmitter
             {
                 if (featureProps.TryGetProperty(feature.Kind, out JsonElement shape))
                 {
-                    bool acrossEast = FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west";
                     JsonObject prop = new()
                     {
                         ["shape"] = shape.GetString(),
                         ["at"] = new JsonArray(feature.X, feature.Y),
-                        ["turn"] = acrossEast ? 1 : 0,
+                        ["turn"] = TurnsAcross(canvas, feature) ? 1 : 0,
                     };
                     if (emitVoxels.TryGetProperty("feature_breaks", out JsonElement breaks) && breaks.TryGetProperty(feature.Kind, out JsonElement onBreak))
                     {
@@ -1358,6 +1358,10 @@ public static class GenEmitter
             .Where(direction => Opens(canvas, view, (x, y), (x + direction.Dx, y + direction.Dy)))
             .Select(direction => direction.Name)
             .FirstOrDefault() ?? "north";
+
+    /// <summary>Whether what stands on <paramref name="feature"/> is turned a quarter to face its first open side.</summary>
+    private static bool TurnsAcross(GenCanvas canvas, GenFeature feature) =>
+        FirstOpenFacing(canvas, "first_person", feature.X, feature.Y) is "east" or "west";
 
     private static JsonArray? PatrolRoute(GenCanvas canvas, string view, (int X, int Y) start, int maxSteps)
     {

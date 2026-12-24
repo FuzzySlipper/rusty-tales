@@ -215,5 +215,5 @@ public sealed record SightFact(string Area, string From, string FromName, string
 
     public override string Describe() => Seen
         ? $"{FromName} can see {ToName}."
-        : $"{FromName} can't see {ToName}: {BlockedByName ?? "a wall"} is in the way.";
+        : $"{FromName} can't see {ToName}: {BlockedByName ?? (BlockedBy == "smoke" ? "smoke" : "a wall")} is in the way.";
 }

@@ -77,10 +77,13 @@ internal sealed partial class TacticalWorld
         return (line.Points.Select(point => ((int)point.X, (int)point.Y)).ToList(), line.Blocked);
     }
 
+    /// <summary>What stops sight when no body does.</summary>
+    private const string Wall = "wall", Smoke = "smoke";
+
     /// <summary>
     /// Whether <paramref name="from"/> sees <paramref name="to"/>: the line between their cells
     /// reaches it, and no other body that stops sight stands on the way. What is in the way
-    /// otherwise: a body's ID, or <c>wall</c>.
+    /// otherwise: a body's ID, <c>wall</c> or <c>smoke</c>.
     /// </summary>
     internal (bool Seen, string? BlockedBy) Sees(TacticalBody from, TacticalBody to)
     {
@@ -99,7 +102,7 @@ internal sealed partial class TacticalWorld
         {
             if ((x, y) == (to.X, to.Y))
             {
-                return (true, null);
+                return Flows.FlowsDomain.HiddenOnGrid(_context.Runner, Area, (from.X, from.Y), (to.X, to.Y)) ? (false, Smoke) : (true, null);
             }
 
             if (_bodies.Values.FirstOrDefault(body => body != from && body != to && (body.X, body.Y) == (x, y) && Stops(body, "sight")) is TacticalBody screen)
@@ -108,7 +111,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        return blocked ? (false, "wall") : (true, null);
+        return blocked ? (false, Wall) : (true, null);
     }
 
     /// <summary>
@@ -401,7 +404,7 @@ internal sealed partial class TacticalWorld
         string name = PlacementOf(targetBody).Name;
         if (reached is not null)
         {
-            return (null, $"{name} can't be seen past {(reached.BlockedBy == "wall" ? "the wall" : PlacementOf(Body(reached.BlockedBy!)!).Name)}");
+            return (null, $"{name} can't be seen past {(reached.BlockedBy is Wall or Smoke ? $"the {reached.BlockedBy}" : PlacementOf(Body(reached.BlockedBy!)!).Name)}");
         }
 
         if (shape.Foes && !MayStrike(actor, targetBody, at))
@@ -590,7 +593,7 @@ internal sealed partial class TacticalWorld
 
         string? chosen = why is null ? Select(actor, action, reaches.Where(reach => reach.Seen || !action.Target!.Sight).ToList()) : null;
         List<TargetsFact.Candidate> candidates = reaches
-            .Select(reach => new TargetsFact.Candidate(reach.Body.Id, reach.Candidate.Name, reach.Body.X, reach.Body.Y, reach.Candidate.Ahead, reach.Candidate.Side, reach.Candidate.Distance, reach.Seen, reach.BlockedBy is string id && id != "wall" ? PlacementOf(Body(id)!).Name : reach.BlockedBy))
+            .Select(reach => new TargetsFact.Candidate(reach.Body.Id, reach.Candidate.Name, reach.Body.X, reach.Body.Y, reach.Candidate.Ahead, reach.Candidate.Side, reach.Candidate.Distance, reach.Seen, reach.BlockedBy is string id and not (Wall or Smoke) ? PlacementOf(Body(id)!).Name : reach.BlockedBy))
             .ToList();
         return new TargetsFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, why, candidates, chosen);
     }
@@ -599,7 +602,7 @@ internal sealed partial class TacticalWorld
     public SightFact Sight(TacticalBody from, TacticalBody to)
     {
         (bool seen, string? blockedBy) = Sees(from, to);
-        string? blockerName = blockedBy is string id && id != "wall" ? PlacementOf(Body(id)!).Name : null;
+        string? blockerName = blockedBy is string id and not (Wall or Smoke) ? PlacementOf(Body(id)!).Name : null;
         return new SightFact(Area.QualifiedId, from.Id, PlacementOf(from).Name, to.Id, PlacementOf(to).Name, seen, blockedBy, blockerName);
     }
 }

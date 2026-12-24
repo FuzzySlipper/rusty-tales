@@ -100,8 +100,54 @@ internal static class WorldScriptQueries
             new("visible", ExprType.Boolean, "True when it is in line of sight from the asked point."),
         ]);
 
+    public static ScriptRecord AirInfo { get; } = new(
+        "WorldAir",
+        "The air at a point.",
+        [
+            new("smoke", ExprType.Number, "Grams of smoke in a cubic metre: in 0.1 a wall is seen 3 units off, in 1 nothing is."),
+            new("warmth", ExprType.Number, "How much warmer it is than the air outside, in kelvin."),
+        ]);
+
+    public static ScriptRecord WaterInfo { get; } = new(
+        "WorldWater",
+        "The water at a point.",
+        [
+            new("depth", ExprType.Number, "How deep the point lies under the surface, 0 where it is dry. Ask just over a floor for how deep the water stands on it."),
+            ScriptField.RecordOf("flow", TacticsHooks.Point3D, "The current there, in world units a second."),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "air_at",
+            "Returns the smoke and warmth at a point [x, y, z] of an area with \"flows\", which the game moves through its rooms, doors and holes. Clear air at 0 everywhere else, and in play without a screen. area defaults to the party's.",
+            "if (world.air_at([12.5, 8.5, 1.5]).smoke > 0.2) say(\"You can hardly see your hand.\");",
+            [new("pos", PointType), new("area", OptionalText)],
+            ScriptField.RecordOf("air", AirInfo, "The air there."),
+            (context, args) => AirAt(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "water_at",
+            "Returns the water at a point [x, y, z] of an area with \"flows\": how deep the point is under it and its current. Dry everywhere else, and in play without a screen. area defaults to the party's.",
+            "if (world.water_at([4.5, 3.5, 0.1]).depth > 0.5) say(\"The low room is flooded.\");",
+            [new("pos", PointType), new("area", OptionalText)],
+            ScriptField.RecordOf("water", WaterInfo, "The water there."),
+            (context, args) => WaterAt(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "seen_through",
+            "Returns the share of light, 0 to 1, that smoke lets through between two points. Walls are not looked at: world.in_sight does both, by the area's sight_threshold. area defaults to the party's.",
+            "const clear = world.seen_through([2.5, 2.5, 1.5], [9.5, 2.5, 1.5]);",
+            [new("a", PointType), new("b", PointType), new("area", OptionalText)],
+            new ScriptField("seen", ExprType.Number, "1 in clear air, 0 in the thickest smoke."),
+            (context, args) => SeenThrough(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "cell",
@@ -152,7 +198,7 @@ internal static class WorldScriptQueries
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
             "in_sight",
-            "Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them. Points are [x, y] or [x, y, z]; area defaults to the party's.",
+            "Whether point b can be seen from point a through the spatial world: nothing that blocks sight lies between them, thick smoke included. Points are [x, y] or [x, y, z]; area defaults to the party's.",
             "if (world.in_sight([1, 1], [4, 1])) say(\"seen\");",
             [
                 new("a", PointType),
@@ -462,6 +508,30 @@ internal static class WorldScriptQueries
         WorldPoint a = PointOf(area, args[0], "world.in_sight's a");
         WorldPoint b = PointOf(area, args[1], "world.in_sight's b");
         return ScriptArg.Of(campaign.Runner.World.InSight(a, b));
+    }
+
+    private static ScriptArg AirAt(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[1], "world.air_at");
+        AirAt air = Flows.FlowsDomain.In(campaign.Runner, area)?.Air(PointOf(area, args[0], "world.air_at's pos")) ?? default;
+        return ScriptArg.Record(("smoke", ScriptArg.Of(Round(air.Smoke))), ("warmth", ScriptArg.Of(Round(air.Warmth))));
+    }
+
+    private static ScriptArg WaterAt(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[1], "world.water_at");
+        WaterAt water = Flows.FlowsDomain.In(campaign.Runner, area)?.Water(PointOf(area, args[0], "world.water_at's pos")) ?? default;
+        return ScriptArg.Record(
+            ("depth", ScriptArg.Of(Round(water.Depth))),
+            ("flow", ScriptArg.Record(("x", ScriptArg.Of(Round(water.FlowX))), ("y", ScriptArg.Of(Round(water.FlowY))), ("z", ScriptArg.Of(Round(water.FlowZ))))));
+    }
+
+    private static ScriptArg SeenThrough(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[2], "world.seen_through");
+        WorldPoint a = PointOf(area, args[0], "world.seen_through's a");
+        WorldPoint b = PointOf(area, args[1], "world.seen_through's b");
+        return ScriptArg.Of(Round(Flows.FlowsDomain.In(campaign.Runner, area)?.SeenThrough(a, b) ?? 1));
     }
 
     private static ScriptArg Nearby(CampaignContext campaign, IReadOnlyList<JsonElement> args)

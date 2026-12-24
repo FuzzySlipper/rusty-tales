@@ -1,0 +1,474 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Flows;
+
+/// <summary>
+/// Smoke, heat and water in a voxel area: what gives them (<c>area.flows</c>, the <c>set_flows</c> event and the
+/// <c>set_smoke</c>, <c>set_water</c>, <c>puff_smoke</c> and <c>pour_water</c> operations), what they do to sight and
+/// walking, and what a save keeps of them. The Engine moves them through the area's rooms, doors and holes, in the
+/// host that shows the area (<see cref="IAreaFlows"/>). Without one the air is clear and the floor dry.
+/// </summary>
+public sealed class FlowsDomain : ITalesDomain
+{
+    public const string FieldName = "flows";
+
+    private const string Rule = "area.flows";
+
+    private static readonly ListKind PointKind = new(new NumberKind(), 3);
+
+    private static readonly Field SizeField = new("size", PointKind, false, $"How wide, deep and high it is, [east, south, up] in world units. Defaults to {FlowBox.SmallSize.ToString(CultureInfo.InvariantCulture)} each way.");
+
+    private static readonly Field FxField = new("fx", new ReferenceKind("fx"), false, "A looping fx drawn at its middle while it is on: flames, a jet of steam, the spray of a burst pipe.");
+
+    private static readonly Field SecondsField = new("seconds", new NumberKind(), false, "Seconds of game time after which it stops by itself. Without it, it goes on until it is set again.");
+
+    private static readonly Field AreaField = new("area", new ReferenceKind("area"), false, "The area (defaults to the current one).");
+
+    private static Field[] SmokeFields(bool placed) =>
+    [
+        new("id", new TextKind(), true, "Its name in the area. Setting it again changes it."),
+        new("pos", PointKind, placed, "Its middle, [x, y, z] in world units (east, south, up)." + (placed ? string.Empty : " Needed for an ID the area does not have yet.")),
+        SizeField,
+        new("heat", new NumberKind(), false, "Kilowatts it gives: a waste-paper basket 50, an armchair 2000. Warm air rises and drives the smoke. Below 0 it cools."),
+        new("smoke", new NumberKind(), false, "Grams of smoke a second: burning wood gives 1 to 2 for each 1000 kW, foam and oil up to 10."),
+        FxField,
+        new("on", new BooleanKind(), false, "Whether it gives anything. Defaults to true."),
+    ];
+
+    private static Field[] WaterFields(bool placed) =>
+    [
+        new("id", new TextKind(), true, "Its name in the area. Setting it again changes it."),
+        new("pos", PointKind, placed, "Its middle, [x, y, z] in world units (east, south, up)." + (placed ? string.Empty : " Needed for an ID the area does not have yet.")),
+        SizeField,
+        new("rate", new NumberKind(), false, "Litres a second: a garden hose 0.3, a burst main 100. Below 0 it drains what stands higher than its foot."),
+        FxField,
+        new("on", new BooleanKind(), false, "Whether it runs. Defaults to true."),
+    ];
+
+    private static readonly ObjectKind PuffKind = new(
+    [
+        new("pos", PointKind, true, "Its middle, [x, y, z] in world units (east, south, up)."),
+        SizeField,
+        new("smoke", new NumberKind(), true, "Grams of smoke: 30 fill a room of 6 by 6 cells so that nobody sees across it."),
+        new("heat", new NumberKind(), false, "Kilojoules of heat with it (default 0)."),
+    ]);
+
+    private static readonly ObjectKind PourKind = new(
+    [
+        new("pos", PointKind, true, "Its middle, [x, y, z] in world units (east, south, up)."),
+        SizeField,
+        new("litres", new NumberKind(), true, "How much. Below 0 it is taken out, and never more than there is."),
+    ]);
+
+    /// <summary>The <c>flows</c> block of an area.</summary>
+    public static ObjectKind AreaFieldKind { get; } = new(
+    [
+        new("smoke", new ObjectKind(
+        [
+            new("color", new TextKind(), false, "What colour it is, #rgb or #rrggbb. Defaults to dark grey."),
+            new("hides", new NumberKind(), false, "Square metres a gram of it hides: 8.7 is smoke from flames (the default), steam and dust are less."),
+            new("sight_threshold", new NumberKind(), false, $"The share of light, 0 to 1, below which smoke hides what is behind it from everyone, player's figures and foes alike. Defaults to {AreaFlows.DefaultThreshold.ToString(CultureInfo.InvariantCulture)}; 0 for smoke that is only to look at."),
+            new("settles", new NumberKind(), false, $"Seconds in which half of it settles or is drawn off (default {AreaFlows.DefaultSettles.ToString(CultureInfo.InvariantCulture)}). Rooms that nothing leads out of stay clear with less."),
+            new("sources", new ListKind(new ObjectKind(SmokeFields(placed: true))), false, "What smokes or burns there from the start."),
+        ]), false, "Smoke and heat. Present, even empty, when anything in the area may smoke."),
+        new("water", new ObjectKind(
+        [
+            new("color", new TextKind(), false, "What colour deep water is, #rgb or #rrggbb."),
+            new("clear", new NumberKind(), false, "Metres in which half of the light through it is gone (default 1.6)."),
+            new("fills", new ListKind(new ObjectKind(
+            [
+                new("min", PointKind, true, "The box's lowest corner, [x, y, z] in world units."),
+                new("max", PointKind, true, "Its highest corner. The water stands as high as this."),
+            ])), false, "Boxes of water that has long stood there: a tank, a flooded cellar. What holds it is the area's voxels."),
+            new("sources", new ListKind(new ObjectKind(WaterFields(placed: true))), false, "What runs there from the start."),
+        ]), false, "Water. Present, even empty, when anything in the area may be flooded."),
+        new("wading", new ObjectKind(
+        [
+            new("from", new NumberKind(), false, "The depth up to which water slows nobody (default 0.12)."),
+            new("to", new NumberKind(), false, "The depth from which it slows no more (default 1.1)."),
+            new("speed", new NumberKind(), false, "The share of their speed left at that depth, 0 to 1 (default 0.4)."),
+        ]), false, "How water slows whoever stands in it, the party and its foes alike."),
+    ]);
+
+    /// <summary>The <c>flows</c> block of a generator's <c>emit</c>: the same sources, by the feature they stand on.</summary>
+    public static ObjectKind EmittedKind { get; } = new(
+    [
+        new("smoke", new MapKind(new TextKind(), Emitted(SmokeFields(placed: false))), false, "Feature names to the smoke source at every feature of that kind."),
+        new("water", new MapKind(new TextKind(), Emitted(WaterFields(placed: false))), false, "Feature names to the water source at every feature of that kind."),
+        new("fills", new MapKind(new TextKind(), new ObjectKind(
+        [
+            new("size", PointKind, true, "How wide, deep and high the water in it stands, [east, south, up] in world units; turned with the feature's voxel prop."),
+            new("height", new NumberKind(), false, "The water's foot above the cell's floor (default 0)."),
+        ])), false, "Feature names to the box of standing water at every feature of that kind: what a tank holds."),
+    ]);
+
+    private static ObjectKind Emitted(Field[] fields) => new(
+    [
+        .. fields.Where(field => field.Name != "pos").Select(field => field.Name == "id" ? field with { Required = false, Description = "Its name in the area, numbered when there are several. Defaults to the feature's." } : field),
+        new("height", new NumberKind(), false, "Its middle above the cell's floor in world units (default 0.5)."),
+    ]);
+
+    public static DefinitionType SetSmokeOp { get; } = new(
+        "set_smoke",
+        "Starts, changes or stops something that gives heat and smoke in an area with flows.smoke. Fields left out stay as they were. Saved with the game.",
+        [.. SmokeFields(placed: false), SecondsField, AreaField],
+        """{ "op": "set_smoke", "id": "generator", "pos": [12.5, 8.5, 0.6], "heat": 400, "smoke": 4, "seconds": 60 }""");
+
+    public static DefinitionType SetWaterOp { get; } = new(
+        "set_water",
+        "Starts, changes or stops something that gives or drains water in an area with flows.water. Fields left out stay as they were. Saved with the game.",
+        [.. WaterFields(placed: false), SecondsField, AreaField],
+        """{ "op": "set_water", "id": "main", "pos": [4.5, 3.5, 1.8], "rate": 90, "seconds": 40 }""");
+
+    public static DefinitionType PuffSmokeOp { get; } = new(
+        "puff_smoke",
+        "Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved.",
+        [.. PuffKind.Fields, AreaField],
+        """{ "op": "puff_smoke", "pos": [6.5, 4.5, 0.5], "smoke": 30 }""");
+
+    public static DefinitionType PourWaterOp { get; } = new(
+        "pour_water",
+        "Puts water into an area at once, or takes it out.",
+        [.. PourKind.Fields, AreaField],
+        """{ "op": "pour_water", "pos": [6.5, 4.5, 0.5], "litres": 200 }""");
+
+    /// <summary>The four operations as one event, for data without a script.</summary>
+    public static DefinitionType SetFlowsEvent { get; } = new(
+        "set_flows",
+        "Starts, changes or stops smoke and water sources in an area with \"flows\", and lets smoke or water in at once: what a machine or a tank does when it breaks.",
+        [
+            AreaField,
+            new("smoke", new ListKind(new ObjectKind([.. SmokeFields(placed: false), SecondsField])), false, "Smoke sources, as the set_smoke operation takes them."),
+            new("water", new ListKind(new ObjectKind([.. WaterFields(placed: false), SecondsField])), false, "Water sources, as the set_water operation takes them."),
+            new("puffs", new ListKind(PuffKind), false, "Smoke let in at once, as the puff_smoke operation takes it."),
+            new("pours", new ListKind(PourKind), false, "Water put in at once, as the pour_water operation takes it."),
+            new("text", new TextKind(), false, "Narration emitted with it."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "boiler_bursts", "kind": "set_flows", "smoke": [{ "id": "boiler", "pos": [12.5, 8.5, 0.6], "heat": 300, "smoke": 5, "seconds": 45 }], "text": "The boiler bursts open." }""");
+
+    public string Id => FieldName;
+
+    public string Description => "Smoke, heat and water that run through a voxel area's rooms, doors and holes, and what they do to sight and walking.";
+
+    public static FlowState StateOf(DomainState state) => FeaturesDomain.StateOf(state).Flows;
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.SetCheck(Rule, Check);
+        domain.Kind(new DefinitionKind("event", SetFlowsEvent, RunSetFlows));
+        domain.ScriptOperation(new ScriptOperation(SetSmokeOp, (context, json) => SetSmoke(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SetWaterOp, (context, json) => SetWater(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(PuffSmokeOp, (context, json) => Puff(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.Command(new FlowsCommand());
+    }
+
+    /// <summary>The host's smoke and water when they run in <paramref name="area"/>, else null.</summary>
+    public static IAreaFlows? In(CampaignRunner runner, Definition area) =>
+        runner.Flows is IAreaFlows flows && flows.Area == area.QualifiedId ? flows : null;
+
+    /// <summary>Whether smoke hides <paramref name="to"/> from <paramref name="from"/>, by the area's own threshold.</summary>
+    public static bool Hidden(CampaignRunner runner, Definition area, WorldPoint from, WorldPoint to) =>
+        In(runner, area) is IAreaFlows flows
+        && AreaFlows.Of(area)?.Smoke is { Threshold: > 0 } smoke
+        && flows.SeenThrough(from, to) < smoke.Threshold;
+
+    /// <summary>The same between two cells, from eye to eye.</summary>
+    public static bool HiddenOnGrid(CampaignRunner runner, Definition area, (int X, int Y) from, (int X, int Y) to)
+    {
+        if (In(runner, area) is null)
+        {
+            return false;
+        }
+
+        return Hidden(runner, area, EyeAt(from), EyeAt(to));
+
+        WorldPoint EyeAt((int X, int Y) cell)
+        {
+            WorldPoint feet = new(area.QualifiedId, cell.X, cell.Y);
+            return new WorldPoint(area.QualifiedId, cell.X + 0.5, cell.Y + 0.5, runner.World.Ground(feet) + EyesOver(area));
+        }
+    }
+
+    /// <summary>How high eyes stand over a voxel area's floor, in cells.</summary>
+    private static double EyesOver(Definition area)
+    {
+        const double defaultCellMetres = 3, halfACell = 0.5;
+        JsonElement voxels = area.Json.GetProperty("voxels");
+        return voxels.OptionalDouble("eye_height") is double metres
+            ? metres / (voxels.OptionalDouble("cell_size") ?? defaultCellMetres)
+            : halfACell;
+    }
+
+    /// <summary>The share of their speed that water leaves whoever stands at <paramref name="feet"/>.</summary>
+    public static double Wading(CampaignRunner runner, Definition area, WorldPoint feet)
+    {
+        // The voxel under the feet is solid, so it is asked just over it.
+        const double overFloor = 0.05;
+        return In(runner, area) is IAreaFlows flows && AreaFlows.Of(area) is { Water: not null } rules
+            ? rules.Wading.At(flows.Water(feet with { Z = feet.Z + overFloor }).Depth + overFloor)
+            : 1;
+    }
+
+    private static Definition AreaOf(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return json.OptionalText("area") is not string id
+            ? campaign.Campaign.Area
+            : campaign.Rules.Find(DefinitionTypes.Area, id.Trim(), out _) ?? throw new ScriptValueException($"\"{id}\" isn't a loaded area.");
+    }
+
+    private static void SetSmoke(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        if (AreaFlows.Of(area)?.Smoke is null)
+        {
+            throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows.smoke\", so nothing can smoke there.");
+        }
+
+        FlowState state = StateOf(campaign.State);
+        string id = json.GetProperty("id").GetString()!;
+        SmokeEmitter? was = state.SmokeIn(area).FirstOrDefault(source => source.Id == id);
+        NeedsPlace(area, id, was is not null, json);
+        state.For(area).Smoke[id] = AreaFlows.SmokeOf(json, was, campaign.Campaign.Clock.ElapsedMs);
+    }
+
+    private static void SetWater(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        FlowState state = StateOf(campaign.State);
+        NeedsWater(area);
+        string id = json.GetProperty("id").GetString()!;
+        WaterEmitter? was = state.WaterIn(area).FirstOrDefault(source => source.Id == id);
+        NeedsPlace(area, id, was is not null, json);
+        state.For(area).Water[id] = AreaFlows.WaterOf(json, was, campaign.Campaign.Clock.ElapsedMs);
+    }
+
+    private static void Puff(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        if (AreaFlows.Of(area)?.Smoke is null)
+        {
+            throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows.smoke\", so nothing can smoke there.");
+        }
+
+        if (HostRuns(campaign, area))
+        {
+            StateOf(campaign.State).For(area).Puffs.Add(new SmokeBurst(AreaFlows.BoxOf(json, null), json.GetProperty("smoke").GetDouble(), json.OptionalDouble("heat") ?? 0));
+        }
+    }
+
+    private static void Pour(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        NeedsWater(area);
+        if (HostRuns(campaign, area))
+        {
+            StateOf(campaign.State).For(area).Pours.Add(new WaterPour(AreaFlows.BoxOf(json, null), json.GetProperty("litres").GetDouble()));
+        }
+    }
+
+    /// <summary>Whether a host lets in what is put there at once. Without one it would only pile up.</summary>
+    private static bool HostRuns(CampaignContext campaign, Definition area) => campaign.Runner.HostFillsVoxels && campaign.Campaign.Area == area;
+
+    private static void NeedsWater(Definition area)
+    {
+        if (AreaFlows.Of(area)?.Water is null)
+        {
+            throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows.water\", so nothing can be wet there.");
+        }
+    }
+
+    private static void NeedsPlace(Definition area, string id, bool known, JsonElement json)
+    {
+        if (!known && !json.TryGetProperty("pos", out _))
+        {
+            throw new ScriptValueException($"'{id}' is new in area '{area.QualifiedId}', so it needs \"pos\".");
+        }
+    }
+
+    private static IDefinition? RunSetFlows(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition flows = (Definition)evt;
+        Definition area = flows.Json.TryGetProperty("area", out _) ? campaign.Rules.Reference(flows, "$.area") : campaign.Campaign.Area;
+        try
+        {
+            Each("smoke", SetSmoke);
+            Each("water", SetWater);
+            Each("puffs", Puff);
+            Each("pours", Pour);
+        }
+        catch (ScriptValueException problem)
+        {
+            context.Emit(new RefusedFact(problem.Message));
+        }
+
+        if (flows.Json.OptionalText("text") is { Length: > 0 } text)
+        {
+            context.Emit(new TextFact(text));
+        }
+
+        return campaign.Next(flows, "$.next");
+
+        void Each(string field, Action<CampaignContext, Definition, JsonElement> apply)
+        {
+            if (flows.Json.TryGetProperty(field, out JsonElement list))
+            {
+                foreach (JsonElement json in list.EnumerateArray())
+                {
+                    apply(campaign, area, json);
+                }
+            }
+        }
+    }
+
+    private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        foreach (Definition area in definitions.OfType(DefinitionTypes.Area.Name).Cast<Definition>())
+        {
+            if (!area.Json.TryGetProperty(FieldName, out JsonElement flows))
+            {
+                continue;
+            }
+
+            void Problem(string path, string message)
+            {
+                (string module, string file, string jsonPath) = area.DiagnosticLocation(path);
+                report(new ModuleDiagnostic(Rule, message, module, file, jsonPath));
+            }
+
+            if (area.Json.OptionalText("renderer") != VoxelDomain.Kind)
+            {
+                Problem("$.flows", "Smoke and water run through voxels, so an area with \"flows\" has \"renderer\": \"voxels\".");
+            }
+
+            foreach (string kind in new[] { "smoke", "water" })
+            {
+                if (!flows.TryGetProperty(kind, out JsonElement block))
+                {
+                    continue;
+                }
+
+                if (block.OptionalText("color") is string color && !IsColor(color))
+                {
+                    Problem($"$.flows.{kind}.color", $"'{color}' is not a colour; write #rgb or #rrggbb.");
+                }
+
+                CheckSources(block, $"$.flows.{kind}.sources", Problem);
+            }
+
+            if (flows.TryGetProperty("smoke", out JsonElement smoke) && smoke.OptionalDouble("sight_threshold") is < 0 or > 1)
+            {
+                Problem("$.flows.smoke.sight_threshold", "sight_threshold is a share of light, from 0 (smoke hides nothing) to 1.");
+            }
+
+            if (flows.TryGetProperty("smoke", out smoke) && smoke.OptionalDouble("settles") is <= 0)
+            {
+                Problem("$.flows.smoke.settles", "settles is a time in seconds, above 0.");
+            }
+
+            if (flows.TryGetProperty("water", out JsonElement water) && water.TryGetProperty("fills", out JsonElement fills))
+            {
+                for (int i = 0; i < fills.GetArrayLength(); i++)
+                {
+                    FlowBox box = FlowBox.Between(fills[i].GetProperty("min"), fills[i].GetProperty("max"));
+                    if (Math.Min(box.Width, Math.Min(box.Depth, box.Height)) <= 0)
+                    {
+                        Problem($"$.flows.water.fills[{i}]", "A box's \"min\" is less than its \"max\" on every axis [x, y, z].");
+                    }
+                }
+            }
+
+            if (flows.TryGetProperty("wading", out JsonElement wading) && wading.OptionalDouble("speed") is < 0 or > 1)
+            {
+                Problem("$.flows.wading.speed", "speed is the share of their speed left in deep water, from 0 to 1.");
+            }
+        }
+    }
+
+    private static void CheckSources(JsonElement block, string path, Action<string, string> problem)
+    {
+        if (!block.TryGetProperty("sources", out JsonElement sources))
+        {
+            return;
+        }
+
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        for (int i = 0; i < sources.GetArrayLength(); i++)
+        {
+            string id = sources[i].GetProperty("id").GetString()!;
+            if (!ids.Add(id))
+            {
+                problem($"{path}[{i}].id", $"Another source is called '{id}'. Setting one would change the other, so each has its own name.");
+            }
+        }
+    }
+
+    private static bool IsColor(string text) => text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(char.IsAsciiHexDigit);
+
+    private sealed class FlowsCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "flows";
+
+        public override IReadOnlyList<string> Syntax => ["flows"];
+
+        public override string Description => "Lists what gives smoke and water in the current area, and the air and water where the party stands.";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            Definition area = campaign.Campaign.Area;
+            if (AreaFlows.Of(area) is null)
+            {
+                context.Emit(new TextFact("Nothing smokes or runs in this area."));
+                return;
+            }
+
+            FlowState state = StateOf(campaign.State);
+            long now = campaign.Campaign.Clock.ElapsedMs;
+            StringBuilder text = new();
+            foreach (SmokeEmitter source in state.SmokeIn(area))
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"smoke {source.Id} at {Place(source.Box)}: {(source.RunsAt(now) ? $"{source.Smoke:0.##} g/s, {source.Heat:0.#} kW" : "out")}");
+            }
+
+            foreach (WaterEmitter source in state.WaterIn(area))
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"water {source.Id} at {Place(source.Box)}: {(source.RunsAt(now) ? $"{source.Rate:0.##} l/s" : "off")}");
+            }
+
+            if (In(campaign.Runner, area) is IAreaFlows flows
+                && campaign.Runner.World.Occupants(area.QualifiedId).FirstOrDefault()?.Pose.Point is WorldPoint feet)
+            {
+                const double eyes = 1.5;
+                AirAt air = flows.Air(feet with { Z = feet.Z + eyes });
+                WaterAt water = flows.Water(feet with { Z = feet.Z + 0.05 });
+                text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep");
+            }
+            else
+            {
+                text.AppendLine("here: clear and dry (this game does not run smoke or water)");
+            }
+
+            context.Emit(new TextFact(text.ToString().TrimEnd()));
+        }
+
+        private static string Place(FlowBox box) => string.Create(CultureInfo.InvariantCulture, $"({box.X:0.##}, {box.Y:0.##}, {box.Z:0.##})");
+    }
+}

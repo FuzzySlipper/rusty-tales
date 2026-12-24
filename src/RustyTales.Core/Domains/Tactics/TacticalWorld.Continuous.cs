@@ -96,7 +96,10 @@ internal sealed partial class TacticalWorld
             return known;
         }
 
-        (bool, string?) sight = _context.Runner.World.InSight(EyePointOf(from), CenterPointOf(to)) ? (true, null) : (false, "wall");
+        (WorldPoint eye, WorldPoint center) = (EyePointOf(from), CenterPointOf(to));
+        (bool, string?) sight = _context.Runner.World.InSight(eye, center)
+            ? (true, null)
+            : (false, _context.Runner.World.Trace(eye, center).Blocked ? Wall : Smoke);
         if (_readOnly)
         {
             _sights[(from, to)] = sight;
@@ -104,6 +107,9 @@ internal sealed partial class TacticalWorld
 
         return sight;
     }
+
+    /// <summary>Whether nothing solid stands between two points. Smoke does not matter to it.</summary>
+    private bool Clear(WorldPoint from, WorldPoint to) => !_context.Runner.World.Trace(from, to).Blocked;
 
     /// <summary>World-unit 3D target shape evaluation with elevation tolerance, sphere AoE, and <c>CastSegment</c> LOS.</summary>
     internal List<Reach> ReachesContinuous(Actor actor, TargetShape shape, string? named = null)
@@ -181,6 +187,9 @@ internal sealed partial class TacticalWorld
             }
 
             (bool seen, string? blockedBy) = SeesContinuous(self, body);
+
+            // Whoever plays aims for themselves and may hit what smoke hides. The others don't shoot at what they don't see.
+            seen |= blockedBy == Smoke && self == RpgScriptReads.FindPartyBody(_context);
             TargetCandidate candidate = new(
                 body.Id,
                 placement.Name,
@@ -1102,7 +1111,8 @@ internal sealed partial class TacticalWorld
         BodyPlacement placement = PlacementOf(body);
         ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
         SpatialVec3 fromPos = WorldPosOf(body);
-        double speed = placement.EffectiveMoveSpeed * Math.Max(0.01, speedScale);
+        double speed = placement.EffectiveMoveSpeed * Math.Max(0.01, speedScale)
+            * (placement.Flying ? 1.0 : Flows.FlowsDomain.Wading(_context.Runner, Area, new WorldPoint(Area.QualifiedId, fromPos.X, fromPos.Y, fromPos.Z)));
         if (toward)
         {
             double directDist = Math.Sqrt(
@@ -1754,16 +1764,16 @@ internal sealed partial class TacticalWorld
             WorldPoint probeEye = new(Area.QualifiedId, px, py, pz + (placement.Height * 0.5));
             if (_context.Runner.SpatialBackend is not null)
             {
-                if (!_context.Runner.World.InSight(leaderEye, probeEye))
+                if (!Clear(leaderEye, probeEye))
                 {
                     continue;
                 }
 
                 // Verify capsule horizontal margin around probeEye is clear of solid wall geometry.
-                bool wallClear = _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px + wallClearance, py, probeEye.Z))
-                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px - wallClearance, py, probeEye.Z))
-                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px, py + wallClearance, probeEye.Z))
-                    && _context.Runner.World.InSight(probeEye, new WorldPoint(Area.QualifiedId, px, py - wallClearance, probeEye.Z));
+                bool wallClear = Clear(probeEye, new WorldPoint(Area.QualifiedId, px + wallClearance, py, probeEye.Z))
+                    && Clear(probeEye, new WorldPoint(Area.QualifiedId, px - wallClearance, py, probeEye.Z))
+                    && Clear(probeEye, new WorldPoint(Area.QualifiedId, px, py + wallClearance, probeEye.Z))
+                    && Clear(probeEye, new WorldPoint(Area.QualifiedId, px, py - wallClearance, probeEye.Z));
                 if (!wallClear)
                 {
                     continue;
