@@ -365,6 +365,8 @@ public static class FlowSaves
             writer.WriteString("fx", fx);
         }
 
+        source.Sound?.Write(writer, "sound");
+
         if (source.UntilMs is long until)
         {
             writer.WriteNumber("until_ms", until);

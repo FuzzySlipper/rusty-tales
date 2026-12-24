@@ -48,6 +48,7 @@ internal static class Fires
                 new("operations", new ListKind(new OperationKind(TacticsTargeting.Reads, TacticsTargeting.Operations)), true, "Operations run on everyone who stands in that heat, each time."),
             ]), false, "What it does to whoever stands in its heat, the party and its foes alike. Without it, fire hurts nobody."),
             new("sources", new ListKind(new ObjectKind(Fields(placed: true))), false, "What keeps burning there from the start, and lights what it touches."),
+            FlowSound.Field("sound", "A loop heard wherever something burns there, and the louder the harder it burns: a crate crackles, a room roars. Its volume is that of a room on fire."),
         ]),
         false,
         "Fire. Present, even empty, when anything in the area may burn: the surfaces of its surface_set with \"burns\" do. Its smoke shows with flows.smoke, and flows.water puts it out.");
@@ -58,6 +59,7 @@ internal static class Fires
         .. Placed(placed).Where(field => field != SizeField),
         new("heat", new NumberKind(), false, $"Kilowatts it gives: a torch {FireEmitter.TorchHeat.ToString(CultureInfo.InvariantCulture)} (the default), a cutting torch 25. What it touches catches the sooner."),
         FxField,
+        SoundField,
         On("Whether it burns."),
     ];
 

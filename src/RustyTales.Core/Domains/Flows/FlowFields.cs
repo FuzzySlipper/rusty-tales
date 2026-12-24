@@ -13,6 +13,8 @@ internal static class FlowFields
 
     internal static readonly Field FxField = new("fx", new ReferenceKind("fx"), false, "A looping fx drawn at its middle while it is on: flames, a jet of steam, the spray of a burst pipe.");
 
+    internal static readonly Field SoundField = FlowSound.Field("sound", "A loop heard at its middle while it is on: a roaring boiler, a hissing pipe. It comes and goes softly, and smoke and fire are silent under water.");
+
     internal static readonly Field SecondsField = new("seconds", new NumberKind(), false, "Seconds of game time after which it stops by itself. Without it, it goes on until it is set again.");
 
     internal static readonly Field AreaField = new("area", new ReferenceKind("area"), false, "The area (defaults to the current one).");

@@ -158,7 +158,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
                 PublishUiProjection();
             }
 
-            _audio.Update(_session);
+            _audio.Update(_session, (float)update.Facts.HostElapsedSeconds);
         }
         catch (Exception ex)
         {

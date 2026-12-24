@@ -10,6 +10,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Game.Presentation;
 using RustyTales.Inference;
 using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
@@ -874,6 +875,7 @@ internal sealed class GameSession(ModuleLibrary library)
         float SpatialRange = 12f);
 
     private readonly List<QueuedSound> _sounds = [];
+    private readonly WadingSteps _wading = new();
 
     /// <summary>The facts the scene shows as motion and choreography (timed moves, action phases), until it takes them.</summary>
     private readonly List<PlayFact> _sceneFacts = [];
@@ -3520,6 +3522,9 @@ internal sealed class GameSession(ModuleLibrary library)
 
         switch (fact)
         {
+            case MovedFact or ContinuousMovedFact when Runner is CampaignRunner runner && _wading.Of(runner, fact) is Definition splash:
+                _sounds.Add(new QueuedSound(splash, set, AudioBus.Sfx));
+                break;
             case MovedFact:
                 TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, "footstep");
                 break;

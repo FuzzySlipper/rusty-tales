@@ -34,6 +34,7 @@ public sealed class FlowsDomain : ITalesDomain
         new("heat", new NumberKind(), false, "Kilowatts it gives: a waste-paper basket 50, an armchair 2000. Warm air rises and drives the smoke. Below 0 it cools."),
         new("smoke", new NumberKind(), false, "Grams of smoke a second: burning wood gives 1 to 2 for each 1000 kW, foam and oil up to 10."),
         FxField,
+        SoundField,
         On("Whether it gives anything."),
     ];
 
@@ -42,6 +43,7 @@ public sealed class FlowsDomain : ITalesDomain
         .. Placed(placed),
         new("rate", new NumberKind(), false, "Litres a second: a garden hose 0.3, a burst main 100. Below 0 it drains what stands higher than its foot."),
         FxField,
+        SoundField,
         On("Whether it runs."),
     ];
 
@@ -85,6 +87,8 @@ public sealed class FlowsDomain : ITalesDomain
                 new("max", PointKind, true, "Its highest corner. The water stands as high as this."),
             ])), false, "Boxes of water that has long stood there: a tank, a flooded cellar. What holds it is the area's voxels."),
             new("sources", new ListKind(new ObjectKind(WaterFields(placed: true))), false, "What runs there from the start."),
+            FlowSound.Field("fall_sound", "A loop heard where water falls on something, wherever that is, and the louder the more of it falls and the deeper."),
+            new("wade", new ReferenceKind("asset", "sound"), false, "The sound of the party's steps where the water is deep enough to slow them, in place of the footstep of its sound cues."),
         ]), false, "Water. Present, even empty, when anything in the area may be flooded."),
         new("wading", new ObjectKind(
         [

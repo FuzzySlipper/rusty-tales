@@ -239,6 +239,9 @@ internal sealed class VoxelFire : IDisposable
         return boxes;
     }
 
+    /// <summary>What burns, a few places of a room together, and with how many watts.</summary>
+    public IReadOnlyList<(Vector3 At, float Watts)> Hearths => _hearths;
+
     public void Dispose()
     {
         _flames.Dispose();
