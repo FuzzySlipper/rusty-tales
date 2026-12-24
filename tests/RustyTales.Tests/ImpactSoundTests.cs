@@ -7,6 +7,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -38,6 +39,9 @@ public sealed class ImpactSoundTests
         command("knock-iron", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "iron", kilograms: 2, speed: 3 }); });
         command("knock-clay", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "clay", kilograms: 2, speed: 3 }); });
         command("jar", () => { op({ op: "strike", pos: [1, 2, 0.5], like: "glass", kilograms: 0.5, speed: 4 }); });
+        command("bone", () => { op({ op: "strike", pos: [1, 2, 0.5], like: "bone", kilograms: 0.7, speed: 4 }); });
+        command("to-shed", () => { op({ op: "apply", do: { op: "teleport_party", area: "yard:shed", at: [0, 0], facing: "east" } }); });
+        command("to-porch", () => { op({ op: "apply", do: { op: "teleport_party", area: "yard:porch", at: [0, 0], facing: "east" } }); });
         command("bad-surface", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "gold", kilograms: 2, speed: 3 }); });
         command("bad-both", () => { op({ op: "strike", pos: [1, 2, 0.5], surface: "iron", like: "metal", kilograms: 2, speed: 3 }); });
         command("bad-weight", () => { op({ op: "strike", pos: [1, 2, 0.5], like: "metal", kilograms: 0, speed: 3 }); });
@@ -72,6 +76,8 @@ public sealed class ImpactSoundTests
                 "map": ["+--+--+--+--+", "|           |", "+  +  +  +  +", "|        |  |", "+  +  +  +  +", "|           |", "+--+--+--+--+"],
                 "entries": { "start": { "at": [0, 1], "facing": "east" } }
               },
+              { "type": "area", "id": "shed", "name": "Shed", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
+              { "type": "area", "id": "porch", "name": "Porch", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 }, "starting_party": ["hero"], "start": { "area": "court", "entry": "start" } }
             ]
             """);
@@ -118,12 +124,62 @@ public sealed class ImpactSoundTests
         string Failure(string command) => Assert.Single(runner.Execute(command, DeterministicRandom.Shared).OfType<ScriptFailedFact>()).Reason;
     }
 
+    [Fact]
+    public void ATranscriptLeavesABlowOutUnlessItShowsTraces()
+    {
+        using TempModules scratch = new();
+        string dir = Write(scratch, Sounding);
+        File.WriteAllText(Path.Combine(scratch.Root, "knock.script"), "knock-iron\n");
+        string[] play = ["play", "--campaign", dir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--seed", "1", "--script", "knock.script"];
+        (int code, string output) = CampaignTests.Run(scratch, play);
+        Assert.True(code == 0, output);
+        Assert.Contains("> knock-iron", output);
+        Assert.DoesNotContain("strike", output);
+        Assert.Contains("[strike iron @1,2,0.5]", CampaignTests.Run(scratch, [.. play, "--trace"]).Output);
+    }
+
+    [Fact]
+    public void ABlowThatWaitsIsHeardOnlyWhereItWasStruck()
+    {
+        using TempModules scratch = new();
+        List<string> containers = Pack(scratch, Write(scratch, Silent));
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("yard", "1").Succeeded);
+            using SceneView view = new(engine, library);
+            Do("to-shed");
+            Do("jar");
+            Assert.Null(view.Sounds.LastStrike);
+            Do("to-porch");
+            view.Sounds.Step(1);
+            Assert.Null(view.Sounds.LastStrike);
+
+            Do("bone");
+            view.Show(session);
+            Assert.Null(view.Sounds.LastStrike);
+            view.Sounds.Step(1);
+            Assert.Equal(0.7f, view.Sounds.LastStrike!.Value.Mass);
+
+            void Do(string command)
+            {
+                session.Execute(engine, command);
+                view.Show(session);
+            }
+        });
+    }
+
+    private static List<string> Pack(TempModules scratch, string dir) =>
+        [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
+
     /// <summary>Shows the yard in a running Engine.</summary>
     private static void Show(string surfaces, Action<IEngineContext, ModuleSet, CampaignRunner, VoxelAreaRenderer, ImpactSounds, Action> play)
     {
         using TempModules scratch = new();
-        string dir = Write(scratch, surfaces);
-        List<string> containers = [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
+        List<string> containers = Pack(scratch, Write(scratch, surfaces));
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {

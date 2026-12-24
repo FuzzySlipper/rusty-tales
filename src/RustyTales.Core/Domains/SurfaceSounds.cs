@@ -17,6 +17,9 @@ public sealed record StrikeFact(string Area, string? Surface, string? Like, doub
 {
     public override string Kind => "strike";
 
+    /// <summary>It is a sound and nothing to read.</summary>
+    public override bool TraceOnly => true;
+
     public override string Describe() => string.Create(CultureInfo.InvariantCulture, $"[strike {Surface ?? Like} @{X:0.##},{Y:0.##},{Z:0.##}]");
 }
 

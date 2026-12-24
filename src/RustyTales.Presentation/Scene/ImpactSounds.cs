@@ -107,6 +107,9 @@ public sealed class ImpactSounds(IEngineContext engine, IModuleReader library) :
         }
     }
 
+    /// <summary>Forgets the blows that still wait: where they were struck is no longer shown.</summary>
+    public void Leave() => _waiting.Clear();
+
     /// <summary>Forgets every material: the scene goes on with another area.</summary>
     public void Clear()
     {
@@ -118,7 +121,7 @@ public sealed class ImpactSounds(IEngineContext engine, IModuleReader library) :
         _materials.Clear();
         _hits.Clear();
         _making.Clear();
-        _waiting.Clear();
+        Leave();
         _voxels = [];
         _changed = true;
         Tell();

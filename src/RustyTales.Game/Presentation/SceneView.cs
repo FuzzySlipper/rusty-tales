@@ -403,6 +403,8 @@ internal sealed class SceneView : IDisposable
 
     internal RagdollController Ragdolls => _ragdolls;
 
+    internal ImpactSounds Sounds => _sounds;
+
     /// <summary>Live spatial streaming and GPU pooling counters for the active area (used by debug telemetry and checks).</summary>
     internal SceneStreamingStats StreamingStats
     {
@@ -665,6 +667,11 @@ internal sealed class SceneView : IDisposable
                     }
                 }
 
+                if (_groundArea != (runner, state.Area))
+                {
+                    _sounds.Leave();
+                }
+
                 SceneFacts scene = new(facts, jointAttachments);
                 ResolvedView2D? view2d = !isOverhead ? AreaView2D.ResolveForParty(runner) : null;
                 _activeView2D = view2d;
@@ -921,6 +928,7 @@ internal sealed class SceneView : IDisposable
             _areaRenderer = null;
             _layout = AreaLayout.Grid(1, 1);
             _groundArea = null;
+            _sounds.Leave();
         }
 
         if (!_showingCombat)
