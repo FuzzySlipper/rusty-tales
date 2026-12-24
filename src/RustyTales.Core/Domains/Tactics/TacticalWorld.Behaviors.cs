@@ -38,7 +38,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        foreach (TacticalBody body in _bodies.Values.ToList())
+        foreach (TacticalBody body in IsContinuous ? DueToThink() : _bodies.Values.ToList())
         {
             if (SimulationHalted)
             {
@@ -103,6 +103,34 @@ internal sealed partial class TacticalWorld
 
             mind.Heard = false;
         }
+    }
+
+    /// <summary>
+    /// The bodies of a continuous area that think in this clock step, the longest waiting first. Bodies that came to life
+    /// together are all due together, and one step with a whole fight's thinking in it held up the picture; so a step
+    /// takes only as many as keep everyone's rhythm, and the rest follow in the next steps and stay spread out.
+    /// </summary>
+    private List<TacticalBody> DueToThink()
+    {
+        double perStep = 0;
+        List<TacticalBody> due = [];
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            int? every = BehaviorOf(body)?.ThinkMs
+                ?? (PlacementOf(body).CompanionId is not null ? CompanionThinkMs : body.IsPerson ? RoundThinkMs : null);
+            if (every is not int ms)
+            {
+                continue;
+            }
+
+            perStep += 1 / Math.Max(1, Math.Ceiling(ms / (double)Campaign.Clock.StepMs));
+            if (NowMs >= (body.Mind?.NextMs ?? NowMs) && !IsBodyDown(body))
+            {
+                due.Add(body);
+            }
+        }
+
+        return [.. due.OrderBy(body => body.Mind?.NextMs ?? NowMs).Take((int)Math.Ceiling(perStep))];
     }
 
     /// <summary>Runs one single turn for <paramref name="body"/> during turn-based pacing.</summary>
