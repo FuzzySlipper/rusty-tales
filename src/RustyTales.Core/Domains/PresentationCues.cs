@@ -1203,6 +1203,7 @@ public static class PresentationCues
 
         if (changed)
         {
+            VoxelKitDomain.PutOut(campaign.Runner, area);
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }
@@ -1416,6 +1417,7 @@ public static class PresentationCues
 
         if (changed)
         {
+            VoxelKitDomain.PutOut(campaign.Runner, area);
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }

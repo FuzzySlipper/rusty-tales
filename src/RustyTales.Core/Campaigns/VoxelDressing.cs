@@ -112,7 +112,8 @@ public sealed record VoxelLaid(VoxelPiece Piece, VoxelStyle Style, string Own, V
 
 /// <summary>
 /// A light that a laid piece gives, by a name of its own in its area: the point it shines from in the area's voxels, the
-/// way it shines, the voxel it goes out with, and for one on a wall the cell and side that wall stands on.
+/// way it shines, the voxel it goes out with, for one on a wall the cell and side that wall stands on, and the columns of
+/// the laid piece that are its own.
 /// </summary>
 public sealed record VoxelLamp(
     string Id,
@@ -120,7 +121,10 @@ public sealed record VoxelLamp(
     (double X, double Y, double Z) From,
     (double X, double Y, double Z) Aim,
     (int X, int Y, int Z) Voxel,
-    (int X, int Y, Facing Side)? Wall);
+    (int X, int Y, Facing Side)? Wall,
+    VoxelLaid Laid,
+    int First,
+    int Width);
 
 /// <summary>
 /// Which of a kit's pieces go where in an area: the rules of each cell's style, applied to every stretch of wall and to
@@ -1085,11 +1089,46 @@ public sealed class VoxelDressing
 
                 string name = laid.Id ?? NameOf(laid, (int)along);
                 int nth = named[name] = named.GetValueOrDefault(name) + 1;
-                lamps.Add(LampOf(laid, light, nth == 1 ? name : $"{name}:{nth}", along, laid.Low + up, front));
+                lamps.Add(LampOf(laid, light, nth == 1 ? name : $"{name}:{nth}", along, laid.Low + up, front, time * piece.Width, runsAlong ? piece.Width : laid.Width));
             }
         }
 
         return lamps;
+    }
+
+    /// <summary>The voxels of a lamp's piece that turn into something else once its light is out, and the surface each shows then.</summary>
+    public IEnumerable<((int X, int Y, int Z) At, string Surface)> SpentBy(VoxelLamp lamp)
+    {
+        VoxelLaid laid = lamp.Laid;
+        VoxelPiece piece = laid.Piece;
+        Dictionary<string, string> spent = lamp.Light.Spent.ToDictionary(entry => entry.Key, entry => laid.Surface(entry.Value), StringComparer.Ordinal);
+        string?[] made = new string?[piece.Deep + piece.Proud];
+        for (int row = 0; row < laid.Height; row++)
+        {
+            for (int column = lamp.First; column < lamp.First + lamp.Width; column++)
+            {
+                // Of layers that overlap, the last one laid is what stands there.
+                Array.Clear(made);
+                foreach (VoxelPieceLayer layer in piece.At(laid.Mirrored ? laid.Width - 1 - column : column, row, laid.Width, laid.Height))
+                {
+                    made.AsSpan(layer.From + piece.Deep, layer.To - layer.From).Fill(layer.Material);
+                }
+
+                for (int n = 0; n < made.Length; n++)
+                {
+                    if (made[n] is not string material || !spent.TryGetValue(material, out string? surface))
+                    {
+                        continue;
+                    }
+
+                    for (int part = 0; part < Scale * Scale * Scale; part++)
+                    {
+                        (int right, int up, int outward) = (part % Scale, part / Scale % Scale, part / (Scale * Scale));
+                        yield return (laid.Face.At(((laid.Left + column) * Scale) + right, ((laid.Low + row) * Scale) + up, ((n - piece.Deep) * Scale) + outward), surface);
+                    }
+                }
+            }
+        }
     }
 
     private string NameOf(VoxelLaid laid, int column)
@@ -1104,7 +1143,7 @@ public sealed class VoxelDressing
         return $"{laid.Piece.Id}:{corner.X / _voxels.Resolution},{corner.Z / _voxels.Resolution}:{(laid.Face.Out.Y > 0 ? "floor" : "ceiling")}";
     }
 
-    private VoxelLamp LampOf(VoxelLaid laid, VoxelPieceLight light, string id, double right, double up, int front)
+    private VoxelLamp LampOf(VoxelLaid laid, VoxelPieceLight light, string id, double right, double up, int front, int first, int width)
     {
         // The middle of the kit's voxel at this column and row, so many of them out of the face; the corner's own middle lies half a voxel out.
         (double u, double v, double n) = (((right + 0.5) * Scale) - 0.5, ((up + 0.5) * Scale) - 0.5, ((light.Out ?? front + 0.5) * Scale) - 0.5);
@@ -1119,7 +1158,10 @@ public sealed class VoxelDressing
             (On(face.Corner.X, face.Right.X, face.Up.X, face.Out.X), On(face.Corner.Y, face.Right.Y, face.Up.Y, face.Out.Y), On(face.Corner.Z, face.Right.Z, face.Up.Z, face.Out.Z)),
             (Toward(face.Right.X, face.Up.X, face.Out.X), Toward(face.Right.Y, face.Up.Y, face.Out.Y), Toward(face.Right.Z, face.Up.Z, face.Out.Z)),
             face.At((int)(right * Scale), (int)(up * Scale), (front * Scale) - 1),
-            cell is (int x, int y) ? (x, y, laid.Wall!.Side) : null);
+            cell is (int x, int y) ? (x, y, laid.Wall!.Side) : null,
+            laid,
+            first,
+            width);
     }
 
     // ---- floors and ceilings ----

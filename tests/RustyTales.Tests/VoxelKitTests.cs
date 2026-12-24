@@ -171,6 +171,8 @@ public sealed class VoxelKitTests
             command("cut", () => { carve(4.0, 1.125, 0.75, 5); });
             command("hit-panel", () => { carve(4.5, 1.125, 0.5, 5); });
             command("hit-door", () => { carve(4.0, 1.5, 1.0, 1.5); });
+            command("nick-lamp", () => { carve(73.5 / 16, 19 / 16, 6.5 / 16, 0.5); });
+            command("break-lamp", () => { carve(71.5 / 16, 19 / 16, 7.5 / 16, 0.5); });
             const scorch = (share: number) => op({ op: "carve_voxels", pos: { x: 4.5, y: 1.125, z: 0.75 }, radius_voxels: 5, scorch_surface: "dark", scorch_share: share });
             command("scorch-all", () => { scorch(1); });
             command("scorch-some", () => { scorch(0.4); });
@@ -796,6 +798,57 @@ public sealed class VoxelKitTests
     }
 
     [Fact]
+    public void WhatStillStandsOfALampThatWasShotOutGoesDark()
+    {
+        // The lamp fills columns 70 to 73, rows 6 and 7 and the depths 18 and 19. Its light is at column 71 of row 7.
+        string spent = Pieces.Replace("\"angle\": 90", "\"angle\": 90, \"spent\": { \"lamp\": \"dark\" }", StringComparison.Ordinal);
+        Play(
+            Dug,
+            Dressed + Rock + Panel.Replace("vent", "lamp", StringComparison.Ordinal),
+            stage =>
+            {
+                uint[] Lamp() => [.. from y in Enumerable.Range(6, 2) from x in Enumerable.Range(70, 4) from z in Enumerable.Range(18, 2) select stage.Renderer.MaterialAt(x, y, z)];
+                uint burning = Assert.Single(Lamp().Distinct());
+
+                Say(stage.Runner, "nick-lamp");
+                stage.Show();
+                Assert.Equal("panel=true", Say(stage.Runner, "lamps"));
+                Assert.Equal((2, 14), (Lamp().Count(voxel => voxel == 0), Lamp().Count(voxel => voxel == burning)));
+
+                Say(stage.Runner, "break-lamp");
+                stage.Show();
+                Assert.Equal("panel=false", Say(stage.Runner, "lamps"));
+                Assert.Equal(4, Lamp().Count(voxel => voxel == 0));
+                Assert.DoesNotContain(burning, Lamp());
+                Assert.Single(Lamp().Where(voxel => voxel != 0).Distinct());
+            },
+            style: "",
+            pieces: spent);
+    }
+
+    [Fact]
+    public void ALampKnowsEveryVoxelThatGoesDarkWithIt()
+    {
+        using TempModules scratch = new();
+        Place place = Load(
+            scratch,
+            Corridor(6),
+            style: """ "bands": [{ "id": "strip", "piece": "lamp", "at": 12 }], "inserts": [{ "piece": "lamp", "every": 1, "over": "strip" }]""",
+            pieces: Pieces.Replace("\"angle\": 90", "\"angle\": 90, \"spent\": { \"lamp\": \"dark\" }", StringComparison.Ordinal));
+        HashSet<(int, int, int)> known = [];
+        foreach (VoxelLamp lamp in place.Dressing!.Lamps)
+        {
+            (List<(int, int, int)> its, List<string> shows) = (place.Dressing.SpentBy(lamp).Select(voxel => voxel.At).ToList(), place.Dressing.SpentBy(lamp).Select(voxel => voxel.Surface).Distinct().ToList());
+            Assert.Equal(16, its.Count);
+            Assert.Contains(lamp.Voxel, its);
+            Assert.Equal(["dark"], shows);
+            known.UnionWith(its);
+        }
+
+        Assert.Equal(place.Build().Solid(surface => surface == "lamp").Order(), known.Order());
+    }
+
+    [Fact]
     public void EveryLampAStyleLaysHasALightWithANameOfItsOwn()
     {
         using TempModules scratch = new();
@@ -1056,6 +1109,7 @@ public sealed class VoxelKitTests
     [InlineData("pieces.odd.repeat.columns", "from 0 to 1, not [0, 2]", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "repeat": { "columns": [0, 2] } """)]
     [InlineData("pieces.odd.size[1]", "Only repeating rows", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "repeat": { "columns": [0, 1] }, "size": [6, 3] """)]
     [InlineData("pieces.odd.light.at", "lies outside the piece", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1 }] }, "light": { "at": [2, 0] } """)]
+    [InlineData("pieces.odd.light.spent.tube", "made of 'tube'. It has steel", """ "rows": ["oo"], "legend": { "o": [{ "from": 0, "to": 1, "surface": "steel" }] }, "light": { "spent": { "tube": "dark" } } """)]
     [InlineData("pieces.odd.legend['o'][0].surface", "'copper' is neither one of the kit's materials", """ "rows": ["o"], "legend": { "o": [{ "from": 0, "to": 1, "surface": "copper" }] } """)]
     [InlineData("styles.hull.rib", "'nothing' is not a piece", null, """ "rib": "nothing" """)]
     [InlineData("styles.hull.rib", "Give it \"repeat\"", null, """ "rib": "kerb" """)]

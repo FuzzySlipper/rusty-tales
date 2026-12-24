@@ -37,6 +37,7 @@ public sealed class VoxelKitDomain : ITalesDomain
         new("speed", new NumberKind(), false, "How fast the mode runs (> 0; default 1)."),
         new("min_intensity", new NumberKind(), false, "The least share of its intensity it falls to in its mode (0..1; default 0.35)."),
         .. LightBeam.Fields("[right, up, out] as seen from the piece's front, [0, 0, 1] (straight out of its face)"),
+        new("spent", new MapKind(new TextKind(), new TextKind()), false, "What materials of the piece turn into, wherever they still stand, once the light is shot out: { \"tube\": \"soot\" } leaves a broken lamp dark. Those not named stay as they were."),
     ]);
 
     private static readonly ObjectKind PieceKind = new(
@@ -273,6 +274,23 @@ public sealed class VoxelKitDomain : ITalesDomain
             if (light.TryGetProperty("at", out JsonElement at) && !(at[0].GetInt32() is int column && column >= 0 && column < rows[0].Length && at[1].GetInt32() is int row && row >= 0 && row < rows.Length))
             {
                 Problem(".light.at", $"[{at[0].GetInt32()}, {at[1].GetInt32()}] lies outside the piece, whose columns run from 0 to {rows[0].Length - 1} and rows from 0 to {rows.Length - 1}.");
+            }
+
+            if (light.TryGetProperty("spent", out JsonElement spent))
+            {
+                HashSet<string> made = new(StringComparer.Ordinal);
+                foreach (JsonElement layer in piece.GetProperty("legend").EnumerateObject().SelectMany(mark => mark.Value.EnumerateArray()))
+                {
+                    if (layer.TryGetProperty("surface", out JsonElement surface))
+                    {
+                        made.Add(surface.GetString()!);
+                    }
+                }
+
+                foreach (JsonProperty entry in spent.EnumerateObject().Where(entry => !made.Contains(entry.Name)))
+                {
+                    Problem($".light.spent.{entry.Name}", $"Nothing of the piece is made of '{entry.Name}'. It has {Listed(made)}.");
+                }
             }
         }
 
@@ -703,12 +721,49 @@ public sealed class VoxelKitDomain : ITalesDomain
                 light.Beam with { Aim = new SpatialVec3(lamp.Aim.X, lamp.Aim.Z, lamp.Aim.Y) })
             {
                 WhenOf = kit,
-                Gone = cuts?.ContainsKey(lamp.Voxel) == true
-                    || falls?.ContainsKey(lamp.Voxel) == true
+                Gone = IsShotOut(lamp, cuts, falls)
                     || (lamp.Wall is (int x, int y, Facing side) && VoxelDressing.IsChanged(map, written, x, y, side)),
             };
         }
     }
+
+    /// <summary>
+    /// Has what still stands of the lamps that were shot out go dark, as each says under <c>light.spent</c>. What was cut,
+    /// scorched or written since stays as it is.
+    /// </summary>
+    public static void PutOut(CampaignRunner runner, Definition area)
+    {
+        FeatureState features = runner.State.Features;
+        if (VoxelDressing.Read(runner.Rules, runner.State, area) is not VoxelDressing dressing
+            || !features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? edits))
+        {
+            return;
+        }
+
+        Dictionary<(int X, int Y, int Z), string?>? falls = features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
+        List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
+        int before = written.Count;
+        foreach (VoxelLamp lamp in dressing.Lamps.Where(lamp => lamp.Light.Spent.Count > 0 && IsShotOut(lamp, edits, falls)))
+        {
+            foreach (((int X, int Y, int Z) at, string surface) in dressing.SpentBy(lamp))
+            {
+                if (falls?.ContainsKey(at) != true && edits.TryAdd(at, surface))
+                {
+                    written.Add(at);
+                }
+            }
+        }
+
+        if (written.Count > before)
+        {
+            features.VoxelEditRevision++;
+            features.PresentationRevision++;
+        }
+    }
+
+    /// <summary>Whether the voxel that a lamp shines from was cut away or fell.</summary>
+    private static bool IsShotOut(VoxelLamp lamp, Dictionary<(int X, int Y, int Z), string?>? cuts, Dictionary<(int X, int Y, int Z), string?>? falls) =>
+        (cuts is not null && cuts.TryGetValue(lamp.Voxel, out string? now) && now is null) || falls?.ContainsKey(lamp.Voxel) == true;
 
     /// <summary>What a script tells to have a wall piece of an area show <paramref name="piece"/> can't be done for, or null when it can.</summary>
     public static string? ProblemWithPiece(RuleSet rules, Definition area, string id, string? piece)

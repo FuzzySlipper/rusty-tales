@@ -1086,6 +1086,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 if (cleared.Length > 0)
                 {
                     _breaks.Cut(cleared);
+                    VoxelKitDomain.PutOut(ctx.Runner, ctx.Area);
                     ctx.Runner.VoxelsChanged();
                     TellBrokenProps(ctx, _touched);
                 }

@@ -16,7 +16,8 @@ public readonly record struct VoxelPieceRepeat(int First, int Count);
 
 /// <summary>
 /// The light a piece gives: from which column and row of it, null for its middle; how far out of the face, in the
-/// kit's voxels, null for right in front of what stands there; and how it shines, its aim right, up and out of the face.
+/// kit's voxels, null for right in front of what stands there; how it shines, its aim right, up and out of the face; and
+/// what the piece's materials turn into once it is out.
 /// </summary>
 public sealed record VoxelPieceLight(
     (int Column, int Row)? At,
@@ -28,7 +29,8 @@ public sealed record VoxelPieceLight(
     string Mode,
     float Speed,
     float MinIntensity,
-    LightBeam Beam);
+    LightBeam Beam,
+    IReadOnlyDictionary<string, string> Spent);
 
 /// <summary>
 /// A small drawing in depth that a style lays on walls, floors and ceilings: columns from the left, rows from the
@@ -48,7 +50,7 @@ public sealed class VoxelPiece
         _places = places;
         Columns = columns;
         Rows = rows;
-        Materials = places.SelectMany(layers => layers).Select(layer => layer.Material).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        Materials = places.SelectMany(layers => layers).Select(layer => layer.Material).OfType<string>().Concat(light?.Spent.Values ?? []).ToHashSet(StringComparer.Ordinal);
         foreach (VoxelPieceLayer layer in places.SelectMany(layers => layers))
         {
             Proud = Math.Max(Proud, layer.To);
@@ -74,7 +76,7 @@ public sealed class VoxelPiece
     /// <summary>The light it gives wherever it is laid, or null.</summary>
     public VoxelPieceLight? Light { get; }
 
-    /// <summary>What its layers are made of.</summary>
+    /// <summary>What its layers are made of, and what they turn into when its light goes out.</summary>
     public IReadOnlySet<string> Materials { get; }
 
     /// <summary>How far it stands out of its face.</summary>
@@ -309,7 +311,10 @@ public sealed class VoxelKit
         Text(light, "mode") ?? "steady",
         (float)Number(light, "speed", 1),
         (float)Number(light, "min_intensity", 0.35),
-        LightBeam.Read(light));
+        LightBeam.Read(light),
+        light.TryGetProperty("spent", out JsonElement spent)
+            ? spent.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetString()!, StringComparer.Ordinal)
+            : []);
 
     private static VoxelPieceRepeat Range(JsonElement piece, string side)
     {
