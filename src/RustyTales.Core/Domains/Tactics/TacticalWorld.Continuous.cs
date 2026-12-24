@@ -110,6 +110,7 @@ internal sealed partial class TacticalWorld
     {
         TacticalBody self = actor.Body;
         SpatialVec3 origin = WorldPosOf(self);
+        double originMiddle = origin.Z + (PlacementOf(self).Height * 0.5);
         double yawRad = YawOf(self) * (Math.PI / 180.0);
         // Tales clockwise yaw: 0° = -Y north, 90° = +X east.
         double fwdX = Math.Sin(yawRad);
@@ -126,15 +127,10 @@ internal sealed partial class TacticalWorld
             }
 
             BodyPlacement placement = PlacementOf(body);
-            if (shape.Foes && !MayStrike(actor, body, named))
-            {
-                continue;
-            }
-
             SpatialVec3 other = WorldPosOf(body);
             double dx = other.X - origin.X;
             double dy = other.Y - origin.Y;
-            double dz = (other.Z + (placement.Height * 0.5)) - (origin.Z + (PlacementOf(self).Height * 0.5));
+            double dz = (other.Z + (placement.Height * 0.5)) - originMiddle;
             double horizSq = (dx * dx) + (dy * dy);
             double horiz = Math.Sqrt(horizSq);
             double dist3D = Math.Sqrt(horizSq + (dz * dz));
@@ -176,6 +172,12 @@ internal sealed partial class TacticalWorld
                 {
                     continue;
                 }
+            }
+
+            // Who may be struck is read from everyone's tracks and feelings, so it is asked of those in reach.
+            if (shape.Foes && !MayStrike(actor, body, named))
+            {
+                continue;
             }
 
             (bool seen, string? blockedBy) = SeesContinuous(self, body);
@@ -333,12 +335,7 @@ internal sealed partial class TacticalWorld
 
             foreach (TacticalBody candidate in _bodies.Values.ToList())
             {
-                if (candidate == self || !Stops(candidate, "shots"))
-                {
-                    continue;
-                }
-
-                if (shape.Foes && !MayStrike(actor, candidate, running.Target))
+                if (candidate == self)
                 {
                     continue;
                 }
@@ -346,7 +343,9 @@ internal sealed partial class TacticalWorld
                 BodyPlacement placement = PlacementOf(candidate);
                 SpatialVec3 basePos = WorldPosOf(candidate);
                 if (SegmentHitsCylinder(eye, wallEnd, basePos, Math.Max(0.35, placement.Radius), placement.Height, out double t)
-                    && t < bestT)
+                    && t < bestT
+                    && Stops(candidate, "shots")
+                    && (!shape.Foes || MayStrike(actor, candidate, running.Target)))
                 {
                     bestT = t;
                     bestBody = candidate;
@@ -856,12 +855,7 @@ internal sealed partial class TacticalWorld
 
             foreach (TacticalBody candidate in _bodies.Values)
             {
-                if (candidate.Id == shot.Body || !Stops(candidate, "shots"))
-                {
-                    continue;
-                }
-
-                if (shot.FoesOnly && firer is not null && !MayStrike(firer, candidate, shot.Aimed))
+                if (candidate.Id == shot.Body)
                 {
                     continue;
                 }
@@ -872,7 +866,9 @@ internal sealed partial class TacticalWorld
 
                 if (SegmentHitsSphere(prev, endPoint, center, hitRadius, out double t))
                 {
-                    if (t < bestT || (Math.Abs(t - bestT) < 1e-5 && candidate.Id == shot.Aimed))
+                    if ((t < bestT || (Math.Abs(t - bestT) < 1e-5 && candidate.Id == shot.Aimed))
+                        && Stops(candidate, "shots")
+                        && (!shot.FoesOnly || firer is null || MayStrike(firer, candidate, shot.Aimed)))
                     {
                         bestT = t;
                         struck = candidate;
