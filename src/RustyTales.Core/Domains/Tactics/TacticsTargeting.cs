@@ -47,7 +47,7 @@ public static class TacticsTargeting
             new("elevation_tolerance", new NumberKind(), false, "For continuous 3D targeting: vertical elevation pitch tolerance in degrees (default 45)."),
             new("depth", new IntegerKind(), false, "How deep in its group's formation an actor may stand and still use it: the most members who can be struck that may stand straight ahead of it on its board (toward lower y; default: any). 0 needs nobody standing ahead, as for a short blade; 1 reaches past one, as a pike does. A member behind a fallen one reaches as if nobody stood there."),
             new("hits", new EnumKind(["foes", "any"]), false, "Which targets it aims at: for spatial shapes, foes (whom the actor is hostile to, and anyone else it is told to aim at who isn't a friend; default) or any body but the actor's own; for ally, standing members (default) or any member including downed ones (\"any\")."),
-            new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
+            new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall, no body that blocks sight and no smoke that hides it between them. A shot aimed along the way its shooter faces needs no one to be seen and strikes whoever stands there."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
             new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it (and without units_per_sec) the shot is hitscan: it strikes at once."),
             new("units_per_sec", new ExpressionKind(ExprType.Number, Reads), false, "Continuous 3D projectile launch speed in world units per second (> 0); accepts a number literal or an expression reading self, item, and action.charge."),
@@ -135,7 +135,7 @@ public static class TacticsTargeting
         domain.Fact("projectile_motion", "A shot leaves its cell at start_ms and would reach the last cell of its flight (to) duration_ms later; a body_hit or projectile_stopped ends it, in the same step's facts as whatever replaces it.");
         domain.Fact("projectile_stopped", "A shot stopped without striking a body: at a wall, or at the end of its range.");
         domain.Fact("targets", "The bodies an actor's action reaches now, where each is relative to it, whether it is seen, and which one it would aim at (the targets command).");
-        domain.Fact("sight", "Whether one body sees another, and what is in the way: a wall or a body that blocks sight (the sight command).");
+        domain.Fact("sight", "Whether one body sees another, and what is in the way: a wall, a body that blocks sight or smoke (the sight command).");
         domain.HookPoint(TacticsHooks.SelectTarget);
         domain.Hook(TacticsHooks.SelectTarget, "tactics.select_target.data", "The action's data: the body its target.select policy picks.", (_, query) => new SelectTargetAnswer(query.ByData));
         foreach (ICommand command in TacticsCommands.Targeting)

@@ -71,7 +71,9 @@ public sealed class FlowsTests
               { "type": "fx", "id": "embers", "name": "Embers", "lights": [{ "color": "#ff8a34", "intensity": 2, "range": 4 }] },
               { "type": "event", "id": "vat_bursts", "kind": "set_flows", "water": [{ "id": "vat", "pos": [2.5, 0.5, 1], "rate": 25, "seconds": 3 }], "pours": [{ "pos": [2.5, 0.5, 0.5], "litres": 300 }], "text": "The vat bursts." },
               { "type": "event", "id": "gutter_leaks", "kind": "set_flows", "area": "attic", "pours": [{ "pos": [0.5, 0.5, 0.5], "size": [1, 1, 0.5], "litres": 80 }] },
-              { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 500, "radius": 0.3, "height": 1.7 },
+              { "type": "body", "id": "walker", "name": "Walker", "faction": "party", "step_ms": 500, "radius": 0.3, "height": 1.7, "actions": ["throw_hook", "loose_bolt"] },
+              { "type": "timed_action", "id": "throw_hook", "name": "Throw Hook", "effect_ms": "50", "target": { "shape": "line", "range": 8 } },
+              { "type": "timed_action", "id": "loose_bolt", "name": "Loose Bolt", "effect_ms": "50", "target": { "shape": "line", "range": 8, "aim": "crosshair", "require_target": false, "vertical_assist_deg": 40 } },
               { "type": "body", "id": "cooper", "name": "Cooper", "faction": "foe", "step_ms": 500, "radius": 0.3, "height": 1.7 },
               {
                 "type": "area", "id": "cellar", "name": "Cellar", "renderer": "voxels", "clock": { "mode": "real_time" },
@@ -325,6 +327,52 @@ public sealed class FlowsTests
             double far = pose.X - 0.5;
             runner.Advance(500, DeterministicRandom.Shared);
             return far;
+        }
+    }
+
+    /// <summary>What picks its own target finds nobody in smoke. A shot along the way the player looks still strikes whoever stands there.</summary>
+    [Fact]
+    public void NobodyIsAimedAtThroughSmokeButAFreeShotStillHits()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar);
+            runner.Flows = flows;
+            const int level = 0, down = -30;
+
+            flows.Seen = 0.05;
+            TargetsFact hidden = Targets(runner);
+            TargetsFact.Candidate cooper = Assert.Single(hidden.Candidates);
+            Assert.Equal(("cooper", false, "smoke", null), (cooper.Body, cooper.Seen, cooper.BlockedBy, hidden.Chosen));
+            Assert.False(Offered(runner));
+            Assert.Contains("nothing in reach", Say(runner, "act throw_hook"), StringComparison.Ordinal);
+            Assert.Contains("can't be seen past the smoke", Say(runner, "act throw_hook at cooper"), StringComparison.Ordinal);
+            Assert.Equal("cooper", Struck(runner, "loose_bolt", level));
+            Assert.Null(Struck(runner, "loose_bolt", down));
+
+            flows.Seen = 0.5;
+            Assert.Equal("cooper", Targets(runner).Chosen);
+            Assert.True(Offered(runner));
+            Assert.Equal("cooper", Struck(runner, "throw_hook", level));
+            Assert.Equal("cooper", Struck(runner, "loose_bolt", down));
+            runner.DisposeSpatial();
+        });
+
+        static TargetsFact Targets(CampaignRunner runner) =>
+            runner.Execute("targets throw_hook", DeterministicRandom.Shared).OfType<TargetsFact>().Single();
+
+        static bool Offered(CampaignRunner runner) => runner.Rules.Domains.Slices.Single(slice => slice.Key == "tactics").Project(new CampaignContext(runner, null, []))!["actions"]!.AsArray()
+            .Single(action => (string?)action!["id"] == "throw_hook")!["targets"] is JsonArray { Count: > 0 };
+
+        static string? Struck(CampaignRunner runner, string action, int pitch)
+        {
+            ContinuousWorldDomain.StateOf(runner.State.Domains).Pitch = pitch;
+            runner.Execute($"act {action}", DeterministicRandom.Shared);
+            return runner.Execute("wait 1s", DeterministicRandom.Shared).OfType<BodyHitFact>().SingleOrDefault()?.Struck;
         }
     }
 

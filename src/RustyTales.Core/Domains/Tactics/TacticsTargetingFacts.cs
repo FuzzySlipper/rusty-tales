@@ -206,7 +206,7 @@ public sealed record TargetsFact(string Area, string Body, string Actor, string 
     };
 }
 
-/// <summary>Whether <c>From</c> sees <c>To</c>; <c>BlockedBy</c> is what is in the way otherwise (a body ID, or <c>wall</c>).</summary>
+/// <summary>Whether <c>From</c> sees <c>To</c>; <c>BlockedBy</c> is what is in the way otherwise (a body ID, <c>wall</c> or <c>smoke</c>).</summary>
 public sealed record SightFact(string Area, string From, string FromName, string To, string ToName, bool Seen, string? BlockedBy, string? BlockedByName) : PlayFact
 {
     public override string Kind => "sight";

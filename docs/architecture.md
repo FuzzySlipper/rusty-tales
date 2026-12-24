@@ -212,7 +212,9 @@ rubble lighter than water floats. `FlowsDomain` (Core) has the rest: the sources
 and fills of the `area.flows` block or of a generator's `emit.flows`, the
 `set_smoke`, `set_water`, `puff_smoke` and `pour_water` operations with the
 `set_flows` event, the `flows` command, how much smoke hides a target
-(`sight_threshold`), and how water slows whoever wades (`wading`). Core asks what
+(`sight_threshold`), and how water slows whoever wades (`wading`). Nobody, the
+player's figures included, picks a target that smoke hides; a shot along the way
+the player looks still strikes whoever stands in it. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
 `world.water_at` and `world.seen_through`. A unit of the world counts as a metre.
 

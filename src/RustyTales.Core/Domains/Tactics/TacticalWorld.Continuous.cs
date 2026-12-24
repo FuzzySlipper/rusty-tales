@@ -187,9 +187,6 @@ internal sealed partial class TacticalWorld
             }
 
             (bool seen, string? blockedBy) = SeesContinuous(self, body);
-
-            // Whoever plays aims for themselves and may hit what smoke hides. The others don't shoot at what they don't see.
-            seen |= blockedBy == Smoke && self == RpgScriptReads.FindPartyBody(_context);
             TargetCandidate candidate = new(
                 body.Id,
                 placement.Name,
@@ -464,7 +461,8 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            if (shape.Sight && _context.Runner.World.Trace(eye, center).Blocked)
+            // It helps nobody to aim at what smoke hides. The shot itself still strikes whoever is on its way.
+            if (shape.Sight && !_context.Runner.World.InSight(eye, center))
             {
                 continue;
             }
