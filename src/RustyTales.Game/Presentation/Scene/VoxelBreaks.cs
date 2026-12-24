@@ -85,7 +85,7 @@ internal sealed class VoxelBreaks : IDisposable
         _collision = collision;
         _field = field;
         _resolution = voxels.Resolution;
-        (_floor, _cap) = Holds(voxels);
+        (_floor, _cap) = voxels.BreakableHolds();
         _ground = Regions(_floor, floor => (VoxelField.Bottom, Math.Min(floor, field.Top)));
         _above = Regions(_cap, cap => (cap, field.Top));
         _world = engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0, Gravity, 0)));
@@ -353,18 +353,21 @@ internal sealed class VoxelBreaks : IDisposable
     private void NoteSolve(double milliseconds, uint steps)
     {
         const int Kept = 12;
-        if (SlowSolves.Count == Kept && milliseconds <= SlowSolves[^1].Milliseconds)
+        lock (VoxelAreaRenderer.CostsLock)
         {
-            return;
-        }
+            if (SlowSolves.Count == Kept && milliseconds <= SlowSolves[^1].Milliseconds)
+            {
+                return;
+            }
 
-        string bodies = string.Join(" ", _falling.Select(piece =>
-            $"{_engine.VoxelBodies.Read(piece.Body).State.SolidCount}@{piece.Velocity.Length():F2}/{piece.Age:F2}s"));
-        SlowSolves.Add((milliseconds, $"steps={steps} since_bind={_stepsSinceBind} cells@speed/age: {bodies}"));
-        SlowSolves.Sort((a, b) => b.Milliseconds.CompareTo(a.Milliseconds));
-        if (SlowSolves.Count > Kept)
-        {
-            SlowSolves.RemoveAt(Kept);
+            string bodies = string.Join(" ", _falling.Select(piece =>
+                $"{_engine.VoxelBodies.Read(piece.Body).State.SolidCount}@{piece.Velocity.Length():F2}/{piece.Age:F2}s"));
+            SlowSolves.Add((milliseconds, $"steps={steps} since_bind={_stepsSinceBind} cells@speed/age: {bodies}"));
+            SlowSolves.Sort((a, b) => b.Milliseconds.CompareTo(a.Milliseconds));
+            if (SlowSolves.Count > Kept)
+            {
+                SlowSolves.RemoveAt(Kept);
+            }
         }
     }
 
@@ -727,47 +730,5 @@ internal sealed class VoxelBreaks : IDisposable
         }
 
         return [.. regions];
-    }
-
-    /// <summary>For each map cell, the height its floor holds to and the height its ceiling begins at, in voxels.</summary>
-    private static (int[,] Floor, int[,] Cap) Holds(AreaVoxels voxels)
-    {
-        int[,] floor = new int[voxels.Width, voxels.Height];
-        int[,] cap = new int[voxels.Width, voxels.Height];
-        for (int y = 0; y < voxels.Height; y++)
-        {
-            for (int x = 0; x < voxels.Width; x++)
-            {
-                VoxelProfile cell = voxels.At(x, y);
-                bool outer = x == 0 || y == 0 || x == voxels.Width - 1 || y == voxels.Height - 1;
-                if (outer)
-                {
-                    floor[x, y] = int.MaxValue;
-                    cap[x, y] = int.MaxValue;
-                    continue;
-                }
-
-                floor[x, y] = cell.Floor;
-                int lowest = cell.Shape == VoxelShape.Solid ? int.MaxValue : cell.Ceiling;
-                if (cell.Shape == VoxelShape.Solid)
-                {
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            VoxelProfile beside = voxels.At(x + dx, y + dy);
-                            if (beside.Shape != VoxelShape.Solid)
-                            {
-                                lowest = Math.Min(lowest, beside.Ceiling);
-                            }
-                        }
-                    }
-                }
-
-                cap[x, y] = lowest == int.MaxValue ? cell.Ceiling : lowest;
-            }
-        }
-
-        return (floor, cap);
     }
 }
