@@ -698,9 +698,7 @@ internal sealed class ParahumanArt : IDisposable
             lod,
             runtime.ClipPack,
             skinTextureSize,
-            Nearest: nearest,
-            Deferred: false,
-            SoftSlots: ""));
+            nearest));
 
         try
         {
