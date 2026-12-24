@@ -89,7 +89,7 @@ public sealed class SceneLights : IDisposable
     private readonly record struct PlainSkyLook(Color Background, Vector3 Haze, float HazeStrength, bool SunDisc);
     private readonly Dictionary<string, RenderResource> _plainSkies = [];
     private string? _carriedKey;
-    private string? _campaignKey;
+    private Definition? _campaign;
 
     // What the game itself asks of the renderer, as it was before a campaign asked for anything.
     private RendererSettingsRequest? _ownSettings;
@@ -122,13 +122,13 @@ public sealed class SceneLights : IDisposable
     /// </summary>
     public void ShowCampaign(Definition? campaign)
     {
-        string key = campaign?.QualifiedId ?? "";
-        if (key == _campaignKey)
+        // A campaign that was loaded again is another definition, and may ask for something else.
+        if (_ownSettings is not null && ReferenceEquals(campaign, _campaign))
         {
             return;
         }
 
-        _campaignKey = key;
+        _campaign = campaign;
         RendererSettingsRequest asked = _ownSettings ??= _engine.RendererSettings.Read().Requested;
         if (campaign is not null && campaign.Json.TryGetProperty("rendering", out JsonElement rendering))
         {

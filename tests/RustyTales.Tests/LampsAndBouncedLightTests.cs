@@ -356,6 +356,7 @@ public sealed class LampsAndBouncedLightTests
         using TempModules scratch = new();
         Definition all = Campaign(scratch, "all", """{ "shadows": true, "shadow_budget": 24, "steady_sun_shadows": false, "ambient_occlusion": "screen_space", "ambient_occlusion_strength": 1, "ambient_occlusion_radius": 0.45, "antialiasing": "temporal" }""");
         Definition some = Campaign(scratch, "some", """{ "antialiasing": "off" }""");
+        Definition someReloaded = Campaign(scratch, "some", """{ "shadows": true }""");
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
@@ -385,6 +386,7 @@ public sealed class LampsAndBouncedLightTests
                 },
                 Asked(all));
             Assert.Equal(own with { Antialiasing = Antialiasing.Off }, Asked(some));
+            Assert.Equal(own with { Shadows = true }, Asked(someReloaded));
             Assert.Equal(own, Asked(null));
         });
 
