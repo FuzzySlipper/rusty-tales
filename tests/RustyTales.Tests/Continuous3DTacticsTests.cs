@@ -430,7 +430,52 @@ public sealed class Continuous3DTacticsTests
         });
     }
 
-    private static string WriteContinuousTacticsFixture(TempModules scratch)
+    /// <summary>A body that thinks seldom covers several waypoints in one step: it follows each turn of the way instead of running past the first and getting stuck there.</summary>
+    [Theory]
+    [InlineData(500)]
+    [InlineData(2000)]
+    public void ABodyThatMovesInLongStepsStillFollowsTheWayRoundAWall(int thinkMs)
+    {
+        using TempModules scratch = new();
+        string campDir = WriteContinuousTacticsFixture(scratch, thinkMs, wall: """, { "min": [5.0, 5.0, 0.0], "max": [6.0, 12.0, 4.0] }""");
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        RuleSet rules = set.Rules!;
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+            CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 42);
+            CampaignRunner runner = new(rules, state)
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            try
+            {
+                runner.Begin(DeterministicRandom.Shared);
+                TacticsState tactics = TacticsDomain.StateOf(state.Domains);
+                TacticalBody goblin = tactics.Areas[state.Area.QualifiedId]["goblin"];
+                runner.Execute("wait 1s", DeterministicRandom.Shared);
+                List<string> way = [];
+                for (int second = 0; second < 6; second++)
+                {
+                    runner.Execute("wait 1s", DeterministicRandom.Shared);
+                    way.Add($"{goblin.WorldX:F2},{goblin.WorldY:F2}");
+                }
+
+                const double Reach = 3.0;
+                double toParty = Math.Sqrt(Math.Pow(goblin.WorldX!.Value - 2.0, 2) + Math.Pow(goblin.WorldY!.Value - 8.0, 2));
+                Assert.True(toParty < Reach, $"The goblin did not get round the wall to the party: {string.Join(" ", way)}");
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    private static string WriteContinuousTacticsFixture(TempModules scratch, int thinkMs = 200, string wall = "")
     {
         Rules.WriteSmallRuleset(scratch);
         scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
@@ -491,12 +536,12 @@ public sealed class Continuous3DTacticsTests
             ]
             """);
 
-        scratch.Write("rules/ai.json", """
+        scratch.Write("rules/ai.json", $$"""
             {
               "type": "tactical_behavior",
               "id": "chaser",
               "name": "Chaser",
-              "think_ms": 200,
+              "think_ms": {{thinkMs}},
               "sight": 16,
               "hearing": 8,
               "start": "idle",
@@ -524,7 +569,7 @@ public sealed class Continuous3DTacticsTests
             ]
             """);
 
-        scratch.Write("ct/arena.json", """
+        scratch.Write("ct/arena.json", $$"""
             {
               "type": "area",
               "id": "arena",
@@ -537,7 +582,7 @@ public sealed class Continuous3DTacticsTests
                 "geometry": {
                   "floor_z": 0.0,
                   "boxes": [
-                    { "min": [6.0, 2.0, 0.0], "max": [7.5, 4.5, 4.0] }
+                    { "min": [6.0, 2.0, 0.0], "max": [7.5, 4.5, 4.0] }{{wall}}
                   ]
                 }
               },

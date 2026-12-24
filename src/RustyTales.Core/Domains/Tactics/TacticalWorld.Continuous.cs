@@ -1153,6 +1153,7 @@ internal sealed partial class TacticalWorld
 
         ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
         SpatialVec3 steerGoal = new(targetPoint.X, targetPoint.Y, targetPoint.Z);
+        double secondsAfterWaypoint = 0;
 
         // Ground characters query Engine collision-derived navigation for obstacle-avoiding waypoints.
         if (!placement.Flying && toward && _context.Runner.Continuous.EnsureNavigation(Area))
@@ -1164,6 +1165,15 @@ internal sealed partial class TacticalWorld
             {
                 // Engine (X, Y up, Z south) -> Tales (X, Y=Z, Z=Y)
                 steerGoal = new SpatialVec3(nav.NextWaypoint.X, nav.NextWaypoint.Z, nav.NextWaypoint.Y);
+
+                // The way may turn at the waypoint, so a longer step stops there and goes on from it.
+                const double LeastSeconds = 0.02;
+                double untilWaypoint = Math.Max(LeastSeconds, Math.Sqrt(Math.Pow(steerGoal.X - fromPos.X, 2) + Math.Pow(steerGoal.Y - fromPos.Y, 2)) / speed);
+                if (stepSeconds - untilWaypoint > LeastSeconds)
+                {
+                    secondsAfterWaypoint = stepSeconds - untilWaypoint;
+                    stepSeconds = untilWaypoint;
+                }
             }
         }
 
@@ -1246,7 +1256,13 @@ internal sealed partial class TacticalWorld
         body.NavContinuation = result.Continuation;
         CommitContinuousBodyMovement(body, fromPos, clampedX, clampedY, clampedZ);
         double stepMovedSq = ((clampedX - fromPos.X) * (clampedX - fromPos.X)) + ((clampedY - fromPos.Y) * (clampedY - fromPos.Y));
-        return stepMovedSq >= 0.0004;
+        bool moved = stepMovedSq >= 0.0004;
+        if (moved && secondsAfterWaypoint > 0)
+        {
+            StepContinuousBody(body, targetPoint, toward, secondsAfterWaypoint, speedScale, avoidHazards);
+        }
+
+        return moved;
     }
 
     private void CommitContinuousBodyMovement(TacticalBody body, SpatialVec3 fromPos, double toX, double toY, double toZ)
