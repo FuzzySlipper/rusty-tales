@@ -621,6 +621,12 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
                 scorch_surface: "scorch"
               });
             });
+            command("shot-2", function () {
+              op({ op: "carve_voxels", pos: { x: 2.0, y: 1.1, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
+            });
+            command("shot-3", function () {
+              op({ op: "carve_voxels", pos: { x: 2.0, y: 1.9, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
+            });
             """),
             ("scripts/out/carve.js", """
             on("tactics.world_hit", function (e, state) {
@@ -633,6 +639,12 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
                 preserve_perimeter: true,
                 scorch_surface: "scorch"
               });
+            });
+            command("shot-2", function () {
+              op({ op: "carve_voxels", pos: { x: 2.0, y: 1.1, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
+            });
+            command("shot-3", function () {
+              op({ op: "carve_voxels", pos: { x: 2.0, y: 1.9, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
             });
             """));
 
@@ -678,20 +690,35 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             Assert.Equal(1, renderer.StaticVoxelBuildCount);
             Assert.Equal(1, renderer.IncrementalVoxelEditCount);
 
-            // #12284: A second discrete voxel edit reusing the already-bound scorch surface must call
-            // VoxelScenePresentation.RefreshScene(_scene) so later holes reach the rendered scene.
+            // #12284 / R12284-1: Second AND third distinct carve_voxels shots on the same divider wall using
+            // the same already-bound "scorch" material must each call RefreshScene(_scene) and advance presented geometry.
             int refreshesBefore = renderer.PresentationRefreshCount;
-            KeyValuePair<(int X, int Y, int Z), string?> scorched = edits!.First(kv => kv.Value is not null);
-            // Carve a previously scorched solid voxel (guaranteed to exist in _built and not yet carved!).
-            edits[scorched.Key] = null;
-            state.Features.VoxelEditRevision++;
+            int carvedAfterShot1 = edits!.Count(kv => kv.Value is null);
+
+            runner.Execute("shot-2", DeterministicRandom.Shared);
+            int carvedAfterShot2 = edits.Count(kv => kv.Value is null);
+            Assert.True(carvedAfterShot2 > carvedAfterShot1, $"Expected shot-2 to carve new voxels ({carvedAfterShot2} > {carvedAfterShot1}).");
             renderer.Show(areaScene, sceneFacts);
             Assert.Equal(1, renderer.StaticVoxelBuildCount);
             Assert.Equal(2, renderer.IncrementalVoxelEditCount);
             Assert.Equal(refreshesBefore + 1, renderer.PresentationRefreshCount);
             Assert.NotNull(renderer.LastPresentationReadout);
-            Assert.True(renderer.LastPresentationReadout!.Value.Present);
-            Assert.True(renderer.LastPresentationReadout.Value.PublishedMeshCount > 0);
+            VoxelScenePresentationReadout hole2 = renderer.LastPresentationReadout!.Value;
+            Assert.True(hole2.Present);
+            Assert.True(hole2.PublishedMeshCount > 0);
+
+            runner.Execute("shot-3", DeterministicRandom.Shared);
+            int carvedAfterShot3 = edits.Count(kv => kv.Value is null);
+            Assert.True(carvedAfterShot3 > carvedAfterShot2, $"Expected shot-3 to carve new voxels ({carvedAfterShot3} > {carvedAfterShot2}).");
+            renderer.Show(areaScene, sceneFacts);
+            Assert.Equal(1, renderer.StaticVoxelBuildCount);
+            Assert.Equal(3, renderer.IncrementalVoxelEditCount);
+            Assert.Equal(refreshesBefore + 2, renderer.PresentationRefreshCount);
+            VoxelScenePresentationReadout hole3 = renderer.LastPresentationReadout!.Value;
+            Assert.True(hole3.Present);
+            Assert.True(hole3.PublishedMeshCount > 0);
+            Assert.True(hole3.SourceRevision > hole2.SourceRevision, $"Expected SourceRevision to advance on shot 3 ({hole3.SourceRevision} > {hole2.SourceRevision}).");
+            Assert.True(hole3.MeshRevision > hole2.MeshRevision, $"Expected MeshRevision to advance on shot 3 ({hole3.MeshRevision} > {hole2.MeshRevision}).");
 
             // Save/load preserves all carved & scorched voxel coordinates cleanly.
             byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(state, session.Set!));

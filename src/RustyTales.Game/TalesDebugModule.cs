@@ -892,7 +892,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         string started = $"Started {openCampaign.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.";
         if (_session.WorkspaceProblems.Count > 0)
         {
-            started += $" WARNING (stale workspace container(s) active): {string.Join(" | ", _session.WorkspaceProblems)}";
+            started += $" WARNING (workspace errors): {string.Join(" | ", _session.WorkspaceProblems)}";
         }
 
         return DebugCommandResult.Success(started);

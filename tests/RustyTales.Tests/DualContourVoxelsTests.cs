@@ -262,6 +262,12 @@ public sealed class DualContourVoxelsTests
               op({ op: "sculpt_voxels", shape: "sphere", operation: "smooth", pos: { x: 1.5, y: 0.5, z: 0.5 }, radius: 0.4, strength: 0.5 });
               op({ op: "carve_voxels", pos: { x: 1.0, y: 1.5, z: 0.5 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
             });
+            command("shot-2", function () {
+              op({ op: "carve_voxels", pos: { x: 1.0, y: 1.25, z: 0.75 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
+            });
+            command("shot-3", function () {
+              op({ op: "carve_voxels", pos: { x: 1.0, y: 1.75, z: 0.75 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
+            });
             command("sculpt-reset", function () {
               op({ op: "sculpt_voxels", reset: true });
             });
@@ -272,6 +278,12 @@ public sealed class DualContourVoxelsTests
               op({ op: "sculpt_voxels", shape: "box", operation: "subtract", min: [0.8, 1.2, 0.0], max: [1.3, 1.8, 0.8], preserve_floor: true });
               op({ op: "sculpt_voxels", shape: "sphere", operation: "smooth", pos: { x: 1.5, y: 0.5, z: 0.5 }, radius: 0.4, strength: 0.5 });
               op({ op: "carve_voxels", pos: { x: 1.0, y: 1.5, z: 0.5 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
+            });
+            command("shot-2", function () {
+              op({ op: "carve_voxels", pos: { x: 1.0, y: 1.25, z: 0.75 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
+            });
+            command("shot-3", function () {
+              op({ op: "carve_voxels", pos: { x: 1.0, y: 1.75, z: 0.75 }, radius_voxels: 1.5, smooth: true, preserve_floor: true, scorch_surface: "moss" });
             });
             command("sculpt-reset", function () {
               op({ op: "sculpt_voxels", reset: true });
@@ -326,18 +338,31 @@ public sealed class DualContourVoxelsTests
             Assert.Equal(1, renderer.IncrementalDensityEditCount);
             Assert.Equal(5, renderer.AppliedDensityBrushCount);
 
-            // R12284: A second runtime sculpt/carve volley reusing already-bound material slots must call
-            // VoxelScenePresentation.RefreshScene(_scene) so later holes/scorches reach the picture without a static rebuild.
+            // R12284-1: Second AND third distinct holes on the same wall reusing the already-bound "moss" scorch
+            // material must each call RefreshScene(_scene) and advance presented SourceRevision/MeshRevision!
             int refreshesBefore = renderer.PresentationRefreshCount;
-            runner.Execute("sculpt-demo", DeterministicRandom.Shared);
+            runner.Execute("shot-2", DeterministicRandom.Shared);
             renderer.Show(areaScene, sceneFacts);
             Assert.Equal(1, renderer.StaticVoxelBuildCount);
             Assert.Equal(2, renderer.IncrementalDensityEditCount);
-            Assert.Equal(10, renderer.AppliedDensityBrushCount);
+            Assert.Equal(7, renderer.AppliedDensityBrushCount);
             Assert.Equal(refreshesBefore + 1, renderer.PresentationRefreshCount);
             Assert.NotNull(renderer.LastPresentationReadout);
-            Assert.True(renderer.LastPresentationReadout!.Value.Present);
-            Assert.True(renderer.LastPresentationReadout.Value.PublishedMeshCount > 0);
+            VoxelScenePresentationReadout shot2Readout = renderer.LastPresentationReadout!.Value;
+            Assert.True(shot2Readout.Present);
+            Assert.True(shot2Readout.PublishedMeshCount > 0);
+
+            runner.Execute("shot-3", DeterministicRandom.Shared);
+            renderer.Show(areaScene, sceneFacts);
+            Assert.Equal(1, renderer.StaticVoxelBuildCount);
+            Assert.Equal(3, renderer.IncrementalDensityEditCount);
+            Assert.Equal(9, renderer.AppliedDensityBrushCount);
+            Assert.Equal(refreshesBefore + 2, renderer.PresentationRefreshCount);
+            VoxelScenePresentationReadout shot3Readout = renderer.LastPresentationReadout!.Value;
+            Assert.True(shot3Readout.Present);
+            Assert.True(shot3Readout.PublishedMeshCount > 0);
+            Assert.True(shot3Readout.SourceRevision > shot2Readout.SourceRevision, $"Expected SourceRevision to advance on shot 3 ({shot3Readout.SourceRevision} > {shot2Readout.SourceRevision}).");
+            Assert.True(shot3Readout.MeshRevision > shot2Readout.MeshRevision, $"Expected MeshRevision to advance on shot 3 ({shot3Readout.MeshRevision} > {shot2Readout.MeshRevision}).");
 
             // Runtime add sphere turned voxel (10, 2, 2) solid (negative signed density)!
             VoxelDensitySample? afterMoss = renderer.ReadDensityAt(10, 2, 2);
@@ -350,7 +375,7 @@ public sealed class DualContourVoxelsTests
             CampaignState? reloaded = SaveFile.Read(saved, "save.json", session.Set!, problems);
             Assert.Empty(problems);
             Assert.NotNull(reloaded);
-            Assert.Equal(10, reloaded!.Features.VoxelDensityBrushes[state.Area.QualifiedId].Count);
+            Assert.Equal(9, reloaded!.Features.VoxelDensityBrushes[state.Area.QualifiedId].Count);
             Assert.Equal("moss", reloaded.Features.VoxelDensityBrushes[state.Area.QualifiedId][0].Surface);
             Assert.Equal(0.5, reloaded.Features.VoxelDensityBrushes[state.Area.QualifiedId][2].Strength, 3);
 

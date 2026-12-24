@@ -83,10 +83,13 @@ public static class WorkspacePacking
             ? []
             : UnchangedModuleDirs(authoring, stamps, recorded, packed);
 
+        Dictionary<string, ModuleManifest?> manifestsByDir = new(StringComparer.Ordinal);
         Dictionary<string, string> moduleIdsByDir = new(StringComparer.Ordinal);
         foreach (string dir in stamps.Keys)
         {
-            moduleIdsByDir[dir] = ManifestReader.Read(dir, [])?.Id ?? Path.GetFileName(dir);
+            ModuleManifest? manifest = ManifestReader.Read(dir, []);
+            manifestsByDir[dir] = manifest;
+            moduleIdsByDir[dir] = manifest?.Id ?? Path.GetFileName(dir);
         }
 
         WorkspaceBuildResult result = WorkspaceBuilder.Build(
@@ -144,8 +147,7 @@ public static class WorkspacePacking
                         // Best-effort cleanup of temp container.
                     }
 
-                    if (recorded.TryGetValue(source, out (string Container, string Stamp) prev)
-                        && File.Exists(Path.Combine(packed, prev.Container)))
+                    if (TryFindFallbackContainer(packed, source, module.Manifest, module.Manifest.Id, recorded, packedDirectory is null, moduleIdsByDir.Values, out (string Container, string Stamp) prev))
                     {
                         string prevPath = Path.Combine(packed, prev.Container);
                         current.Add(prevPath);
@@ -174,11 +176,13 @@ public static class WorkspacePacking
                 continue;
             }
 
+            ModuleManifest? manifest = manifestsByDir.GetValueOrDefault(sourceDir);
             string modId = moduleIdsByDir.GetValueOrDefault(sourceDir) ?? Path.GetFileName(sourceDir);
             List<ModuleDiagnostic> modDiags = result.Diagnostics
                 .Where(d => string.Equals(d.Module, modId, StringComparison.OrdinalIgnoreCase)
-                    || (!string.IsNullOrEmpty(d.File)
-                        && Path.GetFullPath(Path.Combine(workspace.RootDirectory, d.File)).StartsWith(sourceDir, StringComparison.Ordinal)))
+                    || (string.IsNullOrEmpty(d.Module)
+                        && !string.IsNullOrEmpty(d.File)
+                        && IsPathWithinDirectory(Path.GetFullPath(Path.Combine(workspace.RootDirectory, d.File)), sourceDir)))
                 .ToList();
             string reason = modDiags.Count > 0
                 ? Describe(modDiags)
@@ -186,8 +190,7 @@ public static class WorkspacePacking
                     ? Describe(result.Diagnostics)
                     : "validation or build failed";
 
-            if (recorded.TryGetValue(sourceDir, out (string Container, string Stamp) prev)
-                && File.Exists(Path.Combine(packed, prev.Container)))
+            if (TryFindFallbackContainer(packed, sourceDir, manifest, modId, recorded, packedDirectory is null, moduleIdsByDir.Values, out (string Container, string Stamp) prev))
             {
                 string prevPath = Path.Combine(packed, prev.Container);
                 current.Add(prevPath);
@@ -217,6 +220,72 @@ public static class WorkspacePacking
         }
 
         WriteStamp(stampPath, workspace.RootDirectory, written);
+    }
+
+    private static bool IsPathWithinDirectory(string fullPath, string directory)
+    {
+        string normalizedPath = Path.TrimEndingDirectorySeparator(fullPath);
+        string normalizedDir = Path.TrimEndingDirectorySeparator(directory);
+        return string.Equals(normalizedPath, normalizedDir, StringComparison.Ordinal)
+            || normalizedPath.StartsWith(normalizedDir + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    private static bool TryFindFallbackContainer(
+        string packed,
+        string sourceDir,
+        ModuleManifest? manifest,
+        string modId,
+        Dictionary<string, (string Container, string Stamp)> recorded,
+        bool isDesktopGameDir,
+        IEnumerable<string> allAuthoredIds,
+        out (string Container, string Stamp) found)
+    {
+        if (recorded.TryGetValue(sourceDir, out (string Container, string Stamp) prev)
+            && File.Exists(Path.Combine(packed, prev.Container)))
+        {
+            found = prev;
+            return true;
+        }
+
+        if (Directory.Exists(packed))
+        {
+            if (manifest is not null)
+            {
+                string expected = InstalledModules.FileName(manifest.Id, manifest.Version);
+                if (File.Exists(Path.Combine(packed, expected)))
+                {
+                    found = (expected, "");
+                    return true;
+                }
+            }
+
+            if (isDesktopGameDir)
+            {
+                string prefix = modId + "-";
+                foreach (string path in InstalledModules.In(packed, []))
+                {
+                    string fileName = Path.GetFileName(path);
+                    if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    // Ensure we don't steal a container belonging to another authored module with a longer prefix (e.g., foo vs foo-art).
+                    bool belongsToOther = allAuthoredIds.Any(other =>
+                        !string.Equals(other, modId, StringComparison.OrdinalIgnoreCase)
+                        && other.Length > modId.Length
+                        && fileName.StartsWith(other + "-", StringComparison.OrdinalIgnoreCase));
+                    if (!belongsToOther)
+                    {
+                        found = (fileName, "");
+                        return true;
+                    }
+                }
+            }
+        }
+
+        found = default;
+        return false;
     }
 
     private static HashSet<string> UnchangedModuleDirs(

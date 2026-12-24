@@ -149,10 +149,136 @@ public sealed class StagedPlaytestAndWorkspaceMountTests
             // Starting the campaign still keeps the stale-container warning in session.Notes AND in the start reply!
             DebugCommandResult started = debug.Start("brk-camp", "1");
             Assert.True(started.Succeeded, started.Message);
-            Assert.Contains("stale workspace container", started.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("WARNING (workspace errors)", started.Message, StringComparison.Ordinal);
             Assert.Contains("brk-camp", started.Message, StringComparison.Ordinal);
+            Assert.Contains("keeping older container", started.Message, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(session.Notes, n => n.Contains("brk-camp", StringComparison.Ordinal) && n.Contains("keeping older container", StringComparison.OrdinalIgnoreCase));
         });
+    }
+
+    [Fact]
+    public void WorkspacePacking_Regressions_PrefixBoundary_CopiedWorkspaceFallback_AndNoFalseStaleWarning()
+    {
+        // R12321-1: modules/foo-art listed before modules/foo with distinct script errors must attribute each error to its own module.
+        using TempModules scratch = new();
+        string wsRoot = Path.Combine(scratch.Root, "ws-prefix");
+        string fooArtDir = Path.Combine(wsRoot, "modules", "foo-art");
+        string fooDir = Path.Combine(wsRoot, "modules", "foo");
+        Directory.CreateDirectory(Path.Combine(fooArtDir, "scripts", "out"));
+        Directory.CreateDirectory(Path.Combine(fooDir, "scripts", "out"));
+        File.WriteAllText(Path.Combine(wsRoot, "tales.json"), """
+            {
+              "modules": ["modules"],
+              "authoring": { "modules": ["modules/foo-art", "modules/foo"], "staging": ".tales/staged", "exports": "exports" }
+            }
+            """);
+        File.WriteAllText(Path.Combine(fooArtDir, "module.json"), """
+            { "format": 1, "id": "foo-art", "title": "Foo Art", "kind": "assets", "version": "0.1.0", "provenance": "Test.", "requires": [], "scripts": { "files": ["scripts/art.ts"] } }
+            """);
+        File.WriteAllText(Path.Combine(fooArtDir, "scripts", "art.ts"), "export {};");
+        File.WriteAllText(Path.Combine(fooArtDir, "scripts", "out", "art.js"), "art_broken_token ???");
+        File.WriteAllText(Path.Combine(fooDir, "module.json"), """
+            { "format": 1, "id": "foo", "title": "Foo", "kind": "assets", "version": "0.1.0", "provenance": "Test.", "requires": [], "scripts": { "files": ["scripts/main.ts"] } }
+            """);
+        File.WriteAllText(Path.Combine(fooDir, "scripts", "main.ts"), "export {};");
+        File.WriteAllText(Path.Combine(fooDir, "scripts", "out", "main.js"), "foo_broken_token ???");
+
+        RustyTales.Kernel.Modules.Workspace prefixWs = RustyTales.Kernel.Modules.Workspace.Find(wsRoot, [])!;
+        List<string> prefixProblems = [];
+        RustyTales.Core.Authoring.WorkspacePacking.Prepare(
+            prefixWs,
+            new NoContainers(),
+            GameComposition.Domains,
+            (_, target) => File.WriteAllText(target, "PACKED"),
+            "build-1",
+            prefixProblems);
+        string fooArtLine = Assert.Single(prefixProblems, p => p.StartsWith("Module 'foo-art' failed to pack", StringComparison.Ordinal));
+        string fooLine = Assert.Single(prefixProblems, p => p.StartsWith("Module 'foo' failed to pack", StringComparison.Ordinal));
+        Assert.Contains("art.js", fooArtLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("main.js", fooArtLine, StringComparison.Ordinal);
+        Assert.Contains("main.js", fooLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("art.js", fooLine, StringComparison.Ordinal);
+
+        // R12321-2: Copied workspace (including .tales/game) at a new path whose compiled script is removed must still
+        // detect, preserve, and report the copied fallback .rpak container (instead of claiming "no previous container").
+        string origWs = WriteMinimalWorkspace(scratch, "ws-orig", "cp");
+        string origCamp = Path.Combine(origWs, "modules", "cp-camp");
+        Directory.CreateDirectory(Path.Combine(origCamp, "scripts", "out"));
+        File.WriteAllText(Path.Combine(origCamp, "scripts", "hello.ts"), """command("hi", () => { say("hi"); });""");
+        File.WriteAllText(Path.Combine(origCamp, "scripts", "out", "hello.js"), """command("hi", () => { say("hi"); });""");
+        File.WriteAllText(Path.Combine(origCamp, "module.json"), """
+            {
+              "format": 1, "id": "cp-camp", "title": "cp Campaign", "kind": "campaign", "version": "0.1.0", "provenance": "Test.",
+              "requires": [{ "id": "cp-rules", "version": "^0.1.0" }, { "id": "cp-art", "version": "^0.1.0" }],
+              "scripts": { "files": ["scripts/hello.ts"] }
+            }
+            """);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            WorkspaceModules workspaces = new([]);
+            ModuleLibrary library = new(
+                problems => { List<ProductContentBundle> b = []; workspaces.Open(engine.Content, b, problems); return b; },
+                problems => workspaces.Prepare(engine.Content, problems),
+                GameComposition.Domains);
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { }, null, workspaces);
+
+            Assert.True(debug.Workspace(origWs).Succeeded);
+
+            // Copy the whole workspace (including .tales/game) to a new directory and delete scripts/out/hello.js.
+            string copiedWs = Path.Combine(scratch.Root, "ws-copied");
+            CopyDirectory(origWs, copiedWs);
+            File.Delete(Path.Combine(copiedWs, "modules", "cp-camp", "scripts", "out", "hello.js"));
+
+            DebugCommandResult mountCopied = debug.Workspace(copiedWs);
+            Assert.False(mountCopied.Succeeded);
+            Assert.Contains("cp-camp", mountCopied.Message, StringComparison.Ordinal);
+            Assert.Contains("keeping older container", mountCopied.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("cp-camp-0.1.0.rpak", mountCopied.Message, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(copiedWs, ".tales", "game", "cp-camp-0.1.0.rpak")));
+
+            // R12321-3: Fresh workspace with valid campaign + unrelated broken module (no prior pack) must NOT claim stale containers are active.
+            string mixedWs = WriteMinimalWorkspace(scratch, "ws-mixed", "mix");
+            string brokenMod = Path.Combine(mixedWs, "modules", "mix-extra");
+            Directory.CreateDirectory(Path.Combine(brokenMod, "scripts"));
+            File.WriteAllText(Path.Combine(brokenMod, "module.json"), """
+                { "format": 1, "id": "mix-extra", "title": "Broken Extra", "kind": "assets", "version": "0.1.0", "provenance": "Test.", "requires": [], "scripts": { "files": ["scripts/missing.ts"] } }
+                """);
+            File.WriteAllText(Path.Combine(brokenMod, "scripts", "missing.ts"), "export {};");
+            File.WriteAllText(Path.Combine(mixedWs, "tales.json"), """
+                {
+                  "modules": ["modules"],
+                  "authoring": {
+                    "modules": ["modules/mix-art", "modules/mix-rules", "modules/mix-camp", "modules/mix-extra"],
+                    "staging": ".tales/staged", "exports": "exports"
+                  }
+                }
+                """);
+
+            DebugCommandResult mountMixed = debug.Workspace(mixedWs);
+            Assert.False(mountMixed.Succeeded);
+            DebugCommandResult startMixed = debug.Start("mix-camp", "1");
+            Assert.True(startMixed.Succeeded, startMixed.Message);
+            Assert.Contains("WARNING (workspace errors)", startMixed.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("stale workspace container", startMixed.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("no previous container is available", startMixed.Message, StringComparison.Ordinal);
+        });
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (string file in Directory.EnumerateFiles(source))
+        {
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (string dir in Directory.EnumerateDirectories(source))
+        {
+            CopyDirectory(dir, Path.Combine(destination, Path.GetFileName(dir)));
+        }
     }
 
     [Fact]
