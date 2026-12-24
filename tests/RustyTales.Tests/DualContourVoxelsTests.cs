@@ -340,6 +340,8 @@ public sealed class DualContourVoxelsTests
 
             // The first moss in the area changes no surface's shape, so the Engine does not mesh the area again (#12317).
             Assert.Equal(1, renderer.MaterialSurfaceConfigureCount);
+            // Its material is bound since the area was built, so the first carve only refreshes the chunks it touched.
+            Assert.Equal(1, renderer.PresentationRefreshCount);
 
             // R12284-1: Second AND third distinct holes on the same wall reusing the already-bound "moss" scorch
             // material must each call RefreshScene(_scene) and advance presented SourceRevision/MeshRevision!
