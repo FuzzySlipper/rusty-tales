@@ -34,7 +34,7 @@ public sealed record AreaBouncedLight(SpatialVec3 Min, SpatialVec3 Max, double S
 
     internal static ObjectKind FieldKind { get; } = new(
     [
-        new("spacing", new NumberKind(), false, "Distance between the probes that keep the light, in world units, a cell being 1 wide (0.5 to 8; default 0.5). Half the spacing takes eight times the probes; a passage narrower than the spacing may get no bounced light."),
+        new("spacing", new NumberKind(), false, "Distance between the probes that keep the light, in world units, a cell being 1 wide (0.5 to 8; default 0.5). Half the spacing takes eight times the probes; a passage narrower than the spacing may get no bounced light. The light around figures that move, and around lamps whose brightness swings by more than a quarter, is worked out again all the time: an area full of either does better with 1 or more."),
         new("bounces", new IntegerKind(), false, "How many times light goes on from surface to surface (1 to 4; default 3)."),
     ]);
 
