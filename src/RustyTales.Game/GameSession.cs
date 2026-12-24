@@ -699,10 +699,15 @@ internal sealed class GameSession(ModuleLibrary library)
     /// </summary>
     public bool Update(IEngineContext engine, uint admittedSteps, double stepSeconds, bool changed)
     {
+        long? before = Runner?.Step;
         changed |= AdvanceClock(engine, admittedSteps, stepSeconds);
+        SteppedClock = before is not null && Runner?.Step != before;
         changed |= Hosting.Tick(engine, shareView: changed || !RunsRealTime);
         return changed;
     }
+
+    /// <summary>Whether the last update ran a step of the campaign clock, where a fight's work is done.</summary>
+    internal bool SteppedClock { get; private set; }
 
     /// <summary>Whether play is in a real-time area, where the clock runs between commands.</summary>
     public bool RunsRealTime => Screen == Screen.Play && Runner is CampaignRunner runner && runner.EvaluateClock().IsRealTime;

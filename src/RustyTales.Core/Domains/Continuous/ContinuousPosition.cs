@@ -52,6 +52,9 @@ public sealed class ContinuousPoseState
     /// <summary>How many steps have been admitted since entering/teleporting into this area.</summary>
     public int StepsAdmitted { get; set; }
 
+    /// <summary>How long a party stuck inside something solid, and not trying to move, still waits before it is tried again (not saved).</summary>
+    public int StuckWaitMs { get; set; }
+
     /// <summary>Last landing fall height recorded above safe_height.</summary>
     public double LastFallHeight { get; set; }
 
@@ -79,6 +82,7 @@ public sealed class ContinuousPoseState
         PendingLeapScale = null;
         Leaping = false;
         StepsAdmitted = 0;
+        StuckWaitMs = 0;
         LastFallHeight = 0;
     }
 
