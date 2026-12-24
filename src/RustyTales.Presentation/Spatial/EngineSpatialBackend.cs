@@ -462,6 +462,9 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 VerticalSearchCells = Math.Max(1u, (uint)Math.Ceiling(body.Surface.MaximumStepHeight / cellSize)),
                 SnapAbove = defaults.SnapAbove * navScale,
                 SnapBelow = defaults.SnapBelow * navScale,
+
+                // A body pressed against something stands beside the nearest cell a route can start from.
+                SnapAcross = bodyOptions.Radius,
             };
 
             Vector3 min = new((float)config.Min.X, (float)(config.Min.Y - cellSize), (float)config.Min.Z);

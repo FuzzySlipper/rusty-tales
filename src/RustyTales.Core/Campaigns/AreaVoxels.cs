@@ -98,6 +98,15 @@ public sealed record VoxelDensityBrush(
     string? Surface,
     double Strength);
 
+/// <summary>One round cut, in cells' widths: X east, Y south, Z up.</summary>
+public readonly record struct VoxelCarve(string Area, double X, double Y, double Z, double Radius);
+
+/// <summary>One box of a voxel prop, in cells' widths from the middle of its cell at the floor: X east, Y south, Z up. Without a surface it cuts.</summary>
+public readonly record struct VoxelPropBox(double MinX, double MinY, double MinZ, double MaxX, double MaxY, double MaxZ, string? Surface);
+
+/// <summary>A voxel prop standing in a cell. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
+public sealed record VoxelProp(int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak);
+
 /// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
 /// area's cells from voxels, and the floor height the party and figures stand
@@ -115,6 +124,7 @@ public sealed class AreaVoxels
     private AreaVoxels(
         string surfaces,
         int resolution,
+        int detail,
         double cellSize,
         double eyeHeight,
         int wallThickness,
@@ -124,10 +134,13 @@ public sealed class AreaVoxels
         string surfaceMode,
         float vertexOcclusion,
         IReadOnlyList<VoxelDensityBrush> brushes,
+        bool breakable,
+        IReadOnlyList<VoxelProp> props,
         VoxelProfile[,] cells)
     {
         Surfaces = surfaces;
         Resolution = resolution;
+        Detail = detail;
         CellSize = cellSize;
         EyeHeight = eyeHeight;
         WallThickness = wallThickness;
@@ -137,14 +150,19 @@ public sealed class AreaVoxels
         SurfaceMode = surfaceMode;
         VertexOcclusion = vertexOcclusion;
         Brushes = brushes;
+        Breakable = breakable;
+        Props = props;
         _cells = cells;
     }
 
     /// <summary>The surface set's qualified ID.</summary>
     public string Surfaces { get; }
 
-    /// <summary>Voxels across one cell.</summary>
+    /// <summary>Voxels across one cell, after <see cref="Detail"/>.</summary>
     public int Resolution { get; }
+
+    /// <summary>How many of these voxels one authored voxel is across. Authored heights and radii are in authored voxels.</summary>
+    public int Detail { get; }
 
     /// <summary>Metres across one cell.</summary>
     public double CellSize { get; }
@@ -160,6 +178,9 @@ public sealed class AreaVoxels
 
     public string DoorSurface { get; }
 
+    /// <summary>What solid parts are made of behind their faces; null for each part's own surface.</summary>
+    public string? InsideSurface { get; private init; }
+
     /// <summary>How voxel map doors animate when opened: <c>"swing"</c> (hinged 90 deg, default), <c>"slide"</c> (recess into jamb), or <c>"none"</c>.</summary>
     public string DoorMotion { get; }
 
@@ -171,6 +192,12 @@ public sealed class AreaVoxels
 
     /// <summary>Static signed-density sculpting brushes applied after building the area's discrete voxels.</summary>
     public IReadOnlyList<VoxelDensityBrush> Brushes { get; }
+
+    /// <summary>Whether walls and props stop bodies as the voxels they are, and fall when nothing holds them.</summary>
+    public bool Breakable { get; }
+
+    /// <summary>The props made of voxels.</summary>
+    public IReadOnlyList<VoxelProp> Props { get; }
 
     public int Width => _cells.GetLength(0);
 
@@ -203,9 +230,14 @@ public sealed class AreaVoxels
     private static AreaVoxels Parse(Definition area, string surfacesId, int width, int height)
     {
         JsonElement voxels = area.Json.GetProperty("voxels");
-        int resolution = Integer(voxels, "resolution", 8);
+        // Heights are authored in voxels of the authored resolution; detail only
+        // splits those voxels, so everything below is counted in the finer ones.
+        int authoredResolution = Integer(voxels, "resolution", 8);
+        int detail = Math.Max(1, Integer(voxels, "detail", 1));
+        int resolution = authoredResolution * detail;
         double cellSize = Number(voxels, "cell_size", 3);
-        int ceiling = Integer(voxels, "ceiling", resolution);
+        int authoredCeiling = Integer(voxels, "ceiling", authoredResolution);
+        int ceiling = authoredCeiling * detail;
         string wall = voxels.GetProperty("walls").GetString()!;
         string floor = voxels.GetProperty("floors").GetString()!;
         string ceilingSurface = Text(voxels, "ceilings") ?? wall;
@@ -229,7 +261,7 @@ public sealed class AreaVoxels
         {
             foreach (JsonProperty profile in authored.EnumerateObject())
             {
-                profiles[profile.Name[0]] = Profile(profile.Value, basic);
+                profiles[profile.Name[0]] = Profile(profile.Value, basic, detail);
             }
         }
 
@@ -249,16 +281,22 @@ public sealed class AreaVoxels
         return new AreaVoxels(
             surfacesId,
             resolution,
+            detail,
             cellSize,
             Number(voxels, "eye_height", cellSize * 0.5),
-            Integer(voxels, "wall_thickness", 1),
-            Integer(voxels, "door_height", Math.Max(1, ceiling * 3 / 4)),
+            Integer(voxels, "wall_thickness", 1) * detail,
+            Integer(voxels, "door_height", Math.Max(1, authoredCeiling * 3 / 4)) * detail,
             door,
             doorMotion,
             surfaceMode,
             vertexOcclusion,
             brushes,
-            cells);
+            voxels.TryGetProperty("breakable", out JsonElement breakable) && breakable.GetBoolean(),
+            ReadProps(voxels),
+            cells)
+        {
+            InsideSurface = Text(voxels, "inside"),
+        };
     }
 
     /// <summary>The names of the shapes, slope sides and diagonal corners, as data writes them.</summary>
@@ -273,6 +311,42 @@ public sealed class AreaVoxels
     public static IReadOnlyList<string> DensityBrushShapes { get; } = ["sphere", "box"];
 
     public static IReadOnlyList<string> DensityBrushOperations { get; } = ["add", "subtract", "smooth", "paint"];
+
+    private static List<VoxelProp> ReadProps(JsonElement voxels)
+    {
+        List<VoxelProp> props = [];
+        if (!voxels.TryGetProperty("props", out JsonElement placed))
+        {
+            return props;
+        }
+
+        JsonElement shapes = voxels.GetProperty("prop_shapes");
+        Dictionary<string, List<VoxelPropBox>> read = new(StringComparer.Ordinal);
+        foreach (JsonElement prop in placed.EnumerateArray())
+        {
+            string name = prop.GetProperty("shape").GetString()!;
+            if (!read.TryGetValue(name, out List<VoxelPropBox>? boxes))
+            {
+                boxes = [];
+                foreach (JsonElement box in shapes.GetProperty(name).EnumerateArray())
+                {
+                    JsonElement min = box.GetProperty("min");
+                    JsonElement max = box.GetProperty("max");
+                    boxes.Add(new VoxelPropBox(
+                        min[0].GetDouble(), min[1].GetDouble(), min[2].GetDouble(),
+                        max[0].GetDouble(), max[1].GetDouble(), max[2].GetDouble(),
+                        Text(box, "surface")));
+                }
+
+                read[name] = boxes;
+            }
+
+            JsonElement at = prop.GetProperty("at");
+            props.Add(new VoxelProp(at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _)));
+        }
+
+        return props;
+    }
 
     private static VoxelDensityBrush ReadBrush(JsonElement json)
     {
@@ -319,7 +393,7 @@ public sealed class AreaVoxels
             strength);
     }
 
-    private static VoxelProfile Profile(JsonElement json, VoxelProfile basic)
+    private static VoxelProfile Profile(JsonElement json, VoxelProfile basic, int detail)
     {
         VoxelShape shape = json.TryGetProperty("shape", out JsonElement shapeJson)
             ? (VoxelShape)ShapeNames.ToList().IndexOf(shapeJson.GetString()!)
@@ -335,10 +409,10 @@ public sealed class AreaVoxels
             : VoxelCorner.NorthEast;
         return new VoxelProfile(
             shape,
-            Integer(json, "floor", basic.Floor),
-            Integer(json, "ceiling", basic.Ceiling),
+            json.TryGetProperty("floor", out JsonElement floor) ? floor.GetInt32() * detail : basic.Floor,
+            json.TryGetProperty("ceiling", out JsonElement ceiling) ? ceiling.GetInt32() * detail : basic.Ceiling,
             rises,
-            Integer(json, "rise", 0),
+            Integer(json, "rise", 0) * detail,
             open,
             Text(json, "walls") ?? basic.WallSurface,
             Text(json, "floors") ?? basic.FloorSurface,

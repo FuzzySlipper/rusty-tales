@@ -63,6 +63,7 @@ public sealed class VoxelDomain : ITalesDomain
         domain.DefinitionType(SurfaceSet);
         domain.ReadCheck("surface_set", null, "surface_set.surface", CheckSurfaceSet);
         domain.SetCheck("area.voxels", CheckAreas);
+        domain.ClockStep(new ClockStep(ClockPhase.Events, "voxels.props", (context, _) => BreakProps(CampaignContext.Of(context))));
         domain.RendererKind(new RendererKind(
             Kind,
             RendererSubject.Area,
@@ -70,6 +71,28 @@ public sealed class VoxelDomain : ITalesDomain
             + "floors and ceilings at each cell's height (raised, sloped, diagonal or solid rock, from \"voxels.profiles\"), "
             + "faced with the surfaces of a \"surface_set\" (walls on the sides, floors on top, ceilings beneath), lit and shadowed by the area's lights. "
             + "No ceiling under a \"sky\". The camera and figures stand on each cell's floor."));
+    }
+
+    /// <summary>Runs the events of the props the host saw break since the last step, each once.</summary>
+    private static void BreakProps(CampaignContext context)
+    {
+        FeatureState features = context.Campaign.Features;
+        if (features.PropsToBreak.Count == 0)
+        {
+            return;
+        }
+
+        (Definition Area, int Prop)[] broken = [.. features.PropsToBreak];
+        features.PropsToBreak.Clear();
+        foreach ((Definition area, int prop) in broken)
+        {
+            JsonElement at = area.Json.GetProperty("voxels").GetProperty("props")[prop].GetProperty("at");
+            if (features.BrokenProps.Add(context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32()))
+                && context.Rules.TryReference(area, $"$.voxels.props[{prop}].on_break") is Definition onBreak)
+            {
+                context.RunChain(onBreak);
+            }
+        }
     }
 
     private static void CheckSurfaceSet(IDefinition definition, Action<string, string> report)
@@ -183,7 +206,7 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
-        foreach (string field in new[] { "walls", "floors", "ceilings", "doors" })
+        foreach (string field in new[] { "walls", "floors", "ceilings", "doors", "inside" })
         {
             Surface(voxels, field, "$.voxels");
         }
@@ -207,6 +230,12 @@ public sealed class VoxelDomain : ITalesDomain
         if (resolution < 1)
         {
             problem("$.voxels.resolution", "resolution is how many voxels a cell is across, at least 1.");
+            return;
+        }
+
+        if (Integer(voxels, "detail", 1) < 1)
+        {
+            problem("$.voxels.detail", "detail is how many voxels an authored voxel splits into a side, at least 1.");
             return;
         }
 

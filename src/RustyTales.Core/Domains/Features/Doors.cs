@@ -109,6 +109,20 @@ public sealed class Doors(CampaignRunner runner)
             : Facings.Opposite(canonical.Facing);
     }
 
+    /// <summary>Counts a shut door as shot to pieces, and so as opened. False for one that is locked, open or broken already.</summary>
+    public bool Break(Definition area, AreaEdge edge)
+    {
+        string key = State.EdgeKey(area, edge.Canonical);
+        if (State.OpenedDoors.Contains(key) || State.Features.BrokenDoors.Contains(key) || DescribeEdge(area, edge).Locked)
+        {
+            return false;
+        }
+
+        State.Features.BrokenDoors.Add(key);
+        State.OpenedDoors.Add(key);
+        return true;
+    }
+
     /// <summary>Returns optional descriptor metadata (id, locked, trapped, keyName) for a canonical map door edge.</summary>
     internal (string? Id, bool Locked, bool Trapped, string? KeyName) DescribeEdge(Definition area, AreaEdge rawEdge)
     {

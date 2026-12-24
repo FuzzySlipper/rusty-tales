@@ -1160,7 +1160,7 @@ internal sealed partial class TacticalWorld
         {
             SpatialVec3 fromEngineGround = new(fromPos.X, fromPos.Z, fromPos.Y);
             SpatialVec3 goalEngineGround = new(targetPoint.X, targetPoint.Z, targetPoint.Y);
-            SpatialNavStep nav = session.EvaluateNavigationStep(fromEngineGround, goalEngineGround, steeringStep: 1.0, steeringBudget: 256);
+            SpatialNavStep nav = session.EvaluateNavigationStep(fromEngineGround, goalEngineGround, steeringStep: 1.0, steeringBudget: ContinuousWorld.NavigationBudget(areaCfg));
             if (nav.Reached)
             {
                 // Engine (X, Y up, Z south) -> Tales (X, Y=Z, Z=Y)
