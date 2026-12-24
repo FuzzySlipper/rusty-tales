@@ -1075,6 +1075,7 @@ public static partial class DefinitionTypes
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell whose side is the door."),
                 new("facing", new EnumKind(["north", "east", "south", "west"]), true, "The cell side containing the door."),
                 new("locked", new BooleanKind(), false, "Whether the door starts locked; true is the default when this field is omitted."),
+                new("blasts", new BooleanKind(), false, "Whether a charge blows it open though it is locked, in an area with flows.blasts. Defaults to false; one that is not locked always breaks."),
                 new("open_when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional live boolean expression (for example \"has_group('crystal', 3)\"): while true this door is open and passable; while false it closes and blocks passage."),
                 new("key", new ReferenceKind("item"), false, "An item that opens the door without being consumed."),
                 new("pick", new ReferenceKind("check"), false, "A check any party member may succeed at to pick the lock."),

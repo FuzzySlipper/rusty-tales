@@ -16,7 +16,48 @@ public sealed record WaterPour(FlowBox Box, double Litres)
     public static WaterPour Of(JsonElement json) => new(AreaFlows.BoxOf(json, null), json.GetProperty("litres").GetDouble());
 }
 
-/// <summary>What play made of one area's smoke and water.</summary>
+/// <summary>Flames that fill a box at once.</summary>
+/// <param name="Heat">Kilojoules.</param>
+public sealed record FireBurst(FlowBox Box, double Heat)
+{
+    /// <summary>Kilojoules in a cubic unit of flames that light wood.</summary>
+    public const double DefaultHeat = 6000;
+}
+
+/// <summary>A charge that goes off.</summary>
+/// <param name="Event">The <c>blast</c> event it belongs to, which says what it does to whom.</param>
+/// <param name="By">The body it was, or null.</param>
+/// <param name="Kilograms">Of TNT.</param>
+/// <param name="Smoke">Grams of smoke it leaves.</param>
+/// <param name="Lights">How far round it what burns catches, in world units.</param>
+public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, double Kilograms, double Smoke, double Lights)
+{
+    /// <summary>The <c>charge</c> field of the event.</summary>
+    internal static Field Field { get; } = new(
+        "charge",
+        new ObjectKind(
+        [
+            new("kilograms", new NumberKind(), true, "What it weighs, in TNT: a firecracker 0.001, a hand grenade 0.1, a propane bottle 1, a satchel charge 9."),
+            new("smoke", new NumberKind(), false, "Grams of smoke it leaves, which shows with flows.smoke (default 0)."),
+            new("lights", new NumberKind(), false, "How far round it what burns catches, in world units (default 0: it lights nothing)."),
+        ]),
+        false,
+        "What goes off, in an area with flows.blasts. Its front runs through rooms, doors and holes, turns round corners and breaks what its surface's \"stands\" does not hold. "
+        + "Whoever it comes to is hurt by its pressure and not by their distance: radius, falloff and sight count only where it cannot run, such as in tales play.");
+}
+
+/// <summary>What the front of a charge did to someone, as the host that runs it saw.</summary>
+/// <param name="Occupant">Who, by the ID the world knows them by.</param>
+/// <param name="Pressure">The most over the air outside, in kilopascals.</param>
+/// <param name="Wind">The fastest the air went by, in world units a second.</param>
+/// <param name="PushX">How fast it leaves them moving east, in world units a second.</param>
+/// <param name="PushY">The same south.</param>
+public sealed record BlastFront(string Occupant, BlastCharge Charge, double Pressure, double Wind, double PushX, double PushY);
+
+/// <summary>A box of an area's voxels, by its lowest and the size: X east, Y up, Z south.</summary>
+public readonly record struct VoxelBox(int X, int Y, int Z, int Width, int Height, int Depth);
+
+/// <summary>What play made of one area's smoke, water and fire.</summary>
 public sealed class AreaFlowState
 {
     /// <summary>The smoke sources play added or changed, by ID; the others are as the area says.</summary>
@@ -24,6 +65,12 @@ public sealed class AreaFlowState
 
     /// <summary>The water sources play added or changed, by ID; the others are as the area says.</summary>
     public SortedDictionary<string, WaterEmitter> Water { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The fire sources play added or changed, by ID; the others are as the area says.</summary>
+    public SortedDictionary<string, FireEmitter> Fire { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The voxels that burned when the host last looked, for it to light again when the area is next shown.</summary>
+    public IReadOnlyList<VoxelBox> Burning { get; set; } = [];
 
     /// <summary>Bytes a wet cell takes in <see cref="Standing"/>: its number, its voxel's and its cubic metres.</summary>
     public const int StandingCell = sizeof(uint) + sizeof(uint) + sizeof(double);
@@ -36,6 +83,24 @@ public sealed class AreaFlowState
 
     /// <summary>Pours the host has not put in yet: those into an area the party is not in wait for them.</summary>
     public List<WaterPour> Pours { get; } = [];
+
+    /// <summary>Flames the host has not let loose yet. Not saved, as those under it are not.</summary>
+    public List<FireBurst> Flares { get; } = [];
+
+    /// <summary>Water the host has not put fires out with yet.</summary>
+    public List<WaterPour> Douses { get; } = [];
+
+    /// <summary>Charges the host has not set off yet.</summary>
+    public List<BlastCharge> Charges { get; } = [];
+
+    /// <summary>The fronts that came to someone since the last step, which does what they do.</summary>
+    public List<BlastFront> Fronts { get; } = [];
+
+    /// <summary>Those whom a blast threw and who still slide, by the ID the world knows them by: how fast east and south.</summary>
+    public SortedDictionary<string, (double X, double Y)> Thrown { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a save has anything to keep of it.</summary>
+    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null;
 }
 
 public sealed class FlowState
@@ -43,8 +108,11 @@ public sealed class FlowState
     /// <summary>By the area's qualified ID.</summary>
     public SortedDictionary<string, AreaFlowState> Areas { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Brings <see cref="AreaFlowState.Standing"/> up to date before a save. The host that runs the area sets it; not saved.</summary>
-    public Action? KeepStanding { get; set; }
+    /// <summary>
+    /// Brings <see cref="AreaFlowState.Standing"/> and <see cref="AreaFlowState.Burning"/> up to date before a save. The host
+    /// that runs the area sets it; not saved.
+    /// </summary>
+    public Action? Keep { get; set; }
 
     public AreaFlowState For(Definition area)
     {
@@ -57,30 +125,30 @@ public sealed class FlowState
     }
 
     /// <summary>All of an area's smoke sources as they are now.</summary>
-    public IEnumerable<SmokeEmitter> SmokeIn(Definition area)
-    {
-        SortedDictionary<string, SmokeEmitter>? changed = Areas.GetValueOrDefault(area.QualifiedId)?.Smoke;
-        IEnumerable<SmokeEmitter> authored = AreaFlows.Of(area)?.SmokeSources ?? [];
-        return changed is null ? authored : authored.Where(source => !changed.ContainsKey(source.Id)).Concat(changed.Values);
-    }
+    public IEnumerable<SmokeEmitter> SmokeIn(Definition area) => Now(AreaFlows.Of(area)?.SmokeSources, Areas.GetValueOrDefault(area.QualifiedId)?.Smoke);
 
     /// <summary>All of an area's water sources as they are now.</summary>
-    public IEnumerable<WaterEmitter> WaterIn(Definition area)
-    {
-        SortedDictionary<string, WaterEmitter>? changed = Areas.GetValueOrDefault(area.QualifiedId)?.Water;
-        IEnumerable<WaterEmitter> authored = AreaFlows.Of(area)?.WaterSources ?? [];
-        return changed is null ? authored : authored.Where(source => !changed.ContainsKey(source.Id)).Concat(changed.Values);
-    }
+    public IEnumerable<WaterEmitter> WaterIn(Definition area) => Now(AreaFlows.Of(area)?.WaterSources, Areas.GetValueOrDefault(area.QualifiedId)?.Water);
+
+    /// <summary>All of an area's fire sources as they are now.</summary>
+    public IEnumerable<FireEmitter> FireIn(Definition area) => Now(AreaFlows.Of(area)?.FireSources, Areas.GetValueOrDefault(area.QualifiedId)?.Fire);
+
+    private static IEnumerable<T> Now<T>(IReadOnlyList<T>? authored, SortedDictionary<string, T>? changed)
+        where T : FlowSource =>
+        changed is null ? authored ?? [] : (authored ?? []).Where(source => !changed.ContainsKey(source.Id)).Concat(changed.Values);
 }
 
-/// <summary>Saves the sources play changed, the water that stands and what is still to be poured in, beside the voxels they run through. Smoke in the air is not saved.</summary>
+/// <summary>
+/// Saves the sources play changed, the water that stands, what burns and what is still to be poured in, beside the voxels
+/// they run through. Smoke in the air is not saved, and neither is a blast, which is over in two seconds.
+/// </summary>
 public static class FlowSaves
 {
     /// <summary>Writes nothing where nothing flows.</summary>
     public static void Write(Utf8JsonWriter writer, FlowState state)
     {
-        state.KeepStanding?.Invoke();
-        List<KeyValuePair<string, AreaFlowState>> kept = [.. state.Areas.Where(area => area.Value.Smoke.Count > 0 || area.Value.Water.Count > 0 || area.Value.Pours.Count > 0 || area.Value.Standing is not null)];
+        state.Keep?.Invoke();
+        List<KeyValuePair<string, AreaFlowState>> kept = [.. state.Areas.Where(area => area.Value.Changed)];
         if (kept.Count == 0)
         {
             return;
@@ -90,30 +158,25 @@ public static class FlowSaves
         foreach ((string area, AreaFlowState flows) in kept)
         {
             writer.WriteStartObject(area);
-            if (flows.Smoke.Count > 0)
+            WriteSources(writer, "smoke", flows.Smoke.Values, source =>
             {
-                writer.WriteStartArray("smoke");
-                foreach (SmokeEmitter source in flows.Smoke.Values)
-                {
-                    writer.WriteStartObject();
-                    WriteSource(writer, source);
-                    writer.WriteNumber("heat", source.Heat);
-                    writer.WriteNumber("smoke", source.Smoke);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-            }
-
-            if (flows.Water.Count > 0)
+                writer.WriteNumber("heat", source.Heat);
+                writer.WriteNumber("smoke", source.Smoke);
+            });
+            WriteSources(writer, "water", flows.Water.Values, source => writer.WriteNumber("rate", source.Rate));
+            WriteSources(writer, "fire", flows.Fire.Values, source => writer.WriteNumber("heat", source.Heat));
+            if (flows.Burning.Count > 0)
             {
-                writer.WriteStartArray("water");
-                foreach (WaterEmitter source in flows.Water.Values)
+                writer.WriteStartArray("burning");
+                foreach (VoxelBox box in flows.Burning)
                 {
-                    writer.WriteStartObject();
-                    WriteSource(writer, source);
-                    writer.WriteNumber("rate", source.Rate);
-                    writer.WriteEndObject();
+                    writer.WriteStartArray();
+                    foreach (int number in (int[])[box.X, box.Y, box.Z, box.Width, box.Height, box.Depth])
+                    {
+                        writer.WriteNumberValue(number);
+                    }
+
+                    writer.WriteEndArray();
                 }
 
                 writer.WriteEndArray();
@@ -155,7 +218,7 @@ public static class FlowSaves
         const string root = $"$.{FlowsDomain.FieldName}";
         if (areas.ValueKind != JsonValueKind.Object)
         {
-            context.Dropped(root, "The smoke and water of a save are an object of areas.");
+            context.Dropped(root, "The smoke, water and fire of a save are an object of areas.");
             return;
         }
 
@@ -170,7 +233,7 @@ public static class FlowSaves
 
             if (entry.Value.ValueKind != JsonValueKind.Object)
             {
-                context.Dropped(path, "The smoke and water of an area are an object.");
+                context.Dropped(path, "The smoke, water and fire of an area are an object.");
                 continue;
             }
 
@@ -187,6 +250,13 @@ public static class FlowSaves
                 flows.Water[read.Id] = read;
             }
 
+            foreach (JsonElement source in Fitting(entry.Value, "fire", Fires.SavedKind, path, context))
+            {
+                FireEmitter read = AreaFlows.FireOf(source, null, 0) with { UntilMs = UntilOf(source) };
+                flows.Fire[read.Id] = read;
+            }
+
+            flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context).Select(BoxOf)];
             flows.Pours.AddRange(Fitting(entry.Value, "pours", FlowsDomain.PourKind, path, context).Select(WaterPour.Of));
             if (entry.Value.TryGetProperty("standing", out JsonElement standing))
             {
@@ -203,7 +273,7 @@ public static class FlowSaves
     }
 
     /// <summary>The entries of a saved list that have the shape of <paramref name="kind"/>. The others are reported and left out.</summary>
-    private static IEnumerable<JsonElement> Fitting(JsonElement json, string field, ObjectKind kind, string path, StateReadContext context)
+    private static IEnumerable<JsonElement> Fitting(JsonElement json, string field, FieldKind kind, string path, StateReadContext context)
     {
         if (!json.TryGetProperty(field, out JsonElement list))
         {
@@ -230,7 +300,30 @@ public static class FlowSaves
         }
     }
 
+    private static VoxelBox BoxOf(JsonElement numbers) =>
+        new(numbers[0].GetInt32(), numbers[1].GetInt32(), numbers[2].GetInt32(), numbers[3].GetInt32(), numbers[4].GetInt32(), numbers[5].GetInt32());
+
     private static long? UntilOf(JsonElement source) => source.OptionalDouble("until_ms") is double until ? (long)until : null;
+
+    private static void WriteSources<T>(Utf8JsonWriter writer, string field, IReadOnlyCollection<T> sources, Action<T> rest)
+        where T : FlowSource
+    {
+        if (sources.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray(field);
+        foreach (T source in sources)
+        {
+            writer.WriteStartObject();
+            WriteSource(writer, source);
+            rest(source);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
 
     private static void WriteSource(Utf8JsonWriter writer, FlowSource source)
     {

@@ -43,6 +43,7 @@ public sealed class VoxelDomain : ITalesDomain
                 new("normal", new ReferenceKind("asset", "surface"), false, "Optional tangent-space normal map image asset (surface slot, loaded linear)."),
                 new("normal_scale", new NumberKind(), false, "Optional normal-map intensity (>= 0; defaults to 1)."),
                 new("density", new NumberKind(), false, $"What a cubic metre of it weighs in kilograms, for pieces broken off a breakable area: a crate's boards 300, brick 1800, steel plate 7800. Pieces lighter than water, 1000, float in an area's flows.water. Defaults to {DefaultDensity}."),
+                .. Flows.SurfaceMatter.Fields,
                 new("bump_strength", new NumberKind(), false, "Optional alias for normal_scale (>= 0; defaults to 1)."),
                 new("projection", new EnumKind(["planar", "triplanar"]), false, "UV projection mode: \"planar\" (default) or \"triplanar\" (box-projects from X/Y/Z planes by surface normal so steep terrain cliffs don't stretch planar UVs)."),
                 new("triplanar_sharpness", new NumberKind(), false, "Triplanar plane-blend exponent (>= 1; defaults to 4 when projection is \"triplanar\"). Higher values sharpen axis-plane transitions."),
@@ -136,6 +137,7 @@ public sealed class VoxelDomain : ITalesDomain
                 report($"{path}.density", "density is a weight in kilograms, more than 0.");
             }
 
+            Flows.SurfaceMatter.Check(surfaces, surface.Value, path, report);
             if (surface.Value.TryGetProperty("triplanar_sharpness", out JsonElement ts) && ts.GetDouble() < 1)
             {
                 report($"{path}.triplanar_sharpness", "triplanar_sharpness must be 1 or more.");

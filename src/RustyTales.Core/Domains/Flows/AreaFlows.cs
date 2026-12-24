@@ -20,7 +20,7 @@ public readonly record struct FlowBox(double X, double Y, double Z, double Width
     public static (double X, double Y, double Z) Point(JsonElement json) => (json[0].GetDouble(), json[1].GetDouble(), json[2].GetDouble());
 }
 
-/// <summary>Something in an area that gives smoke or water while it is on.</summary>
+/// <summary>Something in an area that gives smoke, water or flames while it is on.</summary>
 /// <param name="Fx">The fx drawn at its middle while it is on, or null.</param>
 /// <param name="UntilMs">The simulation time it stops at by itself, or null.</param>
 public abstract record FlowSource(string Id, FlowBox Box, bool On, string? Fx, long? UntilMs)
@@ -38,6 +38,15 @@ public sealed record SmokeEmitter(string Id, FlowBox Box, double Heat, double Sm
 /// <param name="Rate">Litres a second.</param>
 public sealed record WaterEmitter(string Id, FlowBox Box, double Rate, bool On, string? Fx = null, long? UntilMs = null)
     : FlowSource(Id, Box, On, Fx, UntilMs);
+
+/// <summary>Something that keeps burning and lights what it touches: a torch, a brazier, a gas jet.</summary>
+/// <param name="Heat">Kilowatts.</param>
+public sealed record FireEmitter(string Id, FlowBox Box, double Heat, bool On, string? Fx = null, long? UntilMs = null)
+    : FlowSource(Id, Box, On, Fx, UntilMs)
+{
+    /// <summary>What a torch in a hand gives.</summary>
+    public const double TorchHeat = 3;
+}
 
 /// <summary>What an area's smoke looks like and hides.</summary>
 /// <param name="Hides">Square metres a gram of it hides.</param>
@@ -57,7 +66,30 @@ public sealed record WadingRules(double From, double To, double Speed)
     public double At(double depth) => 1 - ((1 - Speed) * Math.Clamp((depth - From) / Math.Max(1e-6, To - From), 0, 1));
 }
 
-/// <summary>An area's <c>flows</c> block, read: what smokes and what is wet there before anyone comes, and what both do.</summary>
+/// <summary>When fire hurts whoever stands in its heat.</summary>
+/// <param name="From">Kilowatts a square metre.</param>
+/// <param name="EveryMs">Milliseconds from one time it hurts them to the next.</param>
+public sealed record FireRules(double From, long EveryMs)
+{
+    /// <summary>The operations it runs on them, in the area's definition.</summary>
+    public const string OperationsPath = "$.flows.fire.hurts.operations";
+
+    /// <summary>Whether it hurts in the step that ends at <paramref name="endMs"/>.</summary>
+    public bool FallsDueIn(long endMs, long stepMs) => EveryMs > 0 && endMs / EveryMs != (endMs - stepMs) / EveryMs;
+}
+
+/// <summary>What charges do in an area.</summary>
+/// <param name="Throws">How many times as hard as it would one throws loose things and people.</param>
+/// <param name="From">The kilopascals of a front from which it hurts.</param>
+/// <param name="Full">The kilopascals from which it does all of the event's damage.</param>
+public sealed record BlastRules(double Throws, double From, double Full)
+{
+    /// <summary>The share of a charge's damage that a front of so many kilopascals does.</summary>
+    public double Share(double pressure) =>
+        pressure < From ? 0 : Full <= From ? 1 : Math.Clamp((pressure - From) / (Full - From), 0, 1);
+}
+
+/// <summary>An area's <c>flows</c> block, read: what smokes, burns and is wet there before anyone comes, and what that does.</summary>
 public sealed class AreaFlows
 {
     public const double DefaultThreshold = 0.2;
@@ -68,6 +100,17 @@ public sealed class AreaFlows
     public const double DefaultSettles = 1200;
     private const string DefaultWaterColor = "#2f6f72";
     private const double DefaultClear = 1.6;
+
+    /// <summary>Kilowatts a square metre that hurt within seconds.</summary>
+    public const double DefaultFireHurts = 5;
+    public const double DefaultFireEvery = 0.5;
+
+    public const double DefaultThrows = 2.5;
+
+    /// <summary>Kilopascals that knock people down, and those that few live through.</summary>
+    public const double DefaultBlastHurts = 7;
+    public const double DefaultBlastFull = 70;
+    private const double MillisecondsPerSecond = 1000;
 
     private static readonly ConditionalWeakTable<Definition, AreaFlows> Readings = [];
 
@@ -90,6 +133,24 @@ public sealed class AreaFlows
             Fills = [.. Each(water, "fills").Select(fill => FlowBox.Between(fill.GetProperty("min"), fill.GetProperty("max")))];
         }
 
+        if (json.TryGetProperty("fire", out JsonElement fire))
+        {
+            JsonElement? hurts = Part(fire, "hurts");
+            Fire = new FireRules(
+                hurts?.OptionalDouble("from") ?? DefaultFireHurts,
+                hurts is null ? 0 : (long)((hurts?.OptionalDouble("every") ?? DefaultFireEvery) * MillisecondsPerSecond));
+            FireSources = [.. Each(fire, "sources").Select(source => FireOf(source, null, 0))];
+        }
+
+        if (json.TryGetProperty("blasts", out JsonElement blasts))
+        {
+            JsonElement? hurts = Part(blasts, "hurts");
+            Blasts = new BlastRules(
+                blasts.OptionalDouble("throws") ?? DefaultThrows,
+                hurts?.OptionalDouble("from") ?? DefaultBlastHurts,
+                hurts?.OptionalDouble("full") ?? DefaultBlastFull);
+        }
+
         if (json.TryGetProperty("wading", out JsonElement wading))
         {
             Wading = new WadingRules(
@@ -105,11 +166,19 @@ public sealed class AreaFlows
     /// <summary>Null when no water comes there.</summary>
     public WaterRules? Water { get; }
 
+    /// <summary>Null when nothing burns there.</summary>
+    public FireRules? Fire { get; }
+
+    /// <summary>Null when a charge there is only what its event's radius says.</summary>
+    public BlastRules? Blasts { get; }
+
     public WadingRules Wading { get; } = WadingRules.Default;
 
     public IReadOnlyList<SmokeEmitter> SmokeSources { get; } = [];
 
     public IReadOnlyList<WaterEmitter> WaterSources { get; } = [];
+
+    public IReadOnlyList<FireEmitter> FireSources { get; } = [];
 
     /// <summary>Water that stands there when the party first comes.</summary>
     public IReadOnlyList<FlowBox> Fills { get; } = [];
@@ -141,6 +210,16 @@ public sealed class AreaFlows
             json.OptionalText("fx") ?? was?.Fx,
             Until(json, nowMs));
 
+    /// <summary>A fire source as <paramref name="json"/> gives it, over <paramref name="was"/> where it leaves a field out.</summary>
+    public static FireEmitter FireOf(JsonElement json, FireEmitter? was, long nowMs) =>
+        new(
+            json.GetProperty("id").GetString()!,
+            BoxOf(json, was?.Box),
+            json.OptionalDouble("heat") ?? was?.Heat ?? FireEmitter.TorchHeat,
+            json.OptionalBoolean("on") ?? true,
+            json.OptionalText("fx") ?? was?.Fx,
+            Until(json, nowMs));
+
     public static FlowBox BoxOf(JsonElement json, FlowBox? was)
     {
         FlowBox box = was ?? new FlowBox(0, 0, 0, FlowBox.SmallSize, FlowBox.SmallSize, FlowBox.SmallSize);
@@ -160,7 +239,9 @@ public sealed class AreaFlows
     }
 
     private static long? Until(JsonElement json, long nowMs) =>
-        json.OptionalDouble("seconds") is double seconds ? nowMs + (long)(seconds * 1000) : null;
+        json.OptionalDouble("seconds") is double seconds ? nowMs + (long)(seconds * MillisecondsPerSecond) : null;
+
+    private static JsonElement? Part(JsonElement json, string field) => json.TryGetProperty(field, out JsonElement part) ? part : null;
 
     private static IEnumerable<JsonElement> Each(JsonElement json, string field) =>
         json.TryGetProperty(field, out JsonElement list) ? list.EnumerateArray() : [];

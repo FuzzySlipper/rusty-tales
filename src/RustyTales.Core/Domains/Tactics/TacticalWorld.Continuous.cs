@@ -540,38 +540,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     internal void ExecuteBlast(Definition evt)
     {
-        SpatialVec3 origin;
-        string? sourceBodyId = null;
-        if (evt.Json.TryGetProperty("origin", out System.Text.Json.JsonElement originEl))
-        {
-            origin = new SpatialVec3(originEl[0].GetDouble(), originEl[1].GetDouble(), originEl[2].GetDouble());
-        }
-        else if (_state.LastWorldHitPos is SpatialVec3 worldHitPos)
-        {
-            origin = worldHitPos;
-        }
-        else if (_state.LastDefeatedPos is SpatialVec3 defeatedPos)
-        {
-            origin = defeatedPos;
-            sourceBodyId = _state.LastDefeatedBodyId;
-        }
-        else if (_state.Struck is string struckId && Body(struckId) is TacticalBody struckBody)
-        {
-            WorldPoint c = CenterPointOf(struckBody);
-            origin = new SpatialVec3(c.X, c.Y, c.Z);
-            sourceBodyId = struckId;
-        }
-        else if (_bodies.Values.FirstOrDefault(b => PlacementOf(b).Party) is TacticalBody partyBody)
-        {
-            WorldPoint c = CenterPointOf(partyBody);
-            origin = new SpatialVec3(c.X, c.Y, c.Z);
-            sourceBodyId = partyBody.Id;
-        }
-        else
-        {
-            origin = new SpatialVec3(0, 0, 0);
-        }
-
+        (SpatialVec3 origin, string? sourceBodyId) = OriginOf(evt, "origin");
         if (sourceBodyId is not null && !_state.DetonatedBlastBodies.Add(sourceBodyId))
         {
             return;
@@ -617,16 +586,16 @@ internal sealed partial class TacticalWorld
 
     private void ProcessSingleBlast(Definition evt, SpatialVec3 originVec, string? sourceBodyId)
     {
+        WorldPoint originPoint = new(Area.QualifiedId, originVec.X, originVec.Y, originVec.Z);
+        if (Flows.Blows.SetOff(_context, Area, evt, originPoint, sourceBodyId))
+        {
+            return;
+        }
+
         double radius = Math.Max(0.01, evt.Json.GetProperty("radius").GetDouble());
         bool requireSight = !evt.Json.TryGetProperty("sight", out System.Text.Json.JsonElement sightEl) || sightEl.GetBoolean();
         bool hitsSelf = !evt.Json.TryGetProperty("hits_self", out System.Text.Json.JsonElement selfEl) || selfEl.GetBoolean();
         bool linearFalloff = !evt.Json.TryGetProperty("falloff", out System.Text.Json.JsonElement fallEl) || string.Equals(fallEl.GetString(), "linear", StringComparison.Ordinal);
-        string? damageType = evt.Json.TryGetProperty("damage_type", out System.Text.Json.JsonElement dtEl) ? dtEl.GetString() : null;
-        Definition track = evt.Json.TryGetProperty("track", out _)
-            ? (Definition)_context.Definitions.Reference(evt, "$.track")
-            : _context.PrimaryTrack;
-
-        WorldPoint originPoint = new(Area.QualifiedId, originVec.X, originVec.Y, originVec.Z);
         List<(TacticalBody Body, double Distance)> targets = [];
         foreach (TacticalBody candidate in _bodies.Values.OrderBy(b => b.Id, StringComparer.Ordinal).ToList())
         {
@@ -655,75 +624,9 @@ internal sealed partial class TacticalWorld
 
         _context.Emit(new BlastFact(Area.QualifiedId, originVec.X, originVec.Y, originVec.Z, radius, targets.Select(t => t.Body.Id).ToList(), NowMs));
 
-        bool hasDamage = evt.Json.TryGetProperty("damage", out _);
-        bool hasOps = evt.Json.TryGetProperty("operations", out _);
-        Rules.Evaluator evaluator = new(_context.Rules, _context.Dice);
-
         foreach ((TacticalBody body, double dist) in targets)
         {
-            if (Over || !_bodies.ContainsKey(body.Id))
-            {
-                continue;
-            }
-
-            BodyPlacement placement = PlacementOf(body);
-            double scale = linearFalloff ? Math.Clamp(1.0 - (dist / radius), 0.0, 1.0) : 1.0;
-
-            foreach (Actor hitActor in ActorsOf(body).Where(a => !Down(a)).ToList())
-            {
-                if (Over || !_bodies.ContainsKey(body.Id))
-                {
-                    break;
-                }
-
-                bool fell = false;
-                decimal dealt = 0m;
-                if (hitActor.Member is not Character struck)
-                {
-                    continue;
-                }
-
-                if (hasDamage && SelfOf(hitActor) is Rules.Creature creature)
-                {
-                    decimal raw = CampaignRunner.Located(evt, "$.damage", () =>
-                        Math.Max(0m, evaluator.Evaluate(_context.Rules.Expression(evt, "$.damage"), _context.Runner.Operations.Scope(creature)).Number));
-                    decimal scaled = linearFalloff ? decimal.Floor(raw * (decimal)scale) : raw;
-                    if (damageType is not null && scaled > 0)
-                    {
-                        scaled = CampaignRunner.Located(evt, "$.damage", () => evaluator.AdjustDamage(creature, null, damageType, scaled));
-                    }
-
-                    if (scaled > 0)
-                    {
-                        Rules.TrackOperations.TrackDamageResult dmg = Rules.TrackOperations.DamageWithAbsorption(_context.Rules, evaluator, creature, track, scaled, damageType);
-                        int memberIdx = Campaign.Party.IndexOf(struck) + 1;
-                        foreach ((Definition shieldTrack, decimal absorbed, decimal shieldRem) in dmg.Absorbed)
-                        {
-                            _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, shieldTrack, absorbed, shieldRem, damageType));
-                        }
-
-                        _context.Emit(new SceneDamageFact(memberIdx, hitActor.Name, track, dmg.PrimaryApplied, dmg.PrimaryRemaining, damageType));
-                        dealt = dmg.PrimaryApplied;
-
-                        _context.Runner.NoteFalls([struck], _context.Dice, _context.FactSink);
-                        fell = Combat.DefeatedRule.Holds(_context.Rules, struck);
-                    }
-                }
-
-                if (!fell && hasOps)
-                {
-                    fell = _context.RunOperations(evt, "$.operations", struck, null);
-                }
-
-                if (fell)
-                {
-                    Fall(hitActor, null);
-                }
-                else if (dealt > 0 && !Over && _bodies.ContainsKey(body.Id))
-                {
-                    HandleMemberDamaged(body, placement, hitActor, null, dealt);
-                }
-            }
+            HurtByBlast(body, evt, linearFalloff ? Math.Clamp(1.0 - (dist / radius), 0.0, 1.0) : 1.0);
         }
     }
 

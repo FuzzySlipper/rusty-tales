@@ -5,7 +5,7 @@ using RustyTales.Kernel.Generation;
 
 namespace RustyTales.Core.Generation;
 
-/// <summary>The smoke and water of an emitted area: a source or a full tank at each feature <c>emit.flows</c> names.</summary>
+/// <summary>The smoke, water and fire of an emitted area: a source or a full tank at each feature <c>emit.flows</c> names.</summary>
 public static partial class GenEmitter
 {
     private const double SourceHeight = 0.5;
@@ -21,6 +21,7 @@ public static partial class GenEmitter
         JsonObject flows = Child(area, FlowsDomain.FieldName);
         EmitSources(byKind, "smoke", canvas, area, flows);
         EmitSources(byKind, "water", canvas, area, flows);
+        EmitSources(byKind, "fire", canvas, area, flows);
         if (!byKind.TryGetProperty("fills", out JsonElement fills))
         {
             return;
