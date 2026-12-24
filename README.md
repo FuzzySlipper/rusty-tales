@@ -335,7 +335,8 @@ away from the player runs as `scripts.simulations`: groups that Tales wakes when
 they are due (`tales module inspect <module> simulations`), and which can direct
 people until the player meets them. Scripts
 read the map through `world.cell`, `world.path`, `world.raycast`,
-`world.in_sight` and `world.nearby`, and `set_modifier`/`clear_modifier`
+`world.in_sight`, `world.nearby`, `world.air_at`, `world.water_at` and
+`world.seen_through`, and `set_modifier`/`clear_modifier`
 keep keyed runtime modifiers on stats, checks, prices, XP and loot.
 `tales module validate` generates a typed `scripts/out/tales.d.ts` from the
 registered domains and loaded definitions and compiles to git-ignored

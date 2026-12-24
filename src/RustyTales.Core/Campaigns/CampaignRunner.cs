@@ -152,6 +152,9 @@ public sealed partial class CampaignRunner
     /// <summary>Optional Engine-backed spatial collision host for continuous 3D areas.</summary>
     public ISpatialBackend? SpatialBackend { get; set; }
 
+    /// <summary>The smoke and water of the area on screen, while a host runs them (<see cref="Domains.Flows.FlowsDomain"/>).</summary>
+    public IAreaFlows? Flows { get; set; }
+
     /// <summary>
     /// The default controller for party combatants created by this runner.
     /// Automatic preserves the CLI's historical all-AI behaviour; Game sets
