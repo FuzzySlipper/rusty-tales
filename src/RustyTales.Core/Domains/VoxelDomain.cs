@@ -20,6 +20,9 @@ public sealed class VoxelDomain : ITalesDomain
     /// <summary>The area renderer kind.</summary>
     public const string Kind = "voxels";
 
+    /// <summary>Kilograms in a cubic metre of a surface that says nothing: light rubble, which floats.</summary>
+    public const float DefaultDensity = 700f;
+
     /// <summary>Optional wall-attachment support metadata shared by wall-mounted interactables, lights, and tactical bodies.</summary>
     public static ObjectKind WallMountFieldKind { get; } = new(
     [
@@ -39,6 +42,7 @@ public sealed class VoxelDomain : ITalesDomain
                 new("texture", new ReferenceKind("asset", "surface"), true, "The picture repeated across the surface (a surface slot: an image that tiles)."),
                 new("normal", new ReferenceKind("asset", "surface"), false, "Optional tangent-space normal map image asset (surface slot, loaded linear)."),
                 new("normal_scale", new NumberKind(), false, "Optional normal-map intensity (>= 0; defaults to 1)."),
+                new("density", new NumberKind(), false, $"What a cubic metre of it weighs in kilograms, for pieces broken off a breakable area: a crate's boards 300, brick 1800, steel plate 7800. Pieces lighter than water, 1000, float in an area's flows.water. Defaults to {DefaultDensity}."),
                 new("bump_strength", new NumberKind(), false, "Optional alias for normal_scale (>= 0; defaults to 1)."),
                 new("projection", new EnumKind(["planar", "triplanar"]), false, "UV projection mode: \"planar\" (default) or \"triplanar\" (box-projects from X/Y/Z planes by surface normal so steep terrain cliffs don't stretch planar UVs)."),
                 new("triplanar_sharpness", new NumberKind(), false, "Triplanar plane-blend exponent (>= 1; defaults to 4 when projection is \"triplanar\"). Higher values sharpen axis-plane transitions."),
@@ -125,6 +129,11 @@ public sealed class VoxelDomain : ITalesDomain
                 {
                     report($"{path}.{field}", $"{field} must be 0 or more.");
                 }
+            }
+
+            if (surface.Value.TryGetProperty("density", out JsonElement density) && density.GetDouble() <= 0)
+            {
+                report($"{path}.density", "density is a weight in kilograms, more than 0.");
             }
 
             if (surface.Value.TryGetProperty("triplanar_sharpness", out JsonElement ts) && ts.GetDouble() < 1)

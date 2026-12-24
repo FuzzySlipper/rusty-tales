@@ -6,6 +6,7 @@ using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -102,15 +103,23 @@ public sealed class EnvironmentalFx : IDisposable
         string buildKey = stamps.Count == 0
             ? areaKey
             : $"{areaKey}|{string.Join(";", stamps.Select(stamp => $"{stamp.Key}={stamp.Decal}"))}";
+        FlowState flows = FlowsDomain.StateOf(runner.State.Domains);
+        List<FlowSource> sources = [.. flows.SmokeIn(area).Concat<FlowSource>(flows.WaterIn(area)).Where(source => source.Fx is not null)];
+        if (sources.Count > 0)
+        {
+            buildKey += $"|{string.Join(";", sources.Select(source => $"{source.Fx}@{source.Box}"))}";
+        }
+
         if (_areaKey != buildKey)
         {
             ClearInstances();
             _areaKey = buildKey;
-            BuildInstances(rules, set, area, resolved, textureFor, stamps);
+            BuildInstances(rules, set, area, resolved, textureFor, stamps, sources);
         }
 
         Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
 
+        long now = runner.State.Clock.ElapsedMs;
         foreach (PlacedFx instance in _instances)
         {
             bool visible = instance.Kind switch
@@ -118,6 +127,7 @@ public sealed class EnvironmentalFx : IDisposable
                 InstanceKind.AreaAmbient => true,
                 InstanceKind.CellFx => !dark && runner.Grid.IsCellFxVisible(area, instance.CellIndex, instance.FxIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 InstanceKind.PropFx => !dark && runner.Grid.IsCellPropVisible(area, instance.CellIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
+                InstanceKind.FlowFx => sources[instance.FxIndex].RunsAt(now),
                 InstanceKind.ScriptDecal => !dark && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 _ => false,
             };
@@ -415,7 +425,8 @@ public sealed class EnvironmentalFx : IDisposable
         Definition area,
         ResolvedAreaAtmosphere resolved,
         Func<ModuleSet, Definition, RenderResource?> textureFor,
-        List<(string Key, ScriptDecal Decal)> stamps)
+        List<(string Key, ScriptDecal Decal)> stamps,
+        List<FlowSource> sources)
     {
         _emitterIds.Restart();
         _spriteIds.Restart();
@@ -518,6 +529,18 @@ public sealed class EnvironmentalFx : IDisposable
                 Vector3.Zero,
                 textureFor,
                 decalYaw: (float)stamp.Rotation));
+        }
+
+        for (int i = 0; i < sources.Count; i++)
+        {
+            if (rules.Find(DefinitionTypes.Fx, sources[i].Fx!, out _, area.Module) is not Definition fxDef)
+            {
+                continue;
+            }
+
+            FlowBox box = sources[i].Box;
+            Vector3 middle = new((float)box.X, (float)box.Z, (float)box.Y);
+            _instances.Add(BuildInstance(rules, set, fxDef, InstanceKind.FlowFx, cellIndex: -1, i, (int)box.X, (int)box.Y, middle, Vector3.Zero, textureFor));
         }
     }
 
@@ -707,6 +730,9 @@ public sealed class EnvironmentalFx : IDisposable
         CellFx,
         PropFx,
         ScriptDecal,
+
+        /// <summary>A smoke or water source of the area's flows, while it is on.</summary>
+        FlowFx,
     }
 
     /// <summary>An fx of the area showing, where it stands and what decides whether it shows.</summary>

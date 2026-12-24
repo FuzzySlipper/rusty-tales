@@ -6,6 +6,7 @@ using System.Globalization;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Flows;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -28,6 +29,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
+    private readonly Dictionary<uint, float> _densities = [];
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
     private string? _configuredMaterialSurfacesKey;
     private VoxelField? _field;
@@ -50,6 +52,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private VoxelScenePresentation? _scene;
     private ulong _nextDoorOffset;
     private VoxelBreaks? _breaks;
+    private VoxelFlows? _flows;
 
     /// <summary>The state's record of what fell, which this area was built with; another one (a load, a reset) builds it anew.</summary>
     private Dictionary<(int X, int Y, int Z), string?>? _falls;
@@ -211,6 +214,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             }
         }
 
+        RunFlows(ctx);
         ShowDoors(ctx, facts);
 
         AreaVoxels voxels = _voxels!;
@@ -236,6 +240,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     public void Step(float seconds)
     {
+        _flows?.Step();
         if (_breaks?.Step(seconds) == true)
         {
             _runner!.VoxelsChanged();
@@ -272,6 +277,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         _features = null;
         _falls = null;
+        _flows?.Dispose();
+        _flows = null;
         _breaks?.Dispose();
         _breaks = null;
         _scene?.Dispose();
@@ -295,6 +302,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _appliedDensityBrushes.Clear();
         _hasAppliedDensityEdits = false;
         _slots.Clear();
+        _densities.Clear();
         _surfaceConfigs.Clear();
         _configuredMaterialSurfacesKey = null;
         _areaKey = null;
@@ -438,10 +446,13 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         {
             _scene?.Dispose();
             _scene = null;
+            _flows?.Dispose();
+            _flows = null;
             _session?.Dispose();
             _session = null;
             _field = null;
             _slots.Clear();
+            _densities.Clear();
             _appliedDensityBrushes.Clear();
             _hasAppliedDensityEdits = false;
             CreateSpatialSession(ctx);
@@ -570,6 +581,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             Falls = falls!,
             NameOf = slot => _slots.First(entry => entry.Value == slot).Key.Name,
             SlotOf = name => Slot(VoxelBlock.Named(name)),
+            DensityOf = DensityOf,
             Standing = () => ctx.Runner.World.Occupants(ctx.Area.QualifiedId).Select(who => new Vector3((float)who.Pose.Point.X, (float)who.Pose.Point.Z, (float)who.Pose.Point.Y)),
         };
         if (_breaks is not null)
@@ -915,6 +927,48 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                     delta.Add(new VoxelEdit(VoxelEditKind.Set, new VoxelAddress(x, y, z), slot));
                 }
             });
+        }
+    }
+
+    /// <summary>What a cubic metre of a slot weighs: its sides' surface says.</summary>
+    private float DensityOf(uint slot)
+    {
+        if (!_densities.TryGetValue(slot, out float density))
+        {
+            string surface = _slots.First(entry => entry.Value == slot).Key.Sides;
+            density = _surfaceSet!.Json.GetProperty("surfaces").GetProperty(surface).TryGetProperty("density", out System.Text.Json.JsonElement json)
+                ? json.GetSingle()
+                : VoxelDomain.DefaultDensity;
+            _densities[slot] = density;
+        }
+
+        return density;
+    }
+
+    /// <summary>Runs the area's smoke and water, when it has them, through the voxels as they now stand and past the doors that are open.</summary>
+    private void RunFlows(GameAreaContext ctx)
+    {
+        if (_field is null || _session is null || AreaFlows.Of(ctx.Area) is null)
+        {
+            return;
+        }
+
+        if (_flows?.Runs(ctx.Runner, ctx.Area, _session) != true)
+        {
+            _flows?.Dispose();
+            _flows = new VoxelFlows(_engine, ctx.Runner, ctx.Area, _session, new VoxelAddress(0, VoxelField.Bottom, 0),
+                ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth));
+        }
+
+        HashSet<string> broken = ctx.Runner.State.Features.BrokenDoors;
+        _flows.ShutDoors(DoorsNow(ctx).Where(door => !door.IsOpen && !broken.Contains(door.EdgeKey)).Select(door =>
+        {
+            (Vector3 min, Vector3 max) = SlabOf(door);
+            return (door.EdgeKey, min, max);
+        }));
+        if (_breaks is not null)
+        {
+            _breaks.Water = _flows.Water;
         }
     }
 

@@ -273,7 +273,8 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return false;
         }
 
-        return GridSearch.CanSee(new AreaGrid(runner, area), start, end);
+        return GridSearch.CanSee(new AreaGrid(runner, area), start, end)
+            && !Flows.FlowsDomain.HiddenOnGrid(runner, area, (start.X, start.Y), (end.X, end.Y));
     }
 
     /// <summary>The cells a line from one cell's centre to another's crosses, up to the first one it can't see.</summary>
