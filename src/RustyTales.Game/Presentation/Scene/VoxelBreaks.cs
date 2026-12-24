@@ -7,6 +7,11 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
 
+/// <summary>Voxels of one kind side by side that a blast broke, and how they leave.</summary>
+/// <param name="Slot">What they are of, by material slot.</param>
+/// <param name="Middle">In the Engine's frame.</param>
+internal sealed record VoxelLump(VoxelAddress[] Voxels, uint Slot, Vector3 Middle, Vector3 Velocity);
+
 /// <summary>
 /// What falls in a breakable voxel area. Whatever a cut leaves without a hold on the floor leaves the scene as a voxel
 /// body and breaks up where it hits hard. Once it lies still, walking, shots and navigation meet it as they meet a wall:
@@ -118,8 +123,8 @@ internal sealed class VoxelBreaks : IDisposable
 
     public required Func<string, uint> SlotOf { get; init; }
 
-    /// <summary>Kilograms in a cubic metre of what a slot is made of.</summary>
-    public required Func<uint, float> DensityOf { get; init; }
+    /// <summary>What the slots are of, for what pieces of them weigh.</summary>
+    public required VoxelMatters Matters { get; init; }
 
     /// <summary>The place whose water pieces float in, sink in and drift with, or null.</summary>
     public VoxelPlace? Water { get; set; }
@@ -441,8 +446,8 @@ internal sealed class VoxelBreaks : IDisposable
 
     private VoxelBodyBindRequest Moving(VoxelBody body, bool swept)
     {
-        VoxelBodyBindRequest request = new(body, _world, Weigh(body));
-        return request with { Properties = request.Properties with { ContinuousCollision = swept } };
+        VoxelBodyBindRequest request = new(body, _world, VoxelDomain.DefaultDensity);
+        return request with { Properties = request.Properties with { ContinuousCollision = swept }, Weights = Matters.Table.Weights };
     }
 
     private float MassOf(VoxelBody body, int voxels) => Weigh(body) * voxels / (_resolution * _resolution * (float)_resolution);
@@ -456,7 +461,7 @@ internal sealed class VoxelBreaks : IDisposable
         {
             if (cell.MaterialSlot != 0)
             {
-                weight += DensityOf(cell.MaterialSlot);
+                weight += Matters.DensityOf(cell.MaterialSlot);
                 solid++;
             }
         }

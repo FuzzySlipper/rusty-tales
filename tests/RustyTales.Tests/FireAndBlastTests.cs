@@ -297,6 +297,7 @@ public sealed class FireAndBlastTests
     [InlineData("""{ "fire": { "hurts": { "from": 0, "operations": [] } } }""", null, null, "flows.fire.hurts.from")]
     [InlineData("""{ "fire": { "sources": [{ "id": "a", "pos": [0, 0, 0] }, { "id": "a", "pos": [1, 0, 0] }] } }""", null, null, "flows.fire.sources[1].id")]
     [InlineData("""{ "blasts": { "hurts": { "from": 50, "full": 20 } } }""", null, null, "flows.blasts.hurts")]
+    [InlineData("""{ "blasts": { "volume": -1 } }""", null, null, "flows.blasts.volume")]
     [InlineData(null, """{ "brick": { "texture": "brick", "stands": 0 }, "oak": { "texture": "brick" } }""", null, "surfaces.brick.stands")]
     [InlineData(null, """{ "brick": { "texture": "brick" }, "oak": { "texture": "brick", "burns": { "like": "timber", "chars": "ash" } } }""", null, "surfaces.oak.burns.chars")]
     [InlineData(null, """{ "brick": { "texture": "brick" }, "oak": { "texture": "brick", "burns": { "like": "steam" } } }""", null, "surfaces.oak.burns.like")]
@@ -314,15 +315,20 @@ public sealed class FireAndBlastTests
         const string wood = "oak", stone = "brick";
         Dictionary<VoxelBlock, uint> slots = [];
         uint wall = Slot(new VoxelBlock(wood)), floor = Slot(new VoxelBlock(stone, Top: wood)), ceiling = Slot(new VoxelBlock(wood, Bottom: stone));
-        VoxelMatters matters = new((Definition)((IDefinitionLookup)runner.Rules).Find("surface_set", "foundry:set")!, slots, Slot, _ => 1000, breakable: true);
-        matters.Follow();
+        VoxelMatters matters = new((Definition)((IDefinitionLookup)runner.Rules).Find("surface_set", "foundry:set")!, slots, Slot, breakable: true, burns: true);
 
-        Assert.Contains(matters.Blasts, matter => matter.MaterialSlot == wall);
-        Assert.DoesNotContain(matters.Blasts, matter => matter.MaterialSlot == floor || matter.MaterialSlot == ceiling);
-        Assert.DoesNotContain(matters.Fires, matter => matter.MaterialSlot == ceiling);
-        FireMatter burns = matters.Fires.Single(matter => matter.MaterialSlot == floor);
+        Assert.Equal((8000f, 600f), (matters[wall].Breaks.Pressure, matters[wall].Breaks.Density));
+        Assert.Equal((default, default), (matters[floor].Breaks, matters[ceiling].Breaks));
+        Assert.Equal(default, matters[ceiling].Burns);
+        FireMatter burns = matters[floor].Burns;
         Assert.Equal(new VoxelBlock("coal", Top: "coal"), slots.Single(entry => entry.Value == burns.CharSlot).Key);
-        Assert.Equal((FireRemains.Same, FireRemains.Nothing), (burns.Remains, matters.Fires.Single(matter => matter.MaterialSlot == wall).Remains));
+        Assert.Equal((FireRemains.Same, FireRemains.Nothing), (burns.Remains, matters[wall].Burns.Remains));
+
+        // The slots of char are in the table with the rest, and what conducts weighs what its surface says.
+        uint girder = Slot(new VoxelBlock("iron"));
+        Assert.Equal((300f, 7800f), (matters.DensityOf(matters[wall].Burns.CharSlot), matters.DensityOf(girder)));
+        Assert.Equal([girder], matters.Table.Conducting);
+        Assert.Equal(slots.Count, (int)matters.Count);
 
         uint Slot(VoxelBlock block) => slots.TryGetValue(block, out uint slot) ? slot : slots[block] = (uint)slots.Count + 1;
     });

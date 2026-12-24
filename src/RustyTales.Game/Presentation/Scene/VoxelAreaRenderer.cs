@@ -29,7 +29,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
-    private readonly Dictionary<uint, float> _densities = [];
+    private VoxelMatters? _matters;
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
     private string? _configuredMaterialSurfacesKey;
     private VoxelField? _field;
@@ -136,7 +136,6 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _engine = services.Engine;
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
-        _flashId = services.Ids.Lights.Reserve(1)[0];
         _sounds = services.Sounds;
     }
 
@@ -313,7 +312,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _hasAppliedDensityEdits = false;
         _slots.Clear();
         _boundSlots = 0;
-        _densities.Clear();
+        _matters = null;
         _surfaceConfigs.Clear();
         _configuredMaterialSurfacesKey = null;
         _areaKey = null;
@@ -464,7 +463,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             _field = null;
             _slots.Clear();
             _boundSlots = 0;
-            _densities.Clear();
+            _matters = null;
             _appliedDensityBrushes.Clear();
             _hasAppliedDensityEdits = false;
             CreateSpatialSession(ctx);
@@ -593,7 +592,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             Falls = falls!,
             NameOf = NameOf,
             SlotOf = name => Slot(VoxelBlock.Named(name)),
-            DensityOf = DensityOf,
+            Matters = SlotMatters,
             Standing = () => ctx.Runner.World.Occupants(ctx.Area.QualifiedId).Select(who => new Vector3((float)who.Pose.Point.X, (float)who.Pose.Point.Z, (float)who.Pose.Point.Y)),
         };
         if (_breaks is not null)
@@ -939,20 +938,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>What a cubic metre of a slot weighs: its sides' surface says.</summary>
-    private float DensityOf(uint slot)
-    {
-        if (!_densities.TryGetValue(slot, out float density))
-        {
-            string surface = _slots.First(entry => entry.Value == slot).Key.Sides;
-            density = _surfaceSet!.Json.GetProperty("surfaces").GetProperty(surface).TryGetProperty("density", out System.Text.Json.JsonElement json)
-                ? json.GetSingle()
-                : VoxelDomain.DefaultDensity;
-            _densities[slot] = density;
-        }
-
-        return density;
-    }
+    /// <summary>What the slots in use are of.</summary>
+    private VoxelMatters SlotMatters => _matters ??= new VoxelMatters(_surfaceSet!, _slots, Slot, _voxels!.Breakable && !_ownsSession, AreaFlows.Of(_shown!.Area)?.Fire is not null);
 
     private List<VoxelDoorSpec> DoorsNow(GameAreaContext ctx) => VoxelArchitecture.DoorsOf(
         _voxels!,
@@ -1109,6 +1096,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         // A slot is given out to a block some voxel or density brush uses, and to each surface with a shape of its own.
         SyncMaterialSurfaces();
+        SlotMatters.Follow();
         VoxelBlock[] used = [.. _slots.Keys];
         _boundSlots = used.Length;
 

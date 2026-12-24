@@ -28,7 +28,8 @@ internal static class SurfaceImpacts
         }
     }
 
-    private static ImpactMaterial Sounding(SurfaceSounds sounds) => new ImpactMaterial(0, SoundOf(sounds.Like)) with
+    /// <summary>What sounds as a surface says it does, without a number.</summary>
+    public static ImpactMaterial Sounding(SurfaceSounds sounds) => new ImpactMaterial(0, SoundOf(sounds.Like)) with
     {
         Pitch = (float)sounds.Pitch,
         Ring = (float)sounds.Ring,

@@ -69,6 +69,7 @@ internal static class Blows
         new ObjectKind(
         [
             new("throws", new NumberKind(), false, $"How many times as hard as it would one throws loose things and people (default {AreaFlows.DefaultThrows})."),
+            new("volume", new NumberKind(), false, "How loud a charge bangs (default 1). It bangs by itself, deeper and longer the more it is, late over a distance and dull through walls. 0 is silent, for a module that plays a sound of its own on the blast event."),
             new("hurts", new ObjectKind(
             [
                 new("from", new NumberKind(), false, $"The kilopascals over the air outside from which a front hurts (default {AreaFlows.DefaultBlastHurts}, which knocks down)."),
@@ -125,6 +126,11 @@ internal static class Blows
         if (blasts.OptionalDouble("throws") is < 0)
         {
             problem("$.flows.blasts.throws", "throws is 0 (nothing is thrown) or more.");
+        }
+
+        if (blasts.OptionalDouble("volume") is < 0)
+        {
+            problem("$.flows.blasts.volume", "volume is 0 (silent) or more.");
         }
 
         if (blasts.TryGetProperty("hurts", out JsonElement hurts) && (hurts.OptionalDouble("full") ?? AreaFlows.DefaultBlastFull) <= (hurts.OptionalDouble("from") ?? AreaFlows.DefaultBlastHurts))

@@ -224,9 +224,11 @@ counts as a metre.
 What a surface does stands with it on `surface_set.surfaces.<name>`, beside
 `density` (`SurfaceMatter.cs`): `burns` says that it catches fire, how long it
 lasts and which surface it leaves behind; `stands` the pressure that one voxel of
-it stands; `conducts` that a current runs in it. `VoxelMatters.cs` hands these to
-the Engine for each voxel slot. On a floor its own surface counts, not that of the
-wall beside it.
+it stands; `conducts` that a current runs in it. `VoxelMatters.cs` makes one Engine
+material of all that a surface says, `sounds` and `density` too, for each voxel slot,
+and fire, blasts, heat, shocks, sounds and falling pieces all go by that table. How a
+wall takes up warmth and what flies of it as it breaks follow from what it burns or
+sounds `like`. On a floor its own surface counts, not that of the wall beside it.
 
 `sounds` says what a surface sounds like (`SurfaceSounds.cs`): `like` wood, stone,
 brick, metal, glass, bone or earth, tuned by `pitch`, `ring`, `brightness`, `volume`
@@ -238,6 +240,12 @@ what went of it (`VoxelAreaRenderer.Sounds.cs`). Fire takes voxels without a blo
 surface without `sounds` is silent, and an area without any costs nothing. Leave them out
 of a `scorch_surface`: what it marked then goes on sounding as before. Footsteps stay
 with `sound_cue.footstep`.
+
+While a voxel area is seen in first person, its voxels and shut doors stand between
+what sounds in it and the ear (`SceneView.HearThrough`): bangs, blows and the area's
+and prefabs' looping sounds are dull behind a wall, come round through doorways and
+echo as the room does. A shut door is thin, so it makes them quieter but hardly duller.
+A looping sound with `acoustics` `dry` is left as it is, and so is every one-shot clip.
 
 The operation `strike`, in an event or a script, sounds one blow that nothing in the
 area makes: a mesh prop that breaks, a casing on the floor. It takes `pos`, `kilograms`,
@@ -256,13 +264,15 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
 - **Charges** (`Blows.cs`, `VoxelBlasts.cs`). A `blast` event with a `charge`
   sets it off where the area has `flows.blasts`: a front runs through the rooms
   and breaks what does not stand it, shut doors with it, and `blasts.hurts` says
-  how its pressure turns into the event's damage. Floors and ceilings stand
+  how its pressure turns into the event's damage. The Engine draws and sounds it:
+  a charge bangs by itself, so its event needs no `sound`. `blasts.volume` says how
+  loud, 0 for a module that plays a clip of its own. Floors and ceilings stand
   whatever comes, and of a wall over four voxels thick only the face goes. With
-  `lights` it throws burning fuel about, which burns once the front is past. The front and the damage come
-  some moments after the event, as `blast_hit` facts and the `flows.blast_hit`
-  hook. In a continuous area the wind behind the front throws bodies. A locked
-  door stands unless it says `"blasts": true`. Everywhere else, and in `tales
-  play`, the same event hurts by its `radius`.
+  `lights` it throws burning fuel about, which burns once the front is past. The
+  front and the damage come some moments after the event, as `blast_hit` facts and
+  the `flows.blast_hit` hook. In a continuous area the wind behind the front throws
+  bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
+  in `tales play`, the same event hurts by its `radius`.
 - **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
   a point through water and what `conducts`, and run operations on everyone it
   comes to.
