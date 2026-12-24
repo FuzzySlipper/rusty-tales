@@ -1004,10 +1004,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             return;
         }
 
-        // A slot is only given out to a block some voxel or density brush uses.
-        HashSet<VoxelBlock> used = [.. _slots.Keys];
-
+        // A slot is given out to a block some voxel or density brush uses, and to each surface with a shape of its own.
         SyncMaterialSurfaces();
+        VoxelBlock[] used = [.. _slots.Keys];
 
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))
