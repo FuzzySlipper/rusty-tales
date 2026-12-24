@@ -961,7 +961,7 @@ public sealed class DelverAndRespawnTests
             double raisedGround = contWorld.Ground(new WorldPoint("vox-camp:vault", 2.5, 0.5, 0.5));
             Assert.Equal(0.25, raisedGround, 3);
 
-            // Part B: GenEmitter emits valid voxels + continuous interactables + place_mesh.lights + 3D tactics bodies!
+            // Part B: GenEmitter emits valid voxels + continuous interactables + lights + 3D tactics bodies!
             Definition gen = rules.Find(DefinitionTypes.Generator, "vox-camp:delve_gen", out _)!;
             GenResult generated = GeneratorRunner.Run(rules, new GenRequest(gen, Seed: 42), DeterministicRandom.Shared);
             JsonObject emittedArea = GenEmitter.Area(gen, generated.Canvas, "delve_floor_1");
@@ -972,8 +972,8 @@ public sealed class DelverAndRespawnTests
             Assert.NotNull(emittedArea["interactables"]);
             Assert.Single(emittedArea["interactables"]!.AsArray());
             Assert.Equal(3, emittedArea["interactables"]![0]!["pos"]!.AsArray().Count);
-            Assert.NotNull(emittedArea["place_mesh"]?["lights"]);
-            Assert.Equal(2, emittedArea["place_mesh"]!["lights"]!.AsArray().Count);
+            Assert.Null(emittedArea["place_mesh"]);
+            Assert.Equal(2, emittedArea["lights"]!.AsArray().Count);
             Assert.NotNull(emittedTactics);
             JsonObject foeBody = emittedTactics!["bodies"]!.AsArray()
                 .Select(n => n!.AsObject())

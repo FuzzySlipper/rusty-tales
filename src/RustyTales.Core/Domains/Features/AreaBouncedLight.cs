@@ -121,7 +121,9 @@ public sealed record AreaBouncedLight(SpatialVec3 Min, SpatialVec3 Max, double S
                 : null;
         }
 
-        return renderer == PlaceMeshDomain.Kind && placeMesh?.Invoke() is CompiledPlaceMesh mesh ? (mesh.BoundsMin, mesh.BoundsMax) : null;
+        return renderer == PlaceMeshDomain.Kind && area.TryGetProperty("place_mesh", out _) && placeMesh?.Invoke() is CompiledPlaceMesh mesh
+            ? (mesh.BoundsMin, mesh.BoundsMax)
+            : null;
     }
 
     private static (int Width, int Height) SizeOf(AreaMap map) => (map.Width, map.Height);

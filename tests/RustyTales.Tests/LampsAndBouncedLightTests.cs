@@ -134,7 +134,7 @@ public sealed class LampsAndBouncedLightTests
     {
         using TempModules scratch = new();
         Definition works = Valid(WriteFoundry(scratch), scratch).Rules!.OfType(DefinitionTypes.Area).Single();
-        JsonElement[] lamps = [.. works.Json.GetProperty("place_mesh").GetProperty("lights").EnumerateArray()];
+        JsonElement[] lamps = [.. works.Json.GetProperty("lights").EnumerateArray()];
 
         // 20 voxels of 8 to a cell in the hall, 28 over the vat; the floor's own height plays no part.
         Assert.Equal(["[2.5,2.5,2.25]", "[6.5,2.5,3.25]"], lamps.Select(lamp => lamp.GetProperty("pos").GetRawText()));
@@ -146,17 +146,17 @@ public sealed class LampsAndBouncedLightTests
             Assert.False(lamp.TryGetProperty("mount", out _) || lamp.TryGetProperty("drop", out _));
         });
 
-        // Edge walls stand one cell high, and a lamp hangs a tenth of that lower unless it says.
+        // Edge walls, which draw an area that names no renderer, stand one cell high, and a lamp hangs a tenth of that lower unless it says.
         using TempModules other = new();
-        Definition vault = Valid(WriteFoundry(other, renderer: "edge_walls", drop: null), other).Rules!.OfType(DefinitionTypes.Area).Single();
-        Assert.All(vault.Json.GetProperty("place_mesh").GetProperty("lights").EnumerateArray(), lamp => Assert.Equal(0.9, lamp.GetProperty("pos")[2].GetDouble()));
+        Definition vault = Valid(WriteFoundry(other, renderer: null, drop: null), other).Rules!.OfType(DefinitionTypes.Area).Single();
+        Assert.All(vault.Json.GetProperty("lights").EnumerateArray(), lamp => Assert.Equal(0.9, lamp.GetProperty("pos")[2].GetDouble()));
     }
 
     [Fact]
     public void AGeneratorsMistakenLampsAndProbesAreFoundWithoutRunningIt()
     {
         using TempModules scratch = new();
-        ModuleSet set = ModuleLoader.Load(WriteFoundry(scratch, renderer: null, drop: -1, angle: 0, bounced: """{ "spacing": 9, "bounces": 5 }"""), [scratch.Root]);
+        ModuleSet set = ModuleLoader.Load(WriteFoundry(scratch, renderer: "place_mesh", drop: -1, angle: 0, bounced: """{ "spacing": 9, "bounces": 5 }"""), [scratch.Root]);
         AssertProblem(set, "$.emit.lights.lamp.mount", "\"renderer\": \"voxels\" or \"edge_walls\"");
         AssertProblem(set, "$.emit.lights.lamp.drop", "0 or more");
         AssertProblem(set, "$.emit.lights.lamp.angle", "above 0");

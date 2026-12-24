@@ -799,12 +799,12 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        // Emitted lights are the area's place_mesh.lights, so an area that has them and names no renderer is a place_mesh.
+        // What RendererKinds.AreaKindOf says of the area it makes.
         JsonElement? area = emit.TryGetProperty("area", out JsonElement areaEl) ? areaEl : null;
-        bool lit = emit.TryGetProperty("lights", out JsonElement lights);
+        bool placed = area?.TryGetProperty("place_mesh", out _) == true;
         string renderer = area?.OptionalText("renderer")
-            ?? (overhead ? RendererKinds.Tilemap : lit ? PlaceMeshDomain.Kind : RendererKinds.EdgeWalls);
-        if (lit)
+            ?? (overhead ? RendererKinds.Tilemap : placed ? PlaceMeshDomain.Kind : RendererKinds.EdgeWalls);
+        if (emit.TryGetProperty("lights", out JsonElement lights))
         {
             CheckEmittedLights(generator, lights, renderer);
         }

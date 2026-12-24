@@ -1,8 +1,11 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Presentation;
 using static RustyTales.Tests.TempModules;
 
 namespace RustyTales.Tests;
@@ -268,6 +271,87 @@ public sealed class GeneratedPlayTests
         Assert.True(c2 == 0, o2);
         Assert.Contains("drone_1", o2, StringComparison.Ordinal);
         Assert.Contains("drone_2", o2, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_generated_dungeon_with_lamps_and_no_renderer_shows_its_walls_and_its_lamps()
+    {
+        using TempModules modules = new();
+        string tacticsFixtures = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "tactics");
+        string campaign = modules.Manifest("lamp-camp", $$"""
+            {
+              "format": 1,
+              "id": "lamp-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Lamps",
+              "provenance": "Original test fixture.",
+              "requires": [{{Require("tactics-rules", "*")}}, {{Require("placeholder-art", "*")}}],
+              "scripts": { "files": ["scripts/lamps.ts"] }
+            }
+            """);
+        const string Look = """command("lamplight", () => { say([1.5, 6.5].map((x) => light_at(x, 1.5) > 0.5 ? "light" : "dark").join(" ")); });""";
+        modules.Write("lamp-camp/scripts/lamps.ts", Look);
+        modules.Write("lamp-camp/scripts/out/lamps.js", Look);
+        modules.Write("lamp-camp/cellar.json", """
+            {
+              "type": "generator",
+              "id": "cellar",
+              "size": [9, 3],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "layers": [
+                { "id": "hall", "step": "fill", "terrain": "floor", "where": "cell.y == 1 and cell.x >= 1 and cell.x <= 7" },
+                { "id": "entry", "step": "place", "feature": "entry", "where": "cell.x == 1 and cell.y == 1" },
+                { "id": "lamp", "step": "place", "feature": "lamp", "where": "cell.x == 6 and cell.y == 1" }
+              ],
+              "emit": {
+                "view": "first_person",
+                "area": { "name": "Cellar", "lighting": { "ambient": 0.1 } },
+                "entries": { "start": "entry" },
+                "lights": { "lamp": { "color": "#ffaa44", "intensity": 2.0, "range": 3.0, "height": 0.8 } }
+              }
+            }
+            """);
+        modules.Write("lamp-camp/campaign.json", """
+            [
+              { "type": "area", "id": "hub", "name": "Cellar", "generate": { "generator": "cellar", "seed": 2, "instance": "hub" } },
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "might": 12 },
+                "progression": { "creation": "tactics-rules:standard", "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "campaign",
+                "id": "lamp_camp",
+                "name": "Lamps",
+                "start": { "area": "hub", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["ada"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campaign, [tacticsFixtures, FirstPartyModules]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        Definition hub = set.Rules!.Find(DefinitionTypes.Area, "lamp-camp:hub", out _)!;
+        Assert.Equal(RendererKinds.EdgeWalls, RendererKinds.AreaKindOf(hub));
+
+        Definition start = set.Rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, start, CampaignRunner.StartingParty(set.Rules, start)!, 2));
+        runner.Begin(DeterministicRandom.Shared);
+        AreaLight lamp = Assert.Single(PlaceMeshDomain.ActiveLights(runner, hub));
+        Assert.Equal((6.5f, 1.5f), (lamp.Position.X, lamp.Position.Z));
+
+        // The rules see by the same lamp, until it is put out.
+        Assert.Contains("dark light", Say("lamplight"), StringComparison.Ordinal);
+        Say($"light {lamp.Id} off");
+        Assert.Empty(PlaceMeshDomain.ActiveLights(runner, hub));
+        Assert.Contains("dark dark", Say("lamplight"), StringComparison.Ordinal);
+
+        string Say(string command) => string.Join("\n", runner.Execute(command, DeterministicRandom.Shared).Select(fact => fact.Describe()));
     }
 
     [Fact]

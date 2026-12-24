@@ -271,9 +271,14 @@ public sealed class VoxelDressing
             Take(things);
         }
 
-        if (area.Json.TryGetProperty("place_mesh", out JsonElement placed) && placed.TryGetProperty("lights", out JsonElement lights))
+        if (area.Json.TryGetProperty("lights", out JsonElement lights))
         {
             Take(lights);
+        }
+
+        if (area.Json.TryGetProperty("place_mesh", out JsonElement placed) && placed.TryGetProperty("lights", out JsonElement placedLights))
+        {
+            Take(placedLights);
         }
 
         return mounted;

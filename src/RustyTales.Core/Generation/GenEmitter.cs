@@ -678,10 +678,10 @@ public static partial class GenEmitter
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         Dictionary<string, int> counts = new(StringComparer.Ordinal);
 
-        JsonObject placeMesh = area["place_mesh"] as JsonObject ?? new JsonObject();
-        JsonArray list = placeMesh["lights"] as JsonArray ?? [];
+        // The area's own list, which every renderer shows: a place_mesh block would change which renderer draws the area.
+        JsonArray list = area["lights"] as JsonArray ?? [];
         HashSet<string> usedIds = new(StringComparer.Ordinal);
-        foreach (JsonNode? existing in list)
+        foreach (JsonNode? existing in list.Concat(area["place_mesh"]?["lights"] as JsonArray ?? []))
         {
             if (existing is JsonObject obj && obj["id"]?.GetValue<string>() is string existingId)
             {
@@ -742,8 +742,7 @@ public static partial class GenEmitter
 
         if (list.Count > 0)
         {
-            placeMesh["lights"] = list;
-            area["place_mesh"] = placeMesh;
+            area["lights"] = list;
         }
     }
 
