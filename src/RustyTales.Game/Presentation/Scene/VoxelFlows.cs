@@ -276,9 +276,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>The water's materials and the spray where it strikes.</summary>
     private sealed class WaterLook : IDisposable
     {
-        private const float Roughness = 0.06f, Alpha = 0.5f, FallRoughness = 0.3f, FallAlpha = 0.8f;
-        private const float RippleScale = 0.35f, Bends = 0.35f, DepthScale = 2f, FoamScale = 0.7f, RippleRepeat = 2f, Shoreline = 0.08f;
-        private const float ShallowOver = 2.4f, FallOver = 3f;
+        private const float Roughness = 0.25f, Alpha = 0.5f, FallRoughness = 0.38f, FallAlpha = 0.55f;
+        private const float RippleScale = 0.35f, FallRippleScale = 0.9f, Bends = 0.35f, DepthScale = 2f, FoamScale = 0.7f, RippleRepeat = 2f, Shoreline = 0.08f;
+        private const float ShallowOver = 2.4f, FallOver = 1.5f;
 
         private const long SprayEveryMs = 66;
         private const float LeastFlow = 0.01f, DropsPerFlow = 14f, MostDrops = 9f, Bounce = 0.22f, SprayLife = 0.7f, DropSmall = 0.05f, DropGrown = 0.34f, OverFloor = 0.05f, DropFall = -4f;
@@ -300,12 +300,12 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             Vector3 deep = Linear(rules.Color) / ShallowOver;
             Color Of(Vector3 color) => new(Math.Min(1, color.X), Math.Min(1, color.Y), Math.Min(1, color.Z), 1);
             Vector3 through = Vector3.Normalize(deep + new Vector3(1e-3f)) * 0.5f + new Vector3(0.25f);
-            Surface = Make(Roughness, Alpha, both: true, new MaterialWater(
+            Surface = Make(Roughness, Alpha, RippleScale, both: true, new MaterialWater(
                 Of(deep * ShallowOver), Of(deep), DepthScale, Shoreline, FoamScale, new(0.03f, 0.02f), new(0.05f, 0.03f), new(-0.02f, 0.04f), RippleRepeat,
                 _foam, _ripples, Of(through), (float)rules.Clear, Bends));
 
             // A fall is closed all round: drawn from both sides its back would show through its front.
-            Falls = Make(FallRoughness, FallAlpha, both: false, new MaterialWater(
+            Falls = Make(FallRoughness, FallAlpha, FallRippleScale, both: false, new MaterialWater(
                 Of(deep * ShallowOver * FallOver), Of(deep * ShallowOver), DepthScale, 0, 1, default, new(0, 0.9f), new(0, 0.6f), RippleRepeat,
                 default, _ripples, Of(through), (float)rules.Clear, Bends));
         }
@@ -366,11 +366,11 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _drop.Dispose();
         }
 
-        private Material Make(float roughness, float alpha, bool both, MaterialWater water) =>
+        private Material Make(float roughness, float alpha, float ripples, bool both, MaterialWater water) =>
             _engine.Graphics.CreateMaterial(new MaterialRequest(new Color(1, 1, 1, alpha), default(RenderResourceReference), roughness, new Color(1, 1, 1, 1), Vector3.Zero, 0, both, MaterialAlphaMode.Blend, 0) with
             {
                 NormalMap = _ripples,
-                NormalScale = RippleScale,
+                NormalScale = ripples,
                 Water = water,
             });
 
