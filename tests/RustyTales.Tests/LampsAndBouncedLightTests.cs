@@ -354,7 +354,7 @@ public sealed class LampsAndBouncedLightTests
     public void ACampaignsRendererOptionsGoBackToTheGamesOwnWithoutIt()
     {
         using TempModules scratch = new();
-        Definition all = Campaign(scratch, "all", """{ "shadows": true, "shadow_budget": 24, "steady_sun_shadows": false, "ambient_occlusion": "screen_space", "ambient_occlusion_strength": 1, "ambient_occlusion_radius": 0.45, "antialiasing": "temporal" }""");
+        Definition all = Campaign(scratch, "all", """{ "shadows": true, "shadow_budget": 24, "steady_sun_shadows": false, "gpu_culling": true, "ambient_occlusion": "screen_space", "ambient_occlusion_strength": 1, "ambient_occlusion_radius": 0.45, "antialiasing": "temporal" }""");
         Definition some = Campaign(scratch, "some", """{ "antialiasing": "off" }""");
         Definition someReloaded = Campaign(scratch, "some", """{ "shadows": true }""");
         using EngineTestHost host = EngineTestHost.Create();
@@ -379,6 +379,7 @@ public sealed class LampsAndBouncedLightTests
                     Shadows = true,
                     ShadowBudget = 24,
                     SteadySunShadows = false,
+                    GpuCulling = true,
                     AmbientOcclusion = AmbientOcclusionMode.ScreenSpace,
                     AmbientOcclusionStrength = 1f,
                     AmbientOcclusionRadius = 0.45f,

@@ -348,7 +348,7 @@ Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
 `atmosphere`), and FX and prefabs have light layers of their own. Any of
 these lights casts shadows when it says `shadows`, and only while the
 renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
-`rendering` (shadows, ambient occlusion, antialiasing) through
+`rendering` (shadows, GPU culling, ambient occlusion, antialiasing) through
 `RendererSettings.Set` when a campaign opens, over what the game itself asked
 for before, which is what holds again without a campaign and where one says
 nothing. The player's choices in the Engine video options panel, mounted in the

@@ -146,6 +146,7 @@ public sealed class SceneLights : IDisposable
         "shadows" => settings with { Shadows = value.GetBoolean() },
         "shadow_budget" => settings with { ShadowBudget = value.GetUInt32() },
         "steady_sun_shadows" => settings with { SteadySunShadows = value.GetBoolean() },
+        "gpu_culling" => settings with { GpuCulling = value.GetBoolean() },
         "ambient_occlusion" => settings with { AmbientOcclusion = value.GetString() == "screen_space" ? AmbientOcclusionMode.ScreenSpace : AmbientOcclusionMode.Disabled },
         "ambient_occlusion_strength" => settings with { AmbientOcclusionStrength = value.GetSingle() },
         "ambient_occlusion_radius" => settings with { AmbientOcclusionRadius = value.GetSingle() },
