@@ -24,7 +24,12 @@ public sealed class FxRecipeTests
     {
         FxRecipe recipe = Parse("""
             {
-              "particles": [{}, { "mode": "burst", "lit": false }],
+              "particles": [
+                {},
+                { "mode": "burst", "lit": false },
+                { "blend": "additive" },
+                { "blend": "additive", "lit": true }
+              ],
               "sprites": [{ "asset": "art:x" }, { "asset": "art:x", "emission_color": "#ffffff" }],
               "lights": [{ "color": "#ffffff" }],
               "decals": [{ "asset": "art:x", "emission": "#ffffff" }]
@@ -39,6 +44,8 @@ public sealed class FxRecipeTests
         Assert.True(loop.Lit);
         Assert.Equal((0f, 12u), (recipe.Particles[1].Rate, recipe.Particles[1].BurstCount));
         Assert.False(recipe.Particles[1].Lit);
+        Assert.False(recipe.Particles[2].Lit);
+        Assert.True(recipe.Particles[3].Lit);
 
         Assert.Equal((0.75f, BillboardMode.Cylindrical, 0f), (recipe.Sprites[0].Height, recipe.Sprites[0].Billboard, recipe.Sprites[0].EmissionIntensity));
         Assert.Equal(1f, recipe.Sprites[1].EmissionIntensity);

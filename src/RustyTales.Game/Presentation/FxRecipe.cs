@@ -67,6 +67,7 @@ internal sealed record FxRecipe(
         (float lifeMin, float lifeMax) = json.TryGetProperty("lifetime", out JsonElement life)
             ? ((float)life[0].GetDouble(), (float)life[1].GetDouble())
             : (0.6f, 1.2f);
+        bool additive = Is(json, "blend", "additive");
         return new FxParticleLayer
         {
             Burst = burst,
@@ -85,10 +86,10 @@ internal sealed record FxRecipe(
             Acceleration = EnvironmentalFx.OptionalVec3(json, "acceleration", Vector3.Zero),
             Offset = EnvironmentalFx.OptionalVec3(json, "offset", Vector3.Zero),
             SizeMode = Is(json, "size_mode", "screen") ? PresentationParticleSizeMode.Screen : PresentationParticleSizeMode.World,
-            Blend = Is(json, "blend", "additive") ? PresentationParticleBlendMode.Additive : PresentationParticleBlendMode.Alpha,
+            Blend = additive ? PresentationParticleBlendMode.Additive : PresentationParticleBlendMode.Alpha,
             Softness = EnvironmentalFx.OptionalFloat(json, "softness", 0f),
             Backdrop = EnvironmentalFx.OptionalBool(json, "backdrop", false),
-            Lit = EnvironmentalFx.OptionalBool(json, "lit", true),
+            Lit = EnvironmentalFx.OptionalBool(json, "lit", !additive),
             SizeCurve = SizeCurve(json),
             ColorCurve = ColorCurve(json),
         };

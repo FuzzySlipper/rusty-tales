@@ -37,7 +37,7 @@ public static partial class DefinitionTypes
         new("blend", new EnumKind(["alpha", "additive"]), false, "How billboard particles blend into the frame: \"alpha\" (default) or \"additive\" (fire/sparks/magic)."),
         new("softness", new NumberKind(), false, "Depth softness fade distance in metres (>= 0; 0 keeps a hard depth edge)."),
         new("backdrop", new BooleanKind(), false, "If true, draws the particles in the backdrop layer."),
-        new("lit", new BooleanKind(), false, "Whether scene lights illuminate the particles (defaults to true; set false for unlit/emissive effects)."),
+        new("lit", new BooleanKind(), false, "Whether scene lights illuminate the particles (defaults to false when blend is \"additive\" so glows stay bright in the dark, and true otherwise)."),
         new("size_curve", new ListKind(FxScalarKeyKind), false, "Size keyframes over normalized particle age (0..1, in non-decreasing age order; defaults to shrinking from 0.08 to 0.01)."),
         new("color_curve", new ListKind(FxColorKeyKind), false, "Color/alpha keyframes over normalized particle age (0..1, in non-decreasing age order; defaults to white fading out)."),
     ]);
