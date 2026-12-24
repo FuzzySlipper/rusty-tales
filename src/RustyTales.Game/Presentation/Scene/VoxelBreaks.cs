@@ -48,14 +48,18 @@ internal sealed class VoxelBreaks : IDisposable
     private readonly int _resolution;
     private readonly int[,] _floor;
     private readonly int[,] _cap;
+
+    /// <summary>What holds a piece up: each map cell's floor, and the area's outer cells over their whole height.</summary>
+    private readonly VoxelBodySceneRegion[] _ground;
+
+    /// <summary>What is at or over the ceiling. It neither falls nor holds anything.</summary>
+    private readonly VoxelBodySceneRegion[] _above;
+
     private readonly DynamicsWorld _world;
     private readonly List<Falling> _falling = [];
     private readonly List<Lying> _lying = [];
     private ulong _nextPart = FirstPart;
     private uint _stepsSinceBind;
-    private readonly ulong[] _seen;
-    private readonly ulong[] _run;
-    private readonly List<int> _touched = [];
     private readonly Random _random = new(12277);
     private VoxelBodyPresentation? _look;
     private bool _collisionMoved = true;
@@ -82,10 +86,9 @@ internal sealed class VoxelBreaks : IDisposable
         _field = field;
         _resolution = voxels.Resolution;
         (_floor, _cap) = voxels.BreakableHolds();
+        _ground = Regions(_floor, floor => (VoxelField.Bottom, Math.Min(floor, field.Top)));
+        _above = Regions(_cap, cap => (cap, field.Top));
         _world = engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0, Gravity, 0)));
-        int places = field.Width * field.Depth * (field.Top - VoxelField.Bottom);
-        _seen = new ulong[(places >> 6) + 1];
-        _run = new ulong[(places >> 6) + 1];
     }
 
     /// <summary>Who stands where, as feet and height, so nothing comes to rest inside anyone.</summary>
@@ -275,24 +278,8 @@ internal sealed class VoxelBreaks : IDisposable
         }
 
         middle = ((middle / Math.Max(1, cleared.Count)) + new Vector3(0.5f)) / _resolution;
-        List<List<VoxelAddress>> loose = [];
-        foreach (VoxelAddress at in cleared)
-        {
-            (int x, int y, int z) = ((int)at.X, (int)at.Y, (int)at.Z);
-            Follow(x, y + 1, z, loose);
-            Follow(x + 1, y, z, loose);
-            Follow(x - 1, y, z, loose);
-            Follow(x, y, z + 1, loose);
-            Follow(x, y, z - 1, loose);
-            Follow(x, y - 1, z, loose);
-        }
-
-        foreach (int index in _touched)
-        {
-            _seen[index >> 6] = 0;
-        }
-
-        _touched.Clear();
+        VoxelLooseResult found = _engine.Voxel.FindLoose(new VoxelLooseRequest(_session, cleared.ToArray(), default, _ground, default, _above, default, 0));
+        List<VoxelAddress[]> loose = [.. found.Pieces.ToArray().Select(piece => found.VoxelsOf(piece).ToArray())];
         VoxelAreaRenderer.Costs["break.search_ms"] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         VoxelAreaRenderer.Costs["break.search_worst_ms"] = Math.Max(VoxelAreaRenderer.Costs.GetValueOrDefault("break.search_worst_ms"), VoxelAreaRenderer.Costs["break.search_ms"]);
         if (loose.Count == 0)
@@ -303,7 +290,7 @@ internal sealed class VoxelBreaks : IDisposable
         started = Stopwatch.GetTimestamp();
         double dust = SmallestPiece * _resolution * _resolution * _resolution;
         List<VoxelEdit> gone = [];
-        foreach (List<VoxelAddress> piece in loose)
+        foreach (VoxelAddress[] piece in loose)
         {
             foreach (VoxelAddress at in piece)
             {
@@ -311,13 +298,13 @@ internal sealed class VoxelBreaks : IDisposable
                 Falls[((int)at.X, (int)at.Y, (int)at.Z)] = null;
             }
 
-            if (piece.Count < dust)
+            if (piece.Length < dust)
             {
                 gone.AddRange(piece.Select(at => new VoxelEdit(VoxelEditKind.Clear, at, 0)));
                 continue;
             }
 
-            VoxelBodyDetachReceipt taken = _engine.VoxelBodies.Detach(new VoxelBodyDetachRequest(_session, piece.ToArray()));
+            VoxelBodyDetachReceipt taken = _engine.VoxelBodies.Detach(new VoxelBodyDetachRequest(_session, piece));
             VoxelBody body = _engine.VoxelBodies.Take(taken.Body);
             DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(body));
             if (_look is not null)
@@ -330,7 +317,7 @@ internal sealed class VoxelBreaks : IDisposable
             away.Y = 0;
             if (away.LengthSquared() > 1e-4f)
             {
-                float mass = Density * piece.Count / (_resolution * _resolution * (float)_resolution);
+                float mass = Density * piece.Length / (_resolution * _resolution * (float)_resolution);
                 _engine.Dynamics.ApplyPointImpulse(new DynamicsPointImpulseRequest(dynamics, middle, Vector3.Normalize(away) * mass * PushSpeed));
             }
 
@@ -676,85 +663,7 @@ internal sealed class VoxelBreaks : IDisposable
         _collisionMoved = true;
     }
 
-    /// <summary>Follows what stands at a voxel down to the floor, or lists all of it when nothing holds it.</summary>
-    private void Follow(int x, int y, int z, List<List<VoxelAddress>> loose)
-    {
-        if (!Stands(x, y, z) || Is(_seen, Index(x, y, z)))
-        {
-            return;
-        }
-
-        Stack<(int X, int Y, int Z)> next = new();
-        List<VoxelAddress> run = [];
-        bool held = false;
-        Visit(x, y, z);
-        while (next.Count > 0 && !held)
-        {
-            (int cx, int cy, int cz) = next.Pop();
-            Visit(cx, cy + 1, cz);
-            Visit(cx + 1, cy, cz);
-            Visit(cx - 1, cy, cz);
-            Visit(cx, cy, cz + 1);
-            Visit(cx, cy, cz - 1);
-            Visit(cx, cy - 1, cz);
-        }
-
-        foreach (VoxelAddress at in run)
-        {
-            _run[Index((int)at.X, (int)at.Y, (int)at.Z) >> 6] = 0;
-        }
-
-        if (!held)
-        {
-            loose.Add(run);
-        }
-
-        void Visit(int vx, int vy, int vz)
-        {
-            if (held || _field[vx, vy, vz] == 0)
-            {
-                return;
-            }
-
-            int cell = _resolution;
-            if (vy < _floor[vx / cell, vz / cell])
-            {
-                held = true;
-                return;
-            }
-
-            if (vy >= _cap[vx / cell, vz / cell])
-            {
-                return;
-            }
-
-            int index = Index(vx, vy, vz);
-            if (Is(_run, index))
-            {
-                return;
-            }
-
-            if (Is(_seen, index))
-            {
-                held = true;
-                return;
-            }
-
-            _seen[index >> 6] |= 1UL << (index & 63);
-            _run[index >> 6] |= 1UL << (index & 63);
-            _touched.Add(index);
-            run.Add(new VoxelAddress(vx, vy, vz));
-            next.Push((vx, vy, vz));
-        }
-    }
-
-    private bool Stands(int x, int y, int z) => _field[x, y, z] != 0 && !Stays(x, y, z);
-
-    private int Index(int x, int y, int z) => (((z * _field.Width) + x) * (_field.Top - VoxelField.Bottom)) + (y - VoxelField.Bottom);
-
-    private static bool Is(ulong[] bits, int index) => (bits[index >> 6] & (1UL << (index & 63))) != 0;
-
-    private Vector3 MiddleOf(List<VoxelAddress> piece)
+    private Vector3 MiddleOf(VoxelAddress[] piece)
     {
         Vector3 sum = Vector3.Zero;
         foreach (VoxelAddress at in piece)
@@ -762,7 +671,7 @@ internal sealed class VoxelBreaks : IDisposable
             sum += new Vector3(at.X, at.Y, at.Z);
         }
 
-        return ((sum / piece.Count) + new Vector3(0.5f)) / _resolution;
+        return ((sum / piece.Length) + new Vector3(0.5f)) / _resolution;
     }
 
     private static Quaternion Between(Vector3 from, Vector3 to)
@@ -770,5 +679,56 @@ internal sealed class VoxelBreaks : IDisposable
         Vector3 axis = Vector3.Cross(from, to);
         float dot = Vector3.Dot(from, to);
         return dot < -0.9999f ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI) : Quaternion.Normalize(new Quaternion(axis, 1 + dot));
+    }
+
+    /// <summary>
+    /// The voxels each map cell's height stands for, neighbouring cells of one height as one box: the search for what a
+    /// cut left loose looks at every box in each chunk it comes to.
+    /// </summary>
+    private VoxelBodySceneRegion[] Regions(int[,] heights, Func<int, (int From, int To)> reach)
+    {
+        (int width, int depth) = (heights.GetLength(0), heights.GetLength(1));
+        bool[,] taken = new bool[width, depth];
+        List<VoxelBodySceneRegion> regions = [];
+        for (int z = 0; z < depth; z++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int height = heights[x, z];
+                (int from, int to) = reach(height);
+                if (taken[x, z] || from >= to)
+                {
+                    continue;
+                }
+
+                int x1 = x + 1;
+                while (x1 < width && Free(x1, z))
+                {
+                    x1++;
+                }
+
+                int z1 = z + 1;
+                while (z1 < depth && Enumerable.Range(x, x1 - x).All(at => Free(at, z1)))
+                {
+                    z1++;
+                }
+
+                for (int tz = z; tz < z1; tz++)
+                {
+                    for (int tx = x; tx < x1; tx++)
+                    {
+                        taken[tx, tz] = true;
+                    }
+                }
+
+                regions.Add(new VoxelBodySceneRegion(
+                    new VoxelAddress(x * _resolution, from, z * _resolution),
+                    new VoxelAddress(x1 * _resolution, to, z1 * _resolution)));
+
+                bool Free(int cx, int cz) => !taken[cx, cz] && heights[cx, cz] == height;
+            }
+        }
+
+        return [.. regions];
     }
 }
