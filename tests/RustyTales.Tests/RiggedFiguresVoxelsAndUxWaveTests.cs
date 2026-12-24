@@ -627,6 +627,9 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             command("shot-3", function () {
               op({ op: "carve_voxels", pos: { x: 2.0, y: 1.9, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
             });
+            command("mend", function () {
+              op({ op: "set_voxels", reset: true });
+            });
             """),
             ("scripts/out/carve.js", """
             on("tactics.world_hit", function (e, state) {
@@ -645,6 +648,9 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             });
             command("shot-3", function () {
               op({ op: "carve_voxels", pos: { x: 2.0, y: 1.9, z: 0.6 }, radius_voxels: 1.2, preserve_floor: true, preserve_perimeter: true, scorch_surface: "scorch" });
+            });
+            command("mend", function () {
+              op({ op: "set_voxels", reset: true });
             });
             """));
 
@@ -674,6 +680,9 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             renderer.Show(areaScene, sceneFacts);
             Assert.Equal(1, renderer.StaticVoxelBuildCount);
             Assert.Equal(0, renderer.IncrementalVoxelEditCount);
+
+            uint[] Voxels() => [.. from x in Enumerable.Range(0, 16) from y in Enumerable.Range(0, 6) from z in Enumerable.Range(0, 12) select renderer.MaterialAt(x, y, z)];
+            uint[] asBuilt = Voxels();
 
             // Shoot east into the interior divider wall between cell [0,0] and [1,0] -> raises tactics.world_hit -> runs carve_voxels!
             runner.Execute("act blaster", DeterministicRandom.Shared);
@@ -726,6 +735,22 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             CampaignState? reloaded = SaveFile.Read(saved, "save.json", session.Set!, problems);
             Assert.Empty(problems);
             Assert.Equal(edits!.Count, reloaded!.Features.VoxelEdits[state.Area.QualifiedId].Count);
+
+            // The last cut looked only at the places it wrote itself.
+            Assert.InRange(renderer.PlacesLastEdited, 1, edits.Count / 2);
+
+            // Taken back, all of it stands as it was built, and a cut goes through it again.
+            uint[] shotThrough = Voxels();
+            Assert.NotEqual(asBuilt, shotThrough);
+            runner.Execute("mend", DeterministicRandom.Shared);
+            renderer.Show(areaScene, sceneFacts);
+            Assert.Equal(asBuilt, Voxels());
+            runner.Execute("shot-2", DeterministicRandom.Shared);
+            renderer.Show(areaScene, sceneFacts);
+            uint[] again = Voxels();
+            Assert.NotEqual(asBuilt, again);
+            Assert.All(again.Index().Where(voxel => voxel.Item == 0), voxel => Assert.Equal(0u, shotThrough[voxel.Index]));
+            Assert.Equal((1, 5), (renderer.StaticVoxelBuildCount, renderer.IncrementalVoxelEditCount));
         });
     }
 

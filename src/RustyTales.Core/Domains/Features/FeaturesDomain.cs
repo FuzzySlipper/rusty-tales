@@ -899,6 +899,16 @@ public sealed class FeatureState
     /// <summary>Counts sub-voxel edits so <c>VoxelAreaRenderer</c> applies incremental diffs without rebuilding the whole area (#11964).</summary>
     public ulong VoxelEditRevision { get; set; }
 
+    /// <summary>
+    /// The places written in <see cref="VoxelEdits"/> since the host that shows the area last took them, per area qualified ID. Not saved:
+    /// a host looks at all edits when they are not the ones it last saw.
+    /// </summary>
+    public Dictionary<string, List<(int X, int Y, int Z)>> VoxelsWritten { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Where to note the places written in an area's <see cref="VoxelEdits"/>.</summary>
+    public List<(int X, int Y, int Z)> WrittenIn(string areaId) =>
+        VoxelsWritten.TryGetValue(areaId, out List<(int X, int Y, int Z)>? written) ? written : VoxelsWritten[areaId] = [];
+
     /// <summary>The cuts since the host last took them, for doors and what lies loose in the targeted area. Saved when non-empty.</summary>
     public List<VoxelCarve> VoxelCarves { get; } = [];
 

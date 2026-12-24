@@ -68,8 +68,17 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private Dictionary<(int X, int Y, int Z), string?>? _falls;
     private FeatureState? _features;
 
-    /// <summary>The props and wall pieces whose breaking is told and hasn't been yet: their list in the area's data, their place in it, and where their voxels stood.</summary>
-    private readonly List<(string List, int Index, IReadOnlyCollection<(int X, int Y, int Z)> Places)> _whole = [];
+    /// <summary>The state's edits of this area as last looked at. Where it has others (a load, a reset), all of them are looked at again.</summary>
+    private Dictionary<(int X, int Y, int Z), string?>? _edits;
+
+    /// <summary>
+    /// The props and wall pieces whose breaking is told and hasn't been yet: their list in the area's data, their place in it, where their
+    /// voxels stood, and the columns those are in.
+    /// </summary>
+    private readonly List<(string List, int Index, IReadOnlyCollection<(int X, int Y, int Z)> Places, AreaBlock Columns)> _whole = [];
+
+    /// <summary>The columns where voxels changed since the last look at what broke.</summary>
+    private AreaBlock? _touched;
     private string? _areaId;
     private bool _ownsSession;
     private CampaignRunner? _runner;
@@ -158,6 +167,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     /// <summary>Number of incremental sub-voxel edit batches applied without a full static rebuild (#11964).</summary>
     public int IncrementalVoxelEditCount { get; private set; }
+
+    /// <summary>How many places the latest edits had to be compared at with what is shown.</summary>
+    public int PlacesLastEdited { get; private set; }
 
     /// <summary>Number of incremental signed-density brush batches applied without a full static rebuild.</summary>
     public int IncrementalDensityEditCount { get; private set; }
@@ -537,6 +549,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             .Where(edit => edit.Value is not null || !Stays(edit.Key.X, edit.Key.Y, edit.Key.Z))
             .ToDictionary(edit => edit.Key, edit => edit.Value);
         _voxelEditRevision = features.VoxelEditRevision;
+        _edits = features.VoxelEdits.GetValueOrDefault(areaId);
+        features.VoxelsWritten.Remove(areaId);
         VoxelPlan plan = _plan!;
         Dictionary<string, HashSet<(int X, int Y, int Z)>> placed = new(StringComparer.Ordinal);
         Task<VoxelField>? plain = _walkedSession is null ? null : Task.Run(() => plan.Walked(plan.Cells));
@@ -578,7 +592,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             VoxelProp prop = _voxels.Props[i];
             if (prop.TellsBreak && !features.BrokenProps.Contains(ctx.Runner.State.CellKey(ctx.Area, prop.X, prop.Y)))
             {
-                _whole.Add(("props", i, VoxelArchitecture.PlacesOf(_voxels, prop)));
+                AddWhole("props", i, VoxelArchitecture.PlacesOf(_voxels, prop));
             }
         }
 
@@ -591,7 +605,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             Falls = _falls!,
             NameOf = slot => _slots.First(entry => entry.Value == slot).Key.Name,
             SlotOf = name => Slot(VoxelBlock.Named(name)),
-            Changed = FollowWalked,
+            Changed = Follow,
             Standing = () => ctx.Runner.World.Occupants(ctx.Area.QualifiedId).Select(who => new Vector3((float)who.Pose.Point.X, (float)who.Pose.Point.Z, (float)who.Pose.Point.Y)),
         };
         if (_breaks is not null)
@@ -746,8 +760,16 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 && placed.TryGetValue(piece.Id, out HashSet<(int X, int Y, int Z)>? places)
                 && !_features!.BrokenProps.Contains(BoardObjects.KeyOf(_areaId!, piece.Id)))
             {
-                _whole.Add(("pieces", i, places));
+                AddWhole("pieces", i, places);
             }
+        }
+    }
+
+    private void AddWhole(string list, int index, IReadOnlyCollection<(int X, int Y, int Z)> places)
+    {
+        if (places.Count > 0)
+        {
+            _whole.Add((list, index, places, places.Select(at => new AreaBlock(at.X, at.Z, at.X + 1, at.Z + 1)).Aggregate((all, one) => all.With(one))));
         }
     }
 
@@ -805,20 +827,21 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         AdmitChunks(_walkedSession!, now.Solids.Columns, now.Solids.Top, (x, y, z, into) => CopyChunk(now.Solids, x, y, z, into), _ => { });
     }
 
-    /// <summary>Changes the walls bodies meet as the voxels shown just did.</summary>
-    private void FollowWalked(IEnumerable<VoxelAddress> changed)
+    /// <summary>Changes the walls bodies meet as the voxels shown just did, and notes where that was.</summary>
+    private void Follow(IEnumerable<VoxelAddress> changed)
     {
-        if (_walked is null)
-        {
-            return;
-        }
-
         foreach (VoxelAddress at in changed)
         {
-            _walked.Follow(_field!, (int)at.X, (int)at.Y, (int)at.Z);
+            (int x, int y, int z) = ((int)at.X, (int)at.Y, (int)at.Z);
+            AreaBlock column = new(x, z, x + 1, z + 1);
+            _touched = _touched?.With(column) ?? column;
+            _walked?.Follow(_field!, x, y, z);
         }
 
-        PublishWalked();
+        if (_walked is not null)
+        {
+            PublishWalked();
+        }
     }
 
     /// <summary>Tells the Engine what changed of the walls bodies meet. True when anything did.</summary>
@@ -1010,59 +1033,52 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             ClearFallen(cut, at => Write(at, 0));
         }
 
-        // 1. Reverted edits (e.g. set_voxels reset: true) restore what stood there before them.
-        foreach ((int x, int y, int z) coord in _appliedVoxelEdits.Keys.ToList())
+        foreach ((int x, int y, int z) coord in TakeWritten(ctx.Runner.State.Features, areaId, targetEdits))
         {
-            if (targetEdits is null || !targetEdits.ContainsKey(coord))
+            bool applied = _appliedVoxelEdits.TryGetValue(coord, out string? shown);
+            if (targetEdits is null || !targetEdits.TryGetValue(coord, out string? surface))
             {
-                _appliedVoxelEdits.Remove(coord);
-                Write(coord, _beforeEdits.GetValueOrDefault(coord));
-                _beforeEdits.Remove(coord);
-            }
-        }
-
-        // 2. Added or changed edits clear or paint what stands.
-        if (targetEdits is not null)
-        {
-            List<(int X, int Y, int Z)> nothing = [];
-            foreach (((int x, int y, int z) coord, string? surface) in targetEdits)
-            {
-                if (_appliedVoxelEdits.TryGetValue(coord, out string? prevSurface) && string.Equals(prevSurface, surface, StringComparison.Ordinal))
+                // Taken back (set_voxels with reset): what stood there before stands again.
+                if (applied)
                 {
-                    continue;
+                    _appliedVoxelEdits.Remove(coord);
+                    Write(coord, _beforeEdits.GetValueOrDefault(coord));
+                    _beforeEdits.Remove(coord);
                 }
 
-                uint before = _beforeEdits.TryGetValue(coord, out uint known) ? known : _field![coord.x, coord.y, coord.z];
-                if (_falls is not null && (before == 0 || (surface is null && Stays(coord.x, coord.y, coord.z))))
-                {
-                    nothing.Add(coord);
-                    continue;
-                }
-
-                _appliedVoxelEdits[coord] = surface;
-                _beforeEdits[coord] = before;
-                if (surface is null)
-                {
-                    Write(coord, 0);
-                }
-                else if (before != 0)
-                {
-                    Write(coord, Slot(new VoxelBlock(surface)));
-                }
+                continue;
             }
 
-            // A cut covers mostly air, and some of what never breaks, where it changes nothing: that is not worth keeping in
-            // the save.
-            foreach ((int X, int Y, int Z) coord in nothing)
+            if (applied && string.Equals(shown, surface, StringComparison.Ordinal))
             {
+                continue;
+            }
+
+            uint before = _beforeEdits.TryGetValue(coord, out uint known) ? known : _field![coord.x, coord.y, coord.z];
+            if (_falls is not null && (before == 0 || (surface is null && Stays(coord.x, coord.y, coord.z))))
+            {
+                // A cut covers mostly air, and some of what never breaks, where it changes nothing: that is not worth keeping in
+                // the save.
                 targetEdits.Remove(coord);
+                continue;
+            }
+
+            _appliedVoxelEdits[coord] = surface;
+            _beforeEdits[coord] = before;
+            if (surface is null)
+            {
+                Write(coord, 0);
+            }
+            else if (before != 0)
+            {
+                Write(coord, Slot(new VoxelBlock(surface)));
             }
         }
 
         if (delta.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
-            FollowWalked(delta.Select(edit => edit.Address));
+            Follow(delta.Select(edit => edit.Address));
             IncrementalVoxelEditCount++;
             if (_breaks is not null)
             {
@@ -1071,7 +1087,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 {
                     _breaks.Cut(cleared);
                     ctx.Runner.VoxelsChanged();
-                    TellBrokenProps(ctx);
+                    TellBrokenProps(ctx, _touched);
                 }
             }
 
@@ -1084,10 +1100,34 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>Hands the game each prop and wall piece of which less than half still stands in its place.</summary>
-    private void TellBrokenProps(GameAreaContext ctx) =>
+    /// <summary>
+    /// Takes the places whose edit may be another than what is shown: those written since the last look, or all where the state now has
+    /// other edits.
+    /// </summary>
+    private IReadOnlyCollection<(int X, int Y, int Z)> TakeWritten(FeatureState features, string areaId, Dictionary<(int X, int Y, int Z), string?>? edits)
+    {
+        features.VoxelsWritten.Remove(areaId, out List<(int X, int Y, int Z)>? written);
+        IReadOnlyCollection<(int X, int Y, int Z)> places = ReferenceEquals(edits, _edits)
+            ? written ?? []
+            : [.. _appliedVoxelEdits.Keys.Union(edits?.Keys.AsEnumerable() ?? [])];
+        _edits = edits;
+        PlacesLastEdited = places.Count;
+        return places;
+    }
+
+    /// <summary>
+    /// Hands the game each prop and wall piece of which less than half still stands in its place. With <paramref name="touched"/>, only
+    /// those that have a part in these columns are counted.
+    /// </summary>
+    private void TellBrokenProps(GameAreaContext ctx, AreaBlock? touched = null)
+    {
         _whole.RemoveAll(whole =>
         {
+            if (touched is AreaBlock columns && !whole.Columns.Meets(columns))
+            {
+                return false;
+            }
+
             bool broken = whole.Places.Count(at => _field![at.X, at.Y, at.Z] != 0) * 2 < whole.Places.Count;
             if (broken)
             {
@@ -1096,6 +1136,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
             return broken;
         });
+        _touched = null;
+    }
 
     /// <summary>Whether a voxel stays whatever hits it: in a breakable area the floor, the ceiling and the outer cells.</summary>
     private bool Stays(int x, int y, int z) => _falls is not null && _voxels!.IsBreakableProtected(x, y, z);

@@ -1130,6 +1130,14 @@ public static class PresentationCues
         }
 
         bool changed = false;
+        List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
+        void Write(int x, int y, int z, string? surface)
+        {
+            areaEdits[(x, y, z)] = surface;
+            written.Add((x, y, z));
+            changed = true;
+        }
+
         VoxelPatches patches = new(scorchShare);
         double rSq = radius * radius;
         double outerSq = outerRadius * outerRadius;
@@ -1177,22 +1185,16 @@ public static class PresentationCues
                     {
                         if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing) || existing is not null)
                         {
-                            areaEdits[(vx, vy, vz)] = null;
-                            changed = true;
+                            Write(vx, vy, vz, null);
                         }
                     }
                     else if (scorchSurface is not null && patches.Takes(vx, vy, vz))
                     {
                         // Paint surviving rim/protected voxels without overwriting already-carved voids.
-                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing))
+                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing)
+                            || (existing is not null && !string.Equals(existing, scorchSurface, StringComparison.Ordinal)))
                         {
-                            areaEdits[(vx, vy, vz)] = scorchSurface;
-                            changed = true;
-                        }
-                        else if (existing is not null && !string.Equals(existing, scorchSurface, StringComparison.Ordinal))
-                        {
-                            areaEdits[(vx, vy, vz)] = scorchSurface;
-                            changed = true;
+                            Write(vx, vy, vz, scorchSurface);
                         }
                     }
                 }
@@ -1376,6 +1378,7 @@ public static class PresentationCues
         if (json.TryGetProperty("edits", out JsonElement editsEl))
         {
             Dictionary<(int X, int Y, int Z), string?>? areaEdits = null;
+            List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
             int idx = 0;
             foreach (JsonElement entry in editsEl.EnumerateArray())
             {
@@ -1405,6 +1408,7 @@ public static class PresentationCues
                 }
 
                 areaEdits[coord] = clear ? null : surface;
+                written.Add(coord);
                 changed = true;
                 idx++;
             }
