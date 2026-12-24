@@ -105,7 +105,7 @@ public static class VoxelRelief
             {
                 if (laid.StopsAtWays && WayAt(wall, past > 0 ? source : column) is VoxelWay way && low < way.Head)
                 {
-                    // Over the way it goes on. Beside it, it ends round the way's corners.
+                    // Over the way it goes on. Beside a door it ends; beside an open way it goes round the corner.
                     int split = Math.Min(high, way.Head);
                     if (split < high)
                     {
@@ -114,7 +114,7 @@ public static class VoxelRelief
 
                     int left = way.From > 0 ? column - way.From + 1 : int.MaxValue;
                     int right = way.To < wall.Length ? way.To - column : int.MaxValue;
-                    if (past == 0 && Math.Min(left, right) <= piece.Proud)
+                    if (!way.IsDoor && past == 0 && Math.Min(left, right) <= piece.Proud)
                     {
                         LayRows(low, split, left <= right ? way.From - 1 : way.To, Math.Min(left, right));
                     }

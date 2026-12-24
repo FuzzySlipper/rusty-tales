@@ -19,7 +19,7 @@ public readonly record struct VoxelFace((int X, int Y, int Z) Corner, (int X, in
 }
 
 /// <summary>A way through a wall: its columns from the wall's left end, and how high it is open.</summary>
-public readonly record struct VoxelWay(int From, int To, int Head);
+public readonly record struct VoxelWay(int From, int To, int Head, bool IsDoor);
 
 /// <summary>
 /// A straight stretch of wall as a room sees it, from one corner to the next, with the ways through it. Lengths and
@@ -62,6 +62,12 @@ public sealed class VoxelWall
     public bool MeetsLeft { get; init; }
 
     public bool MeetsRight { get; init; }
+
+    /// <summary>
+    /// Whether it is the end of a wall that stops in a room, as wide as that wall is thick: its cell and side are that
+    /// wall's, and only the bands and edges of a style go on it.
+    /// </summary>
+    public bool IsEnd { get; init; }
 
     /// <summary>For each of its cells, how many of the area's voxels may be cut out of it there.</summary>
     public required IReadOnlyList<int> Backing { get; init; }
@@ -239,6 +245,7 @@ public sealed class VoxelDressing
             dressing.FindWalls(side);
         }
 
+        dressing.FindEnds();
         foreach (VoxelWall wall in dressing._walls)
         {
             if (wall.Style is not null)
@@ -321,10 +328,10 @@ public sealed class VoxelDressing
 
         if (edge != Edge.Open)
         {
-            bool solid = beyond is null || beyond.Shape == VoxelShape.Solid;
-            return beyond is { Shape: VoxelShape.Solid, Style: not null }
-                ? new Side(x, y, null, cell.Floor, cell.Ceiling, StyleOf(beyond), beyond.WallSurface, rock)
-                : new Side(x, y, null, cell.Floor, cell.Ceiling, style, cell.WallSurface, solid ? rock : thin);
+            // Past the map's border there is no rock to cut into.
+            return beyond is not { Shape: VoxelShape.Solid } ? new Side(x, y, null, cell.Floor, cell.Ceiling, style, cell.WallSurface, thin)
+                : beyond.Style is not null ? new Side(x, y, null, cell.Floor, cell.Ceiling, StyleOf(beyond), beyond.WallSurface, rock)
+                : new Side(x, y, null, cell.Floor, cell.Ceiling, style, cell.WallSurface, rock);
         }
 
         return !_sky && beyond is not null && Dressable(beyond) && beyond.Ceiling < cell.Ceiling
@@ -445,6 +452,64 @@ public sealed class VoxelDressing
         });
     }
 
+    /// <summary>The ends of the walls that stop in a room.</summary>
+    private void FindEnds()
+    {
+        for (int y = 1; y < _map.Height; y++)
+        {
+            for (int x = 1; x < _map.Width; x++)
+            {
+                // The edges that meet at the cell's first corner, each from a cell it is a side of.
+                (int X, int Y, Facing Side, Facing Goes)[] edges = [(x, y - 1, Facing.West, Facing.North), (x, y, Facing.West, Facing.South), (x - 1, y, Facing.North, Facing.West), (x, y, Facing.North, Facing.East)];
+                (int X, int Y, Facing Side, Facing Goes)[] closed = [.. edges.Where(edge => Closed(edge.X, edge.Y, edge.Side))];
+                if (closed.Length == 1 && _map.EdgeOf(closed[0].X, closed[0].Y, closed[0].Side) != Edge.Door)
+                {
+                    AddEnd(x, y, closed[0].X, closed[0].Y, closed[0].Side, closed[0].Goes);
+                }
+            }
+        }
+    }
+
+    /// <summary>Adds the end that a wall going <paramref name="goes"/> from the first corner of cell (x, y) has there.</summary>
+    private void AddEnd(int x, int y, int wallX, int wallY, Facing side, Facing goes)
+    {
+        // The two cells the end is seen from, the right one first.
+        ((int X, int Y) right, (int X, int Y) left) = goes switch
+        {
+            Facing.North => ((x, y), (x - 1, y)),
+            Facing.South => ((x - 1, y - 1), (x, y - 1)),
+            Facing.West => ((x, y - 1), (x, y)),
+            _ => ((x - 1, y), (x - 1, y - 1)),
+        };
+        (VoxelProfile near, VoxelProfile other) = (_voxels.At(right.X, right.Y), _voxels.At(left.X, left.Y));
+        if (!Dressable(near) || !Dressable(other))
+        {
+            return;
+        }
+
+        int thickness = _voxels.WallThickness;
+        int floor = Math.Min(near.Floor, other.Floor);
+        _walls.Add(new VoxelWall
+        {
+            Side = side,
+            X = wallX,
+            Y = wallY,
+            Cells = 1,
+            Face = FaceOf(right.X, right.Y, goes, -thickness, floor, thickness),
+            Start = -thickness,
+            Length = 2 * thickness / Scale,
+            Height = (Math.Min(near.Ceiling, other.Ceiling) - floor) / Scale,
+            Style = StyleOf(near),
+            Own = near.WallSurface,
+            Ways = [],
+            TurnsLeft = true,
+            TurnsRight = true,
+            IsEnd = true,
+            Backing = [Math.Max(0, thickness - 1)],
+            Footing = [0],
+        });
+    }
+
     /// <summary>Whether the next cell along carries the wall on, though with another height or style.</summary>
     private bool GoesOnBeside(Side end, Facing toward, Facing facing, bool standing)
     {
@@ -488,7 +553,7 @@ public sealed class VoxelDressing
             bool postAfter = run[first].IsDoor || (i + 1 < run.Count && run[i + 1].Stands);
             int from = Math.Max(start, (first * resolution) + (postBefore ? thickness : 0));
             int to = Math.Min(end, ((i + 1) * resolution) - (postAfter ? thickness : 0));
-            ways.Add(new VoxelWay((from - start) / Scale, (to - start + Scale - 1) / Scale, (head - floor) / Scale));
+            ways.Add(new VoxelWay((from - start) / Scale, (to - start + Scale - 1) / Scale, (head - floor) / Scale, run[first].IsDoor));
         }
 
         return ways;
@@ -501,11 +566,12 @@ public sealed class VoxelDressing
     }
 
     /// <summary>One bay's part of a field, where panels go and at most one insert.</summary>
-    private sealed record Place(int From, int To, Field Field)
+    private readonly record struct Place(int From, int To, Field Field)
     {
-        public bool Taken { get; set; }
-
         public int Width => To - From;
+
+        public bool Meets(Place other) =>
+            From < other.To && other.From < To && Field.Low < other.Field.High && other.Field.Low < Field.High;
     }
 
     private void Dress(VoxelWall wall, VoxelStyle style)
@@ -547,9 +613,13 @@ public sealed class VoxelDressing
             (over is null || over == field.Over || missing.Contains(over)) && (under is null || under == field.Under || missing.Contains(under));
 
         List<VoxelLaid> frames = Frames(wall, style);
-        List<(int From, int To, int Head)> gone = [.. wall.Ways.Select(way => (way.From, way.To, way.Head))];
+        // A way without a frame has a lip along its head, and what hangs over the way begins above that.
+        int LipOver(VoxelWay way) => style.DoorLip is not VoxelPiece lip || frames.Exists(frame => frame.Left <= way.From && frame.Left + frame.Width >= way.To)
+            ? 0
+            : Math.Min(lip.Height, wall.Height - way.Head);
+        List<(int From, int To, int Head)> gone = [.. wall.Ways.Select(way => (way.From, way.To, way.Head + LipOver(way)))];
         gone.AddRange(frames.Select(frame => (frame.Left, frame.Left + frame.Width, frame.Height)));
-        (List<Place> places, List<int> ribs, int solid) = PlacesOn(wall, style, fields, gone);
+        (List<Place> places, List<int> ribs, int solid) = wall.IsEnd ? ([], [], 0) : PlacesOn(wall, style, fields, gone);
         foreach (Place place in places)
         {
             LayPanels(wall, style, place, Belongs);
@@ -597,9 +667,9 @@ public sealed class VoxelDressing
         AtEnds(style.Edge, wall.TurnsLeft, wall.TurnsRight, turns: true);
         foreach (VoxelWay way in wall.Ways)
         {
-            if (style.DoorLip is VoxelPiece lip && way.Head < wall.Height && !frames.Exists(frame => frame.Left <= way.From && frame.Left + frame.Width >= way.To))
+            if (LipOver(way) is int high and > 0)
             {
-                _laid.Add(On(wall, lip, way.From, way.Head, way.To - way.From, Math.Min(lip.Height, wall.Height - way.Head)) with
+                _laid.Add(On(wall, style.DoorLip!, way.From, way.Head, way.To - way.From, high) with
                 {
                     TurnsLeft = wall.TurnsLeft && way.From == 0,
                     TurnsRight = wall.TurnsRight && way.To == wall.Length,
@@ -795,48 +865,64 @@ public sealed class VoxelDressing
         }
     }
 
-    /// <summary>Sets each rule's inserts along the wall, as evenly as its free places allow.</summary>
-    private void LayInserts(VoxelWall wall, VoxelStyle style, List<Place> places, int solid, Func<Field, string?, string?, bool> belongs)
+    /// <summary>
+    /// Sets each rule's inserts along the wall, as evenly as its free places allow: its bays, or without bays every cell's width of it.
+    /// </summary>
+    private void LayInserts(VoxelWall wall, VoxelStyle style, List<Place> bays, int solid, Func<Field, string?, string?, bool> belongs)
     {
         double cells = solid / (double)_kitResolution;
+        List<Place> taken = [];
         for (int rule = 0; rule < style.Inserts.Count; rule++)
         {
             VoxelInsert insert = style.Inserts[rule];
             VoxelPiece piece = insert.Piece;
+            List<Place> places = style.Bay > 0 ? bays : [.. bays.SelectMany(bay => Split(bay, Math.Max(_kitResolution, piece.Width)))];
             double share = cells / insert.Every;
             int count = (int)share + (Chance(wall, InsertCount, rule) < share - Math.Floor(share) ? 1 : 0);
             for (int i = 0; i < count; i++)
             {
                 // Somewhere in the middle half of its own part of the wall.
                 double want = (i + 0.25 + (0.5 * Chance(wall, InsertPlace, rule, i))) * wall.Length / count;
-                Place? place = places
-                    .Where(place => !place.Taken
+                List<Place> free =
+                [
+                    .. places.Where(place => !taken.Exists(place.Meets)
                         && belongs(place.Field, insert.Over, insert.Under)
                         && piece.Fits(piece.WidthIn(place.Width), piece.HeightIn(place.Field.Height))
                         && piece.WidthIn(place.Width) <= place.Width
                         && piece.HeightIn(place.Field.Height) <= place.Field.Height
                         && Holds(wall, piece, place.From, place.Width)
-                        && !IsMounted(wall, place.From, place.Width))
-                    .OrderBy(place => Math.Abs(((place.From + place.To) / 2) - want))
-                    .ThenBy(place => Chance(wall, InsertField, rule, (place.Field.Low * 1000) + i))
-                    .FirstOrDefault();
-                if (place is null)
+                        && !IsMounted(wall, place.From, place.Width)),
+                ];
+                if (free.Count == 0)
                 {
                     break;
                 }
 
-                place.Taken = true;
+                Place place = free
+                    .OrderBy(place => Math.Abs(((place.From + place.To) / 2) - want))
+                    .ThenBy(place => Chance(wall, InsertField, rule, (place.Field.Low * 1000) + i))
+                    .First();
+                taken.Add(place);
                 int width = piece.WidthIn(place.Width);
                 int height = piece.HeightIn(place.Field.Height);
-                int free = place.Field.Height - height;
+                int above = place.Field.Height - height;
                 int low = place.Field.Low + insert.Stand switch
                 {
                     VoxelStand.Bottom => 0,
-                    VoxelStand.Top => free,
-                    _ => free / 2,
+                    VoxelStand.Top => above,
+                    _ => above / 2,
                 };
                 _laid.Add(On(wall, piece, place.From + ((place.Width - width) / 2), low, width, height));
             }
+        }
+    }
+
+    private static IEnumerable<Place> Split(Place place, int width)
+    {
+        int count = Math.Max(1, place.Width / width);
+        for (int i = 0; i < count; i++)
+        {
+            yield return place with { From = place.From + (place.Width * i / count), To = place.From + (place.Width * (i + 1) / count) };
         }
     }
 
@@ -862,7 +948,7 @@ public sealed class VoxelDressing
     {
         foreach (VoxelWall wall in _walls)
         {
-            for (int cell = 0; wall.Side == side && cell < wall.Cells; cell++)
+            for (int cell = 0; wall.Side == side && !wall.IsEnd && cell < wall.Cells; cell++)
             {
                 if (wall.CellOf(cell) == (x, y))
                 {
