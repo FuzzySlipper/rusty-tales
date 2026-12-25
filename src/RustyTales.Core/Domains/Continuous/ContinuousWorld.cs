@@ -26,6 +26,9 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private (int X, int Y)? _terrainPatchCenter;
     private int _terrainPatchHalfExtent;
     private int _voxelChanges;
+
+    /// <summary>Counts what <see cref="VoxelsChanged"/> tells.</summary>
+    public int VoxelChanges => _voxelChanges;
     private bool _navBuilt;
     private bool _navAvailable;
 

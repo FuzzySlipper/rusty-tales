@@ -297,17 +297,22 @@ public sealed class VoxelKit
         }
 
         (int Width, int Height)? size = json.TryGetProperty("size", out JsonElement grown) ? (grown[0].GetInt32(), grown[1].GetInt32()) : null;
-        VoxelPieceLight? shines = json.TryGetProperty("light", out JsonElement light) ? ReadLight(id, light, height) : null;
+        VoxelPieceLight? shines = json.TryGetProperty("light", out JsonElement light) ? ReadLight(light, $"$.pieces.{id}.light") with
+        {
+            At = light.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), height - 1 - at[1].GetInt32()) : null,
+            Out = light.TryGetProperty("out", out JsonElement outward) ? outward.GetDouble() : null,
+        } : null;
         return new VoxelPiece(id, width, height, places, Range(json, "columns"), FromTheBottom(Range(json, "rows"), height), size, shines);
     }
 
-    private static VoxelPieceLight ReadLight(string piece, JsonElement light, int height) => new(
-        light.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), height - 1 - at[1].GetInt32()) : null,
-        light.TryGetProperty("out", out JsonElement outward) ? outward.GetDouble() : null,
+    /// <summary>How a light at <paramref name="path"/> of its definition shines and what it leaves, without where it shines from.</summary>
+    internal static VoxelPieceLight ReadLight(JsonElement light, string path) => new(
+        null,
+        null,
         Text(light, "color") ?? "#ffbb77",
         (float)Number(light, "intensity", 1.5),
         (float)Number(light, "range", 3.5),
-        light.TryGetProperty("when", out _) ? $"$.pieces.{piece}.light.when" : null,
+        light.TryGetProperty("when", out _) ? $"{path}.when" : null,
         Text(light, "mode") ?? "steady",
         (float)Number(light, "speed", 1),
         (float)Number(light, "min_intensity", 0.35),

@@ -1118,8 +1118,8 @@ public sealed class VoxelKitTests
 
         // A locker's back is drawn to the north, and stands at the wall it was turned to.
         AreaVoxels read = AreaVoxels.Read(made, "relief-art:set", 7, 5);
-        Assert.All(VoxelArchitecture.PlacesOf(read, read.Props[0]), at => Assert.InRange(at.X, (5 * Cell) + 10, (6 * Cell) - 3));
-        Assert.All(VoxelArchitecture.PlacesOf(read, read.Props[1]), at => Assert.InRange(at.Z, Cell + 2, Cell + 5));
+        Assert.All(VoxelProps.PlacesOf(read, read.Props[0]).Keys, at => Assert.InRange(at.X, (5 * Cell) + 10, (6 * Cell) - 3));
+        Assert.All(VoxelProps.PlacesOf(read, read.Props[1]).Keys, at => Assert.InRange(at.Z, Cell + 2, Cell + 5));
         Assert.Contains(VoxelDressing.Read(set.Rules, made)!.Laid, laid => laid.Id == "panel_1");
         Assert.Contains(VoxelDressing.Read(set.Rules, made)!.Laid, laid => laid.Piece.Id == "rib");
     }
