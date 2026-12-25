@@ -247,7 +247,8 @@ wall beside it.
   some moments after the event, as `blast_hit` facts and the `flows.blast_hit`
   hook; a front that only blows, at 20 m/s or more, is told with no damage. The
   Engine tells that a front came and not of which charge, so with several about
-  `BlastArrivals` follows each back through the air it came by. Two that come to a
+  `BlastArrivals` follows each back through the air it came by to a charge that went
+  off there and then, by the air's own clock, which may be behind the game's. Two that come to a
   place within some 0.3 s are one to the Engine, and only the first charge hurts
   there. In a continuous area the wind behind the front throws bodies. A locked
   door stands unless it says `"blasts": true`. Everywhere else, and in `tales
