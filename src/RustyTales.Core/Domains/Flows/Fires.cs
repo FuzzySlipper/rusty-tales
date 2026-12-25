@@ -120,7 +120,7 @@ internal static class Fires
         if (HostRuns(campaign, area))
         {
             FlowBox box = AreaFlows.BoxOf(json, null);
-            StateOf(campaign.State).For(area).Flares.Add(new FireBurst(box, json.OptionalDouble("heat") ?? FireBurst.DefaultHeat * box.Width * box.Depth * box.Height, json.OptionalDouble("seconds") ?? FireBurst.DefaultSeconds));
+            StateOf(campaign.State).For(area).Flares.Add(new FireBurst(box, json.OptionalDouble("heat") ?? FireBurst.DefaultHeat * box.Width * box.Depth * box.Height, json.OptionalDouble("seconds") ?? FireBurst.DefaultSeconds, SeedOf(campaign)));
         }
     }
 

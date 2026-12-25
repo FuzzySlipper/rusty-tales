@@ -19,7 +19,8 @@ public sealed record WaterPour(FlowBox Box, double Litres)
 /// <summary>Flames that fill a box at once.</summary>
 /// <param name="Heat">Kilojoules.</param>
 /// <param name="Seconds">How long what they leave on the ground burns on, about.</param>
-public sealed record FireBurst(FlowBox Box, double Heat, double Seconds)
+/// <param name="Seed">What the host lays it out by.</param>
+public sealed record FireBurst(FlowBox Box, double Heat, double Seconds, ulong Seed)
 {
     /// <summary>Kilojoules in a cubic unit of flames: a third of what the best mix of gas and air has.</summary>
     public const double DefaultHeat = 1000;
@@ -34,8 +35,12 @@ public sealed record FireBurst(FlowBox Box, double Heat, double Seconds)
 /// <param name="Kilograms">Of TNT.</param>
 /// <param name="Smoke">Grams of smoke it leaves.</param>
 /// <param name="Lights">How far it throws burning fuel, in world units.</param>
-public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, double Kilograms, double Smoke, double Lights)
+/// <param name="Seed">What the host throws it about by.</param>
+public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, double Kilograms, double Smoke, double Lights, ulong Seed)
 {
+    /// <summary>Whom it came to, by the ID the world knows them by, and whether it hurt them: what comes to them after that is its echo.</summary>
+    internal Dictionary<string, bool> Struck { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The <c>charge</c> field of the event.</summary>
     internal static Field Field { get; } = new(
         "charge",
@@ -50,7 +55,7 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
         + "Whoever it comes to is hurt by its pressure and not by their distance: radius, falloff and sight count only where it cannot run, such as in tales play.");
 }
 
-/// <summary>The front of a charge that came to someone, as the host that runs it saw. A charge has one for each.</summary>
+/// <summary>A front of a charge that came to someone, as the host that runs it saw: every one, its echoes and those too weak to feel too.</summary>
 /// <param name="Occupant">Who, by the ID the world knows them by.</param>
 /// <param name="Pressure">The most over the air outside, in kilopascals.</param>
 /// <param name="Wind">The fastest the air went by, in world units a second.</param>
@@ -149,6 +154,9 @@ public sealed class FlowState
 
     /// <summary>All of an area's fire sources as they are now.</summary>
     public IEnumerable<FireEmitter> FireIn(Definition area) => Now(AreaFlows.Of(area)?.FireSources, Areas.GetValueOrDefault(area.QualifiedId)?.Fire);
+
+    /// <summary>All that gives smoke, water or fire in an area as it is now.</summary>
+    public IEnumerable<FlowSource> SourcesIn(Definition area) => [.. SmokeIn(area), .. WaterIn(area), .. FireIn(area)];
 
     private static IEnumerable<T> Now<T>(IReadOnlyList<T>? authored, SortedDictionary<string, T>? changed)
         where T : FlowSource =>

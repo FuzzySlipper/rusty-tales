@@ -40,6 +40,7 @@ public sealed partial class VoxelAreaRenderer
                 ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
                 _voxels!.Resolution,
                 new VoxelMatters(_surfaceSet!, _slots, Slot, DensityOf, _breaks is not null),
+                _ownsSession,
                 _flashId);
         }
 

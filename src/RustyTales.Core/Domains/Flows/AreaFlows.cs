@@ -84,6 +84,9 @@ public sealed record FireRules(double From, long EveryMs)
 /// <param name="Full">The kilopascals from which it does all of the event's damage.</param>
 public sealed record BlastRules(double Throws, double From, double Full)
 {
+    /// <summary>World units a second from which a wind throws people, and counts as a hit though its front does not hurt.</summary>
+    public const double ThrowingWind = 20;
+
     /// <summary>The share of a charge's damage that a front of so many kilopascals does.</summary>
     public double Share(double pressure) =>
         pressure < From ? 0 : Full <= From ? 1 : Math.Clamp((pressure - From) / (Full - From), 0, 1);
