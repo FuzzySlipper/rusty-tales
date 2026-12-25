@@ -1,4 +1,5 @@
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Core.Domains.Tactics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -653,9 +654,20 @@ internal sealed class GameSession(ModuleLibrary library)
         long? before = Runner?.Step;
         changed |= AdvanceClock(engine, admittedSteps, stepSeconds);
         SteppedClock = before is not null && Runner?.Step != before;
+        _shown = (Runner, Runner?.State.Area);
         changed |= Hosting.Tick(engine, shareView: changed || !RunsRealTime);
         return changed;
     }
+
+    /// <summary>The game and the area that the last update ended in: whatever is shown is shown at the end of an update.</summary>
+    private (CampaignRunner? Runner, Definition? Area) _shown;
+
+    /// <summary>
+    /// Whether the smoke and water of <paramref name="runner"/>'s area are still to come: it was loaded or entered in this
+    /// update, or the cover waits for them. Until then all is clear and dry there, so no time passes (#12657).
+    /// </summary>
+    private bool AwaitsFlows(CampaignRunner runner) =>
+        AreaFlows.Of(runner.State.Area) is not null && (ScenePreparing || _shown != (runner, runner.State.Area));
 
     /// <summary>Whether the last update ran a step of the campaign clock, where a fight's work is done.</summary>
     internal bool SteppedClock { get; private set; }
@@ -679,6 +691,11 @@ internal sealed class GameSession(ModuleLibrary library)
             return false;
         }
 
+        if (AwaitsFlows(runner))
+        {
+            return false;
+        }
+
         if (runner.StillPassing)
         {
             return PassClock(engine, runner, () => runner.ContinuePassing(DeterministicRandom.Shared));
@@ -698,7 +715,7 @@ internal sealed class GameSession(ModuleLibrary library)
         long before = runner.Step;
         return PassClock(engine, runner, () =>
         {
-            List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, out long ranMs);
+            List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, () => AwaitsFlows(runner), out long ranMs);
             Recorder.AddClockTime(ranMs, before);
             return facts;
         });

@@ -64,7 +64,7 @@ public sealed class FireAndBlastTests
           "blasts": { "throws": 3, "hurts": { "from": 10, "full": 60 } } }
         """;
 
-    private static ModuleSet Load(TempModules scratch, string flows = Flows, string surfaces = Surfaces, string charge = """{ "kilograms": 0.5, "smoke": 40, "lights": 1 }""", bool valid = true, bool breakable = true, string floors = "brick", string atmosphere = "{}")
+    private static ModuleSet Load(TempModules scratch, string flows = Flows, string surfaces = Surfaces, string charge = """{ "kilograms": 0.5, "smoke": 40, "lights": 1 }""", bool valid = true, bool breakable = true, string floors = "brick", string atmosphere = "{}", string start = "forge")
     {
         scratch.Module("foundry-rules", "ruleset");
         scratch.Write("foundry-rules/rules.json", """
@@ -112,11 +112,21 @@ public sealed class FireAndBlastTests
                 "doors": [{ "id": "gate", "at": [3, 0], "facing": "east", "locked": true, "blasts": true, "open_when": "false" }, { "id": "vault", "at": [6, 0], "facing": "east", "locked": true, "open_when": "false" }],
                 "entries": { "start": { "at": [0, 0], "pos": [0.5, 0.5, 0], "facing": "east", "yaw": 90 } }
               },
+              { "type": "event", "id": "into_the_forge", "kind": "teleport", "area": "forge", "entry": "start" },
+              {
+                "type": "area", "id": "yard", "name": "Yard", "renderer": "place_mesh", "clock": { "mode": "real_time" },
+                "continuous": {
+                  "bounds": { "min": [0, 0, 0], "max": [8, 4, 4] }, "walk_speed": 4,
+                  "surfaces": [{ "id": "gate", "kind": "hazard", "min": [2, 0, -1], "max": [4, 4, 2], "on_enter": "into_the_forge" }]
+                },
+                "place_mesh": { "materials": [{ "id": "stone", "color": "#888888" }], "parts": [{ "id": "floor", "material": "stone", "boxes": [{ "min": [0, 0, -0.5], "max": [8, 4, 0] }] }] },
+                "entries": { "start": { "at": [1, 1], "pos": [1.5, 1.5, 0], "facing": "east", "yaw": 90 } }
+              },
               { "type": "tactics", "id": "forge_people", "area": "forge", "bodies": [
                 { "id": "smith", "body": "smith_body", "party": true },
                 { "id": "guard", "body": "guard_body", "pos": [2.5, 0.5, 0], "members": [{ "id": "m1", "character": "foundry-rules:guard", "name": "Guard" }] },
                 { "id": "keg", "body": "keg_body", "pos": [5.5, 0.5, 0], "on_defeat": "keg_bursts", "members": [{ "id": "m1", "character": "foundry-rules:keg", "name": "Keg" }] } ] },
-              { "type": "campaign", "id": "run", "name": "Run", "clock": { "step_ms": 50 }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"], "start": { "area": "forge", "entry": "start" } }
+              { "type": "campaign", "id": "run", "name": "Run", "clock": { "step_ms": 50 }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"], "start": { "area": "{{start}}", "entry": "start" } }
             ]
             """);
         ModuleSet set = ModuleLoader.Load(dir, [scratch.Root]);
@@ -656,14 +666,19 @@ public sealed class FireAndBlastTests
         }
     }
 
-    /// <summary>Nobody sees a room without the smoke that is in it: a new game and a load stay covered, and their clocks stand, until it is there (#12657).</summary>
+    /// <summary>
+    /// Nobody sees a room without the smoke that is in it, and nothing happens in it before (#12657): a new game, a load and an
+    /// area walked into are covered until it is there, and their clocks stand from the first moment.
+    /// </summary>
     [Fact]
     public void AnAreaIsCoveredUntilItsSmokeIsThere()
     {
         const double frame = 1.0 / 60;
+        const uint longUpdate = 36, longMs = 600;
         WorldPoint inside = new(Forge, 4.5, 0.5, 1);
         using TempModules scratch = new();
-        Load(scratch, flows: """{ "smoke": { "settles": 600 } }""");
+        Load(scratch, flows: """{ "smoke": { "settles": 600 } }""", start: "yard");
+        scratch.Write("foundry-rules/calendar.json", """[{ "type": "calendar", "id": "days", "time_scale": 1, "periodic_tick_minutes": 0.001 }]""");
         List<string> containers = [.. new[] { "foundry-rules", "foundry-art", "foundry" }.Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))];
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "saves") });
         ulong step = 0;
@@ -674,20 +689,27 @@ public sealed class FireAndBlastTests
             playing.Refresh();
             return (playing, new SceneView(engine, library));
         });
-        host.Call(engine =>
+
+        // The yard has no smoke, so its clock runs at once, until halfway through a long update the party is in the forge.
+        Update(1, engine =>
         {
             session.Open(Assert.Single(session.Campaigns).Bundle, 1, null, true);
             session.Begin(engine);
-            Shown(engine);
         });
-        Covered();
+        for (int i = 0; i < Tries && Update(1); i++)
+        {
+            Thread.Sleep(Pause);
+        }
+
+        Assert.Equal("yard", session.Runner!.State.Area.Id);
+        long before = Clock();
+        Update(longUpdate, engine => session.Execute(engine, "hold forward"));
+        Assert.Equal("forge", session.Runner.State.Area.Id);
+        Assert.InRange(Clock() - before, 1, longMs - 1);
+        Covered(Clock());
         Assert.Equal(0, Smoke());
 
-        host.Call(engine =>
-        {
-            Here(session.Runner!.State).Puffs.Add(new SmokeBurst(new FlowBox(5.5, 0.5, 1.5, 2.6, 0.8, 2.6), 6, 0));
-            Update(engine);
-        });
+        Update(longUpdate, _ => Here(session.Runner.State).Puffs.Add(new SmokeBurst(new FlowBox(5.5, 0.5, 1.5, 2.6, 0.8, 2.6), 6, 0)));
         for (int i = 0; i < Tries && Smoke() == 0; i++)
         {
             Thread.Sleep(Pause);
@@ -695,67 +717,74 @@ public sealed class FireAndBlastTests
 
         double smoke = Smoke();
         Assert.True(smoke > 0);
-        host.Call(engine =>
-        {
-            session.Save(engine, "thick");
-            session.Load(engine, "thick");
-            Shown(engine);
-        });
-        Covered();
+        host.Call(engine => session.Save(engine, "thick"));
+        long saved = Clock();
+        Update(longUpdate);
+        Assert.Equal(saved + longMs, Clock());
+
+        // The update that brings the load has time of its own, which passes for nobody.
+        Update(longUpdate, engine => session.Load(engine, "thick"));
+        Covered(saved);
         Assert.Equal(smoke, Smoke(), smoke / 10);
 
-        // It isn't waited for for ever, and it is said so once.
+        // A wait saved halfway goes on by itself after the load, but not before the smoke is there either.
+        session.Runner!.WorkPerTurn = 1;
         host.Call(engine =>
         {
-            view.LongestForFlows = TimeSpan.Zero;
-            session.Load(engine, "thick");
-            Shown(engine);
-            Assert.False(view.IsPreparingScene);
-            Shown(engine);
-            Assert.Single(session.Log, line => line.Contains("without its smoke and water", StringComparison.Ordinal));
+            session.Execute(engine, $"wait {longMs}ms");
+            Assert.True(session.Runner.StillPassing);
+            session.Save(engine, "waiting");
         });
+        long halfway = Clock();
+        Update(longUpdate, engine => session.Load(engine, "waiting"));
+        Covered(halfway);
+        Update(1);
+        Assert.InRange(Clock() - halfway, 1, longMs);
+
+        // It isn't waited for for ever, and it is said so once.
+        view.LongestForFlows = TimeSpan.Zero;
+        Assert.False(Update(longUpdate, engine => session.Load(engine, "thick")));
+        Assert.Equal(saved, Clock());
+        Update(longUpdate);
+        Assert.Equal(saved + longMs, Clock());
+        Assert.Single(session.Log, line => line.Contains("without its smoke and water", StringComparison.Ordinal));
         host.Call(_ => view.Dispose());
 
-        void Shown(IEngineContext engine)
+        // One update of the product: its time comes after what the player did, and it is shown at the end. Whether the area is covered then.
+        bool Update(uint steps, Action<IEngineContext>? input = null) => host.Call(engine =>
         {
+            view.Advance(step += steps, steps, frame, steps * frame);
+            session.ScenePreparing = view.PollResourcePreparation();
+            input?.Invoke(engine);
+            session.Update(engine, steps, frame, changed: input is not null);
             Assert.True(session.Screen == Screen.Play, string.Join('\n', session.Notes.Concat(session.Log)));
             view.Show(session);
             session.ScenePreparing = view.IsPreparingScene;
-        }
-
-        void Update(IEngineContext engine)
-        {
-            view.Advance(++step, 1, frame, frame);
-            session.ScenePreparing = view.PollResourcePreparation();
-            session.Update(engine, 1, frame, changed: false);
             view.Tick();
-        }
+            return view.IsPreparingScene;
+        });
 
         // Update after update, as the host's come, until the cover is gone.
-        void Covered()
+        void Covered(long since)
         {
             Assert.True(view.IsPreparingScene);
-            long began = session.Runner!.State.Clock.ElapsedMs;
             for (int i = 0; i < Tries; i++)
             {
-                (bool pending, bool covered) = host.Call(engine =>
+                Assert.Equal(since, Clock());
+                Assert.True(session.HoldsWorld);
+                if (!Update(1))
                 {
-                    Update(engine);
-                    return (session.Runner.Flows!.Pending, view.IsPreparingScene);
-                });
-                if (!covered)
-                {
-                    Assert.False(pending, "It was shown before its rooms were read.");
+                    Assert.False(host.Call(_ => session.Runner!.Flows!.Pending), "It was shown before its rooms were read.");
                     return;
                 }
 
-                Assert.True(session.HoldsWorld);
-                Assert.Equal(began, session.Runner.State.Clock.ElapsedMs);
                 Thread.Sleep(Pause);
             }
 
             throw new TimeoutException("The cover stayed.");
         }
+
+        long Clock() => session.Runner!.State.Clock.PresentMs;
 
         double Smoke() => host.Call(_ => session.Runner!.Flows!.Air(inside).Smoke);
     }

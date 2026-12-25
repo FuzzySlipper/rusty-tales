@@ -270,7 +270,9 @@ is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
 after a load the Engine first reads its rooms: until then it is `Pending` and
 everything is clear and dry. Nobody sees that, because the area's cover
 (`SceneView.PollResourcePreparation`) stays and the clock stands until the smoke
-and the water are there, 10 s at the most. Steps of a clock that is run by hand
+and the water are there, 10 s at the most. The clock stands from the update that
+loads or enters the area, before it was ever drawn (`GameSession.AwaitsFlows`);
+only a command that passes time itself, such as `wait`, still does. Steps of a clock that is run by hand
 (`engine.time.advance`) pass by meanwhile; `clock.holding` in `tales.observe`
 says so. A unit of the world counts as a metre.
 
