@@ -30,7 +30,13 @@ public sealed class EnvironmentalFx : IDisposable
     private readonly IdRun _lightIds;
     private readonly IdRun _decalIds;
     private readonly FxIds _ids;
+    private readonly FxIds _passingIds;
+
+    /// <summary>The fx the area declares, built once for it.</summary>
     private readonly List<PlacedFx> _instances = [];
+
+    /// <summary>The fx of what comes and goes while it shows, by <see cref="PassingFx.What"/>.</summary>
+    private readonly Dictionary<object, FxInstance> _passing = [];
     private readonly List<IDisposable> _retiredResources = [];
     private string? _areaKey;
     private string? _atmosphereKey;
@@ -64,12 +70,14 @@ public sealed class EnvironmentalFx : IDisposable
         _lightIds = new IdRun(ids.Lights.Reserve(700));
         _decalIds = new IdRun(ids.Decals.Reserve(10_000));
         _ids = new FxIds(_spriteIds.Take, _emitterIds.Take, _lightIds.Take, _decalIds.Take);
+        _passingIds = new FxIds(ids.Objects.Take, ids.Emitters.Take, ids.Lights.Take, ids.Decals.Take);
     }
 
     /// <summary>
     /// Applies the area's atmosphere (fog, bloom, wind, precipitation) and builds/updates
     /// all area, cell, and prop environmental FX instances for the current exploration frame.
     /// </summary>
+    /// <param name="areaKey">The area as its modules have it. Its own fx are built again when this changes, and by nothing that happens in play.</param>
     public void Show(
         RuleSet rules,
         ModuleSet set,
@@ -98,27 +106,14 @@ public sealed class EnvironmentalFx : IDisposable
 
         ApplyAtmosphere(resolved, areaKey, suppressFog, transition);
 
-        // A script's set_decal stamps are built with the area's own fx, so they share its decal atlas.
-        List<(string Key, ScriptDecal Decal)> stamps = ScriptDecalsIn(runner, area);
-        string buildKey = stamps.Count == 0
-            ? areaKey
-            : $"{areaKey}|{string.Join(";", stamps.Select(stamp => $"{stamp.Key}={stamp.Decal}"))}";
-        List<FlowSource> sources = [.. FlowsDomain.StateOf(runner.State.Domains).SourcesIn(area).Where(source => source.Fx is not null)];
-        if (sources.Count > 0)
-        {
-            buildKey += $"|{string.Join(";", sources.Select(source => $"{source.Fx}@{source.Box}"))}";
-        }
-
-        if (_areaKey != buildKey)
+        if (_areaKey != areaKey)
         {
             ClearInstances();
-            _areaKey = buildKey;
-            BuildInstances(rules, set, area, resolved, textureFor, stamps, sources);
+            _areaKey = areaKey;
+            BuildInstances(rules, set, area, resolved, textureFor);
         }
 
-        Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
-
-        long now = runner.State.Clock.ElapsedMs;
+        Vector3 partyAnchor = FloorAt(runner.State.X, runner.State.Y);
         foreach (PlacedFx instance in _instances)
         {
             bool visible = instance.Kind switch
@@ -126,28 +121,84 @@ public sealed class EnvironmentalFx : IDisposable
                 InstanceKind.AreaAmbient => true,
                 InstanceKind.CellFx => !dark && runner.Grid.IsCellFxVisible(area, instance.CellIndex, instance.FxIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 InstanceKind.PropFx => !dark && runner.Grid.IsCellPropVisible(area, instance.CellIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
-                InstanceKind.FlowFx => sources[instance.FxIndex].RunsAt(now),
-                InstanceKind.ScriptDecal => !dark && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 _ => false,
             };
 
-            Vector3 anchor = instance.Kind == InstanceKind.AreaAmbient
-                ? partyAnchor + instance.Offset
-                : instance.BasePosition + instance.Offset;
-
-            instance.Fx.Place(anchor, visible, _elapsedSeconds);
+            Vector3 anchor = instance.Kind == InstanceKind.AreaAmbient ? partyAnchor : FloorAt(instance.CellX, instance.CellY);
+            instance.Fx.Place(anchor + instance.Offset, visible, _elapsedSeconds);
             instance.Fx.EmitSprites(facts);
         }
+
+        ShowPassing(
+            [
+                .. ScriptDecalsIn(runner, area).Select(stamp => new PassingFx(
+                    stamp,
+                    rules.Find(DefinitionTypes.Fx, stamp.Decal.Fx, out _),
+                    FloorAt(stamp.Decal.X, stamp.Decal.Y),
+                    !dark && runner.Lighting.IsCellVisible(stamp.Decal.X, stamp.Decal.Y, lighting),
+                    (float)stamp.Decal.Rotation)),
+                .. FlowsDomain.StateOf(runner.State.Domains).SourcesIn(area).Where(source => source.Fx is not null).Select(source => new PassingFx(
+                    (source.GetType(), source.Id, source.Fx),
+                    rules.Find(DefinitionTypes.Fx, source.Fx!, out _, area.Module),
+                    new Vector3((float)source.Box.X, (float)source.Box.Z, (float)source.Box.Y),
+                    source.RunsAt(runner.State.Clock.ElapsedMs))),
+            ],
+            rules,
+            asset => textureFor(set, asset),
+            facts);
     }
+
+    /// <summary>Shows what is there now of what comes and goes. Each keeps its fx while it is there, and so do all the others.</summary>
+    private void ShowPassing(List<PassingFx> passing, RuleSet rules, Func<Definition, RenderResource?> textureFor, List<AppearanceFact> facts)
+    {
+        HashSet<object> there = [.. passing.Select(one => one.What)];
+        foreach (object gone in _passing.Keys.Where(what => !there.Contains(what)).ToList())
+        {
+            _passing.Remove(gone, out FxInstance? fx);
+            fx!.Retire(_retiredResources);
+        }
+
+        foreach (PassingFx one in passing)
+        {
+            if (one.Fx is not Definition definition)
+            {
+                continue;
+            }
+
+            if (!_passing.TryGetValue(one.What, out FxInstance? fx))
+            {
+                FxRecipe recipe = FxRecipe.Of(rules, definition);
+                if (one.DecalYaw is float yaw)
+                {
+                    // A set_decal stamp draws only the fx's decals, turned by its own angle.
+                    recipe = recipe with
+                    {
+                        Particles = [],
+                        Sprites = [],
+                        Lights = [],
+                        Decals = [.. recipe.Decals.Select(decal => decal with { Rotation = decal.Rotation + yaw })],
+                    };
+                }
+
+                _passing[one.What] = fx = Build(recipe, rules, textureFor, _passingIds, one.At);
+            }
+
+            fx.Place(one.At, one.Visible, _elapsedSeconds);
+            fx.EmitSprites(facts);
+        }
+    }
+
+    /// <summary>The middle of a cell's floor.</summary>
+    private Vector3 FloorAt(int x, int y) => new(x + 0.5f, _floor?.Invoke(x, y) ?? 0f, y + 0.5f);
 
     /// <summary>Advances flickering lights and animated FX sprite playbacks; returns true when a sprite frame changed.</summary>
     public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = StepEase(deltaSeconds);
-        foreach (PlacedFx instance in _instances)
+        foreach (FxInstance fx in _instances.Select(instance => instance.Fx).Concat(_passing.Values))
         {
-            changed |= instance.Fx.Tick(frames, _elapsedSeconds);
+            changed |= fx.Tick(frames, _elapsedSeconds);
         }
 
         return changed;
@@ -423,9 +474,7 @@ public sealed class EnvironmentalFx : IDisposable
         ModuleSet set,
         Definition area,
         ResolvedAreaAtmosphere resolved,
-        Func<ModuleSet, Definition, RenderResource?> textureFor,
-        List<(string Key, ScriptDecal Decal)> stamps,
-        List<FlowSource> sources)
+        Func<ModuleSet, Definition, RenderResource?> textureFor)
     {
         _emitterIds.Restart();
         _spriteIds.Restart();
@@ -434,23 +483,9 @@ public sealed class EnvironmentalFx : IDisposable
 
         if (resolved.FxOwner is Definition fxOwner && resolved.Fx is JsonElement areaFxList)
         {
-            int fxIdx = 0;
-            foreach (JsonElement _ in areaFxList.EnumerateArray())
+            for (int fxIdx = 0; fxIdx < areaFxList.GetArrayLength(); fxIdx++)
             {
-                Definition fxDef = rules.Reference(fxOwner, $"$.atmosphere.fx[{fxIdx}]");
-                _instances.Add(BuildInstance(
-                    rules,
-                    set,
-                    fxDef,
-                    InstanceKind.AreaAmbient,
-                    cellIndex: -1,
-                    fxIndex: fxIdx,
-                    cellX: 0,
-                    cellY: 0,
-                    basePos: Vector3.Zero,
-                    offset: Vector3.Zero,
-                    textureFor));
-                fxIdx++;
+                Add(rules.Reference(fxOwner, $"$.atmosphere.fx[{fxIdx}]"), InstanceKind.AreaAmbient, cellIndex: -1, fxIdx, cellX: 0, cellY: 0, Vector3.Zero);
             }
         }
 
@@ -461,23 +496,9 @@ public sealed class EnvironmentalFx : IDisposable
             {
                 int cx = cell.GetProperty("at")[0].GetInt32();
                 int cy = cell.GetProperty("at")[1].GetInt32();
-                Vector3 cellPos = new(cx + 0.5f, _floor?.Invoke(cx, cy) ?? 0f, cy + 0.5f);
-
                 if (cell.TryGetProperty("prop", out JsonElement prop) && prop.TryGetProperty("fx", out _))
                 {
-                    Definition fxDef = rules.Reference(area, $"$.cells[{cellIdx}].prop.fx");
-                    _instances.Add(BuildInstance(
-                        rules,
-                        set,
-                        fxDef,
-                        InstanceKind.PropFx,
-                        cellIdx,
-                        fxIndex: 0,
-                        cx,
-                        cy,
-                        cellPos,
-                        Vector3.Zero,
-                        textureFor));
+                    Add(rules.Reference(area, $"$.cells[{cellIdx}].prop.fx"), InstanceKind.PropFx, cellIdx, fxIndex: 0, cx, cy, Vector3.Zero);
                 }
 
                 if (cell.TryGetProperty("fx", out JsonElement fxList))
@@ -485,20 +506,7 @@ public sealed class EnvironmentalFx : IDisposable
                     int fxIdx = 0;
                     foreach (JsonElement entry in fxList.EnumerateArray())
                     {
-                        Definition fxDef = rules.Reference(area, $"$.cells[{cellIdx}].fx[{fxIdx}].fx");
-                        Vector3 offset = OptionalVec3(entry, "offset", Vector3.Zero);
-                        _instances.Add(BuildInstance(
-                            rules,
-                            set,
-                            fxDef,
-                            InstanceKind.CellFx,
-                            cellIdx,
-                            fxIdx,
-                            cx,
-                            cy,
-                            cellPos,
-                            offset,
-                            textureFor));
+                        Add(rules.Reference(area, $"$.cells[{cellIdx}].fx[{fxIdx}].fx"), InstanceKind.CellFx, cellIdx, fxIdx, cx, cy, OptionalVec3(entry, "offset", Vector3.Zero));
                         fxIdx++;
                     }
                 }
@@ -507,82 +515,26 @@ public sealed class EnvironmentalFx : IDisposable
             }
         }
 
-        foreach ((string _, ScriptDecal stamp) in stamps)
+        void Add(Definition fx, InstanceKind kind, int cellIndex, int fxIndex, int cellX, int cellY, Vector3 offset)
         {
-            if (rules.Find(DefinitionTypes.Fx, stamp.Fx, out _) is not Definition fxDef)
-            {
-                continue;
-            }
-
-            Vector3 cellPos = new(stamp.X + 0.5f, _floor?.Invoke(stamp.X, stamp.Y) ?? 0f, stamp.Y + 0.5f);
-            _instances.Add(BuildInstance(
-                rules,
-                set,
-                fxDef,
-                InstanceKind.ScriptDecal,
-                cellIndex: -1,
-                fxIndex: 0,
-                stamp.X,
-                stamp.Y,
-                cellPos,
-                Vector3.Zero,
-                textureFor,
-                decalYaw: (float)stamp.Rotation));
-        }
-
-        for (int i = 0; i < sources.Count; i++)
-        {
-            if (rules.Find(DefinitionTypes.Fx, sources[i].Fx!, out _, area.Module) is not Definition fxDef)
-            {
-                continue;
-            }
-
-            FlowBox box = sources[i].Box;
-            Vector3 middle = new((float)box.X, (float)box.Z, (float)box.Y);
-            _instances.Add(BuildInstance(rules, set, fxDef, InstanceKind.FlowFx, cellIndex: -1, i, (int)box.X, (int)box.Y, middle, Vector3.Zero, textureFor));
+            Vector3 at = (kind == InstanceKind.AreaAmbient ? Vector3.Zero : FloorAt(cellX, cellY)) + offset;
+            _instances.Add(new PlacedFx(kind, cellIndex, fxIndex, cellX, cellY, offset, Build(FxRecipe.Of(rules, fx), rules, asset => textureFor(set, asset), _ids, at)));
         }
     }
 
-    private PlacedFx BuildInstance(
-        RuleSet rules,
-        ModuleSet set,
-        Definition fxDef,
-        InstanceKind kind,
-        int cellIndex,
-        int fxIndex,
-        int cellX,
-        int cellY,
-        Vector3 basePos,
-        Vector3 offset,
-        Func<ModuleSet, Definition, RenderResource?> textureFor,
-        float? decalYaw = null)
-    {
-        FxRecipe recipe = FxRecipe.Of(rules, fxDef);
-        if (decalYaw is float yaw)
-        {
-            // A set_decal stamp draws only the fx's decals, turned by its own angle.
-            recipe = recipe with
-            {
-                Particles = [],
-                Sprites = [],
-                Lights = [],
-                Decals = [.. recipe.Decals.Select(decal => decal with { Rotation = decal.Rotation + yaw })],
-            };
-        }
-
-        FxInstance fx = Builder.Build(recipe, rules, asset => textureFor(set, asset), _ids, basePos + offset, visible: false, FxBuilder.Standing, spriteOrder: 10);
-        return new PlacedFx(kind, cellIndex, fxIndex, cellX, cellY, basePos, offset, fx);
-    }
+    private FxInstance Build(FxRecipe recipe, RuleSet rules, Func<Definition, RenderResource?> textureFor, FxIds ids, Vector3 at) =>
+        Builder.Build(recipe, rules, textureFor, ids, at, visible: false, FxBuilder.Standing, spriteOrder: 10);
 
     private void ClearInstances()
     {
         // The sprites' handles wait for a snapshot without them.
-        foreach (PlacedFx instance in _instances)
+        foreach (FxInstance fx in _instances.Select(instance => instance.Fx).Concat(_passing.Values))
         {
-            instance.Fx.Retire(_retiredResources);
+            fx.Retire(_retiredResources);
         }
 
         _instances.Clear();
+        _passing.Clear();
     }
 
     // A shadowed light's flicker changes only its intensity, which re-renders no shadow layer.
@@ -728,10 +680,6 @@ public sealed class EnvironmentalFx : IDisposable
         AreaAmbient,
         CellFx,
         PropFx,
-        ScriptDecal,
-
-        /// <summary>A smoke or water source of the area's flows, while it is on.</summary>
-        FlowFx,
     }
 
     /// <summary>An fx of the area showing, where it stands and what decides whether it shows.</summary>
@@ -741,7 +689,11 @@ public sealed class EnvironmentalFx : IDisposable
         int FxIndex,
         int CellX,
         int CellY,
-        Vector3 BasePosition,
         Vector3 Offset,
         FxInstance Fx);
+
+    /// <summary>An fx that comes and goes while the area shows: a script's set_decal, or a smoke, water or fire source.</summary>
+    /// <param name="What">Which of them it is.</param>
+    /// <param name="DecalYaw">The angle of a set_decal stamp, null for a source.</param>
+    private sealed record PassingFx(object What, Definition? Fx, Vector3 At, bool Visible, float? DecalYaw = null);
 }
