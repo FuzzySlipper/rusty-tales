@@ -48,6 +48,18 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
     private const int SavedCell = AreaFlowState.StandingCell;
 
+    /// <summary>What a cubic metre of air has at the least to be saved, in grams and in kelvin over the outside: nobody sees less or feels it.</summary>
+    private const float LeastSmoke = 0.005f;
+    private const float LeastWarmth = 0.5f;
+
+    /// <summary>What a cubic metre of air takes to be a kelvin warmer.</summary>
+    private const float AirHeat = 1_206;
+
+    /// <summary>The share of what was in the air under which nothing of it is put back.</summary>
+    private const float LeastLeft = 0.001f;
+
+    private const double MillisecondsPerSecond = 1000;
+
     private readonly IEngineContext _engine;
     private readonly CampaignRunner _runner;
     private readonly Definition _definition;
@@ -73,6 +85,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private ulong _sparks;
     private float _sinceListened = ListenSeconds;
     private float _rain;
+
+    /// <summary>Whether what a save had in the air may not have come in yet.</summary>
+    private bool _airing;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
@@ -117,6 +132,17 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             engine.CameraView.SetVolumetricFog(new VolumetricFogRequest(0, Vector3.One, FogForward, 0, 0, FogReach, FogAmbient));
             engine.Smoke.SetPolicy(new SmokePolicyRequest(_place, (float)smoke.Settles));
             engine.Smoke.Show(_place, FogRegion, new SmokeLook { Hides = (float)smoke.Hides, Albedo = Linear(smoke.Color) });
+            if (kept.Air is byte[] air)
+            {
+                // Half of it went every so many seconds that nobody was there, and its warmth with it.
+                double alone = Math.Max(0, runner.State.Clock.ElapsedMs - kept.AirAtMs) / MillisecondsPerSecond;
+                float left = (float)Math.Pow(0.5, alone / smoke.Settles);
+                if (left >= LeastLeft)
+                {
+                    engine.Smoke.Puff(new SmokePuffsRequest(_place, UnpackAir(air, left)));
+                    _airing = true;
+                }
+            }
         }
 
         _burning = _flows.Fire?.Sound is FlowSound crackle ? new FlowNoise("fire", crackle, LoudFire) : null;
@@ -169,6 +195,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public void Step(float seconds)
     {
         _state.Keep ??= Keep;
+        _airing = _airing && _engine.VoxelPlace.Read(_place).Pending;
         _matters.Follow();
         if (_told != _matters.Count)
         {
@@ -364,11 +391,71 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _state.For(_definition).Burning = _fire.Alight();
         }
 
-        if (_flows.Water is null)
+        if (_flows.Water is not null)
+        {
+            KeepWater();
+        }
+
+        // After the water, which waits until all is done that was asked of the rooms.
+        if (_flows.Smoke is not null)
+        {
+            KeepAir();
+        }
+    }
+
+    /// <summary>Leaves what a load brought as it is until the rooms were read and it has come in.</summary>
+    private void KeepAir()
+    {
+        if (_airing)
         {
             return;
         }
 
+        ReadOnlySpan<SmokeCell> cells = _engine.Smoke.ReadCells(_place).Span;
+        byte[] packed = new byte[cells.Length * AreaFlowState.AirCell];
+        int written = 0;
+        for (int i = 0; i < cells.Length; i++)
+        {
+            if (cells[i].Smoke < LeastSmoke && MathF.Abs(cells[i].Warmth) < LeastWarmth)
+            {
+                continue;
+            }
+
+            Span<byte> at = packed.AsSpan(written, AreaFlowState.AirCell);
+            BinaryPrimitives.WriteUInt32LittleEndian(at, (uint)i);
+            BinaryPrimitives.WriteSingleLittleEndian(at[sizeof(uint)..], cells[i].Smoke * cells[i].Air);
+            BinaryPrimitives.WriteSingleLittleEndian(at[(sizeof(uint) + sizeof(float))..], cells[i].Warmth * cells[i].Air * AirHeat);
+            written += AreaFlowState.AirCell;
+        }
+
+        AreaFlowState kept = _state.For(_definition);
+        kept.Air = written == 0 ? null : packed[..written];
+        kept.AirAtMs = _runner.State.Clock.ElapsedMs;
+    }
+
+    /// <param name="left">How much of it there still is.</param>
+    private SmokePuff[] UnpackAir(byte[] packed, float left)
+    {
+        VoxelPlaceReadout place = _engine.VoxelPlace.Read(_place);
+        Vector3 corner = new Vector3(place.Min.X, place.Min.Y, place.Min.Z) / _resolution, half = new(place.CellSize / 2);
+        SmokePuff[] puffs = new SmokePuff[packed.Length / AreaFlowState.AirCell];
+        for (int i = 0; i < puffs.Length; i++)
+        {
+            ReadOnlySpan<byte> at = packed.AsSpan(i * AreaFlowState.AirCell, AreaFlowState.AirCell);
+            uint cell = BinaryPrimitives.ReadUInt32LittleEndian(at);
+            Vector3 cells = new(cell % place.CellsX, cell / place.CellsX % place.CellsY, cell / place.CellsX / place.CellsY);
+            puffs[i] = new SmokePuff(
+                corner + (cells * place.CellSize) + half,
+                half,
+                BinaryPrimitives.ReadSingleLittleEndian(at[sizeof(uint)..]) * left,
+                BinaryPrimitives.ReadSingleLittleEndian(at[(sizeof(uint) + sizeof(float))..]) * left);
+        }
+
+        return puffs;
+    }
+
+    private void KeepWater()
+    {
         ReadOnlySpan<PlaceWaterSaved> cells = _engine.PlaceWater.Save(_place).Span;
         byte[] packed = new byte[cells.Length * SavedCell];
         for (int i = 0; i < cells.Length; i++)
