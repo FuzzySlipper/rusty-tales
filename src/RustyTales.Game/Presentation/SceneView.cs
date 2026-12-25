@@ -115,7 +115,6 @@ internal sealed class SceneView : IDisposable
     /// <summary>The first-person eye above the ground while it follows a smooth ground (a terrain's); null when it eases straight between cells.</summary>
     private float? _eyeOverGround;
     private IAreaRenderer? _areaRenderer;
-    private string? _areaKey;
     private string? _figuresKey;
     private string? _cameraAreaId;
     private string? _meshKitLightsKey;
@@ -689,7 +688,6 @@ internal sealed class SceneView : IDisposable
                     // leaving the renderer ensures exiting the area or clearing view_2d restores 3D cleanly.
                     _areaRenderer?.Leave();
                     _areaRenderer = null;
-                    _areaKey = null;
                     RetireAreaFigures();
                     _prefabs.Clear();
                     _fx.Clear();
@@ -856,7 +854,7 @@ internal sealed class SceneView : IDisposable
 
                 if (!paperdoll && !useView2D)
                 {
-                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
+                    _fx.Show(rules, session.Set, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set, runner, state.Area), _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
                 }
                 else
                 {
@@ -2573,7 +2571,6 @@ internal sealed class SceneView : IDisposable
             _areaRenderer = renderer;
         }
 
-        _areaKey = area.BuildKey;
         _layout = renderer.Show(area, facts);
         _groundArea = (ctx.Runner, ctx.Area);
         string figuresKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, ctx.Area)}@{area.View}";

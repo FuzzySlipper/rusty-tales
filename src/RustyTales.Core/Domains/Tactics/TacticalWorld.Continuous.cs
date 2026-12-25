@@ -288,8 +288,12 @@ internal sealed partial class TacticalWorld
             }
         }
 
+        // A click names nobody, and a foe picked for it may stand elsewhere: whoever the crosshair rests on is who the shot is meant for.
+        string? bystander = shape.IsCrosshair || running.Target is null ? BystanderUnderCrosshair(actor, eye, baseYaw, basePitch, shape) : null;
+        string? meant = bystander ?? running.Target;
+
         // Classic FPS vertical auto-aim assist: snap pitch onto a shootable body along the yaw ray within ±vertical_assist_deg.
-        if (shape.VerticalAssistDeg > 0)
+        if (shape.VerticalAssistDeg > 0 && bystander is null)
         {
             if (FindVerticalAssistPitch(actor, eye, baseYaw, basePitch, shape) is double assistedPitch)
             {
@@ -325,50 +329,24 @@ internal sealed partial class TacticalWorld
 
             if (projectileSpeed is double speed)
             {
-                LooseContinuousRay(action.Definition, actor, self, eye, dx, dy, dz, Math.Max(1.0, shape.Range), shape, speed, running.Target);
+                LooseContinuousRay(action.Definition, actor, self, eye, dx, dy, dz, Math.Max(1.0, shape.Range), shape, speed, meant);
                 anyBodyHit = true; // Projectile handles its own wall/body/range resolution in flight.
                 continue;
             }
 
-            WorldPoint far = new(Area.QualifiedId, eye.X + (dx * shape.Range), eye.Y + (dy * shape.Range), eye.Z + (dz * shape.Range));
-            SightLine trace = _context.Runner.World.Trace(eye, far);
-            bool hitWall = trace.Blocked && trace.Points.Count > 0;
-            WorldPoint wallEnd = hitWall ? trace.Points[^1] : far;
-
-            TacticalBody? bestBody = null;
-            double bestT = double.PositiveInfinity;
-            WorldPoint impactPoint = wallEnd;
-
-            foreach (TacticalBody candidate in _bodies.Values.ToList())
-            {
-                if (candidate == self)
-                {
-                    continue;
-                }
-
-                BodyPlacement placement = PlacementOf(candidate);
-                SpatialVec3 basePos = WorldPosOf(candidate);
-                if (SegmentHitsCylinder(eye, wallEnd, basePos, Math.Max(0.35, placement.Radius), placement.Height, out double t)
-                    && t < bestT
-                    && Stops(candidate, "shots")
-                    && (!shape.Foes || MayStrike(actor, candidate, running.Target)))
-                {
-                    bestT = t;
-                    bestBody = candidate;
-                    impactPoint = new WorldPoint(
-                        Area.QualifiedId,
-                        eye.X + ((wallEnd.X - eye.X) * t),
-                        eye.Y + ((wallEnd.Y - eye.Y) * t),
-                        eye.Z + ((wallEnd.Z - eye.Z) * t));
-                }
-            }
+            (TacticalBody? bestBody, WorldPoint impactPoint, bool hitWall) = AlongShot(
+                self,
+                eye,
+                (dx, dy, dz),
+                shape.Range,
+                candidate => !shape.Foes || MayStrike(actor, candidate, meant));
 
             if (bestBody is not null)
             {
                 anyBodyHit = true;
                 if (shape.Radius > 0)
                 {
-                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0, shape.Foes, running.Target);
+                    ApplySplashHit(impactPoint, shape.Radius, self.Id, action.Definition, actor, 0, shape.Foes, meant);
                 }
                 else
                 {
@@ -382,7 +360,7 @@ internal sealed partial class TacticalWorld
                     anyWallHit = true;
                 }
 
-                lastImpact = wallEnd;
+                lastImpact = impactPoint;
             }
         }
 
@@ -417,6 +395,54 @@ internal sealed partial class TacticalWorld
             }
         }
     }
+
+    /// <summary>
+    /// The first body that stops shots and that <paramref name="strikes"/> on a straight way from <paramref name="eye"/>, and where
+    /// the shot meets it; else none, and where the way ends: at a wall, or out of range.
+    /// </summary>
+    private (TacticalBody? Body, WorldPoint At, bool Wall) AlongShot(TacticalBody shooter, WorldPoint eye, (double X, double Y, double Z) way, double range, Func<TacticalBody, bool> strikes)
+    {
+        WorldPoint far = new(Area.QualifiedId, eye.X + (way.X * range), eye.Y + (way.Y * range), eye.Z + (way.Z * range));
+        SightLine trace = _context.Runner.World.Trace(eye, far);
+        bool wall = trace.Blocked && trace.Points.Count > 0;
+        WorldPoint end = wall ? trace.Points[^1] : far;
+
+        TacticalBody? first = null;
+        double nearest = double.PositiveInfinity;
+        foreach (TacticalBody candidate in _bodies.Values)
+        {
+            if (candidate == shooter)
+            {
+                continue;
+            }
+
+            BodyPlacement placement = PlacementOf(candidate);
+            if (SegmentHitsCylinder(eye, end, WorldPosOf(candidate), Math.Max(0.35, placement.Radius), placement.Height, out double t)
+                && t < nearest
+                && Stops(candidate, "shots")
+                && strikes(candidate))
+            {
+                nearest = t;
+                first = candidate;
+            }
+        }
+
+        return first is null
+            ? (null, end, wall)
+            : (first, new WorldPoint(Area.QualifiedId, eye.X + ((end.X - eye.X) * nearest), eye.Y + ((end.Y - eye.Y) * nearest), eye.Z + ((end.Z - eye.Z) * nearest)), wall);
+    }
+
+    /// <summary>
+    /// Whom the party's crosshair rests on, past its friends, if that is no foe of its: a barrel, a passer-by. Anyone else's shots
+    /// go past whoever they aren't told to aim at.
+    /// </summary>
+    private string? BystanderUnderCrosshair(Actor actor, WorldPoint eye, double yaw, double pitch, TargetShape shape) =>
+        shape.Foes
+        && PlacementOf(actor.Body).Party
+        && AlongShot(actor.Body, eye, DirectionFromYawPitch(yaw, pitch), shape.Range, body => !IsFriend(actor, body)).Body is TacticalBody under
+        && !IsHostile(actor, under)
+            ? under.Id
+            : null;
 
     private double? FindVerticalAssistPitch(Actor actor, WorldPoint eye, double yawDeg, double pitchDeg, TargetShape shape)
     {

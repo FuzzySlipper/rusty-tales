@@ -129,6 +129,40 @@ public sealed class CrosshairFreeFireSpreadTests
         });
     }
 
+    [Theory]
+    [InlineData("pistol_foes", "Marine", 0, "north_drum")]
+    [InlineData("bolt_foes", "Marine", -20, "north_drum")]
+    // Over the drum the crosshair rests on nobody. The assist brings the shot down on the foe behind it, and it goes past the drum.
+    [InlineData("pistol_foes", "Marine", 12, "north_imp")]
+    // Only the party has a crosshair: what a squadmate shoots goes past the drum in its way.
+    [InlineData("pistol_foes", "Squadmate", 0, "north_imp")]
+    public void AShotAtFoes_StrikesWhomThePartysCrosshairRestsOn_AndGoesPastFriendsAndBystanders(string gun, string shooter, int pitch, string struck)
+    {
+        using TempModules scratch = new();
+        string campDir = WriteFpsRangeFixture(scratch, mateIsYours: true);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 29, new EngineSpatialBackend(engine.Spatial));
+            try
+            {
+                // North of the party stand a squadmate, a drum that is nobody's foe, and an imp, one behind the other.
+                runner.Execute("turn -90", DeterministicRandom.Shared);
+                runner.Execute($"pitch {pitch}", DeterministicRandom.Shared);
+                Assert.DoesNotContain(runner.Execute($"act {gun} {shooter}", DeterministicRandom.Shared), f => f is RefusedFact);
+                IReadOnlyList<PlayFact> facts = runner.Execute("wait 400ms", DeterministicRandom.Shared);
+                Assert.Equal(struck, Assert.Single(facts.OfType<BodyHitFact>()).Struck);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
     private static (int HitCount, decimal LeftHp, decimal RightHp) FireShotgun(ModuleSet set, ulong seed, ISpatialBackend backend)
     {
         CampaignRunner runner = StartCampaign(set, seed, backend);
@@ -164,7 +198,7 @@ public sealed class CrosshairFreeFireSpreadTests
         return runner;
     }
 
-    private static string WriteFpsRangeFixture(TempModules scratch)
+    private static string WriteFpsRangeFixture(TempModules scratch, bool mateIsYours = false)
     {
         scratch.Module("fps-rules", "ruleset");
         scratch.Write("fps-rules/rules.json", """
@@ -258,6 +292,26 @@ public sealed class CrosshairFreeFireSpreadTests
                 "hit": [{ "op": "damage", "track": "fps-rules:hp", "amount": "5" }]
               },
               {
+                "type": "timed_action",
+                "id": "pistol_foes",
+                "name": "Pistol at Foes",
+                "windup_ms": "40",
+                "effect_ms": "20",
+                "recovery_ms": "60",
+                "target": { "shape": "line", "aim": "crosshair", "require_target": false, "vertical_assist_deg": 35, "range": 30, "hits": "foes" },
+                "hit": [{ "op": "damage", "track": "fps-rules:hp", "amount": "10" }]
+              },
+              {
+                "type": "timed_action",
+                "id": "bolt_foes",
+                "name": "Bolt at Foes",
+                "windup_ms": "40",
+                "effect_ms": "20",
+                "recovery_ms": "60",
+                "target": { "shape": "line", "aim": "crosshair", "require_target": false, "range": 30, "units_per_sec": 12, "hits": "foes" },
+                "hit": [{ "op": "damage", "track": "fps-rules:hp", "amount": "10" }]
+              },
+              {
                 "type": "body",
                 "id": "marine_body",
                 "name": "Marine",
@@ -265,7 +319,17 @@ public sealed class CrosshairFreeFireSpreadTests
                 "step_ms": 300,
                 "radius": 0.4,
                 "height": 1.8,
-                "actions": ["pistol_raw", "pistol_assist", "shotgun"]
+                "actions": ["pistol_raw", "pistol_assist", "shotgun", "pistol_foes", "bolt_foes"]
+              },
+              {
+                "type": "body",
+                "id": "drum_body",
+                "name": "Drum",
+                "faction": "neutral",
+                "step_ms": 1000,
+                "radius": 0.3,
+                "height": 1.5,
+                "blocks": ["shots"]
               },
               {
                 "type": "body",
@@ -339,6 +403,28 @@ public sealed class CrosshairFreeFireSpreadTests
                     "pos": [3.15, 7.0, 0.0],
                     "yaw": 0,
                     "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Right Dummy" }]
+                  },
+                  {
+                    "id": "north_mate",
+                    "body": "marine_body",
+                    "control": "MATE_CONTROL",
+                    "pos": [2.5, 1.9, 0.0],
+                    "yaw": 0,
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Squadmate" }]
+                  },
+                  {
+                    "id": "north_drum",
+                    "body": "drum_body",
+                    "pos": [2.5, 1.2, 0.0],
+                    "yaw": 0,
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Drum" }]
+                  },
+                  {
+                    "id": "north_imp",
+                    "body": "dummy_body",
+                    "pos": [2.5, 0.5, 0.0],
+                    "yaw": 180,
+                    "members": [{ "id": "m1", "character": "fps-rules:target_dummy", "name": "Imp behind the Drum" }]
                   }
                 ]
               },
@@ -351,7 +437,7 @@ public sealed class CrosshairFreeFireSpreadTests
                 "starting_party": ["marine1"]
               }
             ]
-            """);
+            """.Replace("MATE_CONTROL", mateIsYours ? "player" : "none", StringComparison.Ordinal));
         return campDir;
     }
 }

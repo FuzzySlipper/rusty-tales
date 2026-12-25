@@ -413,9 +413,9 @@ party the other is in, or to their faction; friendly, within one party; what its
 faction says of theirs (`tactics.factions`). `set_attitude` gives it one of its
 own, saved with it. An attitude decides whom a creature that chooses for itself
 goes after, on the map and in a turn-based fight, and whom its foes-only actions
-hit. A player can still attack anyone. An attack on the map makes the victim
-hostile to the attacker, unless it has an attitude of its own to them
-([migrations/attitudes.md](migrations/attitudes.md)).
+hit. A player can still attack anyone: by name, or with the crosshair on them. An
+attack on the map makes the victim hostile to the attacker, unless it has an
+attitude of its own to them ([migrations/attitudes.md](migrations/attitudes.md)).
 
 A corpse is the character. What it carried, and what its `loot_table` gives, is
 in its own pack, gear and purse, so looting moves the real item and someone
