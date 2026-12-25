@@ -174,7 +174,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 context.Dice,
                 context.FactSink,
                 emitMovedFact: true,
-                speedMultiplier: pace / runner.Continuous.ConfigOf(runner.State.Area).WalkSpeed)
+                speedMultiplier: pace / runner.Continuous.ConfigOf(runner.State.Area).WalkSpeed,
+                thrown: true)
             && Math.Sqrt(Math.Pow(pose.X - x, 2) + Math.Pow(pose.Y - y, 2)) > pace * seconds * stoppedShort;
     }
 
@@ -192,7 +193,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         DiceRoller dice,
         List<PlayFact> facts,
         bool emitMovedFact = true,
-        double speedMultiplier = 1.0)
+        double speedMultiplier = 1.0,
+        bool thrown = false)
     {
         CampaignState state = runner.State;
         Definition area = state.Area;
@@ -256,8 +258,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         // Surface multipliers from current surface + optional held-windup speed scale.
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
         double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
-        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale
-            * (pose.Flying ? 1.0 : Flows.FlowsDomain.Wading(runner, area, pose.Pose.Point));
+        Flows.Footing footing = pose.Flying ? Flows.Footing.Dry : Flows.FlowsDomain.Wading(runner, area, pose.Pose.Point);
+        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale * footing.Speed;
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
         bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);
@@ -280,7 +282,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             SpeedScale: speedScale,
             JumpScale: jumpScale,
             Sequence: ++pose.Sequence,
-            MovingMeshes: movingMeshes);
+            MovingMeshes: movingMeshes,
+            // Whom a blast throws takes that step besides their own of this moment, in which the current has already had them.
+            Along: pose.Grounded && !thrown ? new SpatialVec3(footing.AlongX, 0, footing.AlongY) : default);
 
         SpatialContinuation priorContinuation = pose.Continuation;
         int priorSteps = pose.StepsAdmitted;
@@ -1069,7 +1073,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             return;
         }
 
-        bool idle = still && pose.Grounded;
+        bool idle = still && pose.Grounded && !Flows.FlowsDomain.Wading(runner, runner.State.Area, pose.Pose.Point).Carried;
         if (idle)
         {
             double stepSecondsIdle = tick.StepMs / 1000.0;

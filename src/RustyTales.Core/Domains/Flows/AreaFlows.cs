@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Flows;
 
@@ -61,12 +62,37 @@ public sealed record SmokeRules(string Color, double Hides, double Threshold, do
 /// <param name="Wade">The sound of a step in it, or null.</param>
 public sealed record WaterRules(string Color, double Clear, FlowSound? Falls, string? Wade);
 
-/// <summary>How water slows whoever walks in it: not at all up to <see cref="From"/> deep, and to <see cref="Speed"/> of their speed from <see cref="To"/> deep.</summary>
-public sealed record WadingRules(double From, double To, double Speed)
+/// <summary>
+/// What water does to whoever stands in it: nothing up to <see cref="From"/> deep, and from <see cref="To"/> deep it leaves
+/// them <see cref="Speed"/> of their speed and takes them along with <see cref="Carries"/> of its own.
+/// </summary>
+public sealed record WadingRules(double From, double To, double Speed, double Carries)
 {
-    public static WadingRules Default { get; } = new(0.12, 1.1, 0.4);
+    /// <summary>World units a second below which water moves nobody, so that no one creeps in a pool that is still settling.</summary>
+    public const double Still = 0.2;
 
-    public double At(double depth) => 1 - ((1 - Speed) * Math.Clamp((depth - From) / Math.Max(1e-6, To - From), 0, 1));
+    public static WadingRules Default { get; } = new(0.12, 1.1, 0.4, 0);
+
+    public Footing At(WaterAt water)
+    {
+        double deep = Math.Clamp((water.Depth - From) / Math.Max(1e-6, To - From), 0, 1);
+        double along = Math.Sqrt((water.FlowX * water.FlowX) + (water.FlowY * water.FlowY)) < Still ? 0 : Carries * deep;
+        return new Footing(1 - ((1 - Speed) * deep), along * water.FlowX, along * water.FlowY);
+    }
+}
+
+/// <summary>What water leaves whoever stands in it.</summary>
+/// <param name="Speed">The share of their speed.</param>
+/// <param name="AlongX">World units a second it takes them east.</param>
+/// <param name="AlongY">World units a second it takes them south.</param>
+public readonly record struct Footing(double Speed, double AlongX, double AlongY)
+{
+    public static Footing Dry { get; } = new(1, 0, 0);
+
+    public bool Carried => AlongX != 0 || AlongY != 0;
+
+    /// <summary>Whether the water takes along whoever walks <paramref name="pace"/> on dry ground faster than they can wade against it.</summary>
+    public bool Sweeps(double pace) => Carried && Math.Sqrt((AlongX * AlongX) + (AlongY * AlongY)) > pace * Speed;
 }
 
 /// <summary>When fire hurts whoever stands in its heat.</summary>
@@ -172,7 +198,8 @@ public sealed class AreaFlows
             Wading = new WadingRules(
                 wading.OptionalDouble("from") ?? WadingRules.Default.From,
                 wading.OptionalDouble("to") ?? WadingRules.Default.To,
-                wading.OptionalDouble("speed") ?? WadingRules.Default.Speed);
+                wading.OptionalDouble("speed") ?? WadingRules.Default.Speed,
+                wading.OptionalDouble("carries") ?? WadingRules.Default.Carries);
         }
     }
 

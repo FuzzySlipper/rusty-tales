@@ -167,11 +167,7 @@ internal sealed partial class TacticalWorld
             return false;
         }
 
-        BodyPlacement placement = PlacementOf(body);
-        ContinuousAreaConfig config = _context.Runner.Continuous.ConfigOf(Area);
-        ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
-        SpatialVec3 from = WorldPosOf(body);
-        double pace = Math.Sqrt((speed.X * speed.X) + (speed.Y * speed.Y)), halfHeight = placement.Height * 0.5;
+        double pace = Math.Sqrt((speed.X * speed.X) + (speed.Y * speed.Y));
         SpatialStepCommand command = new(
             Forward: 1,
             Strafe: 0,
@@ -180,24 +176,89 @@ internal sealed partial class TacticalWorld
             JumpPressed: false,
             JumpHeld: false,
             Crouch: false,
-            Flying: placement.Flying,
+            Flying: PlacementOf(body).Flying,
             FlightSpeed: pace,
             FlightAcceleration: pace / seconds,
             FlightDrag: 0,
-            StepSeconds: seconds,
-            Sequence: ++body.NavSequence,
-            MovingMeshes: movingMeshes);
-        SpatialStepResult result = session.ProposeCharacterStep(new(from.X, from.Z + halfHeight, from.Y), body.NavContinuation, command, config.ToSessionOptions() with
-        {
-            Radius = (float)placement.Radius,
-            Height = (float)placement.Height,
-            WalkSpeed = (float)pace,
-            StrafeSpeed = (float)pace,
-            MaxSpeed = (float)pace,
-        });
-        if (result.Refusal is not null)
+            StepSeconds: seconds);
+        if (Moved(body, command, body.NavContinuation, pace) is not { Refusal: null } result)
         {
             return false;
+        }
+
+        body.NavContinuation = result.Continuation;
+        return !result.BlockedHorizontal;
+    }
+
+    /// <summary>Takes along whoever stands in a current, for <paramref name="seconds"/>, and lets fall whom it took over an edge.</summary>
+    internal void Carry(double seconds)
+    {
+        // Asking the Engine for a way out for someone stuck can take 70 ms, too long to do on every step of the clock.
+        const long stuckRetryMs = 500;
+        if (_context.Runner.SpatialBackend is null)
+        {
+            return;
+        }
+
+        foreach (TacticalBody body in _bodies.Values.ToList())
+        {
+            BodyPlacement placement = PlacementOf(body);
+            if (placement.Party || placement.Flying || NowMs < body.CarriedAgainMs || !ActorsOf(body).Any(actor => !Down(actor)))
+            {
+                continue;
+            }
+
+            bool falls = body.CarriedContinuation is { HasData: true, Grounded: false };
+            Flows.Footing footing = FootingAt(WorldPosOf(body));
+            if (!footing.Carried && !falls)
+            {
+                body.CarriedContinuation = default;
+                continue;
+            }
+
+            SpatialStepCommand command = new(
+                Forward: 0,
+                Strafe: 0,
+                HeadingYawRadians: 0,
+                Vertical: 0,
+                JumpPressed: false,
+                JumpHeld: false,
+                Crouch: false,
+                Flying: false,
+                FlightSpeed: 0,
+                FlightAcceleration: 0,
+                FlightDrag: 0,
+                StepSeconds: seconds,
+                Along: falls ? default : new SpatialVec3(footing.AlongX, 0, footing.AlongY));
+            SpatialStepResult result = Moved(body, command, body.CarriedContinuation, placement.EffectiveMoveSpeed);
+            body.CarriedContinuation = result.Refusal is null ? result.Continuation : default;
+            body.CarriedAgainMs = result.Refusal is null ? 0 : NowMs + stuckRetryMs;
+        }
+    }
+
+    /// <summary>Steps a body as <paramref name="command"/> says, facing as it did, and moves it there unless the Engine refuses.</summary>
+    private SpatialStepResult Moved(TacticalBody body, SpatialStepCommand command, SpatialContinuation before, double pace)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        ContinuousAreaConfig config = _context.Runner.Continuous.ConfigOf(Area);
+        ISpatialSession session = _context.Runner.Continuous.SyncPlaceCollision(Area, out IReadOnlyList<SpatialMovingMesh> movingMeshes);
+        SpatialVec3 from = WorldPosOf(body);
+        double halfHeight = placement.Height * 0.5;
+        SpatialStepResult result = session.ProposeCharacterStep(
+            new(from.X, from.Z + halfHeight, from.Y),
+            before,
+            command with { Sequence = ++body.NavSequence, MovingMeshes = movingMeshes },
+            config.ToSessionOptions() with
+            {
+                Radius = (float)placement.Radius,
+                Height = (float)placement.Height,
+                WalkSpeed = (float)pace,
+                StrafeSpeed = (float)pace,
+                MaxSpeed = (float)pace,
+            });
+        if (result.Refusal is not null)
+        {
+            return result;
         }
 
         WorldPoint after = ContinuousWorld.FromEngineBodyCenter(Area.QualifiedId, result.PositionAfter, halfHeight);
@@ -206,8 +267,7 @@ internal sealed partial class TacticalWorld
             Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y),
             Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z));
         SetBodyWorldPose(body, x, y, z, YawOf(body));
-        body.NavContinuation = result.Continuation;
         CommitContinuousBodyMovement(body, from, x, y, z);
-        return !result.BlockedHorizontal;
+        return result;
     }
 }

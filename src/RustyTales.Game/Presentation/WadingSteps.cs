@@ -47,6 +47,6 @@ internal sealed class WadingSteps
                 return null;
         }
 
-        return FlowsDomain.Wading(runner, area, feet) < 1 ? sound : null;
+        return FlowsDomain.Wading(runner, area, feet).Speed < 1 ? sound : null;
     }
 }

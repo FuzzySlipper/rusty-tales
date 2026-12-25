@@ -232,6 +232,11 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             CharacterMotion motion = continuation.HostState is CharacterMotion hostMotion
                 ? hostMotion with { PeakY = continuation.PeakY, FallOriginY = continuation.FallOriginY }
                 : default;
+            if (motion.Grounded)
+            {
+                // The Engine keeps what carried it last. On the ground that ends with what gave it.
+                motion = motion with { ExternalVelocity = Vector3.Zero };
+            }
 
             CharacterMovementRequest movement = default;
             if (command.Flying)
@@ -256,7 +261,7 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
                 JumpPressed: command.JumpPressed,
                 JumpHeld: command.JumpHeld,
                 CrouchRequested: command.Crouch,
-                ExternalVelocity: Vector3.Zero,
+                ExternalVelocity: new Vector3((float)command.Along.X, (float)command.Along.Y, (float)command.Along.Z),
                 ExternalImpulse: Vector3.Zero,
                 StepSeconds: (float)command.StepSeconds,
                 Sequence: command.Sequence);
