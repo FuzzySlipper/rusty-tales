@@ -30,7 +30,7 @@ import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
 import { createCampaignTitle } from './screens/campaignTitle.js';
 import { createParty } from './screens/party.js';
-import { buildActiveKeyMap, activeKeyCode, activeKeyLabel, pageOwnsControl } from './controlsRegistry.js';
+import { asKeyPress, buildActiveKeyMap, activeKeyLabel, isKeyOf, pageOwnsControl } from './controlsRegistry.js';
 import { installPageWorkspace } from './pageWorkspace.js';
 
 const COMMAND_INTENT = 'tales.command';
@@ -58,8 +58,11 @@ export function mountProductUi(root, context) {
   let reportedOverlayOpen = false;
   let lastView = null;
   let overlay = null;
+  // The Engine's options menu, once it is loaded; it holds play as an overlay does.
+  let menu = null;
+  const menuOpen = () => Boolean(menu?.isOpen());
   const syncOverlayPause = () => {
-    const isOpen = open !== null || Boolean(overlay?.pausesPlay?.());
+    const isOpen = open !== null || menuOpen() || Boolean(overlay?.pausesPlay?.());
     if (isOpen !== reportedOverlayOpen) {
       reportedOverlayOpen = isOpen;
       send({ action: 'overlay', open: isOpen });
@@ -70,7 +73,7 @@ export function mountProductUi(root, context) {
       render(lastView);
     }
   };
-  const workbench = createWorkbench(send, () => (overlay?.isCapturingKeybind?.() ? '' : activeKeyCode(lastView, 'workbench')));
+  const workbench = createWorkbench(send, (code) => !menuOpen() && isKeyOf(lastView, 'workbench', code));
   const ui = {
     open: (what) => {
       const switched = open !== null && JSON.stringify(open) !== JSON.stringify(what);
@@ -113,7 +116,9 @@ export function mountProductUi(root, context) {
       syncOverlayPause();
       rerender();
     },
-    isOpen: () => open !== null,
+    // Something is over play that has the keys: an overlay of the game, or the options menu.
+    isOpen: () => open !== null || menuOpen(),
+    isMenuOpen: menuOpen,
     // Whether a control belongs to the play HUD itself (journal tools, the clock, status, movement, portraits,
     // map, hotbar), not to a module panel (which may dock among them) or an overlay that keeps its own keys.
     isHudControl: (control) => !control.closest('[data-panel]')
@@ -121,13 +126,9 @@ export function mountProductUi(root, context) {
     // Draws again from the last projection, after a panel changed what it shows itself (a tab, a pick).
     refresh: () => rerender(),
     workbench: () => workbench.toggle(),
-    // Shows proportions while the player drags a layout slider; the projection's layout returns on the next update.
-    preview: (layout) => showLayout(layout),
-    // Sets the interface scale while the player drags its slider; letting go saves it.
-    scale: (scale) => {
-      savedUiScale = scale;
-      context?.ui?.setScale?.(scale);
-    },
+    // The Engine's options menu, at the game's own tab in play.
+    openMenu: () => menu?.open(overlay.hasAdventure() ? 'adventure' : 'game'),
+    closeMenu: () => menu?.close(),
     isPointerLocked: () => isPointerLocked(),
     togglePointerLock: () => {
       if (isPointerLocked()) {
@@ -267,7 +268,7 @@ export function mountProductUi(root, context) {
         ? [button('Title Screen', () => send({ action: 'campaign-title' }), { class: 'gb-btn-primary' })]
         : [button('Return to Title', () => send({ action: 'quit' }), { class: 'gb-btn-primary' })]),
       ...(firstSlot ? [button(`Load "${firstSlot}"`, () => send({ action: 'load', slot: firstSlot }))] : []),
-      button('Menu / Save & Load', () => ui.toggle({ kind: 'menu' })),
+      button('Menu / Save & Load', () => ui.openMenu()),
     ];
     gameOverOverlay.replaceChildren(
       element(
@@ -485,19 +486,15 @@ export function mountProductUi(root, context) {
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
   const playPanels = [status.node, view, logRow, side, centerHud, fpsBar.node, overlay.node, spellbook.node, inventory.node];
 
-  // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
+  // Title and party screens: one sheet and its notes (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
   const sheetNotes = element('ul', { id: 'rusty-tales-notes', class: 'gb-notes', role: 'status' });
   let shownNotes = '';
   const sheetBody = element('div', { class: 'gb-sheet-body' });
-  const settingsDrawerBody = element('div', { class: 'gb-drawer-body' }, overlay.settings);
-  const settingsDrawer = element('details', { class: 'gb-drawer gb-settings-drawer' },
-    element('summary', {}, 'Display, skin & audio settings'),
-    settingsDrawerBody);
-  const sheet = element('section', { class: 'gb-panel gb-sheet', 'data-rusty-ui-interactive': '' }, sheetNotes, sheetBody, settingsDrawer);
-  const renderTitle = createTitle(send);
-  const campaignTitle = createCampaignTitle(send, overlay.settings);
-  const renderParty = createParty(send, rerender);
+  const sheet = element('section', { class: 'gb-panel gb-sheet', 'data-rusty-ui-interactive': '' }, sheetNotes, sheetBody);
+  const renderTitle = createTitle(send, () => ui.openMenu());
+  const campaignTitle = createCampaignTitle(send, () => ui.openMenu());
+  const renderParty = createParty(send, rerender, () => ui.openMenu());
 
   const videoSkip = element(
     'button',
@@ -516,18 +513,6 @@ export function mountProductUi(root, context) {
   root.append(skinStyle, panel);
   // The desktop window draws inline SVG from its markup alone, so its paint is written onto it.
   const svgPaint = paintInlineSvg(root);
-
-  // The player's interface scale is the Engine's UI scale, which the stylesheet multiplies every size by.
-  // The saved one is applied when it arrives; the menu slider sets it live and saves it.
-  let savedUiScale = null;
-  const applyUiScale = (scale) => {
-    if (typeof scale !== 'number' || scale === savedUiScale) {
-      return;
-    }
-
-    savedUiScale = scale;
-    context?.ui?.setScale?.(scale);
-  };
 
   // The arrangement follows the window's shape, at the projection's layout proportions.
   let layout = null;
@@ -582,18 +567,16 @@ export function mountProductUi(root, context) {
     applySkin(projection.skin);
     frame.dataset.layoutPreset = projection.skin?.layoutPreset ?? 'classic';
     showLayout(projection.layout);
-    applyUiScale(projection.uiScale);
     const fxActive = Boolean(projection.fxPreview?.active);
     const screen = fxActive ? 'fx-preview' : projection.screen;
     const playing = !fxActive && (screen === 'play' || screen === 'combat');
     if (screen !== shownScreen) {
       shownScreen = screen;
       frame.dataset.screen = screen;
-      // The menu may stay open over a fight; anything else closes with its screen.
-      open = screen === 'combat' && open?.kind === 'menu' ? open : null;
+      // What is open closes with its screen; the options menu may stay open over a fight.
+      open = null;
       syncOverlayPause();
 
-      // The settings move back into the menu when play starts; nothing is focused on them at a screen change.
       overlay.node.replaceChildren();
       overlay.node.dataset.showing = '';
       if (fxActive) {
@@ -612,9 +595,6 @@ export function mountProductUi(root, context) {
           const placed = playing && frame.children.length === playPanels.length && playPanels.every((panel, index) => frame.children[index] === panel);
           if (!placed) {
             frame.replaceChildren(...(playing ? playPanels : [sheet]));
-          }
-          if (!playing) {
-            settingsDrawerBody.append(overlay.settings);
           }
         }
       }
@@ -811,8 +791,10 @@ export function mountProductUi(root, context) {
     if (!isFpsControls() || !isPointerLocked()) {
       return;
     }
-    const sens = Number(lastView?.camera?.mouseSensitivity ?? 0.18);
-    const invert = lastView?.camera?.invertY ? -1 : 1;
+    // The campaign's own feel, times what the player chose.
+    const look = lastView?.controls;
+    const sens = Number(lastView?.camera?.mouseSensitivity ?? 0.18) * Number(look?.mouseSpeed ?? 1);
+    const invert = Boolean(lastView?.camera?.invertY) !== Boolean(look?.mouseInverted) ? -1 : 1;
     if (dx !== 0) {
       const yawDelta = +(dx * sens).toFixed(3);
       if (yawDelta !== 0) {
@@ -914,7 +896,7 @@ export function mountProductUi(root, context) {
   let primaryFireKeyCode = null;
 
   const onKeyDown = (ev) => {
-    if (overlay?.isCapturingKeybind?.()) {
+    if (menuOpen()) {
       return;
     }
     if (lastView?.screen === 'campaigntitle' && campaignTitle.handleKeyDown(ev)) {
@@ -960,6 +942,11 @@ export function mountProductUi(root, context) {
       }
     }
     if (isTextEntry) {
+      // Escape leaves the field, and the options menu stays shut.
+      if (ev.code === 'Escape') {
+        ev.preventDefault();
+        ev.target.blur?.();
+      }
       return;
     }
     // In non-modal play (both FPS and turn-based exploration), a previously clicked HUD <button>
@@ -1197,8 +1184,6 @@ export function mountProductUi(root, context) {
     if (primaryFireKeyCode !== null && ev.code === primaryFireKeyCode) {
       primaryFireKeyCode = null;
       endPrimaryFire('key');
-    } else if (ev.code === 'ControlLeft' || ev.code === 'ControlRight') {
-      endPrimaryFire('key');
     }
     const input = heldContinuousKeys.get(ev.code);
     if (!input) {
@@ -1219,23 +1204,18 @@ export function mountProductUi(root, context) {
     }
   };
   const onViewportMouseUp = (ev) => {
-    if (ev.button === 0) {
-      endPrimaryFire('mouse');
-    }
+    onKeyUp(asKeyPress(ev));
   };
   const onViewportMouseDown = (ev) => {
-    if (ev.button !== 0) {
+    // While the mouse looks round, or with any but its first button, it presses keys.
+    if (isPointerLocked() || ev.button !== 0) {
+      onKeyDown(asKeyPress(ev));
       return;
     }
     clearButtonFocus();
     if (isFpsControls()) {
-      if (!isPointerLocked()) {
-        ev.preventDefault();
-        acquirePointerLock();
-        return;
-      }
       ev.preventDefault();
-      beginPrimaryFire('mouse');
+      acquirePointerLock();
       return;
     }
     if (isOrthographicPick() && !dragDrop.isDragging()) {
@@ -1315,7 +1295,13 @@ export function mountProductUi(root, context) {
     boardTooltip.style.top = `${Math.round(topPx)}px`;
   };
   const onViewportWheel = (ev) => {
-    if (!isOrthographicPick() || ev.deltaY === 0) {
+    if (ev.deltaY === 0) {
+      return;
+    }
+    if (!isOrthographicPick()) {
+      const turn = asKeyPress(ev);
+      onKeyDown(turn);
+      onKeyUp(turn);
       return;
     }
     ev.preventDefault();
@@ -1405,6 +1391,30 @@ export function mountProductUi(root, context) {
   document.addEventListener('mousemove', onPointerMove);
   document.addEventListener('pointerlockchange', onPointerLockChange);
 
+  // After the page's own listeners, so that Escape closes what the page has open before it opens the menu.
+  // The Game holds its own world while the menu is open, since saving needs it to run.
+  let disposed = false;
+  import('@rusty-engine/options-menu').then(({ addOptionsMenu }) => {
+    if (disposed) {
+      return;
+    }
+    menu = addOptionsMenu(root, {
+      context,
+      pauses: false,
+      onOpen: () => {
+        onBlur();
+        syncOverlayPause();
+      },
+      onClose: syncOverlayPause,
+      tabs: [
+        { id: 'adventure', label: 'Adventure', when: overlay.hasAdventure, mount: (host) => host.append(overlay.adventure) },
+        'game', 'video', 'sound', 'controls', 'modules',
+      ],
+      labels: { modules: 'Modules' },
+      hide: ['clusteredLighting', 'gpuCulling', 'occlusionCulling'],
+    });
+  }).catch((error) => console.error('The options menu did not load.', error));
+
   let unsubscribe;
   const projection = context?.projection;
   if (projection?.subscribe !== undefined) {
@@ -1417,6 +1427,8 @@ export function mountProductUi(root, context) {
 
   return Object.freeze({
     dispose: () => {
+      disposed = true;
+      menu?.dispose();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('mouseup', onViewportMouseUp);

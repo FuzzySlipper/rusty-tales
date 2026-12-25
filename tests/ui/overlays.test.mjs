@@ -93,62 +93,19 @@ test('character sheet Tracks table renders track figure icons inline instead of 
 
 const { createInventory } = await import('../../src/ui/panels/inventory.js');
 
-test('#11769 / #11765 / #11766 tabbed Options menu renders 5 tabs and declarative module options', () => {
+test('The Adventure tab is there in play and saves, but not for a guest or on the title', () => {
   const sent = [];
-  const overlay = createOverlay((payload) => sent.push(payload), {
-    open: () => {},
-    close: () => {},
-    scale: () => {},
-    toggle: () => {},
-    textScale: () => {},
-  });
-
-  overlay.render({
-    screen: 'play',
-    verboseJournal: false,
-    movementMode: 'step',
-    movementModePicked: 'step',
-    stepStride: 2,
-    turnStepDegrees: 22.5,
-    volumes: { music: 0.8, sound: 0.9, ambient: 0.7, ui: 1.0 },
-    moduleOptions: [
-      {
-        id: 'hardcore',
-        qualifiedId: 'enroth:hardcore',
-        moduleId: 'enroth',
-        moduleTitle: 'Enroth Rules',
-        label: 'Hardcore Mode',
-        description: 'Stronger foes.',
-        kind: 'toggle',
-        value: true,
-        default: false,
-      },
-      {
-        id: 'rate',
-        qualifiedId: 'enroth:rate',
-        moduleId: 'enroth',
-        moduleTitle: 'Enroth Rules',
-        label: 'Encounter Rate',
-        kind: 'range',
-        min: 0.5,
-        max: 2.0,
-        step: 0.25,
-        value: 1.25,
-        default: 1.0,
-      },
-    ],
-  }, { kind: 'menu' });
-
-  const tabs = overlay.node.findAll((n) => n.getAttribute('role') === 'tab');
-  assert.equal(tabs.length, 5);
-  assert.deepEqual(tabs.map((t) => t.getAttribute('data-opt-tab')), ['game', 'video', 'audio', 'controls', 'modules']);
-
-  const modPanels = overlay.node.findAll((n) => n.getAttribute('data-opt-tab') === 'modules' && n.getAttribute('role') === 'tabpanel');
-  assert.equal(modPanels.length, 1);
-  assert.match(modPanels[0].allText(), /Enroth Rules/);
-  assert.match(modPanels[0].allText(), /Hardcore Mode/);
-  assert.match(modPanels[0].allText(), /Encounter Rate/);
-
+  const overlay = createOverlay((payload) => sent.push(payload), { closeMenu: () => sent.push('closed') });
+  overlay.render({ screen: 'title' }, null);
+  assert.equal(overlay.hasAdventure(), false);
+  overlay.render({ screen: 'play', table: {}, you: 2 }, null);
+  assert.equal(overlay.hasAdventure(), false);
+  overlay.render({ screen: 'play' }, null);
+  assert.equal(overlay.hasAdventure(), true);
+  const press = (label) => overlay.adventure.findAll((n) => n.tagName === 'BUTTON' && n.textContent === label)[0].dispatch('click');
+  press('Save');
+  press('Quit to title');
+  assert.deepEqual(sent, [{ action: 'save', slot: 'slot-1' }, 'closed', { action: 'quit' }]);
   overlay.dispose();
 });
 

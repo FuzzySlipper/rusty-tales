@@ -2151,8 +2151,8 @@ regression checks for module and rules behavior.
     over the view are renderer sprites.
 - **Persistence.** Saves go through `ProductStateStore` in one Engine
   persistence scope, as the same JSON `tales play --save` writes. The
-  player's settings (volumes, picked skin, layout) are one record in a scope
-  of their own.
+  player's options and keys are the Engine's to keep; the list of saves is one
+  record in a scope of its own.
 - **Releases.** `rusty build --pack <dir> --compress` ships the product with
   its content as one zstd-compressed `.rpak`.
 - **Independent module export.** `tales module pack <module-dir>` validates

@@ -29,10 +29,6 @@ public sealed class GameActionTests
             Run(session, engine, new { action = "inventory", member = 0 });
             Assert.Equal(0, session.InventoryMember);
             Run(session, engine, new { action = "inventory", member = (int?)null });
-            Run(session, engine, new { action = "set-keybind", id = "look", code = "KeyP" });
-            Assert.Equal("KeyP", session.Keybinds["look"]);
-            Run(session, engine, new { action = "reset-keybinds" });
-            Assert.Empty(session.Keybinds);
             Run(session, engine, new { action = "pause", paused = true });
             Assert.True(session.ClockPaused);
             Run(session, engine, new { action = "pause", paused = false });

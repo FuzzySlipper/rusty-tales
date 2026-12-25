@@ -29,7 +29,7 @@ export function createStatus(ui, send) {
     title: 'Open Inventory',
     hidden: '',
   });
-  const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
+  const menu = button('≡ Menu', () => ui.openMenu(), {
     class: 'gb-status-menu',
     title: 'Save, Workbench, quit, skin and layout',
   });

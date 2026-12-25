@@ -77,7 +77,7 @@ export function createFpsBar(ui, send) {
       'aria-label': 'Open Inventory',
     },
   );
-  const menuBtn = button('≡', () => ui.toggle({ kind: 'menu' }), {
+  const menuBtn = button('≡', () => ui.openMenu(), {
     class: 'gb-status-menu gb-fpsbar-icon-btn',
     title: 'Save, Workbench, quit, skin and layout',
     'aria-label': 'Open Menu',

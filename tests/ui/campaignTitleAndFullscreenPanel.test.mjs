@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
 
-test('CampaignTitle screen renders branding, Continue, New Game setup options + party choice, Load, and Options modal', async () => {
-  const { root, win } = createDomShim();
+test('CampaignTitle screen renders branding, Continue, New Game setup options + party choice, and Load', async () => {
+  const { root } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
   let rawPublish = null;
@@ -21,7 +21,6 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
     screen: 'campaigntitle',
     campaignName: 'The Crimson Spire',
     hasTitleScreen: true,
-    controls: { bindings: {}, hide: [], show: [], extra: [] },
     titleScreen: {
       title: 'The Crimson Spire',
       subtitle: 'Into the Red Halls',
@@ -82,12 +81,6 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
       seed: '999',
     },
   ]);
-
-  // Options modal mounts settings cleanly and closes on Escape.
-  root.querySelector('[data-title-action="options"]').click();
-  assert.ok(root.querySelector('[data-opt-tab="controls"]'), 'Options modal on CampaignTitle must host Controls tab');
-  win.dispatchEvent({ type: 'keydown', code: 'Escape', target: root });
-  assert.equal(root.querySelector('.gb-ct-modal-backdrop').hidden, true);
 
   // Switch Campaign sends quit.
   sent.length = 0;

@@ -302,29 +302,25 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    /// <summary>Optional player-overridden vertical camera FOV in degrees (30..130; null uses campaign/area default).</summary>
+    /// <summary>The player's choices on the Engine's options menu; null where the session has no product around it, as in a test.</summary>
+    internal PlayerChoices? Choices { get; set; }
+
+    /// <summary>The vertical field of view the player chose, in degrees; null uses the area's or the campaign's own.</summary>
     public double? FieldOfViewOverride { get; set; }
 
     /// <summary>Player's override for verbose/diagnostic Journal logging; null uses campaign.journal.verbose (default false).</summary>
     public bool? VerboseJournalPicked { get; private set; }
 
     /// <summary>Whether low-level diagnostic movement pose, periodic calendar tick, and variable-change lines appear in the Journal.</summary>
-    public bool VerboseJournal
-    {
-        get
-        {
-            if (VerboseJournalPicked is bool picked)
-            {
-                return picked;
-            }
+    public bool VerboseJournal => VerboseJournalPicked ?? CampaignVerboseJournal;
 
-            return Campaign is Definition campaign
-                && campaign.Json.TryGetProperty("journal", out JsonElement journalEl)
-                && journalEl.ValueKind == JsonValueKind.Object
-                && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
-                && verboseEl.ValueKind == JsonValueKind.True;
-        }
-    }
+    /// <summary>What the campaign asks of its journal, before the player chooses.</summary>
+    public bool CampaignVerboseJournal =>
+        Campaign is Definition campaign
+        && campaign.Json.TryGetProperty("journal", out JsonElement journalEl)
+        && journalEl.ValueKind == JsonValueKind.Object
+        && journalEl.TryGetProperty("verbose", out JsonElement verboseEl)
+        && verboseEl.ValueKind == JsonValueKind.True;
 
     public void SetVerboseJournal(bool? verbose)
     {
@@ -410,64 +406,11 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    /// <summary>Persisted player keybind overrides keyed by control ID (standard ID or <c>moduleId:extraId</c>; empty string means unbound).</summary>
-    public Dictionary<string, string> Keybinds { get; } = new(StringComparer.Ordinal);
-
     /// <summary>Resolved control menu customization (<c>campaign.controls</c>) for the active campaign.</summary>
     public ResolvedControlsConfig ResolvedControls() =>
         ModuleControlsReader.Read(Campaign);
 
-    /// <summary>Sets or clears a player keybind override (empty string marks the control unbound; null restores its default).</summary>
-    public bool SetKeybind(string id, string? code)
-    {
-        Notes.Clear();
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            Notes.Add("Control ID must not be empty.");
-            return false;
-        }
-
-        string key = id.Trim();
-        if (code is null)
-        {
-            Keybinds.Remove(key);
-            return true;
-        }
-
-        string normalized = code.Trim();
-        if (normalized.Length > 48)
-        {
-            Notes.Add($"Key code '{normalized}' is invalid.");
-            return false;
-        }
-
-        Keybinds[key] = normalized;
-        return true;
-    }
-
-    /// <summary>Restores one keybind (when <paramref name="id"/> is provided) or all keybinds to their defaults.</summary>
-    public void ResetKeybinds(string? id = null)
-    {
-        Notes.Clear();
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            Keybinds.Clear();
-            return;
-        }
-
-        Keybinds.Remove(id.Trim());
-    }
-
-    /// <summary>Restores a raw persisted keybind without clearing notes.</summary>
-    internal void RestoreKeybind(string id, string code)
-    {
-        if (!string.IsNullOrWhiteSpace(id) && code.Length <= 48)
-        {
-            Keybinds[id.Trim()] = code.Trim();
-        }
-    }
-
-    /// <summary>Persisted player values for declarative module options, keyed by <c>moduleId:optionId</c>.</summary>
+    /// <summary>The player's values for declarative module options, keyed by <c>moduleId:optionId</c>.</summary>
     public Dictionary<string, JsonNode?> ModuleOptionValues { get; } = new(StringComparer.Ordinal);
 
     /// <summary>All declarative module options declared by the active module set and campaign.</summary>
@@ -488,13 +431,19 @@ internal sealed class GameSession(ModuleLibrary library)
         return entry.Option.Default;
     }
 
-    /// <summary>Loads a raw persisted module option value without requiring the owning module to be open yet.</summary>
-    internal void RestoreModuleOption(string qualifiedId, JsonNode? node)
+    /// <summary>Takes what the player chose on the options menu for a module option, null for its default, into play too.</summary>
+    internal void TakeModuleOption(ResolvedModuleOption entry, Kernel.Expressions.Value? value, bool runCommand)
     {
-        if (!string.IsNullOrWhiteSpace(qualifiedId) && node is not null)
+        if (value is Kernel.Expressions.Value chosen)
         {
-            ModuleOptionValues[qualifiedId] = node.DeepClone();
+            ModuleOptionValues[entry.QualifiedId] = ValueToJsonNode(chosen);
         }
+        else
+        {
+            ModuleOptionValues.Remove(entry.QualifiedId);
+        }
+
+        ApplyModuleOptionToRunner(entry, value ?? entry.Option.Default, runCommand);
     }
 
     /// <summary>Sets a declarative module option by qualified ID (or unqualified ID when unique), persists it, and syncs live game state.</summary>
@@ -522,9 +471,10 @@ internal sealed class GameSession(ModuleLibrary library)
         return true;
     }
 
-    /// <summary>Applies all persisted module options (and movement mode override) onto the active runner.</summary>
+    /// <summary>Applies the player's module options and movement mode onto the active runner, those of a campaign opened just now too.</summary>
     internal void ApplyAllModuleOptions()
     {
+        Choices?.Follow();
         if (Runner is not CampaignRunner runner)
         {
             return;
@@ -1288,69 +1238,6 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>The play transcript's latest lines, oldest first.</summary>
     public List<string> Log { get; } = [];
 
-    /// <summary>The player's interface scale, which the panels give the Engine's UI scale; kept with the settings.</summary>
-    public double UiScale { get; private set; } = 1;
-
-    /// <summary>The interface scales a player may pick: the Engine allows 0.25 to 4; under half or over two and a half is no use to the panels.</summary>
-    public const double UiScaleMinimum = 0.5;
-
-    public const double UiScaleMaximum = 2.5;
-
-    /// <summary>Sets the player's interface scale.</summary>
-    public void SetUiScale(double scale)
-    {
-        Notes.Clear();
-        if (double.IsNaN(scale) || scale < UiScaleMinimum || scale > UiScaleMaximum)
-        {
-            Notes.Add($"An interface scale is from {UiScaleMinimum} to {UiScaleMaximum}, not {scale}.");
-            return;
-        }
-
-        UiScale = scale;
-    }
-
-    /// <summary>The Music bus volume, from 0 (silent) to 1.</summary>
-    public float MusicVolume { get; private set; } = 1;
-
-    /// <summary>The Sfx bus volume (event &amp; combat sounds), from 0 (silent) to 1.</summary>
-    public float SoundVolume { get; private set; } = 1;
-
-    /// <summary>The Ambient bus volume (area soundscapes &amp; spatial emitters), from 0 (silent) to 1.</summary>
-    public float AmbientVolume { get; private set; } = 1;
-
-    /// <summary>The UI bus volume (skin clicks, menus, shop trades, refusals), from 0 (silent) to 1.</summary>
-    public float UiVolume { get; private set; } = 1;
-
-    /// <summary>Sets a bus volume: "music", "sound", "ambient", or "ui", from 0 to 1.</summary>
-    public void SetVolume(string bus, float volume)
-    {
-        Notes.Clear();
-        if (volume is < 0 or > 1 || float.IsNaN(volume))
-        {
-            Notes.Add($"A volume is from 0 to 1, not {volume}.");
-            return;
-        }
-
-        switch (bus)
-        {
-            case "music":
-                MusicVolume = volume;
-                break;
-            case "sound":
-                SoundVolume = volume;
-                break;
-            case "ambient":
-                AmbientVolume = volume;
-                break;
-            case "ui":
-                UiVolume = volume;
-                break;
-            default:
-                Notes.Add($"'{bus}' is not a volume; volumes are music, sound, ambient, and ui.");
-                break;
-        }
-    }
-
     /// <summary>Queues a named UI sound cue from the active skin (<c>skin.sounds.&lt;cue&gt;</c>).</summary>
     public void QueueUiSound(string cue)
     {
@@ -1514,7 +1401,8 @@ internal sealed class GameSession(ModuleLibrary library)
         LayoutPicked = values;
     }
 
-    private Dictionary<string, double> SkinLayoutValues()
+    /// <summary>The proportions the active skin sets.</summary>
+    internal Dictionary<string, double> SkinLayoutValues()
     {
         return ActiveSkin is var (_, skin)
             && skin.Json.TryGetProperty("layout", out JsonElement layout)
@@ -2847,7 +2735,7 @@ internal sealed class GameSession(ModuleLibrary library)
                     DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
                 try
                 {
-                    PlayerSettings.Save(engine, this);
+                    SaveIndexStore.Save(engine, this);
                 }
                 catch (Exception ex) when (ex is PersistenceStorageException or EngineCallException)
                 {

@@ -247,42 +247,56 @@ public sealed class GameTests
     {
         using TempModules scratch = new();
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
+        GameSession session = null!;
+        double LogShare() => SessionProjection.Build(session)["layout"]!["log_share"]!.GetValue<double>();
         host.Call(engine =>
         {
-            GameSession session = OpenSession(scratch, engine);
-            double LogShare(GameSession of) => SessionProjection.Build(of)["layout"]!["log_share"]!.GetValue<double>();
+            session = OpenSession(scratch, engine);
+            session.Choices = new PlayerChoices(engine, session);
+            session.Choices.Follow();
 
             // The Game's own, then the parchment skin's, then the player's.
-            Assert.Equal(0.36, LogShare(session));
+            Assert.Equal(0.36, LogShare());
             Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:parchment" }""");
-            Assert.Equal(0.42, LogShare(session));
+        });
+        host.Call(engine =>
+        {
+            session.Choices!.Follow();
+            Assert.True(session.Notes.Count == 0, string.Join("; ", session.Notes));
+            Assert.Equal(0.42, LogShare());
             Run(session, engine, """{ "action": "layout-config", "layout": { "log_share": 0.5, "side_width": 28 } }""");
             Assert.Empty(session.Notes);
-            Assert.Equal(0.5, LogShare(session));
-            Assert.True(SessionProjection.Build(session)["layoutPicked"]!.GetValue<bool>());
+            Assert.Equal(0.5, LogShare());
 
             // A bad layout is refused whole and the player's stands.
             Run(session, engine, """{ "action": "layout-config", "layout": { "log_share": 2, "ultrawide_from": 1.6, "tall_below": 1.7 } }""");
             Assert.Equal(3, session.Notes.Count);
-            Assert.Equal(0.5, LogShare(session));
+            Assert.Equal(0.5, LogShare());
+            Run(session, engine, """{ "action": "volume", "bus": "drums", "volume": 0.25 }""");
+            Assert.Contains("'drums' isn't a volume", Assert.Single(session.Notes), StringComparison.Ordinal);
             Run(session, engine, """{ "action": "volume", "bus": "music", "volume": 0.25 }""");
-            Run(session, engine, """{ "action": "ui-scale", "scale": 1.5 }""");
-            Run(session, engine, """{ "action": "ui-scale", "scale": 9 }""");
-            Assert.Equal("An interface scale is from 0.5 to 2.5, not 9.", Assert.Single(session.Notes));
+            Assert.Empty(session.Notes);
+        });
 
-            // The next run picks up the skin, the layout, the volume and the interface scale.
-            GameSession next = OpenSession(scratch, engine);
-            PlayerSettings.Load(engine, next);
-            Assert.Empty(next.Notes);
-            Assert.Equal("placeholder-art:parchment", next.PickedSkin?.Choice.Id);
-            Assert.Equal(0.5, LogShare(next));
-            Assert.Equal(28, SessionProjection.Build(next)["layout"]!["side_width"]!.GetValue<double>());
-            Assert.Equal(0.25f, next.MusicVolume);
-            Assert.Equal(1.5, SessionProjection.Build(next)["uiScale"]!.GetValue<double>());
+        // The next run picks up the skin and the layout.
+        host.Call(engine =>
+        {
+            session.Choices!.Dispose();
+            session = OpenSession(scratch, engine);
+            session.Choices = new PlayerChoices(engine, session);
+            session.Choices.Follow();
+            Assert.Equal("placeholder-art:parchment", session.PickedSkin?.Choice.Id);
+            Assert.Equal(0.5, LogShare());
+            Assert.Equal(28, SessionProjection.Build(session)["layout"]!["side_width"]!.GetValue<double>());
 
             // Reset goes back to the skin's.
-            Run(next, engine, """{ "action": "layout-config", "layout": null }""");
-            Assert.Equal(0.42, LogShare(next));
+            Run(session, engine, """{ "action": "layout-config", "layout": null }""");
+        });
+        host.Call(_ =>
+        {
+            session.Choices!.Follow();
+            Assert.Equal(0.42, LogShare());
+            session.Choices.Dispose();
         });
     }
 
@@ -451,12 +465,8 @@ public sealed class GameTests
             AudioResult started = engine.Audio.Read();
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
-            Run(session, engine, """{ "action": "volume", "bus": "music", "volume": 0.25 }""");
-            Run(session, engine, """{ "action": "volume", "bus": "drums", "volume": 0.5 }""");
-            Assert.Contains("'drums' is not a volume", Assert.Single(session.Notes), StringComparison.Ordinal);
             audio.Update(session);
 
-            Assert.Equal(0.25f, engine.Audio.ReadBus(new AudioBusReadRequest(AudioBus.Music)).Volume);
             Assert.Empty(engine.Audio.Read().Diagnostics.ToArray());
             Assert.Equal(1u, started.ActiveVoices);
             Assert.Equal(1ul, engine.Audio.Read().EmittedSignals);
@@ -486,7 +496,7 @@ public sealed class GameTests
 
             Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:parchment" }""");
             Assert.Equal("placeholder-art:parchment", Projected()["skin"]!["id"]!.GetValue<string>());
-            Assert.Equal("placeholder-art:parchment", Projected()["skinPicked"]!.GetValue<string>());
+            Assert.Equal("placeholder-art:parchment", session.PickedSkin?.Choice.Id);
             Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:velvet" }""");
             Assert.Contains("'placeholder-art:velvet' is not an installed skin", Assert.Single(session.Notes), StringComparison.Ordinal);
             Run(session, engine, """{ "action": "skin", "skin": null }""");

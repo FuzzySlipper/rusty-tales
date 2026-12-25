@@ -1428,8 +1428,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
     private static readonly HashSet<string> DevOnlyProjectionKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "workbench", "modules", "stable", "skin", "skins", "skinPicked", "volumes",
-        "layout", "layoutPicked", "uiScale", "layoutParts", "campaigns", "hosting", "seed",
+        "workbench", "modules", "stable", "skin", "layout", "campaigns", "hosting", "seed",
     };
 
     [DebugCommand("tales.seat-observe", Description = "Read a player-scoped projection for an external seat ('summary', 'all', or comma-separated keys; excludes dev/workbench metadata).")]

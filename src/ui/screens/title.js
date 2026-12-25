@@ -2,7 +2,7 @@ import { element, fragment, row, button, picture } from '../dom.js';
 import { invitation } from '../table.js';
 
 /** The title screen: campaign launcher cards, quick load, and collapsible co-op/module utilities. */
-export function createTitle(send) {
+export function createTitle(send, openOptions) {
   // Inputs live outside the re-rendered body so typing survives updates.
   const slot = element('input', { value: 'slot-1', size: '12', 'aria-label': 'Save slot', 'data-focus-key': 'title:slot' });
   // Ticked extensions, by campaign bundle and extension ID, so a projection
@@ -186,6 +186,7 @@ export function createTitle(send) {
         element('h1', {}, ...(view.skin?.title?.url ? picture(view.skin.title, 'Rusty Tales', 420) : ['Rusty Tales'])),
         element('div', { class: 'gb-sheet-sub' }, view.status ?? `${campaigns.length} campaign(s) available`)),
       element('div', { class: 'gb-header-actions' },
+        button('Options', openOptions),
         button('Refresh', () => send({ action: 'refresh' }))));
 
     const loadCard = element('section', { class: 'gb-card-box' },

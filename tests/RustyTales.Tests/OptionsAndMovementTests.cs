@@ -19,7 +19,7 @@ namespace RustyTales.Tests;
 public sealed class OptionsAndMovementTests
 {
     [Fact]
-    public void ModuleOptions_ValidatePersistSyncToScriptAndVariable_AndProject()
+    public void ModuleOptions_ValidatePersistSyncToScriptAndVariable()
     {
         using TempModules scratch = new();
         string campDir = WriteOptionsFixture(scratch);
@@ -44,9 +44,7 @@ public sealed class OptionsAndMovementTests
             }
 
             Assert.NotNull(session.Runner);
-            JsonObject proj = SessionProjection.Build(session);
-            JsonArray modOpts = Assert.IsType<JsonArray>(proj["moduleOptions"]);
-            Assert.Equal(3, modOpts.Count);
+            Assert.Equal(3, session.ResolvedModuleOptions().Count);
 
             // Toggle a campaign option wired to campaign variable "hardcore_mode".
             using (JsonDocument setToggle = JsonDocument.Parse("""{"action":"module-option","id":"opts-camp:hardcore","value":true}"""))
@@ -71,10 +69,8 @@ public sealed class OptionsAndMovementTests
                 GameCommands.Run(session, engine, consoleOpt.RootElement);
             }
 
-            JsonObject projAfter = SessionProjection.Build(session);
-            JsonArray optsAfter = Assert.IsType<JsonArray>(projAfter["moduleOptions"]);
-            JsonObject musicOpt = optsAfter.OfType<JsonObject>().Single(o => (string?)o["id"] == "music_style");
-            Assert.Equal("classic", (string?)musicOpt["value"]);
+            ResolvedModuleOption music = session.ResolvedModuleOptions().Single(entry => entry.Option.Id == "music_style");
+            Assert.Equal("classic", session.CurrentOptionValue(music).Text);
         });
     }
 

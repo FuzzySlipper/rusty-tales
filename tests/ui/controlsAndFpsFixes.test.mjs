@@ -1,9 +1,9 @@
 // Focused UI regression tests for #11858 (FPS pointer-lock <button> focus trap,
-// [E] reticle interaction prompt, FPS keybinds in Options -> Controls) and the
-// standard rebindable Controls menu with module hide/show/extra customization.
+// [E] reticle interaction prompt) and of the keys the projection lists.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
+import { keysOfPlay } from './keysOfPlay.mjs';
 
 function makeFpsProjection(overrides = {}) {
   return {
@@ -19,12 +19,7 @@ function makeFpsProjection(overrides = {}) {
     },
     party: [{ name: 'Marine', tracks: [{ id: 'hp', name: 'HP', current: 100, max: 100 }] }],
     slices: { world_interaction: null },
-    controls: {
-      bindings: {},
-      hide: [],
-      show: [],
-      extra: [],
-    },
+    controls: keysOfPlay('fps'),
     ...overrides,
   };
 }
@@ -94,7 +89,7 @@ test('#11858 Reticle interaction prompt renders world_interaction.focused and up
 
   // Rebind interact to KeyF -> prompt badge updates to F!
   publish(makeFpsProjection({
-    controls: { bindings: { interact: 'KeyF' }, hide: [], show: [], extra: [] },
+    controls: keysOfPlay('fps', { interact: ['KeyF'] }),
     slices: {
       world_interaction: {
         focused: { id: 'airlock_door', name: 'Airlock Door', label: 'Open Airlock', kind: 'door', in_reach: true, locked: true },
@@ -110,81 +105,39 @@ test('#11858 Reticle interaction prompt renders world_interaction.focused and up
   mounted.dispose?.();
 });
 
-test('Standard Controls menu adapts to FPS vs standard mode, honors module hide/show/extra, and supports live rebinding + conflict clearing', async () => {
-  const { root, win } = createDomShim();
+test('The page plays by the keys the projection lists: a module control, a mouse button, the wheel and the player\'s own look', async () => {
+  const { root, win, doc } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
-  const { resolveControls, formatKeyCode } = await import('../../src/ui/controlsRegistry.js');
-
-  assert.equal(formatKeyCode('KeyW'), 'W');
-  assert.equal(formatKeyCode('ShiftLeft'), 'Left Shift');
-  assert.equal(formatKeyCode(''), 'Unbound');
-
-  // 1. FPS mode auto-hides turn_left/turn_right and shows interact/primary_action/mouselook.
-  const fpsList = resolveControls(makeFpsProjection());
-  assert.ok(fpsList.some((c) => c.id === 'interact' && c.code === 'KeyE'));
-  assert.ok(fpsList.some((c) => c.id === 'primary_action'));
-  assert.ok(fpsList.some((c) => c.id === 'mouselook'));
-  assert.ok(!fpsList.some((c) => c.id === 'turn_left'), 'FPS mode should auto-hide turn_left');
-  assert.ok(!fpsList.some((c) => c.id === 'turn_right'), 'FPS mode should auto-hide turn_right');
-
-  // 2. Module hide/show/extra customization works cleanly.
-  const customView = makeFpsProjection({
-    controls: {
-      bindings: {},
-      hide: ['inventory', 'workbench'],
-      show: ['map'],
-      extra: [
-        { id: 'quick_medkit', label: 'Use Medkit', category: 'Doom', defaultKey: 'KeyH', command: 'use medkit', description: 'Heal immediately' },
-      ],
-    },
-  });
-  const customList = resolveControls(customView);
-  assert.ok(!customList.some((c) => c.id === 'inventory'), 'Module hide must omit inventory');
-  assert.ok(!customList.some((c) => c.id === 'workbench'), 'Module hide must omit workbench');
-  assert.ok(customList.some((c) => c.id === 'map'), 'Module show must include map');
-  assert.ok(customList.some((c) => c.id === 'quick_medkit' && c.code === 'KeyH' && c.category === 'Doom'));
-
-  // 3. Mount full UI, press module extra control KeyH -> dispatches its command!
   const sent = [];
   let rawPublish = null;
-  const publish = (value) => rawPublish({ value });
   const mounted = mountProductUi(root, {
     intents: { claim: (_intent, payload) => sent.push(payload.data) },
     projection: { subscribe: (cb) => { rawPublish = cb; return () => {}; } },
     ui: { setCursorMode: () => {}, setScale: () => {} },
   });
-  publish(customView);
-
+  const played = () => sent.splice(0).filter((c) => c.action === 'play').map((c) => c.command);
+  rawPublish({ value: makeFpsProjection({
+    controls: keysOfPlay('fps', { interact: ['MouseSecondary'], pass_time: ['WheelUp'] }, [
+      { id: 'quick_medkit', keys: ['KeyH'], command: 'use medkit' },
+    ], { mouseSpeed: 2, mouseInverted: true }),
+  }) });
   win.dispatchEvent({ type: 'keydown', code: 'KeyH', target: root });
-  assert.ok(sent.some((c) => c.action === 'play' && c.command === 'use medkit'), 'Module extra control must dispatch its command');
+  assert.deepEqual(played(), ['use medkit']);
 
-  // 4. Open Menu -> Options -> Controls, click Interact bind button, rebind to KeyW (conflict with move_forward!)
-  const menuBtn = root.querySelector('[data-focus-key="status:menu"]') ?? root.querySelectorAll('button').find((b) => /Menu/i.test(b.textContent));
-  assert.ok(menuBtn, 'Menu button should exist');
-  menuBtn.click();
-
-  const controlsTab = root.querySelector('[data-opt-tab="controls"]');
-  assert.ok(controlsTab, 'Controls tab should exist');
-  const interactBtn = root.querySelector('[data-control-id="interact"]');
-  assert.ok(interactBtn, 'Interact bind button should render in Controls tab');
-
-  sent.length = 0;
-  interactBtn.click();
-  // Capture KeyW -> should unbind move_forward (conflict) and bind interact to KeyW!
-  win.dispatchEvent({ type: 'keydown', code: 'KeyW', target: interactBtn });
-  assert.deepEqual(
-    sent.filter((c) => c.action === 'set-keybind'),
-    [
-      { action: 'set-keybind', id: 'move_forward', code: '' },
-      { action: 'set-keybind', id: 'interact', code: 'KeyW' },
-    ],
-  );
-
-  // 5. Capture + Escape cancels without closing the menu or sending set-keybind!
-  sent.length = 0;
-  interactBtn.click();
-  win.dispatchEvent({ type: 'keydown', code: 'Escape', target: interactBtn });
-  assert.equal(sent.filter((c) => c.action === 'set-keybind').length, 0);
+  const viewSurface = root.querySelector('.gb-view-surface');
+  viewSurface.requestPointerLock = () => {
+    doc.pointerLockElement = viewSurface;
+    doc.dispatch('pointerlockchange');
+  };
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 0, preventDefault() {} });
+  assert.deepEqual(played(), [], 'the first click only takes the mouse');
+  viewSurface.dispatchEvent({ type: 'mousedown', button: 2, target: viewSurface, preventDefault() {} });
+  assert.deepEqual(played(), ['use']);
+  viewSurface.dispatchEvent({ type: 'wheel', deltaY: -100, target: viewSurface, preventDefault() {} });
+  assert.deepEqual(played(), ['hold pass_time', 'release pass_time']);
+  doc.dispatch('mousemove', { movementX: 10, movementY: 5 });
+  win.flushRaf();
+  assert.deepEqual(played(), ['turn 3.6', 'pitch 1.8'], 'twice the campaign\'s speed, and the other way up');
 
   mounted.dispose?.();
 });
@@ -258,12 +211,7 @@ test('#11865 Clicking a non-modal HUD panel button blurs it and Space triggers m
     movementMode: 'grid',
     camera: { preset: 'overhead', projection: 'orthographic' },
     skin: { layoutPreset: 'widescreen_bar', showControls: false, showPortraits: false, showHotbar: false },
-    controls: {
-      extra: [
-        { id: 'grab_drop', label: 'Grab / Drop', command: 'grab', defaultKey: 'Space', category: 'Actions' },
-      ],
-    },
-    keybinds: {},
+    controls: keysOfPlay('grid', {}, [{ id: 'grab_drop', keys: ['Space'], command: 'grab' }]),
     slices: {
       party: [{ name: 'Marine' }],
       panels: [
@@ -524,13 +472,13 @@ test('#12067 On a grid map the page sends a move only when the Game yields that 
     projection: { subscribe: (cb) => { publish = cb; return () => {}; } },
     ui: { setCursorMode: () => {}, setScale: () => {} },
   });
-  const press = (bindings, code) => {
+  const press = (changes, code) => {
     publish({
       value: {
         screen: 'play',
         position: { name: 'Crypt', x: 1, y: 1, facing: 'north' },
         clock: { mode: 'turn_based', paused: false },
-        controls: { bindings },
+        controls: keysOfPlay('grid', changes),
         party: [{ name: 'Ann', tracks: [] }],
         log: [],
       },
@@ -541,12 +489,12 @@ test('#12067 On a grid map the page sends a move only when the Game yields that 
   };
 
   // The Game's own key map still moves the party here, so the page must not.
-  assert.deepEqual(press({ look: 'KeyP' }, 'KeyW'), []);
-  assert.deepEqual(press({ look: 'KeyP' }, 'ArrowUp'), []);
+  assert.deepEqual(press({ look: ['KeyP'] }, 'KeyW'), []);
+  assert.deepEqual(press({ look: ['KeyP'] }, 'ArrowUp'), []);
   // These the Game yields: the control itself is rebound, or another took one of its keys.
-  assert.deepEqual(press({ look: 'KeyP' }, 'KeyP'), ['look']);
-  assert.deepEqual(press({ move_forward: 'KeyI' }, 'KeyI'), ['forward']);
-  assert.deepEqual(press({ look: 'ArrowUp' }, 'KeyW'), ['forward']);
+  assert.deepEqual(press({ look: ['KeyP'] }, 'KeyP'), ['look']);
+  assert.deepEqual(press({ move_forward: ['KeyI'] }, 'KeyI'), ['forward']);
+  assert.deepEqual(press({ look: ['ArrowUp'] }, 'KeyW'), ['forward']);
 
   mounted.dispose?.();
 });

@@ -444,8 +444,8 @@ renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
 `rendering` (shadows, GPU culling, ambient occlusion, antialiasing) through
 `RendererSettings.Set` when a campaign opens, over what the game itself asked
 for before, which is what holds again without a campaign and where one says
-nothing. The player's choices in the Engine video options panel, mounted in the
-UI's settings, apply over these; the UI sets the campaign's `cursor` with
+nothing. The player's choices under Video in the options menu
+apply over these; the UI sets the campaign's `cursor` with
 `context.ui.setCursorMode`.
 
 ## Owners
@@ -551,7 +551,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Game/TalesDebugModule.cs` | Compiled `IDebugCommandModule` dev console shortcuts (`tales.help`, `tales.state`, `tales.observe`, `tales.act`, `tales.history`, `tales.wake`, `tales.seat-*`, `tales.campaigns`, `tales.workspace`, `tales.reload`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`, `tales.event`, `tales.heal`, `tales.fx.*` live Engine FX Preview Stage controls (`tales.fx.preview` takes the module whose pictures the recipe names, so it needs no open campaign), `tales.workbench`, `tales.quit`) over `rusty-live-debug`. `tales.observe` and `tales.seat-observe` pick sections out of the projection by the names it has, and a seat's is without dev fields and the seed |
 | `src/RustyTales.Game/SessionRecorder.cs` | Harness-independent per-session command recorder writing append-only JSONL logs (plus rolled starting-party snapshots and save-reload branch markers) to `.runtime/sessions/` (or `$TALES_SESSION_LOG_DIR`) for `tales.history` and deterministic `tales replay export` (#11491) |
 | `src/RustyTales.Game/TurnWake.cs` | Experimental monotonic `PendingTurn` and table-chat wake tracker posting non-blocking loopback JSON wakes over Engine `IHttpService.Send` (`HttpSendMethod.Post`, #11365 / #11369) |
-| `src/RustyTales.Game/PlayerSettings.cs` | The player's volumes, picked skin, interface scale and layout, kept between runs in their own persistence scope and loaded through the session's checks |
+| `src/RustyTales.Game/PlayerChoices.cs` and `PlayerControlKeys.cs` | The Game's part of the Engine's options menu: its own options and those modules declare, made again when what is open changes and taken into the session as the player changes them; and the keys of play for the way of playing now, with the campaign's `controls` customization ([the options menu](ui.md#the-options-menu)) |
+| `src/RustyTales.Game/SaveIndexStore.cs` | The list of saves the title offers, kept between runs in its own persistence scope |
 | `src/RustyTales.Game/GameCommands.cs`, `GameAction.cs` and `ConsoleCommands.cs` | The input boundary: key intents (which the Game yields to the page by one shared rule once their control or default key is rebound), checked `tales.command.v1` payloads, `GameAction.All` (the one list of actions: whether each is this player's own or the table's, whether it is recorded, and why a seat may not send it; a name not listed is refused everywhere), and unified in-game `>_` console command translation (exploration, combat, inventory, spells, save/load, hosted controls and `help`) to session commands (including optional Workbench debug bridge actions `workbench-url`, `debug-goto`, and `debug-event`) |
 | `src/RustyTales.Game/WorkspaceModules.cs` | Development play from source: the workspaces `TALES_WORKSPACES` names, repacked into each one's `.tales/game/` by `WorkspacePacking` on each title listing and opened in place of installed copies, over the `.rpak` containers directly in the workspace's `tales.json` module folders (packed modules it requires, which replace only an installed copy of the same version); in a browser page, the containers the page installed (`OpenInstalledByPage`) and the notes packed with them |
 | `src/RustyTales.Core/Authoring/WorkspacePacking.cs` | The incremental repack the Game and `tales workspace pack` share: compares per-module stamps (kept files' paths, sizes and modified times, `.rusty-exclude`, the packing build) against `workspace.stamp`, skips re-validating and re-staging modules whose own and transitive in-workspace dependency stamps are unchanged, isolates per-module failures (keeping last-good containers) and packs only changed valid modules through the caller's packer; `CarryRequired` copies the containers in the workspace's `tales.json` module folders (its packed requires, such as `deps/`) beside them for a browser page; `PageWorkspace` writes and reads the `workspace.json` list a browser page installs from (the workspace's modules and those `dependencies`), and the campaign an exported page opens (`start`) |
@@ -2079,8 +2080,7 @@ only when something changed. Agent playtests can hold time with the Engine's
 `action-driven` time mode. Input is the
 `tales.command` intent with `tales.command.v1` payloads that the DOM
 claims (`{ "action": ..., fields }`: refresh, open, roll, skills, equip, spells, memorise, drop,
-begin, play, continue, combat-control, combat-action, combat-end-turn, combat-decide, save, load, quit, volume, skin, layout-config (the player's panel
-proportions) and ui-scale), plus digital intents mapped from keys: arrows and
+begin, play, continue, combat-control, combat-action, combat-end-turn, combat-decide, save, load, quit, the player's options and keys ([the options menu](ui.md#the-options-menu))), plus digital intents mapped from keys: arrows and
 WASD move and turn, X turns around, L looks, digits choose menu options.
 Payloads come from the page, so `GameCommands` checks every field once and
 turns a bad one into a note; a key intent acts on a key press or on a UI claim

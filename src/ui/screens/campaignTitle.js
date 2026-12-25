@@ -6,7 +6,7 @@ import { element, row, button, picture, selectBox, fill } from '../dom.js';
  * Options / Credits / Switch Campaign menu, plus an optional New Game setup
  * card for module-declared pre-game options and party-mode selection.
  */
-export function createCampaignTitle(send, settingsNode) {
+export function createCampaignTitle(send, openOptions) {
   const node = element('section', {
     class: 'gb-campaign-title',
     'data-rusty-ui-interactive': '',
@@ -21,7 +21,7 @@ export function createCampaignTitle(send, settingsNode) {
   modalBackdrop.append(modalCard);
   node.append(backdropWrap, scrim, notesList, stage, modalBackdrop);
 
-  let activeModal = null; // null | 'new-game' | 'load' | 'options' | 'credits'
+  let activeModal = null; // null | 'new-game' | 'load' | 'credits'
   let lastTriggerAction = null;
   let lastView = null;
   let lastSignature = '';
@@ -287,14 +287,6 @@ export function createCampaignTitle(send, settingsNode) {
       return;
     }
 
-    if (activeModal === 'options') {
-      modalCard.replaceChildren(
-        element('h2', {}, element('span', {}, labelOf(ts, 'options', 'Options')), closeBtn),
-        element('div', { class: 'gb-body gb-ct-modal-body gb-ct-options-body' }, settingsNode),
-      );
-      return;
-    }
-
     if (activeModal === 'credits') {
       modalCard.replaceChildren(
         element('h2', {}, element('span', {}, labelOf(ts, 'credits', 'Credits')), closeBtn),
@@ -422,7 +414,7 @@ export function createCampaignTitle(send, settingsNode) {
     if (!isHidden(ts, 'options')) {
       actions.push(button(
         labelOf(ts, 'options', 'Options'),
-        () => openModal('options', 'options'),
+        openOptions,
         { class: 'gb-ct-btn', 'data-title-action': 'options' },
       ));
     }

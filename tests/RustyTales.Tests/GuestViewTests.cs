@@ -165,7 +165,7 @@ public sealed class GuestViewTests
     private static string Projection(GameSession session)
     {
         JsonObject projection = SessionProjection.Build(session);
-        foreach (string own in new[] { "modules", "skins", "skinPicked", "skin", "volumes", "layout", "layoutPicked", "uiScale", "layoutParts", "campaigns", "notes", "stable", "draftScores" })
+        foreach (string own in new[] { "modules", "skin", "controls", "layout", "campaigns", "notes", "stable", "draftScores" })
         {
             projection.Remove(own);
         }
