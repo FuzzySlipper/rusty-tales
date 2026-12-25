@@ -970,6 +970,7 @@ internal sealed partial class TacticalWorld
             }
 
             Flows.Drowning.Trade(_context, Area, taken: targetCompId, left: oldCompId);
+            Flows.Blows.Trade(_context, Area, taken: targetCompId, left: oldCompId);
 
             _state.VisualVersion++;
         }

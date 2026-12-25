@@ -503,8 +503,8 @@ public sealed partial class TacticsSection
         return true;
     }
 
-    /// <summary>Keeps a body's mind only while its placement runs a behavior that has the mind's state; otherwise it starts afresh.</summary>
-    private static void KeepMind(TacticalBody body, BodyPlacement placement, string path, StateReadContext context)
+    /// <summary>Keeps a body's mind only while its placement runs a behavior that has the mind's state (or the built-in continuous companion follow behavior); otherwise it starts afresh.</summary>
+    private static void KeepMind(TacticalBody body, BodyPlacement placement, bool continuous, string path, StateReadContext context)
     {
         if (body.Mind is not BehaviorMind mind)
         {
@@ -513,6 +513,11 @@ public sealed partial class TacticsSection
 
         if (placement.Behavior is not IDefinition behavior)
         {
+            if (continuous && placement.CompanionId is not null && string.Equals(mind.State, TacticalWorld.DefaultCompanionStateName, StringComparison.Ordinal))
+            {
+                return;
+            }
+
             context.Dropped($"{path}.mind", $"'{body.Id}' no longer runs a behavior; what it remembered is left out.");
             body.Mind = null;
         }
