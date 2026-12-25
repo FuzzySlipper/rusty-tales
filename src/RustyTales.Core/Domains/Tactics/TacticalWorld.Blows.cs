@@ -195,6 +195,9 @@ internal sealed partial class TacticalWorld
     {
         // Asking the Engine for a way out for someone stuck can take 70 ms, too long to do on every step of the clock.
         const long stuckRetryMs = 500;
+        // Whoever a wall or the others hold need not be asked for on every one either.
+        const long heldRetryMs = 200;
+        const double held = 1e-4;
         if (_context.Runner.SpatialBackend is null)
         {
             return;
@@ -203,14 +206,15 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody body in _bodies.Values.ToList())
         {
             BodyPlacement placement = PlacementOf(body);
-            if (placement.Party || placement.Flying || NowMs < body.CarriedAgainMs || !ActorsOf(body).Any(actor => !Down(actor)))
+            if (placement.Party || placement.Flying || NowMs < body.CarriedAgainMs)
             {
                 continue;
             }
 
             bool falls = body.CarriedContinuation is { HasData: true, Grounded: false };
-            Flows.Footing footing = FootingAt(WorldPosOf(body));
-            if (!footing.Carried && !falls)
+            SpatialVec3 from = WorldPosOf(body);
+            Flows.Footing footing = HeldUp(body, FootingAt(from), seconds);
+            if ((!footing.Carried && !falls) || !ActorsOf(body).Any(actor => !Down(actor)))
             {
                 body.CarriedContinuation = default;
                 continue;
@@ -230,14 +234,79 @@ internal sealed partial class TacticalWorld
                 FlightDrag: 0,
                 StepSeconds: seconds,
                 Along: falls ? default : new SpatialVec3(footing.AlongX, 0, footing.AlongY));
-            SpatialStepResult result = Moved(body, command, body.CarriedContinuation, placement.EffectiveMoveSpeed);
+            SpatialStepResult result = Moved(body, command, body.CarriedContinuation, placement.EffectiveMoveSpeed, intoOthers: falls);
             body.CarriedContinuation = result.Refusal is null ? result.Continuation : default;
-            body.CarriedAgainMs = result.Refusal is null ? 0 : NowMs + stuckRetryMs;
+            SpatialVec3 to = WorldPosOf(body);
+            bool stays = Math.Abs(to.X - from.X) < held && Math.Abs(to.Y - from.Y) < held && Math.Abs(to.Z - from.Z) < held;
+            body.CarriedAgainMs = result.Refusal is not null ? NowMs + stuckRetryMs : stays ? NowMs + heldRetryMs : 0;
         }
     }
 
-    /// <summary>Steps a body as <paramref name="command"/> says, facing as it did, and moves it there unless the Engine refuses.</summary>
-    private SpatialStepResult Moved(TacticalBody body, SpatialStepCommand command, SpatialContinuation before, double pace)
+    /// <summary>
+    /// What a current does with a body among others in the next <paramref name="seconds"/>: whoever stands in its way holds it
+    /// up, so it slides past one of them and stops between two.
+    /// </summary>
+    internal Flows.Footing HeldUp(TacticalBody body, Flows.Footing footing, double seconds)
+    {
+        const double samePlace = 1e-3, slack = 1e-6;
+        if (!footing.Carried)
+        {
+            return footing;
+        }
+
+        SpatialVec3 at = WorldPosOf(body);
+        (double alongX, double alongY) = (footing.AlongX, footing.AlongY);
+        List<(double X, double Y, double Room)> near = [];
+        foreach ((SpatialVec3 there, double radii) in OthersNear(body, at, Math.Sqrt((alongX * alongX) + (alongY * alongY)) * seconds))
+        {
+            (double dx, double dy) = (there.X - at.X, there.Y - at.Y);
+            double far = Math.Sqrt((dx * dx) + (dy * dy));
+            if (far > samePlace)
+            {
+                near.Add((dx / far, dy / far, Math.Max(0, far - radii) / seconds));
+            }
+        }
+
+        foreach ((double x, double y, double room) in near)
+        {
+            double tooFast = Math.Max(0, (alongX * x) + (alongY * y) - room);
+            (alongX, alongY) = (alongX - (tooFast * x), alongY - (tooFast * y));
+        }
+
+        return near.Any(other => (alongX * other.X) + (alongY * other.Y) > other.Room + slack)
+            ? footing with { AlongX = 0, AlongY = 0 }
+            : footing with { AlongX = alongX, AlongY = alongY };
+    }
+
+    /// <summary>Whoever stands beside a body, level with it, with no more than <paramref name="room"/> between them, and how far apart touching puts the two.</summary>
+    private IEnumerable<(SpatialVec3 At, double Radii)> OthersNear(TacticalBody body, SpatialVec3 at, double room)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            BodyPlacement others = PlacementOf(other);
+            SpatialVec3 there = WorldPosOf(other);
+            double radii = placement.Radius + others.Radius;
+            if (other != body && Apart(at, there) < radii + room
+                && there.Z < at.Z + placement.Height && at.Z < there.Z + others.Height
+                && !IsBodyDown(other))
+            {
+                yield return (there, radii);
+            }
+        }
+    }
+
+    private static double Apart(SpatialVec3 a, SpatialVec3 b) => Math.Sqrt(((a.X - b.X) * (a.X - b.X)) + ((a.Y - b.Y) * (a.Y - b.Y)));
+
+    /// <summary>The same of the party's own body, for the step its player takes.</summary>
+    internal Flows.Footing PartyHeldUp(Flows.Footing footing, double seconds) =>
+        Setup.Party is BodyPlacement placement && Body(placement.Id) is TacticalBody party ? HeldUp(party, footing, seconds) : footing;
+
+    /// <summary>
+    /// Steps a body as <paramref name="command"/> says, facing as it did, and moves it there unless the Engine refuses. Without
+    /// <paramref name="intoOthers"/> it stays where it is too when that is further into someone, as a wall beside both can turn it.
+    /// </summary>
+    private SpatialStepResult Moved(TacticalBody body, SpatialStepCommand command, SpatialContinuation before, double pace, bool intoOthers = true)
     {
         BodyPlacement placement = PlacementOf(body);
         ContinuousAreaConfig config = _context.Runner.Continuous.ConfigOf(Area);
@@ -266,6 +335,12 @@ internal sealed partial class TacticalWorld
             Math.Clamp(after.X, config.BoundsMin.X, config.BoundsMax.X),
             Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y),
             Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z));
+        SpatialVec3 to = new(x, y, z);
+        if (!intoOthers && OthersNear(body, to, room: 0).Any(other => Apart(to, other.At) < Apart(from, other.At)))
+        {
+            return result;
+        }
+
         SetBodyWorldPose(body, x, y, z, YawOf(body));
         body.Taken = new(body.Taken.X + x - from.X, body.Taken.Y + y - from.Y, body.Taken.Z + z - from.Z);
         CommitContinuousBodyMovement(body, from, x, y, z);

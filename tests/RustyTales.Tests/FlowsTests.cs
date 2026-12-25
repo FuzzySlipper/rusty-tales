@@ -462,6 +462,41 @@ public sealed class FlowsTests
         });
     }
 
+    /// <summary>Whoever a current takes against someone comes to rest beside them, not inside them, whichever of the two is the player.</summary>
+    [Theory]
+    [InlineData(4)]
+    [InlineData(-4)]
+    public void WhoeverIsCarriedStopsAtWhoeverStandsInTheirWay(double current)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar) { Depth = 1, Current = (current, 0) };
+            runner.Flows = flows;
+            const double radii = 0.6, tolerance = 0.05;
+            Drifted(runner, seconds: 4);
+            Assert.Equal(radii, Cooper(runner).WorldX!.Value - Party(runner).X, tolerance);
+
+            // Nor does a wall beside them turn the one who slides past into the other.
+            TacticalBody cooper = Cooper(runner);
+            (Party(runner).X, Party(runner).Y) = (current > 0 ? 5.6 : 0.4, 0.65);
+            cooper.SetWorldPose(3.5, 0.3, 0, 90);
+            Steps(runner, 4);
+            Assert.InRange(Math.Sqrt(Math.Pow(cooper.WorldX!.Value - Party(runner).X, 2) + Math.Pow(cooper.WorldY!.Value - Party(runner).Y, 2)), radii - 0.01, radii + 0.2);
+            Drifted(runner, seconds: 4);
+
+            // They come apart again as soon as the water lets them.
+            flows.Current = (-current, 0);
+            Steps(runner, 4);
+            Assert.Equal(radii, Cooper(runner).WorldX!.Value - Party(runner).X, tolerance);
+            Assert.True(current > 0 ? Party(runner).X < 1 : Cooper(runner).WorldX > 5, $"at {Party(runner).X:0.00} and {Cooper(runner).WorldX:0.00}");
+            runner.DisposeSpatial();
+        });
+    }
+
     /// <summary>Water that runs over an edge takes a foe over it, and they land on the floor below, dry as it is.</summary>
     [Fact]
     public void WhoeverIsCarriedOverAnEdgeFalls()

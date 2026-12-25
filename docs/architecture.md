@@ -257,8 +257,9 @@ player's figures included, picks a target that smoke hides; a shot along the way
 the player looks still strikes whoever stands in it. A current goes into the
 Engine's own character step, so walls and doors stop whom it carries: the party's
 own step takes it in, and `TacticalWorld.Carry` steps everyone else, whose own
-walking goes in longer steps. It carries nobody on a grid, in the air or while turns
-are taken. Those who mind hazards keep out of water that would carry them off faster
+walking goes in longer steps. Whoever stands in their way holds them up
+(`TacticalWorld.HeldUp`), so nobody ends inside someone else. It carries nobody on a
+grid, in the air or while turns are taken. Those who mind hazards keep out of water that would carry them off faster
 than they wade. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
 `world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world

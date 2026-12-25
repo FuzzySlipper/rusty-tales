@@ -261,6 +261,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
         double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
         Flows.Footing footing = pose.Flying ? Flows.Footing.Dry : Flows.FlowsDomain.Wading(runner, area, pose.Pose.Point);
+        if (footing.Carried && Tactics.TacticalWorld.OpenReadOnly(new CampaignContext(runner, dice, facts), state.Clock.PresentMs) is Tactics.TacticalWorld world)
+        {
+            footing = world.PartyHeldUp(footing, stepSeconds);
+        }
+
         double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale * footing.Speed;
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
