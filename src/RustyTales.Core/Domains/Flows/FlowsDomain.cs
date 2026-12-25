@@ -95,7 +95,8 @@ public sealed class FlowsDomain : ITalesDomain
             new("from", new NumberKind(), false, "The depth up to which water slows nobody (default 0.12)."),
             new("to", new NumberKind(), false, "The depth from which it slows no more (default 1.1)."),
             new("speed", new NumberKind(), false, "The share of their speed left at that depth, 0 to 1 (default 0.4)."),
-        ]), false, "How water slows whoever stands in it, the party and its foes alike."),
+            new("carries", new NumberKind(), false, "The share of the water's own speed that takes them along at that depth, 0 to 1 (default 0: it moves nobody). Only in a \"continuous\" area, and not while turns are taken."),
+        ]), false, "How water slows and carries whoever stands in it, the party and its foes alike."),
         Fires.Block,
         Blows.Block,
     ]);
@@ -177,6 +178,7 @@ public sealed class FlowsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
         Fires.Register(domain);
         Blows.Register(domain);
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "flows.carried", (context, tick) => Carry(CampaignContext.Of(context), tick)));
         domain.Command(new FlowsCommand());
     }
 
@@ -231,15 +233,33 @@ public sealed class FlowsDomain : ITalesDomain
             : halfACell;
     }
 
-    /// <summary>The share of their speed that water leaves whoever stands at <paramref name="feet"/>.</summary>
-    public static double Wading(CampaignRunner runner, Definition area, WorldPoint feet)
+    /// <summary>What water does to whoever stands at <paramref name="feet"/>. While turns are taken it carries nobody.</summary>
+    public static Footing Wading(CampaignRunner runner, Definition area, WorldPoint feet)
     {
         // The voxel under the feet is solid, so it is asked just over it.
         const double overFloor = 0.05;
-        return In(runner, area) is IAreaFlows flows && AreaFlows.Of(area) is { Water: not null } rules
-            && flows.Water(feet with { Z = feet.Z + overFloor }).Depth is > 0 and double depth
-            ? rules.Wading.At(depth + overFloor)
-            : 1;
+        if (In(runner, area) is not IAreaFlows flows || AreaFlows.Of(area) is not { Water: not null } rules
+            || flows.Water(feet with { Z = feet.Z + overFloor }) is not { Depth: > 0 } water)
+        {
+            return Footing.Dry;
+        }
+
+        Footing footing = rules.Wading.At(water with { Depth = water.Depth + overFloor });
+        return footing.Carried && TurnsAreTaken(runner) ? footing with { AlongX = 0, AlongY = 0 } : footing;
+    }
+
+    private static bool TurnsAreTaken(CampaignRunner runner) =>
+        Tactics.TacticsDomain.Find(runner.State.Domains) is { Pacing.IsHolding: true };
+
+    /// <summary>Moves on everyone but the party whom a current has. The party's own steps see to it.</summary>
+    private static void Carry(CampaignContext context, ClockTick tick)
+    {
+        const double millisecondsPerSecond = 1000;
+        Definition area = context.Campaign.Area;
+        if (AreaFlows.Of(area) is { Water: not null, Wading.Carries: > 0 } && In(context.Runner, area) is not null && ContinuousAreaConfig.IsContinuous(area))
+        {
+            context.World()?.Carry(tick.StepMs / millisecondsPerSecond);
+        }
     }
 
     internal static Definition AreaOf(DomainContext context, JsonElement json)
@@ -423,9 +443,17 @@ public sealed class FlowsDomain : ITalesDomain
 
             Fires.Check(flows, Problem);
             Blows.Check(flows, Problem);
-            if (flows.TryGetProperty("wading", out JsonElement wading) && wading.OptionalDouble("speed") is < 0 or > 1)
+            if (flows.TryGetProperty("wading", out JsonElement wading))
             {
-                Problem("$.flows.wading.speed", "speed is the share of their speed left in deep water, from 0 to 1.");
+                if (wading.OptionalDouble("speed") is < 0 or > 1)
+                {
+                    Problem("$.flows.wading.speed", "speed is the share of their speed left in deep water, from 0 to 1.");
+                }
+
+                if (wading.OptionalDouble("carries") is < 0 or > 1)
+                {
+                    Problem("$.flows.wading.carries", "carries is the share of the water's speed that takes people along, from 0 (nobody) to 1.");
+                }
             }
         }
     }
@@ -499,7 +527,7 @@ public sealed class FlowsDomain : ITalesDomain
                 const double eyes = 1.5;
                 AirAt air = flows.Air(feet with { Z = feet.Z + eyes });
                 WaterAt water = flows.Water(feet with { Z = feet.Z + 0.05 });
-                text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep, fire {flows.Fire(feet with { Z = feet.Z + ChestHeight }).Heat:0.#} kW/m2");
+                text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep and running {Math.Sqrt((water.FlowX * water.FlowX) + (water.FlowY * water.FlowY)):0.##} a second, fire {flows.Fire(feet with { Z = feet.Z + ChestHeight }).Heat:0.#} kW/m2");
             }
             else
             {

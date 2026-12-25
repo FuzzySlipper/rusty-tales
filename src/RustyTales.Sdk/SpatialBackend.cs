@@ -62,6 +62,7 @@ public sealed record SpatialSessionOptions(
     bool WalkedApart = false);
 
 /// <summary>One fixed-step character movement command solved by <see cref="ISpatialSession.ProposeCharacterStep"/>.</summary>
+/// <param name="Along">World units a second that something else, such as a current, takes the character along on top of its own walking. Whoever leaves the ground keeps it until they land.</param>
 public sealed record SpatialStepCommand(
     double Forward,
     double Strafe,
@@ -78,7 +79,8 @@ public sealed record SpatialStepCommand(
     double SpeedScale = 1.0,
     double JumpScale = 1.0,
     ulong Sequence = 1,
-    IReadOnlyList<SpatialMovingMesh>? MovingMeshes = null);
+    IReadOnlyList<SpatialMovingMesh>? MovingMeshes = null,
+    SpatialVec3 Along = default);
 
 /// <summary>
 /// Transient solver continuation carried between continuous character steps (velocity, grounded state,

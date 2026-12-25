@@ -182,10 +182,19 @@ public sealed class TacticalBody(string id)
     /// <summary>Optional spawner ID that created this body.</summary>
     public string? SpawnerId { get; set; }
 
+    /// <summary>How far, all in all, water and blasts have taken it, apart from its own steps (not saved).</summary>
+    public SpatialVec3 Taken { get; internal set; }
+
     /// <summary>Transient Engine spatial solver continuation for continuous 3D character movement (not saved).</summary>
     internal SpatialContinuation NavContinuation { get; set; }
 
     internal ulong NavSequence { get; set; }
+
+    /// <summary>The Engine's side of its last step in a current, apart from its own walking, which goes in longer steps. A save keeps only that it falls.</summary>
+    internal SpatialContinuation CarriedContinuation { get; set; }
+
+    /// <summary>When a current next tries to move it, after it could not (not saved).</summary>
+    internal long CarriedAgainMs { get; set; }
 
     /// <summary>Whether its last step was refused because it is stuck, which is reported once (not saved).</summary>
     internal bool Stuck { get; set; }

@@ -251,9 +251,16 @@ whatever hole play makes (`VoxelFlows.cs`, over the Engine's `VoxelPlace`,
 block or of a generator's `emit.flows`, the `set_smoke`, `set_water`,
 `set_fire`, `puff_smoke`, `pour_water`, `flare` and `douse` operations with the
 `set_flows` event, the `flows` command, how much smoke hides a target
-(`sight_threshold`), and how water slows whoever wades (`wading`). Nobody, the
+(`sight_threshold`), and how water slows whoever wades (`wading`) and, where the
+area gives `wading.carries`, takes them along. Nobody, the
 player's figures included, picks a target that smoke hides; a shot along the way
-the player looks still strikes whoever stands in it. Core asks what
+the player looks still strikes whoever stands in it. A current goes into the
+Engine's own character step, so walls and doors stop whom it carries: the party's
+own step takes it in, and `TacticalWorld.Carry` steps everyone else, whose own
+walking goes in longer steps. Whoever stands in their way holds them up
+(`TacticalWorld.HeldUp`), so nobody ends inside someone else. It carries nobody on a
+grid, in the air or while turns are taken. Those who mind hazards keep out of water that would carry them off faster
+than they wade. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
 `world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world
 counts as a metre.

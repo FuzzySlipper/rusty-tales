@@ -189,6 +189,11 @@ public sealed partial class TacticsSection
             writer.WriteNumberValue(body.WorldZ!.Value);
             writer.WriteEndArray();
             writer.WriteNumber("yaw", body.Yaw ?? 0.0);
+            if (body.CarriedContinuation is { HasData: true, Grounded: false })
+            {
+                // Whoever a current took over an edge may never take a step of their own to come down by.
+                writer.WriteBoolean("falling", true);
+            }
         }
 
         if (body.Provoked)
@@ -214,6 +219,12 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("yaw", out JsonElement yawEl) && yawEl.ValueKind == JsonValueKind.Number)
         {
             body.Yaw = ContinuousAreaConfig.NormalizeYaw(yawEl.GetDouble());
+        }
+
+        if (body.WorldZ is double height && json.TryGetProperty("falling", out JsonElement falling) && falling.ValueKind == JsonValueKind.True)
+        {
+            // From rest, as the party falls on after a load.
+            body.CarriedContinuation = new SpatialContinuation(0, 0, 0, Grounded: false, PeakY: (float)height, FallOriginY: (float)height, HasData: true);
         }
 
         if (json.TryGetProperty("provoked", out JsonElement provEl) && provEl.ValueKind == JsonValueKind.True)

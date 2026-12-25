@@ -1039,7 +1039,7 @@ internal sealed partial class TacticalWorld
         ContinuousAreaConfig areaCfg = _context.Runner.Continuous.ConfigOf(Area);
         SpatialVec3 fromPos = WorldPosOf(body);
         double speed = placement.EffectiveMoveSpeed * Math.Max(0.01, speedScale)
-            * (placement.Flying ? 1.0 : Flows.FlowsDomain.Wading(_context.Runner, Area, new WorldPoint(Area.QualifiedId, fromPos.X, fromPos.Y, fromPos.Z)));
+            * (placement.Flying ? 1.0 : FootingAt(fromPos).Speed);
         if (toward)
         {
             double directDist = Math.Sqrt(
@@ -1072,7 +1072,7 @@ internal sealed partial class TacticalWorld
                 ? Math.Clamp(fromPos.Z, areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z)
                 : Math.Clamp(_context.Runner.Grid.GroundAt(Area, nx, ny), areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z);
 
-            if (avoidHazards && IsHazardousOrFluidSurface(areaCfg, nx, ny, nz))
+            if (avoidHazards && (IsHazardousOrFluidSurface(areaCfg, nx, ny, nz) || LetsItselfBeSwept(placement, fromPos, nx, ny, nz)))
             {
                 return false;
             }
@@ -1180,7 +1180,7 @@ internal sealed partial class TacticalWorld
         double clampedY = Math.Clamp(after.Y, areaCfg.BoundsMin.Y, areaCfg.BoundsMax.Y);
         double clampedZ = Math.Clamp(after.Z, areaCfg.BoundsMin.Z, areaCfg.BoundsMax.Z);
 
-        if (avoidHazards && IsHazardousOrFluidSurface(areaCfg, clampedX, clampedY, clampedZ, result.SurfaceId))
+        if (avoidHazards && (IsHazardousOrFluidSurface(areaCfg, clampedX, clampedY, clampedZ, result.SurfaceId) || LetsItselfBeSwept(placement, fromPos, clampedX, clampedY, clampedZ)))
         {
             return false;
         }
@@ -1252,6 +1252,17 @@ internal sealed partial class TacticalWorld
 
         return false;
     }
+
+    private Flows.Footing FootingAt(SpatialVec3 feet) =>
+        Flows.FlowsDomain.Wading(_context.Runner, Area, new WorldPoint(Area.QualifiedId, feet.X, feet.Y, feet.Z));
+
+    /// <summary>Whether the water there takes along whoever has that body faster than they can wade.</summary>
+    private bool Swept(BodyPlacement placement, double x, double y, double z) =>
+        !placement.Flying && FootingAt(new SpatialVec3(x, y, z)).Sweeps(placement.EffectiveMoveSpeed);
+
+    /// <summary>Whether a step takes them into such water. Whoever is in it already goes on, for that is the way out too.</summary>
+    private bool LetsItselfBeSwept(BodyPlacement placement, SpatialVec3 from, double x, double y, double z) =>
+        Swept(placement, x, y, z) && !Swept(placement, from.X, from.Y, from.Z);
 
     /// <summary>Faces a continuous 3D character body toward <paramref name="targetPoint"/>.</summary>
     internal void FaceContinuous(TacticalBody body, WorldPoint targetPoint)
@@ -1685,7 +1696,7 @@ internal sealed partial class TacticalWorld
             double px = Math.Clamp(leaderPos.X + (rightX * lat) - (fwdX * bk), areaCfg.BoundsMin.X + margin, areaCfg.BoundsMax.X - margin);
             double py = Math.Clamp(leaderPos.Y + (rightY * lat) - (fwdY * bk), areaCfg.BoundsMin.Y + margin, areaCfg.BoundsMax.Y - margin);
             double pz = _context.Runner.Grid.GroundAt(Area, px, py);
-            if (IsHazardousOrFluidSurface(areaCfg, px, py, pz))
+            if (IsHazardousOrFluidSurface(areaCfg, px, py, pz) || Swept(placement, px, py, pz))
             {
                 continue;
             }
@@ -1794,7 +1805,7 @@ internal sealed partial class TacticalWorld
                 double gx = Math.Clamp(anchor.X + (Math.Cos(angle) * dist), areaCfg.BoundsMin.X + margin, areaCfg.BoundsMax.X - margin);
                 double gy = Math.Clamp(anchor.Y + (Math.Sin(angle) * dist), areaCfg.BoundsMin.Y + margin, areaCfg.BoundsMax.Y - margin);
                 double gz = _context.Runner.Grid.GroundAt(Area, gx, gy);
-                if (!IsHazardousOrFluidSurface(areaCfg, gx, gy, gz))
+                if (!IsHazardousOrFluidSurface(areaCfg, gx, gy, gz) && !Swept(placement, gx, gy, gz))
                 {
                     picked = (gx, gy);
                     break;

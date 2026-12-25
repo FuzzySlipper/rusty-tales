@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -37,11 +38,17 @@ public sealed class FlowsTests
 
         public double Depth { get; set; }
 
+        /// <summary>World units a second east and south.</summary>
+        public (double X, double Y) Current { get; set; } = (0.5, 0);
+
+        /// <summary>From where on east the water is; all over by default.</summary>
+        public double From { get; set; } = double.NegativeInfinity;
+
         public string Area => area;
 
         public AirAt Air(WorldPoint at) => new(0.25, 12);
 
-        public WaterAt Water(WorldPoint at) => at.Z < Depth ? new WaterAt(Depth - at.Z, 0.5, 0, 0) : default;
+        public WaterAt Water(WorldPoint at) => at.Z < Depth && at.X >= From ? new WaterAt(Depth - at.Z, Current.X, Current.Y, 0) : default;
 
         public FireAt Fire(WorldPoint at) => default;
 
@@ -50,10 +57,11 @@ public sealed class FlowsTests
         public double SeenThrough(WorldPoint from, WorldPoint to) => Seen;
     }
 
-    private static ModuleSet Load(TempModules scratch, string flows = DefaultFlows, bool valid = true)
+    private static ModuleSet Load(TempModules scratch, string flows = DefaultFlows, bool valid = true, string rounds = "")
     {
         string dir = scratch.Module("brewery", "campaign", requires: TempModules.Require("classic", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
+        File.WriteAllBytes(Path.Combine(dir, "cooper.png"), TestFiles.SolidPng(24, 16, 90, 90, 60));
         scratch.Write("brewery/module.json", $$"""
             { "format": 1, "id": "brewery", "kind": "campaign", "version": "0.1.0", "title": "Brewery", "requires": [{{TempModules.Require("classic", "^0.1.0")}}, {{TempModules.Require("placeholder-art", "^0.1.0")}}], "provenance": "Test fixture.", "scripts": { "files": ["scripts/cellar.ts"] } }
             """);
@@ -79,6 +87,8 @@ public sealed class FlowsTests
               { "type": "timed_action", "id": "throw_hook", "name": "Throw Hook", "effect_ms": "50", "target": { "shape": "line", "range": 8 } },
               { "type": "timed_action", "id": "loose_bolt", "name": "Loose Bolt", "effect_ms": "50", "target": { "shape": "line", "range": 8, "aim": "crosshair", "require_target": false, "vertical_assist_deg": 40 } },
               { "type": "body", "id": "cooper", "name": "Cooper", "faction": "foe", "step_ms": 500, "radius": 0.3, "height": 1.7 },
+              { "type": "asset", "id": "cooper_sheet", "media": "sheet", "file": "cooper.png", "frame_size": [8, 16], "faces": "right", "height": 1.7, "animations": { "idle": { "frames": [0], "fps": 4, "loop": true }, "walk": { "frames": [1, 2], "fps": 6, "loop": true } } },
+              { "type": "figure", "id": "cooper_figure", "body": "cooper", "sprite": "cooper_sheet" },
               {
                 "type": "area", "id": "cellar", "name": "Cellar", "renderer": "voxels", "clock": { "mode": "real_time" },
                 "continuous": { "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5, "walk_speed": 4, "strafe_speed": 4 },
@@ -103,7 +113,8 @@ public sealed class FlowsTests
               },
               { "type": "tactics", "id": "cellar_people", "area": "cellar", "bodies": [
                 { "id": "party", "body": "walker", "name": "Brewer", "party": true },
-                { "id": "cooper", "body": "cooper", "name": "Cooper", "at": [5, 0], "pos": [5.5, 0.5, 0] } ] },
+                { "id": "cooper", "body": "cooper", "name": "Cooper", "at": [5, 0], "pos": [5.5, 0.5, 0]{{rounds}} } ] },
+              { "type": "tactical_behavior", "id": "rounds", "name": "Rounds", "think_ms": 200, "sight": 1, "start": "go", "states": { "go": { "do": "patrol" } } },
               {
                 "type": "generator", "id": "brewhouse", "size": [9, 6],
                 "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
@@ -282,9 +293,9 @@ public sealed class FlowsTests
         StillFlows flows = new("brewery:attic");
         runner.Flows = flows;
         WorldPoint feet = new("brewery:attic", 0.5, 0.5, 0);
-        Assert.Equal(1, FlowsDomain.Wading(runner, attic, feet));
+        Assert.Equal(1, FlowsDomain.Wading(runner, attic, feet).Speed);
         flows.Depth = 0.2;
-        Assert.InRange(FlowsDomain.Wading(runner, attic, feet), 0.8, 0.95);
+        Assert.InRange(FlowsDomain.Wading(runner, attic, feet).Speed, 0.8, 0.95);
     }
 
     [Fact]
@@ -332,6 +343,333 @@ public sealed class FlowsTests
             runner.Advance(500, DeterministicRandom.Shared);
             return far;
         }
+    }
+
+    private const string Carrying = """
+        "flows": { "water": {}, "wading": { "from": 0, "to": 1, "speed": 0.5, "carries": 0.5 } },
+        """;
+
+    /// <summary>Whoever a current takes along glides without walking, and goes on from where they are drawn when it takes them in the middle of a step.</summary>
+    [Fact]
+    public void WhoeverIsCarriedGlidesAndDoesNotWalk()
+    {
+        using TempModules scratch = new();
+        Load(scratch, Carrying);
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> packs = [];
+        foreach (string dir in new[] { Path.Combine(scratch.Root, "brewery"), Path.Combine(modules, "classic"), Path.Combine(modules, "placeholder-art") })
+        {
+            packs.Add(Path.Combine(scratch.Root, Path.GetFileName(dir) + ".rpak"));
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", dir, "--output", packs[^1], "--modules", modules);
+            Assert.True(code == 0, printed);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            ModuleSet set = library.Load(session.Campaigns.Single(campaign => campaign.Bundle.Contains("brewery", StringComparison.Ordinal)).Bundle, []);
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar) { Current = (-2, 0) };
+            runner.Flows = flows;
+            SceneIds ids = new();
+            using SceneArt art = new(engine, library);
+            using SceneRenderers renderers = GameRenderers.BuiltIn().Open(new SceneServices(engine, ids, art));
+            using EnvironmentalFx around = new(engine, ids);
+            using CombatChoreography fx = new(engine, ids, around, art.TextureFor);
+            using Appearance shot = engine.Graphics.CreatePrimitive(new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, new Color(1f, 1f, 0f, 1f)));
+            using TacticalFigures figures = new(engine, ids, renderers, fx, (_, _) => { }, shot, shot);
+            Definition area = runner.State.Area;
+            AreaScene scene = GameAreaScene.Create(set.Rules!, set, runner, area, AreaViewMode.FirstPerson, false, runner.Lighting.EvaluateLighting(area));
+            TacticalBody cooper = TacticsDomain.StateOf(runner.State.Domains).Areas[Cellar]["cooper"];
+            const double step = 0.5;
+            const int thinkMs = 200, frameMs = 50;
+
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Show();
+            double before = cooper.WorldX!.Value;
+            flows.Depth = 1;
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Show();
+            Assert.True(cooper.WorldX < before, "the current took nobody");
+            Assert.Equal("idle", figures.StandingOf("cooper"));
+
+            // A step of its own, and the current in the middle of it.
+            flows.Depth = 0;
+            runner.Advance(thinkMs, DeterministicRandom.Shared);
+            Show();
+            double from = Drawn();
+            Assert.Equal(cooper.WorldX!.Value, from, 0.001);
+            cooper.SetWorldPose(from - step, cooper.WorldY!.Value, cooper.WorldZ!.Value, 270);
+            Show();
+            Assert.Equal("walk", figures.StandingOf("cooper"));
+            flows.Depth = 1;
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Assert.True(cooper.WorldX < from - step, "the current took nobody");
+            Show();
+            Assert.Equal(from - (step * frameMs / thinkMs), Drawn(), 0.01);
+            Assert.Equal("walk", figures.StandingOf("cooper"));
+            runner.DisposeSpatial();
+
+            void Show() => figures.Show(scene, [], (_, _) => 0f, Vector3.Zero, Vector3.UnitZ);
+            double Drawn() => figures.DrawnAt("cooper", runner.State.Clock.ElapsedMs)!.Value.Ground.X;
+        });
+    }
+
+    /// <summary>A current takes whoever stands in it along, the party and a foe alike, as deep and as fast as it is, until a wall stops them.</summary>
+    [Fact]
+    public void ACurrentCarriesWhoeverStandsInIt()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar);
+            runner.Flows = flows;
+            const double pace = 1, tolerance = 0.12, fromWall = 0.4;
+
+            flows.Current = (2 * pace, 0);
+            Assert.Equal((0, 0), Drifted(runner, seconds: 1));
+
+            flows.Depth = 1;
+            (double party, double cooper) = Drifted(runner, seconds: 1);
+            Assert.InRange(party, pace - tolerance, pace + tolerance);
+            Assert.InRange(cooper, pace - tolerance, pace + tolerance);
+
+            flows.Depth = 0.5;
+            (party, cooper) = Drifted(runner, seconds: 1);
+            Assert.InRange(party, (pace / 2) - tolerance, (pace / 2) + tolerance);
+            Assert.InRange(cooper, (pace / 2) - tolerance, (pace / 2) + tolerance);
+
+            // Hardly any current is none, and the wall at the end holds against any.
+            (flows.Depth, flows.Current) = (1, (WadingRules.Still * 0.9, 0));
+            Assert.Equal((0, 0), Drifted(runner, seconds: 1));
+            flows.Current = (4, 0);
+            (party, cooper) = Drifted(runner, seconds: 4);
+            Assert.InRange(3.5 + cooper, 6 - fromWall, 6);
+            Assert.InRange(party, 3, 6 - 0.5);
+
+            // Whoever leaves the water stands still at once.
+            flows.Depth = 0;
+            double x = Party(runner).X;
+            runner.Advance(500, DeterministicRandom.Shared);
+            Assert.Equal(x, Party(runner).X, 0.05);
+            runner.DisposeSpatial();
+        });
+    }
+
+    /// <summary>Whoever a current takes against someone comes to rest beside them, not inside them, whichever of the two is the player.</summary>
+    [Theory]
+    [InlineData(4)]
+    [InlineData(-4)]
+    public void WhoeverIsCarriedStopsAtWhoeverStandsInTheirWay(double current)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar) { Depth = 1, Current = (current, 0) };
+            runner.Flows = flows;
+            const double radii = 0.6, tolerance = 0.05;
+            Drifted(runner, seconds: 4);
+            Assert.Equal(radii, Cooper(runner).WorldX!.Value - Party(runner).X, tolerance);
+
+            // Nor does a wall beside them turn the one who slides past into the other.
+            TacticalBody cooper = Cooper(runner);
+            (Party(runner).X, Party(runner).Y) = (current > 0 ? 5.6 : 0.4, 0.65);
+            cooper.SetWorldPose(3.5, 0.3, 0, 90);
+            Steps(runner, 4);
+            Assert.InRange(Math.Sqrt(Math.Pow(cooper.WorldX!.Value - Party(runner).X, 2) + Math.Pow(cooper.WorldY!.Value - Party(runner).Y, 2)), radii - 0.01, radii + 0.2);
+            Drifted(runner, seconds: 4);
+
+            // They come apart again as soon as the water lets them.
+            flows.Current = (-current, 0);
+            Steps(runner, 4);
+            Assert.Equal(radii, Cooper(runner).WorldX!.Value - Party(runner).X, tolerance);
+            Assert.True(current > 0 ? Party(runner).X < 1 : Cooper(runner).WorldX > 5, $"at {Party(runner).X:0.00} and {Cooper(runner).WorldX:0.00}");
+            runner.DisposeSpatial();
+        });
+    }
+
+    /// <summary>Water that runs over an edge takes a foe over it, and they land on the floor below, dry as it is.</summary>
+    [Fact]
+    public void WhoeverIsCarriedOverAnEdgeFalls()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            const double edge = 3, high = 1.2;
+            runner.Flows = new StillFlows(Cellar) { Depth = high + 1, From = edge, Current = (-4, 0) };
+            TacticalBody cooper = Cooper(runner);
+            cooper.SetWorldPose(edge + 0.1, 0.5, high, 90);
+            Steps(runner, 0.1);
+            Assert.True(cooper.WorldX < edge && cooper.WorldZ > high / 2, $"at {cooper.WorldX:0.00}, {cooper.WorldZ:0.00} high");
+
+            // Saved in the air, they come down in the loaded game too.
+            List<ModuleDiagnostic> problems = [];
+            CampaignState? saved = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
+            Assert.Empty(problems);
+            ComesDown();
+            IAreaFlows flows = runner.Flows;
+            runner = new CampaignRunner(set.Rules!, saved!) { SpatialBackend = new EngineSpatialBackend(engine.Spatial), Flows = flows };
+            cooper = Cooper(runner);
+            Assert.True(cooper.WorldX < edge && cooper.WorldZ > high / 2);
+            ComesDown();
+
+            void ComesDown()
+            {
+                Steps(runner, 1);
+                Assert.InRange(cooper.WorldZ!.Value, -0.05, 0.05);
+                double x = cooper.WorldX!.Value;
+                Steps(runner, 0.5);
+                Assert.Equal(x, cooper.WorldX!.Value, 0.02);
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    /// <summary>Nobody is carried where the area says nothing of it, nor while turns are taken.</summary>
+    [Theory]
+    [InlineData(DefaultFlows, false)]
+    [InlineData(Carrying, true)]
+    public void ACurrentCarriesNobodyUnlessItIsAskedToNorInTurns(string flows, bool turns)
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, flows);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            runner.Flows = new StillFlows(Cellar) { Depth = 1, Current = (2, 0) };
+            if (turns)
+            {
+                TacticsPacingState pacing = TacticsDomain.StateOf(runner.State.Domains).Pacing;
+                (pacing.TurnBased, pacing.Phase) = (true, "landing");
+            }
+
+            Definition cellar = runner.State.Area;
+            Assert.False(FlowsDomain.Wading(runner, cellar, new WorldPoint(Cellar, 0.5, 0.5, 0)).Carried);
+            Assert.True(FlowsDomain.Wading(runner, cellar, new WorldPoint(Cellar, 0.5, 0.5, 0)).Speed < 1);
+            if (!turns)
+            {
+                Assert.Equal((0, 0), Drifted(runner, seconds: 1));
+            }
+
+            runner.DisposeSpatial();
+        });
+    }
+
+    /// <summary>Wading with a current is quicker than against it, and against a strong one whoever wades goes backwards.</summary>
+    [Fact]
+    public void WhoeverWadesIsCarriedToo()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar) { Depth = 1, Current = (0, 0) };
+            runner.Flows = flows;
+            double still = Waded(1.5);
+            flows.Current = (1, 0);
+            double with = Waded(1.5);
+            flows.Current = (-1, 0);
+            double against = Waded(1.5);
+            flows.Current = (-6, 0);
+            double swept = Waded(4.5);
+            const double tolerance = 0.12;
+            Assert.InRange(with - still, 0.25 - tolerance, 0.25 + tolerance);
+            Assert.InRange(still - against, 0.25 - tolerance, 0.25 + tolerance);
+            Assert.True(swept < -0.2, $"went {swept:0.00}");
+            runner.DisposeSpatial();
+
+            double Waded(double from)
+            {
+                ContinuousPoseState pose = Party(runner);
+                (pose.X, pose.Y, pose.Z, pose.Yaw, pose.Continuation) = (from, 0.5, 0, 90, default);
+                Say(runner, "hold forward");
+                Steps(runner, 0.5);
+                Say(runner, "release forward");
+                double far = pose.X - from;
+                Steps(runner, 0.5);
+                return far;
+            }
+        });
+    }
+
+    /// <summary>A foe on its rounds turns back at water it could not wade back out of, and struggles on when it stands in it.</summary>
+    [Fact]
+    public void WhoeverMindsHazardsKeepsOutOfWaterThatWouldSweepThemAway()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying, rounds: """, "behavior": "rounds", "waypoints": [[1.5, 0.5], [5.5, 0.5]]""");
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            const double shore = 3;
+            StillFlows flows = new(Cellar) { Depth = 1, From = shore };
+            runner.Flows = flows;
+
+            // On dry ground the cooper walks two cells a second, in a metre of water one, and half of the current carries them.
+            flows.Current = (1.8, 0);
+            Assert.True(Farthest(from: 1.5, seconds: 3) > shore + 1);
+            flows.Current = (2.4, 0);
+            Assert.InRange(Farthest(from: 1.5, seconds: 3), shore - 0.6, shore);
+
+            // Alone, the current would take them 1.2 cells further.
+            Assert.InRange(Farthest(from: 3.8, seconds: 1), 3.8, 4.6);
+            runner.DisposeSpatial();
+
+            double Farthest(double from, double seconds)
+            {
+                TacticalBody cooper = Cooper(runner);
+                cooper.SetWorldPose(from, 0.5, 0, 90);
+                double far = from;
+                for (double s = 0; s < seconds; s += 0.1)
+                {
+                    Steps(runner, 0.1);
+                    far = Math.Max(far, cooper.WorldX!.Value);
+                }
+
+                return far;
+            }
+        });
+    }
+
+    private static ContinuousPoseState Party(CampaignRunner runner) => ContinuousWorldDomain.StateOf(runner.State.Domains);
+
+    private static TacticalBody Cooper(CampaignRunner runner) =>
+        TacticsDomain.StateOf(runner.State.Domains).Areas[Cellar]["cooper"];
+
+    private static void Steps(CampaignRunner runner, double seconds)
+    {
+        const int step = 50;
+        for (int ms = 0; ms < seconds * 1000; ms += step)
+        {
+            runner.Advance(step, DeterministicRandom.Shared);
+        }
+    }
+
+    /// <summary>How far east the party and the cooper have gone, without a step of their own, from [0.5, 0.5] and [3.5, 0.5].</summary>
+    private static (double Party, double Cooper) Drifted(CampaignRunner runner, double seconds)
+    {
+        ContinuousPoseState pose = Party(runner);
+        TacticalBody cooper = Cooper(runner);
+        (pose.X, pose.Y, pose.Z, pose.Yaw, pose.Continuation) = (0.5, 0.5, 0, 90, default);
+        cooper.SetWorldPose(3.5, 0.5, 0, 90);
+        Steps(runner, seconds);
+        return (Math.Round(pose.X - 0.5, 2), Math.Round(cooper.WorldX!.Value - 3.5, 2));
     }
 
     /// <summary>What picks its own target finds nobody in smoke. A shot along the way the player looks still strikes whoever stands there.</summary>
@@ -397,6 +735,7 @@ public sealed class FlowsTests
     [Theory]
     [InlineData("""{ "smoke": { "sources": [{ "id": "a", "pos": [0, 0, 0] }, { "id": "a", "pos": [1, 0, 0] }] } }""", "flows.smoke.sources[1].id")]
     [InlineData("""{ "smoke": { "color": "soot" } }""", "flows.smoke.color")]
+    [InlineData("""{ "water": {}, "wading": { "carries": 1.5 } }""", "flows.wading.carries")]
     [InlineData("""{ "smoke": { "sight_threshold": 2 } }""", "flows.smoke.sight_threshold")]
     [InlineData("""{ "water": { "fills": [{ "min": [1, 0, 0], "max": [1, 1, 1] }] } }""", "flows.water.fills[0]")]
     [InlineData("""{ "smoke": { "settles": 0 } }""", "flows.smoke.settles")]
