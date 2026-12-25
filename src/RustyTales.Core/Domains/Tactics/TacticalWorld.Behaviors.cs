@@ -318,9 +318,10 @@ internal sealed partial class TacticalWorld
         return Hears(body, behavior, distance) || Watches(body, behavior, other, distance);
     }
 
-    /// <summary>Whether whoever holds keeps their range to <paramref name="other"/>: to one they see, and once roused to whoever roused them, wherever that is. One they only hear they wait for.</summary>
+    /// <summary>Whether whoever holds keeps their range to <paramref name="other"/>: to one they see, and to whoever attacked them last, wherever that is. Anyone else they only hear they wait for.</summary>
     private bool KeepsRangeTo(TacticalBody body, TacticalBehavior behavior, TacticalBody other) =>
-        body.Provoked || Watches(body, behavior, other, IsContinuous ? Distance3D(body, other) : Steps(body, (other.X, other.Y)));
+        (body.ProvokedBy is string attacker && (other.Id == attacker || ActorsOf(other).Any(actor => actor.Member?.Id == attacker)))
+        || Watches(body, behavior, other, IsContinuous ? Distance3D(body, other) : Steps(body, (other.X, other.Y)));
 
     /// <summary>Whether <paramref name="body"/> sees <paramref name="other"/>, that far off, within the sight and view of its behavior.</summary>
     private bool Watches(TacticalBody body, TacticalBehavior behavior, TacticalBody other, double distance)

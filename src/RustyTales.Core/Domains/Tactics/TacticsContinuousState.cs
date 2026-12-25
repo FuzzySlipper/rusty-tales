@@ -199,6 +199,10 @@ public sealed partial class TacticsSection
         if (body.Provoked)
         {
             writer.WriteBoolean("provoked", true);
+            if (body.ProvokedBy is string attacker)
+            {
+                writer.WriteString("provoked_by", attacker);
+            }
         }
 
         if (body.SpawnerId is string spawnerId)
@@ -230,6 +234,7 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("provoked", out JsonElement provEl) && provEl.ValueKind == JsonValueKind.True)
         {
             body.Provoked = true;
+            body.ProvokedBy = json.TryGetProperty("provoked_by", out JsonElement by) && by.ValueKind == JsonValueKind.String ? by.GetString() : null;
         }
 
         if (json.TryGetProperty("spawner", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String)

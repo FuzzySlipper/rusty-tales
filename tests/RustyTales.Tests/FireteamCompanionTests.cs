@@ -337,6 +337,39 @@ public sealed class FireteamCompanionTests
                 .Replace("\"do\": \"chase\",\n        \"act\": \"imp_claw\"", "\"do\": \"alert\"", StringComparison.Ordinal));
     }
 
+    /// <summary>Whoever was attacked keeps their range to who did it, wherever that is. Once that one is down they wait for the others, whom they only know of.</summary>
+    [Fact]
+    public void WhoeverWasAttackedKeepsTheirRangeOnlyToWhoDidIt() => WithFireteam(
+        (runner, _) =>
+        {
+            const double comes = 1, still = 0.02;
+            SortedDictionary<string, TacticalBody> bodies = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId];
+            TacticalBody imp = bodies["imp_1"];
+            runner.Execute("squad hold", DeterministicRandom.Shared);
+            runner.Execute("wait 300ms", DeterministicRandom.Shared);
+            imp.SetWorldPose(29.5, 13.5, 0, 270);
+            (imp.Provoked, imp.ProvokedBy) = (true, runner.State.Party[1].Id);
+            imp.Mind!.Target = Companion(runner, 1);
+            Assert.True(Went() > comes, "It did not come for whoever attacked it.");
+            Assert.Equal(Companion(runner, 1), imp.Mind.Target);
+
+            runner.State.Party[1].Tracks["hp"].Current = 0m;
+            runner.Execute("wait 300ms", DeterministicRandom.Shared);
+            double went = Went();
+            Assert.True(went < still, $"It went {went:F2} u for one who did nothing to it.");
+            Assert.NotEqual(Companion(runner, 1), imp.Mind.Target);
+
+            double Went()
+            {
+                (double x, double y) = (imp.WorldX!.Value, imp.WorldY!.Value);
+                runner.Execute("wait 1s", DeterministicRandom.Shared);
+                return Math.Sqrt(Math.Pow(imp.WorldX!.Value - x, 2) + Math.Pow(imp.WorldY!.Value - y, 2));
+            }
+        },
+        rules => rules
+            .Replace("\"sight\": 16,\n        \"view\": \"around\",\n        \"start\": \"chase\"", "\"sight\": 3,\n        \"view\": \"around\",\n        \"start\": \"chase\"", StringComparison.Ordinal)
+            .Replace("\"do\": \"chase\",\n        \"act\": \"imp_claw\"", "\"do\": \"hold_range\", \"min\": 2, \"max\": 4", StringComparison.Ordinal));
+
     private static void WithFireteam(Action<CampaignRunner, ModuleSet> run, Func<string, string>? rewrite = null)
     {
         using TempModules scratch = new();

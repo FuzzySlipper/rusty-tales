@@ -179,6 +179,9 @@ public sealed class TacticalBody(string id)
     /// <summary>Whether this body was provoked into hostility (persisted in saves).</summary>
     public bool Provoked { get; set; }
 
+    /// <summary>Who attacked it last while it is provoked: a character's ID, or a body's that acts as itself (persisted in saves).</summary>
+    public string? ProvokedBy { get; set; }
+
     /// <summary>Optional spawner ID that created this body.</summary>
     public string? SpawnerId { get; set; }
 

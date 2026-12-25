@@ -169,6 +169,8 @@ public sealed class Continuous3DTacticsTests
                 Assert.Equal("movement", restoredTactics.Pacing.Phase);
                 Assert.Equal(tactics.Pacing.MovementLeftMs, restoredTactics.Pacing.MovementLeftMs);
                 Assert.True(restoredTactics.Areas[arena.QualifiedId]["guard_b"].Provoked);
+                Assert.NotNull(guardB.ProvokedBy);
+                Assert.Equal(guardB.ProvokedBy, restoredTactics.Areas[arena.QualifiedId]["guard_b"].ProvokedBy);
 
                 // 7. Movement-budget phase: turning costs 0ms, moving spends budget, and end-move starts Round 2!
                 long budgetBeforeTurn = tactics.Pacing.MovementLeftMs;

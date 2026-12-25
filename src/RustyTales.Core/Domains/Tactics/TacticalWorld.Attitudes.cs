@@ -255,7 +255,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        body.Provoked = true;
+        (body.Provoked, body.ProvokedBy) = (true, attacker.Member?.Id ?? attacker.Body.Id);
         if (body.Mind is BehaviorMind mind)
         {
             mind.ReturningHome = false;
@@ -267,7 +267,7 @@ internal sealed partial class TacticalWorld
     /// <summary><paramref name="body"/> gives up on whoever attacked it: it isn't roused, and hostile only to whom it was before.</summary>
     private void Calm(TacticalBody body)
     {
-        body.Provoked = false;
+        (body.Provoked, body.ProvokedBy) = (false, null);
         foreach (Character member in body.Members.Values.Select(Characters.Find).OfType<Character>())
         {
             foreach (string toward in member.Attitudes.Where(own => own.Value.UntilCalm).Select(own => own.Key).ToList())

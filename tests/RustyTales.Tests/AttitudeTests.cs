@@ -111,6 +111,7 @@ public sealed class AttitudeTests
         Assert.Equal("friendly", Say(runner, $"feel {near} at-camp.hero"));
         Assert.Equal("neutral", Say(runner, $"feel at-camp.hero {hit}"));
         Assert.True(Body(runner, "sheep").Provoked);
+        Assert.Equal("at-camp.hero", Body(runner, "sheep").ProvokedBy);
         Assert.False(Body(runner, "ram").Provoked);
         Assert.Equal("attacked", runner.State.Characters.AllCharacters.Find(hit)!.Attitudes["character:at-camp.hero"].Reason);
     }

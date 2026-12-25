@@ -61,21 +61,24 @@ public sealed class TacticsBehaviorTests
     [InlineData(5, 2, 9, Facing.West)]
     public void WhoeverHoldsStaysWhenItsFoeIsOutOfSight(int seenX, int seenY, int hearing, Facing faces)
     {
-        TacticalBody sniper = HoldingSniper(hearing, (seenX, seenY), roused: false);
+        TacticalBody sniper = HoldingSniper(hearing, (seenX, seenY));
         Assert.Equal("keep_off", sniper.Mind!.State);
         Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
     }
 
     /// <summary>Whoever was attacked from farther off than they see comes into range, or one could be shot at for ever without doing anything.</summary>
-    [Fact]
-    public void WhoeverIsRousedKeepsTheirRangeOutOfSightToo()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhoeverWasAttackedKeepsTheirRangeOutOfSightToWhoDidIt(bool byTheParty)
     {
-        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), roused: true);
-        Assert.True(sniper.X < 5, $"It stayed at [{sniper.X}, {sniper.Y}].");
+        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), runner => byTheParty ? runner.State.Party[0].Id : "someone.who.fell");
+        Assert.Equal("party", sniper.Mind!.Target);
+        Assert.True(byTheParty == sniper.X < 5, $"It is at [{sniper.X}, {sniper.Y}].");
     }
 
     /// <summary>The ossuary's sniper after a second and a half of holding, which sees one cell far and last saw the party at <paramref name="seen"/>. The party is at [0, 1].</summary>
-    private static TacticalBody HoldingSniper(int hearing, (int X, int Y) seen, bool roused)
+    private static TacticalBody HoldingSniper(int hearing, (int X, int Y) seen, Func<CampaignRunner, string>? attacker = null)
     {
         using TempModules modules = new();
         TacticsMovementTests.CopyFixtures(modules);
@@ -88,7 +91,7 @@ public sealed class TacticsBehaviorTests
         TacticalBody sniper = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["sniper"];
         long now = runner.State.Clock.ElapsedMs;
         sniper.Mind = new BehaviorMind { State = "keep_off", SinceMs = now, NextMs = now, Target = "party", Seen = seen, SeenMs = now };
-        sniper.Provoked = roused;
+        (sniper.Provoked, sniper.ProvokedBy) = (attacker is not null, attacker?.Invoke(runner));
 
         runner.Execute("wait 1500ms", DeterministicRandom.Shared);
         return sniper;
