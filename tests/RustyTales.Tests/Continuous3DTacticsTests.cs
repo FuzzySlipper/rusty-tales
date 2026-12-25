@@ -495,7 +495,7 @@ public sealed class Continuous3DTacticsTests
             try
             {
                 runner.Begin(DeterministicRandom.Shared);
-                const float ahead = TacticalFigures.StruckAhead, offWall = TacticalFigures.StruckOffWall, crate = 6f, tolerance = 0.01f;
+                const float ahead = 1.2f, offWall = 0.15f, crate = 6f, tolerance = 0.01f;
                 Vector3 free = new(4f, 1.5f, 8f), before = new(crate - 0.7f, 1.5f, 3f), east = Vector3.UnitX, north = -Vector3.UnitZ;
                 Near(free + (ahead * east), Struck(free, east));
                 Near(free + (ahead * north), Struck(free, north));

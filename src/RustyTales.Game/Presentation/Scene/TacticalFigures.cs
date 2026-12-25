@@ -39,10 +39,10 @@ public sealed class TacticalFigures : IDisposable
     private const float PhaseFxSeconds = 0.6f;
 
     /// <summary>How far before the party's eyes a hit on it is shown, in cells: nearer, its chips fly past right before them, each as large as a box.</summary>
-    internal const float StruckAhead = 1.2f;
+    private const float StruckAhead = 1.2f;
 
     /// <summary>How far before a wall that is nearer than that.</summary>
-    internal const float StruckOffWall = 0.15f;
+    private const float StruckOffWall = 0.15f;
 
     private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
 

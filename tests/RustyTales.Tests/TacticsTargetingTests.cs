@@ -145,8 +145,9 @@ public sealed class TacticsTargetingTests
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);
         Definition crypt = runner.Rules.Find(DefinitionTypes.Area, "tactics-crawler:crypt", out _)!;
         Vector3 eye = new(2.5f, 0.6f, 1.5f);
-        Assert.Equal(eye.X + TacticalFigures.StruckAhead, TacticalFigures.StruckAt(runner, crypt, eye, Vector3.UnitX).X, 0.01f);
-        Assert.Equal(1 + TacticalFigures.StruckOffWall, TacticalFigures.StruckAt(runner, crypt, eye, -Vector3.UnitZ).Z, 0.01f);
+        const float ahead = 1.2f, offWall = 0.15f;
+        Assert.Equal(eye.X + ahead, TacticalFigures.StruckAt(runner, crypt, eye, Vector3.UnitX).X, 0.01f);
+        Assert.Equal(1 + offWall, TacticalFigures.StruckAt(runner, crypt, eye, -Vector3.UnitZ).Z, 0.01f);
     }
 
     [Fact]
