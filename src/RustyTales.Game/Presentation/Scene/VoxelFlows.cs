@@ -59,6 +59,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private const float LeastLeft = 0.001f;
 
     private const double MillisecondsPerSecond = 1000;
+    private const double MicrosecondsPerMillisecond = 1000;
 
     private readonly IEngineContext _engine;
     private readonly CampaignRunner _runner;
@@ -85,9 +86,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private ulong _sparks;
     private float _sinceListened = ListenSeconds;
     private float _rain;
-
-    /// <summary>Whether what a save had in the air may not have come in yet.</summary>
-    private bool _airing;
+    private bool _reading = true;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
@@ -140,7 +139,10 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
                 if (left >= LeastLeft)
                 {
                     engine.Smoke.Puff(new SmokePuffsRequest(_place, UnpackAir(air, left)));
-                    _airing = true;
+                }
+                else
+                {
+                    kept.Air = null;
                 }
             }
         }
@@ -155,6 +157,22 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     }
 
     public string Area => _definition.QualifiedId;
+
+    /// <summary>Once its rooms were read they are known, whatever is changed in them later.</summary>
+    public bool Pending
+    {
+        get
+        {
+            if (_reading)
+            {
+                VoxelPlaceReadout rooms = _engine.VoxelPlace.Read(_place);
+                _reading = rooms.Pending;
+                VoxelAreaRenderer.Costs["rooms.read_ms"] = rooms.ReadMicroseconds / MicrosecondsPerMillisecond;
+            }
+
+            return _reading;
+        }
+    }
 
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }
@@ -195,7 +213,6 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public void Step(float seconds)
     {
         _state.Keep ??= Keep;
-        _airing = _airing && _engine.VoxelPlace.Read(_place).Pending;
         _matters.Follow();
         if (_told != _matters.Count)
         {
@@ -406,7 +423,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>Leaves what a load brought as it is until the rooms were read and it has come in.</summary>
     private void KeepAir()
     {
-        if (_airing)
+        if (Pending)
         {
             return;
         }

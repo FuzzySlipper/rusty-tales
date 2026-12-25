@@ -266,8 +266,15 @@ walking goes in longer steps. Whoever stands in their way holds them up
 grid, in the air or while turns are taken. Those who mind hazards keep out of water that would carry them off faster
 than they wade. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
-`world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world
-counts as a metre.
+`world.water_at`, `world.fire_at` and `world.seen_through`. On entering an area and
+after a load the Engine first reads its rooms: until then it is `Pending` and
+everything is clear and dry. Nobody sees that, because the area's cover
+(`SceneView.PollResourcePreparation`) stays and the clock stands until the smoke
+and the water are there, 10 s at the most. The clock stands from the update that
+loads or enters the area, before it was ever drawn (`GameSession.AwaitsFlows`);
+only a command that passes time itself, such as `wait`, still does. Steps of a clock that is run by hand
+(`engine.time.advance`) pass by meanwhile; `clock.holding` in `tales.observe`
+says so. A unit of the world counts as a metre.
 
 What a surface does stands with it on `surface_set.surfaces.<name>`, beside
 `density` (`SurfaceMatter.cs`): `burns` says that it catches fire, how long it
@@ -330,6 +337,20 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
   half after its bang (rusty-engine #12666). In a continuous area the wind behind the front throws
   bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
   in `tales play`, the same event hurts by its `radius`.
+- **Breath** (`Drowning.cs`). `wading.drowns` says how long someone holds their
+  breath and which operations run on them once it is gone, each `every` seconds
+  until their head is out, which gives them all of it back. The party's head is as
+  high as the area's `eye_height`, another's at nine tenths of their body's height,
+  so a small one goes under before a tall one. The clock counts for it while turns
+  are taken as well. Who needs no air says so with a modifier on the operations'
+  `damage_type`, and an area without the block drowns nobody. Scripts read
+  `world.breath(who)`, null where nobody drowns, and hear `flows.went_under` and
+  `flows.came_up`; all of them name people as the world does: `"party"`, a body's
+  ID or a character's. A save keeps how long each has been under, and when the player
+  goes on as another of the squad each keeps the breath they have. While the party's
+  eyes are under, `GameAudio` turns the world's sounds down, as the Engine cannot
+  muffle a bus yet (rusty-engine #12664); music and the interface stay. The Engine
+  draws the water from inside by itself.
 - **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
   a point through water and what `conducts`, and run operations on everyone it
   comes to.
@@ -1259,7 +1280,9 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
   - `chase` goes after its target and uses `act` when it reaches;
   - `search` goes to where it last saw a foe, then wanders;
   - `retreat` backs away to `distance` steps;
-  - `hold_range` keeps its target `min` to `max` steps away and uses `act`.
+  - `hold_range` keeps a target it sees `min` to `max` steps away and uses `act`.
+    While it sees none it stays, and faces where it last saw or heard one. One that
+    was attacked keeps its range to its attacker out of sight too.
 - Each state lists its transitions (`to`), with a `when` guard and a `score`.
   Both are expressions that read `behavior.<name>`: `foes_seen` (whom it is
   hostile to), `threats_seen` (who is hostile to it), `distance`, `state_ms`,

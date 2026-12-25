@@ -51,6 +51,12 @@ internal sealed partial class TacticalWorld
     /// <summary>Whether <paramref name="occupant"/> has a body in this fight.</summary>
     internal bool Holds(string occupant) => Of(occupant) is not null;
 
+    /// <summary>Whether anyone in the body of <paramref name="occupant"/> still stands.</summary>
+    internal bool Stands(string occupant) => Of(occupant) is TacticalBody body && !IsBodyDown(body);
+
+    /// <summary>How tall the body of <paramref name="occupant"/> is, or null without one.</summary>
+    internal double? HeightOf(string occupant) => Of(occupant) is TacticalBody body ? PlacementOf(body).Height : null;
+
     /// <summary>Runs operations on everyone in a body who still stands, and lets fall whom they leave down.</summary>
     internal void OperateOn(string occupant, Definition owner, string path)
     {

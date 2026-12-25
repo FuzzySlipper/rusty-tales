@@ -172,13 +172,9 @@ internal static class Fires
             return;
         }
 
-        foreach ((string who, _) in Everyone(campaign.Runner, area).Where(one => flows.Fire(one.Feet with { Z = one.Feet.Z + ChestHeight }).Heat >= rules.From).ToList())
+        List<(string Id, WorldPoint Feet)> hot = [.. Everyone(campaign.Runner, area).Where(one => flows.Fire(one.Feet with { Z = one.Feet.Z + ChestHeight }).Heat >= rules.From)];
+        foreach ((string who, _) in InTurn(campaign, area, hot))
         {
-            if (campaign.Campaign.Ended || campaign.Campaign.Area != area)
-            {
-                return;
-            }
-
             OperateOn(campaign, who, area, FireRules.OperationsPath);
         }
     }

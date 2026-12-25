@@ -1,6 +1,7 @@
 using RustyTales.Kernel.Facts;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
+using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -299,6 +300,11 @@ internal sealed class SceneView : IDisposable
     private ulong _coverTargetBatch;
     private bool _coverDirty;
 
+    /// <summary>The smoke and water that the cover waits for or has waited for, and since when.</summary>
+    private VoxelFlows? _coverFlows;
+    private long _coverFlowsSince;
+    private bool _coverFlowsLate;
+
     private GameSession? _activeSession;
     private AppearanceFact[] _published = [];
     private MeshJointAttachment[] _publishedAttachments = [];
@@ -489,8 +495,37 @@ internal sealed class SceneView : IDisposable
     /// <summary>Whether the viewport cover is currently held while the Engine prepares shaders and deferred resources for a newly entered area or fight.</summary>
     public bool IsPreparingScene => _coverState != SceneCoverState.Ready;
 
+    /// <summary>How long the cover waits for an area's smoke and water at the most. It is shown without them then, and they come when they come.</summary>
+    internal TimeSpan LongestForFlows { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>
-    /// Advances the area-load shader preparation cover. On the update after a new scene's first publish,
+    /// Whether the area shown has smoke and water that aren't there yet, because the Engine still reads its rooms. Without
+    /// the cover the player and their foes would see a clear and dry room for a moment (#12657).
+    /// </summary>
+    private bool AwaitsFlows(GameSession? session)
+    {
+        if (!_showingArea || session?.Runner is not { Flows: VoxelFlows flows } runner || flows.Area != runner.State.Area.QualifiedId || !flows.Pending)
+        {
+            return false;
+        }
+
+        if (_coverFlows != flows)
+        {
+            (_coverFlows, _coverFlowsSince, _coverFlowsLate) = (flows, Stopwatch.GetTimestamp(), false);
+        }
+
+        if (!_coverFlowsLate && Stopwatch.GetElapsedTime(_coverFlowsSince) >= LongestForFlows)
+        {
+            _coverFlowsLate = true;
+            session.Log.Add($"Warning: {runner.State.Area.Name} is shown without its smoke and water, which weren't there after {LongestForFlows.TotalSeconds:0} s.");
+        }
+
+        return !_coverFlowsLate;
+    }
+
+    /// <summary>
+    /// Advances the area-load cover. It waits for the area's smoke and water first, since what draws them is prepared only once
+    /// they are there, and then for the shaders. On the update after a new scene's first publish, or after its smoke and water came,
     /// reads <see cref="IGraphicsService.ReadResourcePreparation"/>.<see cref="ResourcePreparationReadout.LastBatch"/>
     /// once and keeps it, then lifts the cover when <see cref="ResourcePreparationReadout.CompletedBatch"/> reaches it.
     /// </summary>
@@ -499,6 +534,12 @@ internal sealed class SceneView : IDisposable
         if (_coverState == SceneCoverState.Ready)
         {
             return false;
+        }
+
+        if (AwaitsFlows(_activeSession))
+        {
+            (_coverState, _coverPublishedOnUpdate) = (SceneCoverState.AwaitingBatch, _updateCount);
+            return true;
         }
 
         if (_coverState == SceneCoverState.AwaitingBatch)
@@ -999,7 +1040,7 @@ internal sealed class SceneView : IDisposable
         {
             ResetSceneCover();
         }
-        else if (!string.Equals(nextCoverKey, _coverSceneKey, StringComparison.Ordinal))
+        else if (!string.Equals(nextCoverKey, _coverSceneKey, StringComparison.Ordinal) || (_coverState == SceneCoverState.Ready && AwaitsFlows(session)))
         {
             _coverSceneKey = nextCoverKey;
             _coverLabel = nextCoverLabel;
@@ -1850,6 +1891,7 @@ internal sealed class SceneView : IDisposable
             _coverSceneKey = null;
             _coverLabel = null;
             _coverTargetBatch = 0;
+            _coverFlows = null;
             _coverDirty = true;
         }
     }

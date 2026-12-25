@@ -969,6 +969,8 @@ internal sealed partial class TacticalWorld
                 MoveActorState(oldLeader.Id, partyBody, oldAsCompanion);
             }
 
+            Flows.Drowning.Trade(_context, Area, taken: targetCompId, left: oldCompId);
+
             _state.VisualVersion++;
         }
 

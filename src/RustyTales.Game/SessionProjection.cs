@@ -360,7 +360,7 @@ internal static partial class SessionProjection
             projection["terrainMap"] = terrainMapJson;
             projection["localNav"] = localNavJson;
 
-            ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null);
+            ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null || session.ScenePreparing);
             projection["clock"] = new JsonObject
             {
                 ["mode"] = clockStatus.Mode,
