@@ -21,9 +21,8 @@ internal sealed class VoxelBlasts : IDisposable
     private readonly BlastArrivals _arrivals;
 
     /// <param name="world">What lies and falls in the area, which it throws; null where nothing does.</param>
-    /// <param name="resolution">Voxels to a world unit.</param>
     /// <param name="splinters">What flies of a material slot.</param>
-    public VoxelBlasts(IEngineContext engine, CampaignRunner runner, BlastRules rules, VoxelPlace place, DynamicsWorld? world, int resolution, Func<uint, BlastSplinters> splinters)
+    public VoxelBlasts(IEngineContext engine, CampaignRunner runner, BlastRules rules, VoxelPlace place, DynamicsWorld? world, Func<uint, BlastSplinters> splinters)
     {
         (_engine, _runner) = (engine, runner);
         _ownWorld = world is null ? engine.Dynamics.CreateWorld(new DynamicsWorldConfig(Vector3.Zero)) : null;
@@ -33,7 +32,7 @@ internal sealed class VoxelBlasts : IDisposable
             Silent = rules.Volume <= 0,
             Volume = (float)rules.Volume,
         });
-        _arrivals = new BlastArrivals(engine.Blast, _blast, (float)rules.Throws, 1f / resolution);
+        _arrivals = new BlastArrivals(engine.Blast, _blast, (float)rules.Throws);
         _effects = new BlastPresentation(engine, new BlastLook { Splinters = splinters });
     }
 
@@ -51,13 +50,12 @@ internal sealed class VoxelBlasts : IDisposable
         }
 
         BlastReadout read = _engine.Blast.Read(_blast);
-        _arrivals.Step(seconds, read.Time, read.DroppedSeconds);
+        _arrivals.Step(seconds);
         foreach (BlastCharge charge in state.Charges)
         {
             Vector3 at = charge.At.InEngine();
-            _engine.Blast.Detonate(_blast, at, (float)charge.Kilograms, (float)charge.Smoke);
+            _engine.Blast.Detonate(_blast, at, (float)charge.Kilograms, (float)charge.Smoke, id: _arrivals.Add(charge));
             _effects.GoesOff(at, (float)charge.Kilograms);
-            _arrivals.Add(charge, at, read.Time + read.PendingSeconds);
             wentOff(charge, at);
         }
 
@@ -69,7 +67,7 @@ internal sealed class VoxelBlasts : IDisposable
         VoxelAreaRenderer.Costs["blast.broken"] = read.Broken;
         foreach ((string who, Sdk.WorldPoint feet) in FlowsDomain.Everyone(_runner, area))
         {
-            _arrivals.Feel(state, who, (feet with { Z = feet.Z + FlowsDomain.ChestHeight }).InEngine(), read.CellSize);
+            _arrivals.Feel(state, who, (feet with { Z = feet.Z + FlowsDomain.ChestHeight }).InEngine());
         }
 
         _arrivals.Forget(read.AtRest);
