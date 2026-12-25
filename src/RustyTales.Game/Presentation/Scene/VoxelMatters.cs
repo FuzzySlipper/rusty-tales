@@ -34,17 +34,18 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
     /// <summary>How many slots it knows, for whoever has told the Engine of fewer.</summary>
     public uint Count => _known;
 
-    public MatterTable Table => _table;
-
-    /// <summary>What a slot is of.</summary>
-    public Matter this[uint slot]
+    /// <summary>All of them as the Engine takes them, with every slot in use by now: a body is weighed once, as it is bound.</summary>
+    public MatterTable Table
     {
         get
         {
             Follow();
-            return _table[slot];
+            return _table;
         }
     }
+
+    /// <summary>What a slot is of.</summary>
+    public Matter this[uint slot] => Table[slot];
 
     /// <summary>The surface that says what a block is of.</summary>
     public static string SurfaceOf(VoxelBlock block) => block.Top ?? block.Bottom ?? block.Sides;

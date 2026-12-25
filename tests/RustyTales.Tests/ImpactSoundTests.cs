@@ -325,6 +325,18 @@ public sealed class ImpactSoundTests
     });
 
     [Fact]
+    public void WhatWasFallingInASaveWeighsWhatItIsOf() => Show(Sounding, (engine, _, runner, renderer, _, show) =>
+    {
+        // Nothing else in the court is of iron, so the piece is the first to bring it.
+        renderer.Leave();
+        runner.State.Features.FallenPieces[runner.State.Area.QualifiedId] =
+            [new FallenPiece(2, 2, 2, ["iron"], [1, 1, 1, 1, 1, 1, 1, 1], (1.5f, 1.5f, 1.5f), (0, 0, 0, 1), (0, 0, 0), Falling: true, Breaks: 0)];
+        show();
+        DynamicsBodyFact piece = Assert.Single(engine.Dynamics.ReadWorld(new(renderer.Falling!)).Bodies.ToArray());
+        Assert.Equal(7800 / 64f, piece.Readout.MassProperties.Mass, 0.5f);
+    });
+
+    [Fact]
     public void WithoutSoundsInItsDataAnAreaIsSilent() => Show(Silent, (engine, _, runner, renderer, sounds, show) =>
     {
         runner.Execute("cut", DeterministicRandom.Shared);
