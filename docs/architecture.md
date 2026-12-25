@@ -326,7 +326,8 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
   with no damage. Each charge comes to someone once, however soon after another;
   only charges that go off together, or whose fronts come within some 5 ms, are one
   front, of the greater charge. In a wide place the air is worked out slower than the
-  clock runs, and the front comes a quarter to half a second late. In a continuous area the wind behind the front throws
+  clock runs: in Tales Doom's first sector a charge hurts half a second to a second and a
+  half after its bang (rusty-engine #12666). In a continuous area the wind behind the front throws
   bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
   in `tales play`, the same event hurts by its `radius`.
 - **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
