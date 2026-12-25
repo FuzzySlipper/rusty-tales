@@ -23,7 +23,8 @@ public readonly record struct FlowBox(double X, double Y, double Z, double Width
 /// <summary>Something in an area that gives smoke, water or flames while it is on.</summary>
 /// <param name="Fx">The fx drawn at its middle while it is on, or null.</param>
 /// <param name="UntilMs">The simulation time it stops at by itself, or null.</param>
-public abstract record FlowSource(string Id, FlowBox Box, bool On, string? Fx, long? UntilMs)
+/// <param name="Sound">What is heard at its middle while it is on, or null.</param>
+public abstract record FlowSource(string Id, FlowBox Box, bool On, string? Fx, long? UntilMs, FlowSound? Sound)
 {
     public bool RunsAt(long nowMs) => On && (UntilMs is not long until || nowMs < until);
 }
@@ -31,18 +32,18 @@ public abstract record FlowSource(string Id, FlowBox Box, bool On, string? Fx, l
 /// <summary>Something that gives heat and smoke: a fire, a burst steam pipe.</summary>
 /// <param name="Heat">Kilowatts.</param>
 /// <param name="Smoke">Grams a second.</param>
-public sealed record SmokeEmitter(string Id, FlowBox Box, double Heat, double Smoke, bool On, string? Fx = null, long? UntilMs = null)
-    : FlowSource(Id, Box, On, Fx, UntilMs);
+public sealed record SmokeEmitter(string Id, FlowBox Box, double Heat, double Smoke, bool On, string? Fx = null, long? UntilMs = null, FlowSound? Sound = null)
+    : FlowSource(Id, Box, On, Fx, UntilMs, Sound);
 
 /// <summary>Something that gives water, or with a rate below 0 takes it: a burst main, a drain.</summary>
 /// <param name="Rate">Litres a second.</param>
-public sealed record WaterEmitter(string Id, FlowBox Box, double Rate, bool On, string? Fx = null, long? UntilMs = null)
-    : FlowSource(Id, Box, On, Fx, UntilMs);
+public sealed record WaterEmitter(string Id, FlowBox Box, double Rate, bool On, string? Fx = null, long? UntilMs = null, FlowSound? Sound = null)
+    : FlowSource(Id, Box, On, Fx, UntilMs, Sound);
 
 /// <summary>Something that keeps burning and lights what it touches: a torch, a brazier, a gas jet.</summary>
 /// <param name="Heat">Kilowatts.</param>
-public sealed record FireEmitter(string Id, FlowBox Box, double Heat, bool On, string? Fx = null, long? UntilMs = null)
-    : FlowSource(Id, Box, On, Fx, UntilMs)
+public sealed record FireEmitter(string Id, FlowBox Box, double Heat, bool On, string? Fx = null, long? UntilMs = null, FlowSound? Sound = null)
+    : FlowSource(Id, Box, On, Fx, UntilMs, Sound)
 {
     /// <summary>What a torch in a hand gives.</summary>
     public const double TorchHeat = 3;
@@ -56,7 +57,9 @@ public sealed record SmokeRules(string Color, double Hides, double Threshold, do
 
 /// <summary>What an area's water looks like.</summary>
 /// <param name="Clear">Metres in which half of the light through it is gone.</param>
-public sealed record WaterRules(string Color, double Clear);
+/// <param name="Falls">What is heard where it falls on something, or null.</param>
+/// <param name="Wade">The sound of a step in it, or null.</param>
+public sealed record WaterRules(string Color, double Clear, FlowSound? Falls, string? Wade);
 
 /// <summary>How water slows whoever walks in it: not at all up to <see cref="From"/> deep, and to <see cref="Speed"/> of their speed from <see cref="To"/> deep.</summary>
 public sealed record WadingRules(double From, double To, double Speed)
@@ -69,7 +72,8 @@ public sealed record WadingRules(double From, double To, double Speed)
 /// <summary>When fire hurts whoever stands in its heat.</summary>
 /// <param name="From">Kilowatts a square metre.</param>
 /// <param name="EveryMs">Milliseconds from one time it hurts them to the next.</param>
-public sealed record FireRules(double From, long EveryMs)
+/// <param name="Sound">What is heard where something burns, or null.</param>
+public sealed record FireRules(double From, long EveryMs, FlowSound? Sound)
 {
     /// <summary>The operations it runs on them, in the area's definition.</summary>
     public const string OperationsPath = "$.flows.fire.hurts.operations";
@@ -92,6 +96,12 @@ public sealed record BlastRules(double Throws, double From, double Full, double 
     public double Share(double pressure) =>
         pressure < From ? 0 : Full <= From ? 1 : Math.Clamp((pressure - From) / (Full - From), 0, 1);
 }
+
+/// <summary>
+/// The qualified ID of what a source names in a field. A bare one is of the module of whoever wrote it, be that the area, an
+/// event or a script, and has to stay that once it stands in an area of another module.
+/// </summary>
+internal delegate string FlowNames(string field, string id);
 
 /// <summary>An area's <c>flows</c> block, read: what smokes, burns and is wet there before anyone comes, and what that does.</summary>
 public sealed class AreaFlows
@@ -118,7 +128,7 @@ public sealed class AreaFlows
 
     private static readonly ConditionalWeakTable<Definition, AreaFlows> Readings = [];
 
-    private AreaFlows(JsonElement json)
+    private AreaFlows(Definition area, JsonElement json)
     {
         if (json.TryGetProperty("smoke", out JsonElement smoke))
         {
@@ -127,13 +137,13 @@ public sealed class AreaFlows
                 smoke.OptionalDouble("hides") ?? DefaultHides,
                 smoke.OptionalDouble("sight_threshold") ?? DefaultThreshold,
                 smoke.OptionalDouble("settles") ?? DefaultSettles);
-            SmokeSources = [.. Each(smoke, "sources").Select(source => SmokeOf(source, null, 0))];
+            SmokeSources = [.. Each(smoke, "sources").Select((source, i) => SmokeOf(source, null, 0, Written(area, $"$.flows.smoke.sources[{i}]")))];
         }
 
         if (json.TryGetProperty("water", out JsonElement water))
         {
-            Water = new WaterRules(water.OptionalText("color") ?? DefaultWaterColor, water.OptionalDouble("clear") ?? DefaultClear);
-            WaterSources = [.. Each(water, "sources").Select(source => WaterOf(source, null, 0))];
+            Water = new WaterRules(water.OptionalText("color") ?? DefaultWaterColor, water.OptionalDouble("clear") ?? DefaultClear, FlowSound.Of(water, "fall_sound", Written(area, "$.flows.water")), water.OptionalText("wade"));
+            WaterSources = [.. Each(water, "sources").Select((source, i) => WaterOf(source, null, 0, Written(area, $"$.flows.water.sources[{i}]")))];
             Fills = [.. Each(water, "fills").Select(fill => FlowBox.Between(fill.GetProperty("min"), fill.GetProperty("max")))];
         }
 
@@ -142,8 +152,9 @@ public sealed class AreaFlows
             JsonElement? hurts = Part(fire, "hurts");
             Fire = new FireRules(
                 hurts?.OptionalDouble("from") ?? DefaultFireHurts,
-                hurts is null ? 0 : (long)((hurts?.OptionalDouble("every") ?? DefaultFireEvery) * MillisecondsPerSecond));
-            FireSources = [.. Each(fire, "sources").Select(source => FireOf(source, null, 0))];
+                hurts is null ? 0 : (long)((hurts?.OptionalDouble("every") ?? DefaultFireEvery) * MillisecondsPerSecond),
+                FlowSound.Of(fire, "sound", Written(area, "$.flows.fire")));
+            FireSources = [.. Each(fire, "sources").Select((source, i) => FireOf(source, null, 0, Written(area, $"$.flows.fire.sources[{i}]")))];
         }
 
         if (json.TryGetProperty("blasts", out JsonElement blasts))
@@ -191,39 +202,46 @@ public sealed class AreaFlows
     /// <summary>The flows of <paramref name="area"/>, or null when it has none.</summary>
     public static AreaFlows? Of(Definition area) =>
         area.Json.TryGetProperty(FlowsDomain.FieldName, out JsonElement json)
-            ? Readings.GetValue(area, _ => new AreaFlows(json))
+            ? Readings.GetValue(area, _ => new AreaFlows(area, json))
             : null;
 
+    /// <summary>What the names mean that stand at a path of the area: a module that extends it may have written them.</summary>
+    private static FlowNames Written(Definition area, string at) => (field, id) =>
+        id.Contains(':', StringComparison.Ordinal) ? id : $"{area.References.FirstOrDefault(site => site.JsonPath == $"{at}.{field}")?.SourceModule ?? area.Module}:{id}";
+
     /// <summary>A smoke source as <paramref name="json"/> gives it, over <paramref name="was"/> where it leaves a field out.</summary>
-    public static SmokeEmitter SmokeOf(JsonElement json, SmokeEmitter? was, long nowMs) =>
+    internal static SmokeEmitter SmokeOf(JsonElement json, SmokeEmitter? was, long nowMs, FlowNames names) =>
         new(
             json.GetProperty("id").GetString()!,
             BoxOf(json, was?.Box),
             json.OptionalDouble("heat") ?? was?.Heat ?? 0,
             json.OptionalDouble("smoke") ?? was?.Smoke ?? 0,
             json.OptionalBoolean("on") ?? true,
-            json.OptionalText("fx") ?? was?.Fx,
-            Until(json, nowMs));
+            json.OptionalText("fx") is string fx ? names("fx", fx) : was?.Fx,
+            Until(json, nowMs),
+            FlowSound.Of(json, "sound", names) ?? was?.Sound);
 
     /// <summary>A water source as <paramref name="json"/> gives it, over <paramref name="was"/> where it leaves a field out.</summary>
-    public static WaterEmitter WaterOf(JsonElement json, WaterEmitter? was, long nowMs) =>
+    internal static WaterEmitter WaterOf(JsonElement json, WaterEmitter? was, long nowMs, FlowNames names) =>
         new(
             json.GetProperty("id").GetString()!,
             BoxOf(json, was?.Box),
             json.OptionalDouble("rate") ?? was?.Rate ?? 0,
             json.OptionalBoolean("on") ?? true,
-            json.OptionalText("fx") ?? was?.Fx,
-            Until(json, nowMs));
+            json.OptionalText("fx") is string fx ? names("fx", fx) : was?.Fx,
+            Until(json, nowMs),
+            FlowSound.Of(json, "sound", names) ?? was?.Sound);
 
     /// <summary>A fire source as <paramref name="json"/> gives it, over <paramref name="was"/> where it leaves a field out.</summary>
-    public static FireEmitter FireOf(JsonElement json, FireEmitter? was, long nowMs) =>
+    internal static FireEmitter FireOf(JsonElement json, FireEmitter? was, long nowMs, FlowNames names) =>
         new(
             json.GetProperty("id").GetString()!,
             BoxOf(json, was?.Box),
             json.OptionalDouble("heat") ?? was?.Heat ?? FireEmitter.TorchHeat,
             json.OptionalBoolean("on") ?? true,
-            json.OptionalText("fx") ?? was?.Fx,
-            Until(json, nowMs));
+            json.OptionalText("fx") is string fx ? names("fx", fx) : was?.Fx,
+            Until(json, nowMs),
+            FlowSound.Of(json, "sound", names) ?? was?.Sound);
 
     public static FlowBox BoxOf(JsonElement json, FlowBox? was)
     {

@@ -453,7 +453,8 @@ public sealed class RuleSet : IDefinitionLookup
                 return null!;
             }
 
-            Definition? target = Find(refType, site.Text, out string? findProblem);
+            string? findProblem;
+            Definition? target = refKind.IsSound ? FindSound(site.Text, null, out findProblem) : Find(refType, site.Text, out findProblem);
             if (target is null)
             {
                 error = $"{site.JsonPath}: {findProblem ?? $"'{site.Text}' is not a loaded {refKind.DefinitionType}."}";
@@ -717,6 +718,35 @@ public sealed class RuleSet : IDefinitionLookup
         problem = matches.Count == 0
             ? $"There is no {type.Name} '{reference}'. {Known(type)}"
             : $"'{reference}' names a {type.Name} in more than one module ({string.Join(", ", matches.Select(match => match.Module))}); write it as module:id.";
+        return null;
+    }
+
+    /// <summary>
+    /// Finds a sound as a definition's reference to one does: an audio asset, or else a sound_bank, of the module that
+    /// <paramref name="reference"/> or <paramref name="module"/> names. A bare ID that this module has not is of the only
+    /// module that has one so called. Returns null with a reason otherwise.
+    /// </summary>
+    public Definition? FindSound(string reference, string? module, out string? problem)
+    {
+        int colon = reference.IndexOf(':', StringComparison.Ordinal);
+        string id = reference[(colon + 1)..];
+        string? of = colon < 0 ? module : reference[..colon];
+        List<Definition> sounds = [.. OfType(DefinitionTypes.Asset).Where(asset => asset.Id == id && Media.MediaOf(asset) == "audio"), .. OfType(DefinitionTypes.SoundBank).Where(bank => bank.Id == id)];
+        List<string> modules = [.. sounds.Select(sound => sound.Module).Distinct()];
+        problem = null;
+        if (sounds.Find(sound => sound.Module == of) is Definition own)
+        {
+            return own;
+        }
+
+        if (colon < 0 && modules.Count == 1)
+        {
+            return sounds[0];
+        }
+
+        problem = colon < 0 && modules.Count > 1
+            ? $"'{reference}' names a sound in more than one module ({string.Join(", ", modules)}); write it as module:id."
+            : $"There is no audio asset or sound_bank '{reference}'.";
         return null;
     }
 

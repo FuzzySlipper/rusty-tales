@@ -149,6 +149,11 @@ public sealed partial class RuleSetBuilder
             CheckAudioGainAndPitch(area, "area.audio", "$.atmosphere.ambient", ambient);
         }
 
+        if (area.Json.TryGetProperty("flows", out JsonElement flows))
+        {
+            CheckFlowSounds(area, flows);
+        }
+
         if (!area.Json.TryGetProperty("cells", out JsonElement cells))
         {
             return;
@@ -171,6 +176,35 @@ public sealed partial class RuleSetBuilder
                 && prop.TryGetProperty("sound", out JsonElement propSound))
             {
                 CheckSpatialEmitter(area, $"{cellPath}.prop.sound", propSound);
+            }
+        }
+    }
+
+    private void CheckFlowSounds(Definition area, JsonElement flows)
+    {
+        foreach (string kind in (string[])["smoke", "water", "fire"])
+        {
+            if (!flows.TryGetProperty(kind, out JsonElement block))
+            {
+                continue;
+            }
+
+            Check($"$.flows.{kind}.fall_sound", block, "fall_sound");
+            Check($"$.flows.{kind}.sound", block, "sound");
+            if (block.TryGetProperty("sources", out JsonElement sources))
+            {
+                for (int i = 0; i < sources.GetArrayLength(); i++)
+                {
+                    Check($"$.flows.{kind}.sources[{i}].sound", sources[i], "sound");
+                }
+            }
+        }
+
+        void Check(string path, JsonElement owner, string field)
+        {
+            if (owner.TryGetProperty(field, out JsonElement sound))
+            {
+                CheckSpatialEmitter(area, path, sound);
             }
         }
     }

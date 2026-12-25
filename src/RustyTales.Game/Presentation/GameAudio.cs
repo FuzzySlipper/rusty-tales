@@ -7,6 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Game.Presentation;
 
@@ -21,6 +22,7 @@ namespace RustyTales.Game.Presentation;
 /// - Looping spatial 3D emitters (<c>area.cells[].sounds[]</c>, <c>area.cells[].prop.sound</c>)
 ///   realized via Engine <see cref="AudioEmitterKind.World3d"/>, <see cref="AudioRolloff"/>,
 ///   and <see cref="AudioAcoustics"/>.
+/// - The loops of an area's smoke, water and fire (<see cref="FlowLoop"/>), which come and go softly.
 /// </summary>
 internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : IDisposable
 {
@@ -42,11 +44,13 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private string? _spatialAreaKey;
     private readonly List<SpatialEmitter> _spatialEmitters = [];
     private readonly Dictionary<int, (string Signature, AudioVoice Voice)> _prefabVoices = [];
+    private readonly Dictionary<FlowLoop, FlowVoice> _flowVoices = [];
     private ulong _signals;
     private (float Music, float Sound, float Ambient, float Ui)? _volumes;
 
     /// <summary>Plays queued one-shots, updates music, ambient beds, spatial emitters, and bus volumes.</summary>
-    public void Update(GameSession session)
+    /// <param name="seconds">How long it is since the last time, for what grows louder and softer.</param>
+    public void Update(GameSession session, float seconds = 0)
     {
         if (_volumes != (session.MusicVolume, session.SoundVolume, session.AmbientVolume, session.UiVolume))
         {
@@ -85,7 +89,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
 
         UpdateMusic(session);
         UpdateAmbient(session);
-        UpdateSpatialEmitters(session);
+        UpdateSpatialEmitters(session, seconds);
     }
 
     /// <summary>
@@ -168,7 +172,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
     }
 
-    private void UpdateSpatialEmitters(GameSession session)
+    private void UpdateSpatialEmitters(GameSession session, float seconds)
     {
         if (session.Runner is not CampaignRunner runner
             || session.Set is not ModuleSet set
@@ -220,6 +224,43 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         UpdatePrefabSpatialVoices(set, runner, area);
+        UpdateFlowVoices(rules, set, runner.Flows is VoxelFlows flows && flows.Area == areaKey ? flows.Heard : [], seconds);
+    }
+
+    /// <summary>Lets the loops of smoke, water and fire come, go and change softly: a level that jumps clicks.</summary>
+    private void UpdateFlowVoices(RuleSet rules, ModuleSet set, IReadOnlyList<(FlowLoop Loop, float Loudness)> heard, float seconds)
+    {
+        const float fadeSeconds = 0.6f, leastStep = 0.01f;
+        foreach ((FlowLoop loop, float loudness) in heard)
+        {
+            if (!_flowVoices.ContainsKey(loop)
+                && loudness > 0
+                && rules.FindSound(loop.Sound.Id, null, out _) is Definition sound
+                && ResolveLooping(set, sound, AudioBus.Ambient, (float)loop.Sound.Volume, (float)loop.Sound.Pitch) is var (clip, bus, volume, pitch))
+            {
+                AudioSourceDescriptor source = SpatialSource(clip, bus, volume, pitch * Detune(), loop.At, MathF.Max(1, (float)loop.Sound.Range), RolloffOf(loop.Sound.Rolloff), AcousticsOf(loop.Sound.Acoustics));
+                _flowVoices[loop] = new FlowVoice(source, engine.Audio.CreateVoice(source with { Volume = 0 }));
+            }
+        }
+
+        foreach ((FlowLoop loop, FlowVoice voice) in _flowVoices.ToList())
+        {
+            float wanted = heard.FirstOrDefault(one => one.Loop == loop).Loudness;
+            voice.Level += Math.Clamp(wanted - voice.Level, -seconds / fadeSeconds, seconds / fadeSeconds);
+            if (voice.Level <= 0 && wanted <= 0)
+            {
+                voice.Voice.Dispose();
+                _flowVoices.Remove(loop);
+            }
+            else if (MathF.Abs(voice.Level - voice.Told) >= leastStep)
+            {
+                voice.Told = voice.Level;
+                engine.Audio.UpdateVoice(new AudioVoiceUpdateRequest(voice.Voice, voice.Source with { Volume = voice.Source.Volume * voice.Level }));
+            }
+        }
+
+        // Two of the same loop that begin together would sound as one with a hollow in it.
+        float Detune() => SampleRange(0.96f, 1.04f);
     }
 
     private void UpdatePrefabSpatialVoices(ModuleSet set, CampaignRunner runner, Definition area)
@@ -255,9 +296,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
                         resolved.X + 0.5f + resolved.OffsetX + ps.OffsetX,
                         0.5f + resolved.OffsetY + ps.OffsetY,
                         resolved.Y + 0.5f + resolved.OffsetZ + ps.OffsetZ);
-                    AudioRolloff rolloff = ps.Rolloff == "linear_db" ? AudioRolloff.LinearDecibels : AudioRolloff.Linear;
-                    AudioAcoustics acoustics = ps.Acoustics == "dry" ? AudioAcoustics.Dry : AudioAcoustics.World;
-                    AudioVoice voice = engine.Audio.CreateVoice(SpatialSource(clip, bus, vol, pitch, pos, ps.Range, rolloff, acoustics));
+                    AudioVoice voice = engine.Audio.CreateVoice(SpatialSource(clip, bus, vol, pitch, pos, ps.Range, RolloffOf(ps.Rolloff), AcousticsOf(ps.Acoustics)));
                     _prefabVoices[cellIndex] = (sig, voice);
                 }
             }
@@ -322,15 +361,14 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         float volume = OptionalFloat(obj, "volume", 0.85f);
         float pitch = OptionalFloat(obj, "pitch", 1f);
         float range = OptionalFloat(obj, "range", 8f);
-        AudioRolloff rolloff = obj.TryGetProperty("rolloff", out JsonElement roll) && roll.GetString() == "linear_db"
-            ? AudioRolloff.LinearDecibels
-            : AudioRolloff.Linear;
-        AudioAcoustics acoustics = obj.TryGetProperty("acoustics", out JsonElement ac) && ac.GetString() == "dry"
-            ? AudioAcoustics.Dry
-            : AudioAcoustics.World;
+        return new SpatialEmitter(kind, cellIndex, soundIndex, cellBase + offset, soundRef, volume, pitch, range, RolloffOf(Name("rolloff")), AcousticsOf(Name("acoustics")));
 
-        return new SpatialEmitter(kind, cellIndex, soundIndex, cellBase + offset, soundRef, volume, pitch, range, rolloff, acoustics);
+        string? Name(string field) => obj.TryGetProperty(field, out JsonElement name) ? name.GetString() : null;
     }
+
+    private static AudioRolloff RolloffOf(string? name) => name == "linear_db" ? AudioRolloff.LinearDecibels : AudioRolloff.Linear;
+
+    private static AudioAcoustics AcousticsOf(string? name) => name == "dry" ? AudioAcoustics.Dry : AudioAcoustics.World;
 
     private (AudioClip Clip, AudioBus Bus, float Volume, float Pitch)? ResolveOneShot(ModuleSet set, Definition soundOrBank, AudioBus defaultBus)
     {
@@ -507,6 +545,12 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         _prefabVoices.Clear();
+        foreach (FlowVoice voice in _flowVoices.Values)
+        {
+            voice.Voice.Dispose();
+        }
+
+        _flowVoices.Clear();
         _spatialAreaKey = null;
     }
 
@@ -559,6 +603,20 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         AudioAcoustics acoustics)
     {
         return new AudioSourceDescriptor(clip, bus, volume, pitch, true, 1f, maxDistance, rolloff, 0f, AudioEmitterKind.World3d, position, 0, Vector3.Zero, acoustics);
+    }
+
+    /// <summary>A loop of smoke, water or fire as it plays.</summary>
+    /// <param name="source">It at its loudest.</param>
+    private sealed class FlowVoice(AudioSourceDescriptor source, AudioVoice voice)
+    {
+        public AudioSourceDescriptor Source { get; } = source;
+
+        public AudioVoice Voice { get; } = voice;
+
+        /// <summary>The share of its volume it now has, and the one the Engine was told.</summary>
+        public float Level { get; set; }
+
+        public float Told { get; set; }
     }
 
     private enum SpatialKind

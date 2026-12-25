@@ -108,6 +108,12 @@ public sealed record EnumKind(IReadOnlyList<string> Values) : FieldKind
 /// </summary>
 public sealed record ReferenceKind(string DefinitionType, string? Slot = null) : FieldKind
 {
+    /// <summary>Whether it names a sound, which may be a bank of them as well as one audio asset.</summary>
+    public bool IsSound => DefinitionType == "asset" && Slot == "sound";
+
+    /// <summary>The types of definition it may name.</summary>
+    public IReadOnlyList<string> DefinitionTypes => IsSound ? [DefinitionType, "sound_bank"] : [DefinitionType];
+
     public override string? ShapeError(JsonElement value, string path) => Unless(value.ValueKind == JsonValueKind.String, value, path);
 
     public override string Describe() => Slot is null

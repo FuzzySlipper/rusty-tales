@@ -942,6 +942,10 @@ public static class ScriptDeclarations
             + "}";
     }
 
+    /// <summary>The IDs a reference may give, or null when the module sees no definition of that type.</summary>
+    private static string? Named(ReferenceKind reference, HashSet<string> types) =>
+        string.Join(" | ", reference.DefinitionTypes.Where(types.Contains).Select(type => $"Ids[{Quote(type)}]")) is { Length: > 0 } ids ? ids : null;
+
     private static string Kind(FieldKind kind, HashSet<string> types)
     {
         if (kind.ScriptType(types.Contains) is string custom)
@@ -955,7 +959,7 @@ public static class ScriptDeclarations
             NumberKind or IntegerKind => "number",
             ScalarKind => "number | boolean | string",
             BooleanKind => "boolean",
-            ReferenceKind reference => types.Contains(reference.DefinitionType) ? $"Ids[{Quote(reference.DefinitionType)}]" : "never",
+            ReferenceKind reference => Named(reference, types) ?? "never",
             EnumKind values => string.Join(" | ", values.Values.Select(Quote)),
             OrNullKind inner => $"{Kind(inner.Inner, types)} | null",
             ListKind list => $"Array<{Kind(list.Item, types)}>",
@@ -981,7 +985,7 @@ public static class ScriptDeclarations
             BooleanKind => "boolean",
             JsonObjectKind => "Readonly<Record<string, unknown>>",
             ScriptSchemaKind or AnyJsonKind => "unknown",
-            ReferenceKind reference => types.Contains(reference.DefinitionType) ? $"Ids[{Quote(reference.DefinitionType)}]" : "string",
+            ReferenceKind reference => Named(reference, types) ?? "string",
             EnumKind values => string.Join(" | ", values.Values.Select(Quote)),
             OrNullKind inner => $"{ReadonlyKind(inner.Inner, types, depth + 1)} | null",
             ListKind list => $"readonly ({ReadonlyKind(list.Item, types, depth + 1)})[]",

@@ -286,6 +286,17 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
   a point through water and what `conducts`, and run operations on everyone it
   comes to.
 
+What flows is heard where the module names a sound for it, and is silent without.
+Any source may have a looping `sound`, as may the operations and the `set_flows` event
+that change it; a save keeps it. `fire.sound` is heard wherever something burns and
+`water.fall_sound` wherever water falls on something, the louder the more it is. Each
+plays in four places at the most, those that are loudest where the camera stands
+and none out of the sound's range (`FlowLoops.cs`). A bare name of a sound or an
+fx is of the module that wrote it, be that the area's, an event's or a script's:
+sources keep it as `module:id`, in a save too. `water.wade` takes the place of the footstep where the water is deep
+enough to slow the party (`WadingSteps.cs`). `GameAudio` plays them all, and lets the
+loops come and go softly.
+
 The features section saves the sources as play left them, the water as it stands,
 what burns and what is still to be poured in: water poured into an area the party
 is not in waits there for them. The smoke in the air is not saved: it comes again
@@ -491,7 +502,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Game/Presentation/Scene/TacticalFigures.cs` | A tactical area's bodies as figures, real-time or stepped: timed moves and shots in flight as World-clock Engine tweens from the drawn pose, the party body's move for the camera, action-phase clips and `fx_cue` phase and hit beats, stopped when an action is cut short (see [real-time tactics](#real-time-tactics)) |
 | `src/RustyTales.Game/Presentation/Scene/FormationViewFigures.cs` | First-person party front-rank formation figures (`formation.first_person`): draws living/strikeable party members standing in positions ahead of `view_from` with socket attachments and action clips, anchored to the interpolated camera pose |
 | `src/RustyTales.Game/Presentation/CombatScene.cs` and `CombatChoreography.cs` | The combat screen's scene supporting three authored framing modes over `CombatObservation`: `tactical` (orthographic 60°-down floor grid with terrain and cell positions), `first_person` (Wizardry/DQ eye-level enemy lineup over a stage backdrop) and `side_view` (JRPG formation stage with foes on the left and party on the right over a backdrop), plus `CombatChoreography` (presentation-only `fx_cue` beat queue stepping `CombatFact`s through `cast` → `travel` projectile/arc/beam → `impact` burst/slash/decal/shake/hit-stop, plus persistent condition auras) and shared `FieldSizeFor` / `WorldSpotsFor` helpers projected into the DOM overlay |
-| `src/RustyTales.Game/Presentation/GameAudio.cs` | Session audio through Engine audio: four independent buses (`Music`, `Sfx`, `Ambient`, `Ui`), one-shot event/combat/exploration/UI cues (audio assets and randomized `sound_bank`s with bounded pitch/gain variation isolated from Core RNG), looping Music voice, area ambient beds (`area.atmosphere.ambient`), and looping spatial 3D emitters (`area.cells[].sounds[]`, `area.cells[].prop.sound`) via `AudioEmitterKind.World3d` |
+| `src/RustyTales.Game/Presentation/GameAudio.cs` | Session audio through Engine audio: four independent buses (`Music`, `Sfx`, `Ambient`, `Ui`), one-shot event/combat/exploration/UI cues (audio assets and randomized `sound_bank`s with bounded pitch/gain variation isolated from Core RNG), looping Music voice, area ambient beds (`area.atmosphere.ambient`), and looping spatial 3D emitters (`area.cells[].sounds[]`, `area.cells[].prop.sound`, and what `area.flows` sounds like) via `AudioEmitterKind.World3d` |
 | `src/RustyTales.Game/Presentation/GameVideo.cs` | Cutscene video playback through Engine `IVideoService.PlayFromContent` (`.webm`): plays event videos, handles skip (`Esc`/`Space`/`Enter`, `skip-video` action, `skip` console verb), drains completion/skip/failure realization facts, and falls back to the asset's optional `fallback` still where video cannot play or once playback ends |
 | `src/RustyTales.Presentation/PictureArt.cs` and `src/RustyTales.Game/Presentation/VignettePlayer.cs` | Any picture-slot asset over the view window: `PictureArt` renders still images and animated sheets as a viewport-fitted atlas sprite; `VignettePlayer` renders layered declarative `vignette` motion plates (1–8 parallax/pan/zoom/opacity PNG or sheet layers, additive light shafts, synchronized audio, and foreground viewport-space `fx` particle overlays) |
 | `src/RustyTales.Presentation/PlaybackFrames.cs` | Advancing sprite playbacks and noticing frame changes, so the scene republishes its snapshot to show them |

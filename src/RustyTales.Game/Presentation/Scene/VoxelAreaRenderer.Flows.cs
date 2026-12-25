@@ -15,6 +15,7 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>Metres a second that the front of a charge throws a door with at the least.</summary>
     private const float SlowestDoor = 3f;
 
+    private readonly SceneEye _eye;
     private VoxelFlows? _flows;
 
     /// <summary>What the area was last shown with, for what changes its voxels between two times it is shown.</summary>
@@ -40,6 +41,7 @@ public sealed partial class VoxelAreaRenderer
                 ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
                 _voxels!.Resolution,
                 SlotMatters,
+                _eye,
                 _ownsSession);
         }
 

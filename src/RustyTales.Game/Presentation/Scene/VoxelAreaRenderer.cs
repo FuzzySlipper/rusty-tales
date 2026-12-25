@@ -137,6 +137,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
         _sounds = services.Sounds;
+        _eye = services.Eye;
     }
 
     public string Kind => VoxelDomain.Kind;

@@ -30,6 +30,17 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private const float FogForward = 0.2f;
     private const float FogAmbient = 1f;
 
+    /// <summary>How often it is asked what is heard, in seconds.</summary>
+    private const float ListenSeconds = 0.1f;
+
+    /// <summary>The watts of a room on fire, which is as loud as fire gets.</summary>
+    private const float LoudFire = 1_000_000;
+
+    /// <summary>The watts that 50 litres a second bring down with them from two metres up, which is as loud as falling water gets.</summary>
+    private const float LoudFall = 1_000;
+
+    private const float WaterDensity = 1000f;
+
     /// <summary>At how many spots a current sparks, at the most, and how many sparks fly at each.</summary>
     private const int MostSparked = 40;
     private const uint SparksEach = 12;
@@ -49,6 +60,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly EngineSources<SmokeEmitter> _smoking = new();
     private readonly EngineSources<WaterEmitter> _running = new();
     private readonly EngineSources<(string Name, VoxelPlaceSolid Solid)> _shut = new();
+    private readonly SceneEye _eye;
+    private readonly FlowNoise? _burning;
+    private readonly FlowNoise? _falling;
     private readonly VoxelMatters _matters;
     private readonly VoxelFire? _fire;
     private readonly int _resolution;
@@ -57,6 +71,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private uint _told;
     private VoxelBreaks? _breaks;
     private ulong _sparks;
+    private float _sinceListened = ListenSeconds;
     private float _rain;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
@@ -71,9 +86,10 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         (uint Width, uint Height, uint Depth) size,
         int resolution,
         VoxelMatters matters,
+        SceneEye eye,
         bool ownRooms)
     {
-        (_engine, _runner, _definition, Session, _matters, _resolution, _ownRooms) = (engine, runner, area, session, matters, resolution, ownRooms);
+        (_engine, _runner, _definition, Session, _matters, _eye, _resolution, _ownRooms) = (engine, runner, area, session, matters, eye, resolution, ownRooms);
         _flows = AreaFlows.Of(area)!;
         _state = FlowsDomain.StateOf(runner.State.Domains);
         AreaFlowState kept = _state.For(area);
@@ -103,6 +119,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             engine.Smoke.Show(_place, FogRegion, new SmokeLook { Hides = (float)smoke.Hides, Albedo = Linear(smoke.Color) });
         }
 
+        _burning = _flows.Fire?.Sound is FlowSound crackle ? new FlowNoise("fire", crackle, LoudFire) : null;
+        _falling = _flows.Water?.Falls is FlowSound splash ? new FlowNoise("fall", splash, LoudFall) : null;
         _fire = _flows.Fire is null ? null : new VoxelFire(engine, runner, Area, session, _place, resolution);
         _state.Keep = Keep;
         runner.Flows = this;
@@ -140,6 +158,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
     public bool Runs(CampaignRunner runner, Definition area, SpatialSession session) =>
         _runner == runner && _definition == area && Session == session && _state == FlowsDomain.StateOf(runner.State.Domains);
+
+    /// <summary>What is heard of it, and which share of its sound's volume each has.</summary>
+    public IReadOnlyList<(FlowLoop Loop, float Loudness)> Heard { get; private set; } = [];
 
     /// <summary>Whether its rooms went, as they do when the party leaves the area: nothing in it can be asked or told any more.</summary>
     public bool Gone => !_ownRooms && _state.Keep is null;
@@ -203,6 +224,39 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         // What a charge lights is lit in the same step.
         _blasts?.Step(kept, _definition, seconds, WentOff);
         _fire?.Step(_state, _definition, seconds);
+        _sinceListened += seconds;
+        if (_sinceListened >= ListenSeconds)
+        {
+            _sinceListened = 0;
+            Heard = Listen(now);
+        }
+    }
+
+    private List<(FlowLoop Loop, float Loudness)> Listen(long now)
+    {
+        List<(FlowLoop Loop, float Loudness)> heard = [];
+        foreach (FlowSource source in _state.SourcesIn(_definition).Where(source => source.RunsAt(now)))
+        {
+            Vector3 at = source.Box.EngineMiddle();
+            if (source.Sound is FlowSound sound && (source is WaterEmitter || _flows.Water is null || !_engine.PlaceWater.Sample(_place, at).Wet))
+            {
+                heard.Add((new FlowLoop($"{source.GetType().Name}.{source.Id}", sound, at), 1));
+            }
+        }
+
+        if (_burning is not null)
+        {
+            heard.AddRange(_burning.Gather(_fire!.Hearths, _eye.Position));
+        }
+
+        if (_falling is not null)
+        {
+            heard.AddRange(_falling.Gather(
+                _engine.PlaceWater.ReadStreams(_place).ToArray().Where(stream => stream.Strikes).Select(stream => (stream.To, stream.Flow * WaterDensity * stream.Speed * stream.Speed / 2)),
+                _eye.Position));
+        }
+
+        return heard;
     }
 
     /// <summary>Which doors stand shut now, by name, with the slab each fills and the slot of what it is of, 0 where nothing breaks it.</summary>
