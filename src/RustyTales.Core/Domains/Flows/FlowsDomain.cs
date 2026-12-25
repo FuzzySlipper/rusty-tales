@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
@@ -200,6 +201,31 @@ public sealed class FlowsDomain : ITalesDomain
             WorldPoint at = occupant.Pose.Point;
             yield return (occupant.Id, cells ? at with { X = at.X + 0.5, Y = at.Y + 0.5, Z = runner.World.Ground(at) } : at);
         }
+    }
+
+    /// <summary>
+    /// Takes <paramref name="all"/> of <paramref name="area"/> one after the other, for as long as the party is there.
+    /// What befalls the one the player is makes the next of the squad go on as the party, so each comes by the ID they
+    /// have when it is their turn: nobody is left out, and nobody comes twice.
+    /// </summary>
+    internal static IEnumerable<(string Id, T What)> InTurn<T>(CampaignContext campaign, Definition area, IReadOnlyList<(string Id, T What)> all)
+    {
+        bool squad = ContinuousAreaConfig.IsContinuous(area) && TacticsArea.Find(campaign.Definitions, area.QualifiedId)?.Companions is { Enabled: true };
+        string? led = Leaders();
+        foreach ((string id, T what) in all)
+        {
+            if (campaign.Campaign.Ended || campaign.Campaign.Area != area)
+            {
+                yield break;
+            }
+
+            string? leads = Leaders();
+            yield return (led is null || leads is null || leads == led ? id : id == GridWorld.Party ? led : id == leads ? GridWorld.Party : id, what);
+        }
+
+        // The body the leader of a squad has while another of them leads.
+        string? Leaders() =>
+            squad && TacticsDomain.ActiveLeader(campaign.Campaign) is Characters.Character leader ? TacticsArea.CompanionBodyId(leader.Id) : null;
     }
 
     /// <summary>Whether smoke hides <paramref name="to"/> from <paramref name="from"/>, by the area's own threshold.</summary>

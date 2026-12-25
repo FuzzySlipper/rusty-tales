@@ -49,9 +49,13 @@ public sealed class DrowningTests
 
         public WaterAt Water(WorldPoint at) => at.Z < Depth ? new WaterAt(Depth - at.Z, 0, 0, 0) : default;
 
-        public FireAt Fire(WorldPoint at) => default;
+        public double Heat { get; set; }
 
-        public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet) => [.. feet.Select(_ => (double?)null)];
+        public FireAt Fire(WorldPoint at) => new(Heat > 0, Heat);
+
+        public bool Live { get; set; }
+
+        public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet) => [.. feet.Select(_ => Live ? 0 : (double?)null)];
 
         public double SeenThrough(WorldPoint from, WorldPoint to) => 1;
     }
@@ -233,21 +237,59 @@ public sealed class DrowningTests
         Assert.Equal((1050, 550), (StateOf(runner).Under["party"], StateOf(runner).Under[ada]));
     });
 
-    /// <summary>When the one the player is drowns, the player goes on as the next, who has their own breath.</summary>
+    /// <summary>When the one the player is drowns, the player goes on as the next, who has their own breath and is hurt in the same step, once (R12580-3).</summary>
     [Fact]
     public void ALeaderWhoDrownsLeavesTheNextTheirOwnBreath() => Play(
         (_, runner, flood) =>
         {
-            string bea = runner.State.Party[1].Id;
             flood.Depth = Deep;
-            Wait(runner, AfterMs + StepMs);
-            Assert.True(StateOf(runner).Under.Count > 0);
-            Assert.False(runner.State.Ended);
+            Wait(runner, AfterMs - StepMs);
+            Assert.Equal(Whole, Bea(runner));
+            Wait(runner, StepMs);
+            BeaLeads(runner);
+            Assert.Equal((Whole - Heavy, AfterMs), (Bea(runner), StateOf(runner).Under["party"]));
+            Wait(runner, StepMs);
+            Assert.Equal((Whole - Heavy, AfterMs + StepMs), (Bea(runner), StateOf(runner).Under["party"]));
             Assert.Equal(["party"], StateOf(runner).Under.Keys.Where(who => who is "party" || who.StartsWith(TacticsArea.CompanionBodyPrefix, StringComparison.Ordinal)));
-            Assert.Equal(bea, TacticsDomain.StateOf(runner.State.Domains).ActiveLeaderId);
+            Wait(runner, EveryMs - (2 * StepMs));
+            Assert.Equal(Whole - Heavy, Bea(runner));
         },
-        wading: Drowns.Replace("\"amount\": \"3\"", "\"amount\": \"60\"", StringComparison.Ordinal),
-        adasHealth: 50);
+        wading: Drowns.Replace("\"amount\": \"3\"", $"\"amount\": \"{Heavy}\"", StringComparison.Ordinal),
+        adasHealth: AdaIsWeak);
+
+    /// <summary>The same for a fire and for a current in the water: whoever goes on as the party is hurt as often as everyone else.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALeaderWhoFallsLeavesTheNextTheirOwnHurt(bool burns) => Play(
+        (set, runner, flood) =>
+        {
+            if (burns)
+            {
+                flood.Heat = 10;
+                Wait(runner, 1000);
+            }
+            else
+            {
+                flood.Live = true;
+                runner.RunEvent(set.Rules!.Find(DefinitionTypes.Event, "ferry:cable", out _)!, DeterministicRandom.Shared);
+            }
+
+            BeaLeads(runner);
+            Assert.Equal((Whole - Heavy, Whole - Heavy), (Bea(runner), Health(runner, "mate")));
+        },
+        adasHealth: AdaIsWeak);
+
+    /// <summary>A hit that <see cref="AdaIsWeak"/> doesn't live through, and the others do once.</summary>
+    private const int Heavy = 60, AdaIsWeak = 50;
+
+    private static decimal Bea(CampaignRunner runner) => runner.State.Party[1].Tracks["hp"].Current!.Value;
+
+    private static void BeaLeads(CampaignRunner runner)
+    {
+        Assert.False(runner.State.Ended);
+        Assert.Equal(runner.State.Party[1].Id, TacticsDomain.StateOf(runner.State.Domains).ActiveLeaderId);
+    }
 
     [Theory]
     [InlineData("""{ "after": 0, "operations": [] }""", "flows.wading.drowns.after")]
@@ -355,10 +397,11 @@ public sealed class DrowningTests
                 "type": "area", "id": "hold", "name": "Hold", "renderer": "voxels", "clock": { "mode": "real_time" },
                 "continuous": { "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5, "walk_speed": 4, "strafe_speed": 4 },
                 "voxels": { "surfaces": "set", "walls": "plank", "floors": "plank", "resolution": 8, "ceiling": 24, "cell_size": 1, "eye_height": 1.5 },
-                "flows": { "water": {}, "wading": { {{wading}} } },
+                "flows": { "water": {}, "wading": { {{wading}} }, "fire": { "hurts": { "from": 5, "every": 1, "operations": [{ "op": "damage", "track": "ferry-rules:hp", "amount": "{{Heavy}}", "damage_type": "fire" }] } } },
                 "map": ["+--+--+--+--+--+--+--+--+", "|                       |", "+--+--+--+--+--+--+--+--+"],
                 "entries": { "start": { "at": [1, 0], "pos": [1.5, 0.5, 0], "facing": "east", "yaw": 90 } }
               },
+              { "type": "event", "id": "cable", "kind": "shock", "pos": [1.5, 0.5, 0.1], "reach": 9, "operations": [{ "op": "damage", "track": "ferry-rules:hp", "amount": "{{Heavy}}", "damage_type": "electric" }] },
               { "type": "tactical_behavior", "id": "stays", "name": "Stays", "think_ms": 200, "sight": 1, "start": "stay", "states": { "stay": { "do": "patrol" } } },
               { "type": "tactics", "id": "hold_people", "area": "hold", "companions": { "enabled": true, "body": "sailor", "default_behavior": "stays", "slots": [[0, 1]] }, "bodies": [
                 { "id": "crew", "body": "sailor", "party": true },

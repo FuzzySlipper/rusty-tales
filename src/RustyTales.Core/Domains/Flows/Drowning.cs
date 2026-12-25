@@ -134,14 +134,8 @@ public static class Drowning
             under.Remove(gone);
         }
 
-        foreach ((string who, WorldPoint feet) in everyone)
+        foreach ((string who, WorldPoint feet) in InTurn(campaign, area, everyone))
         {
-            if (campaign.Campaign.Ended || campaign.Campaign.Area != area)
-            {
-                return;
-            }
-
-            // One who drowns may change who the party's body is, so it is asked of each in their turn.
             if (!Stands(campaign, world, who))
             {
                 under.Remove(who);
