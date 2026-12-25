@@ -347,7 +347,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         pose.Continuation = nextContinuation;
         pose.StepsAdmitted++;
-        pose.StuckWaitMs = result.Refusal is null ? 0 : StuckRetryMs;
 
         // Classify resolved surface (keep previous surface while airborne).
         string? previousSurface = pose.SurfaceId;
@@ -1046,9 +1045,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return config.Flight.WhenPath is null || runner.IsTrue(area, config.Flight.WhenPath);
     }
 
-    /// <summary>How often a party that is stuck and stands still is tried again: what holds it may have been shot away.</summary>
-    private const int StuckRetryMs = 500;
-
     private static void RunClockStep(DomainContext context, ClockTick tick)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -1070,17 +1066,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         bool jump = held.Contains("jump");
 
         ContinuousPoseState pose = StateOf(runner.State.Domains);
-        bool still = forward == 0 && strafe == 0 && turnDir == 0 && pitchDir == 0 && vertical == 0 && !jump
-            && pose.PendingLeapScale is null && !pose.Flying;
-        if (still && pose.StuckWaitMs > 0)
-        {
-            // Asking the Engine for a way out from under broken voxels can take 70 ms, too long to do on every clock step.
-            pose.StuckWaitMs -= tick.StepMs;
-            TickIdleHazardsAndPickups(runner, runner.State.Area, config, pose, tick.StepMs, context.Dice, campaign.FactSink);
-            return;
-        }
-
-        bool idle = still && pose.Grounded && !Flows.FlowsDomain.Wading(runner, runner.State.Area, pose.Pose.Point).Carried;
+        bool idle = forward == 0 && strafe == 0 && turnDir == 0 && pitchDir == 0 && vertical == 0 && !jump
+            && pose.PendingLeapScale is null && !pose.Flying && pose.Grounded
+            && !Flows.FlowsDomain.Wading(runner, runner.State.Area, pose.Pose.Point).Carried;
         if (idle)
         {
             double stepSecondsIdle = tick.StepMs / 1000.0;
