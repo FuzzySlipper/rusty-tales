@@ -160,7 +160,13 @@ internal static class Blows
         }
 
         double kilograms = charge.GetProperty("kilograms").GetDouble();
-        StateOf(context.State).For(area).Charges.Add(new BlastCharge(evt, at, by, kilograms, charge.OptionalDouble("smoke") ?? 0, charge.OptionalDouble("lights") ?? 0, SeedOf(context)));
+        AreaFlowState state = StateOf(context.State).For(area);
+        BlastCharge created = new(evt, at, by, kilograms, charge.OptionalDouble("smoke") ?? 0, charge.OptionalDouble("lights") ?? 0, SeedOf(context))
+        {
+            SelfOccupant = by is not null && context.World()?.IsParty(by) == true ? GridWorld.Party : by,
+        };
+        state.Charges.Add(created);
+        RememberCharge(state, created, context.Campaign.Clock.ElapsedMs);
         context.Emit(new BlastFact(area.QualifiedId, at.X, at.Y, at.Z, evt.Json.GetProperty("radius").GetDouble(), [], context.Campaign.Clock.ElapsedMs, kilograms));
         return true;
     }
@@ -248,8 +254,19 @@ internal static class Blows
             }
         }
 
+        TacticalWorld? world = campaign.World();
         foreach (BlastCharge charge in charges)
         {
+            if (charge.SelfOccupant is string self)
+            {
+                if (self != GridWorld.Party && world?.IsParty(self) == true)
+                {
+                    self = GridWorld.Party;
+                }
+
+                charge.SelfOccupant = Swap(self, taken, left);
+            }
+
             if (charge.Struck.Count == 0)
             {
                 continue;
@@ -331,9 +348,9 @@ internal static class Blows
 
     /// <summary>Whether a charge does nothing to who was its own body.</summary>
     private static bool Spares(CampaignContext context, BlastCharge charge, string occupant) =>
-        charge.By is string by
+        charge.SelfOccupant is string self
         && charge.Event.Json.OptionalBoolean("hits_self") == false
-        && (by == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(by) == true));
+        && (self == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(self) == true));
 
     private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share)
     {
