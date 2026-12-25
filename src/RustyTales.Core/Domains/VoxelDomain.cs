@@ -57,6 +57,7 @@ public sealed class VoxelDomain : ITalesDomain
         + "An area's \"voxels\" block names a surface set and which of its surfaces its walls, floors, ceilings and doors wear; a \"terrain\" block names one for its grounds. "
         + "Keep surface sets in an art module so several campaigns can share them.",
         [
+            SurfaceRelief.SetField,
             new("surfaces", new MapKind(new TextKind(), new ObjectKind(
             [
                 new("texture", new ReferenceKind("asset", "surface"), true, "The picture repeated across the surface (a surface slot: an image that tiles)."),
@@ -76,6 +77,7 @@ public sealed class VoxelDomain : ITalesDomain
                 new("glow_picture", new BooleanKind(), false, "Whether the texture glows in its own colours, times \"glow\": a screen, a lamp's glass. Defaults to false. Only with \"tones\"."),
                 new("metalness", new NumberKind(), false, "From 0 (paint, stone, wood) to 1 (bare metal). Defaults to 0. Only with \"tones\"."),
                 new("tones", TonesKind, false, "Gives every voxel of the surface a tone of its own, so that a wall reads as cubes though its texture is quiet, and gathers grime in its corners. Colours here and the surface's own are as a screen shows them. {} takes every default."),
+                SurfaceRelief.SurfaceField,
                 new("worn", new TextKind(), false, "Another surface of this set that outer edges of this one wear to here and there, where a voxel is open on two sides."),
                 new("surface_mode", new EnumKind(AreaVoxels.SurfaceModeNames), false, "Optional per-surface voxel surfacing mode override: \"greedy_cubes\", \"dual_contouring\", or \"marching_cubes\". Lets one area mix crisp cube masonry with organic dual-contoured rock."),
                 new("placement", new EnumKind(AreaVoxels.VertexPlacementNames), false, "For reconstructed voxel surfaces (dual_contouring / marching_cubes): how each surface cell places its vertex — \"sharp\" (default: keeps corners and edges), \"smooth\" (rounded/organic), or \"blocky\" (snapped to voxel faces)."),
@@ -83,7 +85,7 @@ public sealed class VoxelDomain : ITalesDomain
                 new("vertex_roughness", new NumberKind(), false, "For reconstructed voxel surfaces: deterministic per-cell vertex displacement (0..0.5, default 0) for natural rocky/organic irregularity."),
             ])), true, "The surfaces by name."),
         ],
-        """{ "type": "surface_set", "id": "crypt_stone", "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5] }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""");
+        """{ "type": "surface_set", "id": "crypt_stone", "reliefs": { "plate": { "picture": ["######", "#....#", "#....#", "######"], "border": 2, "wear": 0.2 } }, "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5], "relief": "plate" }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""");
 
     public string Id => "voxels";
 
@@ -135,7 +137,9 @@ public sealed class VoxelDomain : ITalesDomain
 
     private static void CheckSurfaceSet(IDefinition definition, Action<string, string> report)
     {
-        JsonElement surfaces = ((Definition)definition).Json.GetProperty("surfaces");
+        JsonElement root = ((Definition)definition).Json;
+        SurfaceRelief.CheckSet(root, report);
+        JsonElement surfaces = root.GetProperty("surfaces");
         foreach (JsonProperty surface in surfaces.EnumerateObject())
         {
             string path = $"$.surfaces.{surface.Name}";

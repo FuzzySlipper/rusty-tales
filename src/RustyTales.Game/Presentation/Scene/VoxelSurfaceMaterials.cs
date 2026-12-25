@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
@@ -87,6 +88,7 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
 
             float[] size = json.TryGetProperty("size", out JsonElement sizeJson) ? sizeJson.EnumerateArray().Select(side => side.GetSingle()).ToArray() : [1f, 1f];
             (int width, int height) = rules.ImageSizes[texture];
+            SurfaceRelief? relief = SurfaceRelief.Of(surfaceSet.Json, json);
             surfaces.Add(new Surface(
                 entry.Name,
                 texture,
@@ -102,7 +104,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
                 Color(json, "glow", Vector3.Zero),
                 (float)(size[0] / voxelMetres),
                 (float)(size[1] / voxelMetres),
-                tones));
+                tones,
+                relief));
         }
 
         List<Surface> textures = surfaces.DistinctBy(surface => surface.TextureId).ToList();
@@ -134,18 +137,26 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         {
             foreach (Surface surface in surfaces)
             {
+                Material material;
                 if (surface.Tones is VoxelTones tones)
                 {
-                    materials[surface.Name] = engine.Graphics.CreateMaterial(tones.Material(art.VoxelTonesShader, surface.Resource, new Vector2(1 / surface.RepeatX, 1 / surface.RepeatY)));
-                    continue;
+                    material = engine.Graphics.CreateMaterial(tones.Material(art.VoxelTonesShader, surface.Resource, new Vector2(1 / surface.RepeatX, 1 / surface.RepeatY)));
+                }
+                else
+                {
+                    RenderResourceReference texRef = new(surface.Resource);
+                    RenderResourceReference normRef = surface.NormalResource is RenderResource nr ? new(nr) : default;
+                    material = engine.Graphics.CreateAuthoredMaterial(
+                        surface.NormalResource is not null || surface.TriplanarSharpness > 0f
+                            ? new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef, normRef, surface.NormalScale, surface.TriplanarSharpness)
+                            : new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef));
                 }
 
-                RenderResourceReference texRef = new(surface.Resource);
-                RenderResourceReference normRef = surface.NormalResource is RenderResource nr ? new(nr) : default;
-                materials[surface.Name] = engine.Graphics.CreateAuthoredMaterial(
-                    surface.NormalResource is not null || surface.TriplanarSharpness > 0f
-                        ? new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef, normRef, surface.NormalScale, surface.TriplanarSharpness)
-                        : new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, texRef));
+                materials[surface.Name] = material;
+                if (surface.Relief is SurfaceRelief relief)
+                {
+                    engine.Graphics.SetCubeRelief(new CubeReliefRequest(material, relief.Picture, relief.Border, relief.Wear));
+                }
             }
         }
         catch
@@ -261,7 +272,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         Vector3 Glow,
         float RepeatX,
         float RepeatY,
-        VoxelTones? Tones)
+        VoxelTones? Tones,
+        SurfaceRelief? Relief)
     {
         public string TextureId => CatalogId("texture", Texture.Module, Texture.Id);
 

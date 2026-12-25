@@ -238,6 +238,15 @@ whole stretches, with grime in the corners. The shade goes with the voxel, so
 a piece that breaks off keeps it and faces of one surface still merge. A far
 cube that the Engine draws wider has one shade too.
 
+A surface with `relief` (either an inline `{ picture, border?, wear? }` object
+or the name of a shared pattern in `surface_set.reliefs`, read by
+`SurfaceRelief.cs`) hands a half-cube relief picture to the Engine
+(`Graphics.SetCubeRelief`) from `VoxelSurfaceMaterials` before the voxel scene
+or voxel body presentations are made. Near the camera the Engine cuts the
+picture half a cube deep into visible faces of small-cube walls, floors, props
+and broken loose pieces while leaving collision, saves and network on whole
+cubes; giving tone or worn variants the same relief lets them share patches.
+
 Bodies don't meet relief. A dressed breakable area holds two collision
 sessions: the shown one takes shots, sight and falling pieces, and a plain
 one (`VoxelWalked`: the walls without their dressing, with the same holes)
