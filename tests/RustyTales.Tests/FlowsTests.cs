@@ -513,12 +513,27 @@ public sealed class FlowsTests
             cooper.SetWorldPose(edge + 0.1, 0.5, high, 90);
             Steps(runner, 0.1);
             Assert.True(cooper.WorldX < edge && cooper.WorldZ > high / 2, $"at {cooper.WorldX:0.00}, {cooper.WorldZ:0.00} high");
-            Steps(runner, 1);
-            Assert.InRange(cooper.WorldZ!.Value, -0.05, 0.05);
-            double x = cooper.WorldX!.Value;
-            Steps(runner, 0.5);
-            Assert.Equal(x, cooper.WorldX!.Value, 0.02);
-            runner.DisposeSpatial();
+
+            // Saved in the air, they come down in the loaded game too.
+            List<ModuleDiagnostic> problems = [];
+            CampaignState? saved = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
+            Assert.Empty(problems);
+            ComesDown();
+            IAreaFlows flows = runner.Flows;
+            runner = new CampaignRunner(set.Rules!, saved!) { SpatialBackend = new EngineSpatialBackend(engine.Spatial), Flows = flows };
+            cooper = Cooper(runner);
+            Assert.True(cooper.WorldX < edge && cooper.WorldZ > high / 2);
+            ComesDown();
+
+            void ComesDown()
+            {
+                Steps(runner, 1);
+                Assert.InRange(cooper.WorldZ!.Value, -0.05, 0.05);
+                double x = cooper.WorldX!.Value;
+                Steps(runner, 0.5);
+                Assert.Equal(x, cooper.WorldX!.Value, 0.02);
+                runner.DisposeSpatial();
+            }
         });
     }
 

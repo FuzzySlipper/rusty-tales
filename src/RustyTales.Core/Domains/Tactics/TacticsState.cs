@@ -190,7 +190,7 @@ public sealed class TacticalBody(string id)
 
     internal ulong NavSequence { get; set; }
 
-    /// <summary>The Engine's side of its last step in a current, apart from its own walking, which goes in longer steps (not saved).</summary>
+    /// <summary>The Engine's side of its last step in a current, apart from its own walking, which goes in longer steps. A save keeps only that it falls.</summary>
     internal SpatialContinuation CarriedContinuation { get; set; }
 
     /// <summary>When a current next tries to move it, after it could not (not saved).</summary>
