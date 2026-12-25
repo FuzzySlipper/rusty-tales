@@ -299,10 +299,17 @@ public static class FlowSaves
             flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context, SizeError).Select(BoxOf)];
             flows.Pours.AddRange(Fitting(entry.Value, "pours", FlowsDomain.PourKind, path, context).Select(WaterPour.Of));
             flows.Standing = Cells(entry.Value, "standing", AreaFlowState.StandingCell, path, "The water that stood here is damaged, so it stands as the area says.", context);
-            if (entry.Value.TryGetProperty("air_at", out JsonElement at) && at.TryGetInt64(out long looked))
+            const string clear = "The smoke that hung here is damaged, so the air is clear.";
+            if (Cells(entry.Value, "air", AreaFlowState.AirCell, path, clear, context) is byte[] air)
             {
-                flows.AirAtMs = looked;
-                flows.Air = Cells(entry.Value, "air", AreaFlowState.AirCell, path, "The smoke that hung here is damaged, so the air is clear.", context);
+                if (entry.Value.TryGetProperty("air_at", out JsonElement at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out long looked))
+                {
+                    (flows.Air, flows.AirAtMs) = (air, looked);
+                }
+                else
+                {
+                    context.Dropped($"{path}.air_at", clear);
+                }
             }
         }
     }
