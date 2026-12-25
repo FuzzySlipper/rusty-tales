@@ -11,6 +11,7 @@ using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -629,8 +630,7 @@ public sealed class FireAndBlastTests
         // The Engine reads the rooms, and lets into them what is to come, on a thread of its own.
         (AirAt Air, double Seen) Smoky()
         {
-            const int tries = 1000, pause = 10;
-            for (int i = 0; i < tries; i++)
+            for (int i = 0; i < Tries; i++)
             {
                 (AirAt air, double seen, AirAt beyond) = host.Call(_ => (runner.Flows!.Air(west), runner.Flows.SeenThrough(west, east), runner.Flows.Air(nextDoor)));
                 Assert.Equal(0, beyond.Smoke);
@@ -639,7 +639,7 @@ public sealed class FireAndBlastTests
                     return (air, seen);
                 }
 
-                Thread.Sleep(pause);
+                Thread.Sleep(Pause);
             }
 
             throw new TimeoutException("No smoke came into the room.");
@@ -655,6 +655,114 @@ public sealed class FireAndBlastTests
             return loaded!;
         }
     }
+
+    /// <summary>Nobody sees a room without the smoke that is in it: a new game and a load stay covered, and their clocks stand, until it is there (#12657).</summary>
+    [Fact]
+    public void AnAreaIsCoveredUntilItsSmokeIsThere()
+    {
+        const double frame = 1.0 / 60;
+        WorldPoint inside = new(Forge, 4.5, 0.5, 1);
+        using TempModules scratch = new();
+        Load(scratch, flows: """{ "smoke": { "settles": 600 } }""");
+        List<string> containers = [.. new[] { "foundry-rules", "foundry-art", "foundry" }.Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))];
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "saves") });
+        ulong step = 0;
+        (GameSession session, SceneView view) = host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession playing = new(library);
+            playing.Refresh();
+            return (playing, new SceneView(engine, library));
+        });
+        host.Call(engine =>
+        {
+            session.Open(Assert.Single(session.Campaigns).Bundle, 1, null, true);
+            session.Begin(engine);
+            Shown(engine);
+        });
+        Covered();
+        Assert.Equal(0, Smoke());
+
+        host.Call(engine =>
+        {
+            Here(session.Runner!.State).Puffs.Add(new SmokeBurst(new FlowBox(5.5, 0.5, 1.5, 2.6, 0.8, 2.6), 6, 0));
+            Update(engine);
+        });
+        for (int i = 0; i < Tries && Smoke() == 0; i++)
+        {
+            Thread.Sleep(Pause);
+        }
+
+        double smoke = Smoke();
+        Assert.True(smoke > 0);
+        host.Call(engine =>
+        {
+            session.Save(engine, "thick");
+            session.Load(engine, "thick");
+            Shown(engine);
+        });
+        Covered();
+        Assert.Equal(smoke, Smoke(), smoke / 10);
+
+        // It isn't waited for for ever, and it is said so once.
+        host.Call(engine =>
+        {
+            view.LongestForFlows = TimeSpan.Zero;
+            session.Load(engine, "thick");
+            Shown(engine);
+            Assert.False(view.IsPreparingScene);
+            Shown(engine);
+            Assert.Single(session.Log, line => line.Contains("without its smoke and water", StringComparison.Ordinal));
+        });
+        host.Call(_ => view.Dispose());
+
+        void Shown(IEngineContext engine)
+        {
+            Assert.True(session.Screen == Screen.Play, string.Join('\n', session.Notes.Concat(session.Log)));
+            view.Show(session);
+            session.ScenePreparing = view.IsPreparingScene;
+        }
+
+        void Update(IEngineContext engine)
+        {
+            view.Advance(++step, 1, frame, frame);
+            session.ScenePreparing = view.PollResourcePreparation();
+            session.Update(engine, 1, frame, changed: false);
+            view.Tick();
+        }
+
+        // Update after update, as the host's come, until the cover is gone.
+        void Covered()
+        {
+            Assert.True(view.IsPreparingScene);
+            long began = session.Runner!.State.Clock.ElapsedMs;
+            for (int i = 0; i < Tries; i++)
+            {
+                (bool pending, bool covered) = host.Call(engine =>
+                {
+                    Update(engine);
+                    return (session.Runner.Flows!.Pending, view.IsPreparingScene);
+                });
+                if (!covered)
+                {
+                    Assert.False(pending, "It was shown before its rooms were read.");
+                    return;
+                }
+
+                Assert.True(session.HoldsWorld);
+                Assert.Equal(began, session.Runner.State.Clock.ElapsedMs);
+                Thread.Sleep(Pause);
+            }
+
+            throw new TimeoutException("The cover stayed.");
+        }
+
+        double Smoke() => host.Call(_ => session.Runner!.Flows!.Air(inside).Smoke);
+    }
+
+    /// <summary>How often, and how many milliseconds apart, it is looked for what the Engine does on a thread of its own.</summary>
+    private const int Tries = 1000;
+    private const int Pause = 10;
 
     private static AreaFlowState Here(CampaignState state) => FlowsDomain.StateOf(state.Domains).For(state.Area);
 
