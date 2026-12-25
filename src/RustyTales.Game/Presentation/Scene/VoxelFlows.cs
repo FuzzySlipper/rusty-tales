@@ -195,7 +195,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         }
 
         _blasts?.Dispose();
-        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _resolution, _matters.Table.Splinters) : null;
+        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _matters.Table.Splinters) : null;
         _told = 0;
     }
 
