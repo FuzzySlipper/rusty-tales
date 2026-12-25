@@ -109,9 +109,13 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal bool TacticalOperations(Definition owner, string path, Character member, int? itemSlot, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations))
+        System.Text.Json.JsonElement operations = owner.Json;
+        foreach (string field in path[2..].Split('.'))
         {
-            return false;
+            if (!operations.TryGetProperty(field, out operations))
+            {
+                return false;
+            }
         }
 
         bool wasDown = DefeatedRule.Holds(_rules, member);

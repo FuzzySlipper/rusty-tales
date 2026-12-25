@@ -1094,9 +1094,10 @@ doors, tile passability and one-way cells, avoiding occupants by default),
 `world.raycast` and `world.in_sight` (the spatial world's traced line and
 sight), and `world.nearby` (objects, characters, tactical bodies, doors and
 lights within a radius, optionally only those in sight; a continuous door is
-seen up to its own surface, as targeting sees it), `world.air_at` and
-`world.water_at` (how much smoke is at a point and how warm it is, how deep the
-water is and where it runs) and `world.seen_through` (the share of light that
+seen up to its own surface, as targeting sees it), `world.air_at`,
+`world.water_at` and `world.fire_at` (how much smoke is at a point and how warm
+it is, how deep the water is and where it runs, whether something burns there and
+how much heat comes to it) and `world.seen_through` (the share of light that
 smoke lets through between two points). They are safe in
 read-only hooks and decide phases.
 

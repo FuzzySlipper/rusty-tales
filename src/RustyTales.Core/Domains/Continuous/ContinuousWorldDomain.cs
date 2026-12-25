@@ -144,6 +144,40 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         state.Facing = ContinuousAreaConfig.NearestFacing(pose.Yaw);
     }
 
+    /// <summary>
+    /// Moves the party, whom a blast threw, as fast as <paramref name="speed"/> for <paramref name="seconds"/>, through
+    /// all that a step of its own runs into. False when something stopped it.
+    /// </summary>
+    internal static bool Shove(CampaignContext context, (double X, double Y) speed, double seconds)
+    {
+        const double stoppedShort = 0.5;
+        CampaignRunner runner = context.Runner;
+        ContinuousPoseState pose = StateOf(runner.State.Domains);
+        if (!pose.Active || runner.SpatialBackend is null)
+        {
+            return false;
+        }
+
+        double pace = Math.Sqrt((speed.X * speed.X) + (speed.Y * speed.Y)), yaw = pose.Yaw * Math.PI / 180;
+        (double east, double south) = (speed.X / pace, speed.Y / pace);
+        (double x, double y) = (pose.X, pose.Y);
+        return StepOnce(
+                runner,
+                forward: (east * Math.Sin(yaw)) - (south * Math.Cos(yaw)),
+                strafe: (east * Math.Cos(yaw)) + (south * Math.Sin(yaw)),
+                0,
+                0,
+                0,
+                jumpPressed: false,
+                jumpHeld: false,
+                seconds,
+                context.Dice,
+                context.FactSink,
+                emitMovedFact: true,
+                speedMultiplier: pace / runner.Continuous.ConfigOf(runner.State.Area).WalkSpeed)
+            && Math.Sqrt(Math.Pow(pose.X - x, 2) + Math.Pow(pose.Y - y, 2)) > pace * seconds * stoppedShort;
+    }
+
     /// <summary>Runs one fixed-step Engine spatial step from held/explicit intent. Returns <c>true</c> when uninterrupted, or <c>false</c> if relocation (cross-area or same-area), pit, blocking choice/combat, or campaign end halted movement.</summary>
     internal static bool StepOnce(
         CampaignRunner runner,

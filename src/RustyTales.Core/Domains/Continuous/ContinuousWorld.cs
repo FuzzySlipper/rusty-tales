@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
 
@@ -108,9 +109,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             return _session;
         }
 
-        _session?.Dispose();
-        _session = null;
-        _sessionArea = null;
+        Close();
         _syncedPlaceRevision = 0;
         _syncedMapStaticKey = MapStaticEdgeKey(area);
         _syncedOpenedDoors = AreaOpenedDoors(area);
@@ -586,9 +585,17 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     public static WorldPoint FromEngineBodyCenter(string space, SpatialVec3 center, double bodyCenterHeight) =>
         new(space, center.X, center.Z, center.Y - bodyCenterHeight);
 
-    public void Dispose()
+    public void Dispose() => Close();
+
+    private void Close()
     {
-        _session?.Dispose();
+        if (_session is null)
+        {
+            return;
+        }
+
+        FlowsDomain.StateOf(runner.State.Domains).LetGo();
+        _session.Dispose();
         _session = null;
         _sessionArea = null;
     }

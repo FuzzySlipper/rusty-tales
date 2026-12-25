@@ -116,6 +116,14 @@ internal static class WorldScriptQueries
             ScriptField.RecordOf("flow", TacticsHooks.Point3D, "The current there, in world units a second."),
         ]);
 
+    public static ScriptRecord FireInfo { get; } = new(
+        "WorldFire",
+        "The fire at a point.",
+        [
+            new("burning", ExprType.Boolean, "Whether something burns right there."),
+            new("heat", ExprType.Number, "Kilowatts a square metre it gives whoever stands there: 1 is a hot sun, 2.5 is borne for half a minute, 20 is in the flames."),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
@@ -136,6 +144,16 @@ internal static class WorldScriptQueries
             [new("pos", PointType), new("area", OptionalText)],
             ScriptField.RecordOf("water", WaterInfo, "The water there."),
             (context, args) => WaterAt(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "fire_at",
+            "Returns the fire at a point [x, y, z] of an area with \"flows\": whether something burns there and the heat of all that burns in sight of it. No fire everywhere else, and in play without a screen. area defaults to the party's.",
+            "if (world.fire_at([12.5, 8.5, 1.2]).heat > 2.5) say(\"It is too hot to stay here.\");",
+            [new("pos", PointType), new("area", OptionalText)],
+            ScriptField.RecordOf("fire", FireInfo, "The fire there."),
+            (context, args) => FireAt(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
@@ -524,6 +542,13 @@ internal static class WorldScriptQueries
         return ScriptArg.Record(
             ("depth", ScriptArg.Of(Round(water.Depth))),
             ("flow", ScriptArg.Record(("x", ScriptArg.Of(Round(water.FlowX))), ("y", ScriptArg.Of(Round(water.FlowY))), ("z", ScriptArg.Of(Round(water.FlowZ))))));
+    }
+
+    private static ScriptArg FireAt(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[1], "world.fire_at");
+        FireAt fire = Flows.FlowsDomain.In(campaign.Runner, area)?.Fire(PointOf(area, args[0], "world.fire_at's pos")) ?? default;
+        return ScriptArg.Record(("burning", ScriptArg.Of(fire.Burning)), ("heat", ScriptArg.Of(Round(fire.Heat))));
     }
 
     private static ScriptArg SeenThrough(CampaignContext campaign, IReadOnlyList<JsonElement> args)

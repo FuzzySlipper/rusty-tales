@@ -109,44 +109,45 @@ public sealed class Doors(CampaignRunner runner)
             : Facings.Opposite(canonical.Facing);
     }
 
-    /// <summary>Counts a shut door as shot to pieces, and so as opened. False for one that is locked, open or broken already.</summary>
-    public bool Break(Definition area, AreaEdge edge)
+    /// <summary>
+    /// Counts a shut door as shot or blown to pieces, and so as opened. False for one that is open or broken already, and for
+    /// a locked one, which only a blast opens and only when its <c>doors</c> entry lets one.
+    /// </summary>
+    public bool Break(Definition area, AreaEdge edge, bool byBlast = false)
     {
         string key = State.EdgeKey(area, edge.Canonical);
-        if (State.OpenedDoors.Contains(key) || State.Features.BrokenDoors.Contains(key) || DescribeEdge(area, edge).Locked)
+        return !State.OpenedDoors.Contains(key) && Breaks(area, edge, byBlast) && State.Features.BrokenDoors.Add(key) && State.OpenedDoors.Add(key);
+    }
+
+    /// <summary>Whether a shut door can be broken at all.</summary>
+    public bool Breaks(Definition area, AreaEdge edge, bool byBlast) =>
+        !State.Features.BrokenDoors.Contains(State.EdgeKey(area, edge.Canonical))
+        && (!DescribeEdge(area, edge).Locked || (byBlast && EntryOf(area, edge) is { Index: >= 0, Entry: JsonElement entry } && entry.OptionalBoolean("blasts") == true));
+
+    /// <summary>The entry of <c>area.doors</c> for a door edge and its place in the list; undefined and -1 for a door without one.</summary>
+    private static (JsonElement Entry, int Index) EntryOf(Definition area, AreaEdge edge)
+    {
+        if (area.Json.TryGetProperty("doors", out JsonElement doors))
         {
-            return false;
+            for (int i = 0; i < doors.GetArrayLength(); i++)
+            {
+                JsonElement at = doors[i].GetProperty("at");
+                Facings.TryParse(doors[i].GetProperty("facing").GetString()!, out Facing facing);
+                if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == edge.Canonical)
+                {
+                    return (doors[i], i);
+                }
+            }
         }
 
-        State.Features.BrokenDoors.Add(key);
-        State.OpenedDoors.Add(key);
-        return true;
+        return (default, -1);
     }
 
     /// <summary>Returns optional descriptor metadata (id, locked, trapped, keyName) for a canonical map door edge.</summary>
     internal (string? Id, bool Locked, bool Trapped, string? KeyName) DescribeEdge(Definition area, AreaEdge rawEdge)
     {
         AreaEdge canonical = rawEdge.Canonical;
-        JsonElement descriptor = default;
-        int descriptorIndex = -1;
-        if (area.Json.TryGetProperty("doors", out JsonElement doors))
-        {
-            int idx = 0;
-            foreach (JsonElement entry in doors.EnumerateArray())
-            {
-                JsonElement at = entry.GetProperty("at");
-                Facings.TryParse(entry.GetProperty("facing").GetString()!, out Facing facing);
-                if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), facing).Canonical == canonical)
-                {
-                    descriptor = entry;
-                    descriptorIndex = idx;
-                    break;
-                }
-
-                idx++;
-            }
-        }
-
+        (JsonElement descriptor, int descriptorIndex) = EntryOf(area, canonical);
         string edgeKey = State.EdgeKey(area, canonical);
         string? id = descriptor.ValueKind == JsonValueKind.Object && descriptor.TryGetProperty("id", out JsonElement idEl)
             ? idEl.GetString()

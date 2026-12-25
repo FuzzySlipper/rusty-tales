@@ -15,6 +15,34 @@ namespace RustyTales.Tests;
 internal static class TestFiles
 {
     /// <summary>An RGBA PNG of one colour.</summary>
+    /// <summary>A hundredth of a second of silence.</summary>
+    public static byte[] QuietWav()
+    {
+        using MemoryStream ms = new();
+        using BinaryWriter bw = new(ms);
+        const int sampleCount = 256;
+        const int dataBytes = sampleCount * 2;
+        bw.Write("RIFF"u8);
+        bw.Write(36 + dataBytes);
+        bw.Write("WAVE"u8);
+        bw.Write("fmt "u8);
+        bw.Write(16);
+        bw.Write((short)1);
+        bw.Write((short)1);
+        bw.Write(22050);
+        bw.Write(22050 * 2);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write("data"u8);
+        bw.Write(dataBytes);
+        for (int i = 0; i < sampleCount; i++)
+        {
+            bw.Write((short)0);
+        }
+
+        return ms.ToArray();
+    }
+
     public static byte[] SolidPng(int width, int height, byte r, byte g, byte b, byte a = 255) =>
         RgbaPng(width, height, (_, _) => (r, g, b, a));
 

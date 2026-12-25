@@ -219,6 +219,14 @@ public static class PresentationCues
         domain.ScriptOperation(new ScriptOperation(SculptVoxelsOp, ApplySculptVoxels));
         domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetAreaPresentation, ApplySetAreaPresentation));
+        domain.ScriptOperation(new ScriptOperation(SurfaceSounds.StrikeOp, ApplyStrike));
+    }
+
+    private static void ApplyStrike(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        (StrikeFact? strike, string? problem) = SurfaceSounds.StrikeOf(campaign.Rules, campaign.Campaign.Area, json);
+        campaign.Emit(strike ?? throw new ScriptValueException(problem!));
     }
 
     private static void ApplySetAreaPresentation(DomainContext context, JsonElement json)

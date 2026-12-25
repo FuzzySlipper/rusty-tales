@@ -759,6 +759,14 @@ public sealed class RpgScriptsDomain : ITalesDomain
         campaign.Runner.ExecuteNestedCommand(line.Trim(), campaign.Dice, campaign.FactSink);
     }
 
+    /// <summary>A script's list of operations, as a definition that holds them in <c>operations</c>.</summary>
+    internal static Definition InlineOperations(CampaignContext campaign, string list)
+    {
+        string wrapped = $"{{\"type\":\"operations\",\"id\":\"inline_op\",\"operations\":{list}}}";
+        Definition synthetic = campaign.Rules.CompileInlineDefinition("operations", wrapped, out string? error);
+        return error is null ? synthetic : throw new ScriptValueException(error);
+    }
+
     private static void ApplyInlineOperations(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -769,13 +777,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             throw new ScriptValueException("apply needs either \"do\" (one inline op) or \"operations\" (an array of inline ops)");
         }
 
-        string opsArrayJson = hasList ? opList.GetRawText() : $"[{singleOp.GetRawText()}]";
-        string wrapped = $"{{\"type\":\"operations\",\"id\":\"inline_op\",\"operations\":{opsArrayJson}}}";
-        Definition synthetic = campaign.Rules.CompileInlineDefinition("operations", wrapped, out string? error);
-        if (error is not null)
-        {
-            throw new ScriptValueException(error);
-        }
+        Definition synthetic = InlineOperations(campaign, hasList ? opList.GetRawText() : $"[{singleOp.GetRawText()}]");
 
         bool silentApply = json.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True;
         int factsBefore = campaign.FactSink.Count;

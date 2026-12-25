@@ -19,12 +19,12 @@ public sealed class VoxelLeaf
         (Width, Height, Scale) = (width, height, scale);
         Half = 1 + piece.Proud;
         _cells = new VoxelBlock?[width * height * Depth];
-        VoxelBlock main = new(style.Surface(VoxelKit.Main, own));
+        Main = new VoxelBlock(style.Surface(VoxelKit.Main, own));
         for (int row = 0; row < height; row++)
         {
             for (int column = 0; column < width; column++)
             {
-                Set(column, row, -1, main);
+                Set(column, row, -1, Main);
                 foreach (VoxelPieceLayer layer in piece.At(column, row, width, height))
                 {
                     for (int n = Math.Max(-1, layer.From); n < layer.To; n++)
@@ -35,6 +35,9 @@ public sealed class VoxelLeaf
             }
         }
     }
+
+    /// <summary>What its slab is made of, under the relief.</summary>
+    public VoxelBlock Main { get; }
 
     public int Width { get; }
 

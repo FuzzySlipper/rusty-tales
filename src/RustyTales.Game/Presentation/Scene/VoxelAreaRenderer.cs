@@ -20,7 +20,7 @@ namespace RustyTales.Presentation.Scene;
 /// TS <c>tween_object</c> overrides) so opening/closing a door causes zero
 /// static voxel mesh rebuild stall (#11874).
 /// </summary>
-public sealed class VoxelAreaRenderer : IAreaRenderer
+public sealed partial class VoxelAreaRenderer : IAreaRenderer
 {
     private const uint ChunkVoxels = 32;
     private const double DefaultDoorTweenSeconds = 0.30;
@@ -29,7 +29,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
-    private readonly Dictionary<uint, float> _densities = [];
+    private VoxelMatters? _matters;
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
     private string? _configuredMaterialSurfacesKey;
     private VoxelField? _field;
@@ -60,7 +60,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     private VoxelScenePresentation? _scene;
     private ulong _nextDoorOffset;
     private VoxelBreaks? _breaks;
-    private VoxelFlows? _flows;
+
+    /// <summary>How many slots the scene's materials were last given for.</summary>
+    private int _boundSlots;
 
     /// <summary>The doors the kit draws, each leaf as it is made, and what they and the loose pieces are drawn in.</summary>
     private VoxelLeaves? _leaves;
@@ -156,6 +158,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _engine = services.Engine;
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
+        _sounds = services.Sounds;
     }
 
     public string Kind => VoxelDomain.Kind;
@@ -222,6 +225,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             Open(ctx);
         }
 
+        _shown = ctx;
+
         // Static voxel key intentionally omits OpenedDoors so opening/closing a door triggers ZERO voxel edits (#11874).
         string key = AreaBuildKey.OfStaticVoxels(ctx.Set, ctx.Runner, area);
         if (key != _key || (_falls is not null && !ReferenceEquals(_falls, ctx.Runner.State.Features.VoxelFalls.GetValueOrDefault(area.QualifiedId))))
@@ -268,7 +273,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     public void Step(float seconds)
     {
         _leaves?.Step(seconds);
-        _flows?.Step();
+        StepFlows(seconds);
         if (_breaks?.Step(seconds) == true)
         {
             _runner!.VoxelsChanged();
@@ -283,6 +288,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             Costs["navigation_worst_after_ms"] = _runner.NavigationBuilds.Skip(1).DefaultIfEmpty().Max();
             Costs["falling"] = _breaks?.FallingCount ?? 0;
             Costs["lying"] = _breaks?.LyingCount ?? 0;
+            Costs["sounds"] = _sounds.Materials;
         }
     }
 
@@ -307,6 +313,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _falls = null;
         _flows?.Dispose();
         _flows = null;
+        _shown = null;
         _breaks?.Dispose();
         _breaks = null;
         _leaves?.Dispose();
@@ -314,6 +321,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _leafCuts.Clear();
         _bodies?.Dispose();
         _bodies = null;
+        _sounding.Clear();
+        _sounds.Clear();
         _scene?.Dispose();
         _scene = null;
         if (_ownsSession)
@@ -339,7 +348,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _appliedDensityBrushes.Clear();
         _hasAppliedDensityEdits = false;
         _slots.Clear();
-        _densities.Clear();
+        _boundSlots = 0;
+        _matters = null;
         _surfaceConfigs.Clear();
         _configuredMaterialSurfacesKey = null;
         _areaKey = null;
@@ -521,7 +531,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _field = null;
             _walked = null;
             _slots.Clear();
-            _densities.Clear();
+            _boundSlots = 0;
+            _matters = null;
             _appliedDensityBrushes.Clear();
             _hasAppliedDensityEdits = false;
             CreateSpatialSession(ctx);
@@ -614,10 +625,10 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         _breaks = !breaks ? null : new VoxelBreaks(_engine, _session!, ctx.Runner.VoxelSession(ctx.Area)!, built, _voxels!)
         {
             Falls = _falls!,
-            NameOf = slot => _slots.First(entry => entry.Value == slot).Key.Name,
+            NameOf = NameOf,
             SlotOf = name => Slot(VoxelBlock.Named(name)),
             Changed = Follow,
-            DensityOf = DensityOf,
+            Matters = SlotMatters,
             Standing = () => ctx.Runner.World.Occupants(ctx.Area.QualifiedId).Select(who => new Vector3((float)who.Pose.Point.X, (float)who.Pose.Point.Z, (float)who.Pose.Point.Y)),
         };
         if (_breaks is not null)
@@ -679,7 +690,6 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         long started = Stopwatch.GetTimestamp();
         VoxelPlan plan = _plan!;
         PartialVoxelBuildCount++;
-        int slotsBefore = _slots.Count;
         Dictionary<string, HashSet<(int X, int Y, int Z)>> placed = new(StringComparer.Ordinal);
         List<VoxelEdit> edits = [];
         foreach (AreaBlock part in parts)
@@ -714,7 +724,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         BindLeaves(ctx);
-        ShowEdits(slotsBefore);
+        ShowEdits();
         Costs["part.ms"] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         Costs["part.cells"] = parts.Sum(part => part.Size);
         Costs["part.voxels"] = edits.Count;
@@ -748,7 +758,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
             if (before != 0)
             {
-                built[x, y, z] = surface is null ? 0 : Slot(new VoxelBlock(surface));
+                built[x, y, z] = surface is null ? 0 : Slot(VoxelBlock.Named(surface));
                 if (surface is null)
                 {
                     changed.Add((x, y, z));
@@ -1024,8 +1034,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         long started = Stopwatch.GetTimestamp();
-        int slotsBefore = _slots.Count;
         List<VoxelEdit> delta = [];
+        List<(VoxelAddress At, uint Slot)> gone = [];
         BreakDoors(ctx, cuts, delta);
 
         // Where a voxel went or a broken door's stands. One that only changes its look is no matter to bodies: relief stays out of
@@ -1035,10 +1045,15 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         void Write((int x, int y, int z) at, uint slot)
         {
-            uint was = _field![at.x, at.y, at.z];
-            if (was != slot && !(slot == 0 && Stays(at.x, at.y, at.z)))
+            uint before = _field![at.x, at.y, at.z];
+            if (before != slot && !(slot == 0 && Stays(at.x, at.y, at.z)))
             {
                 _field[at.x, at.y, at.z] = slot;
+                if (slot == 0 && cuts.Count > 0)
+                {
+                    gone.Add((new VoxelAddress(at.x, at.y, at.z), before));
+                }
+
                 if (_falls?.ContainsKey(at) == true)
                 {
                     _falls[at] = slot == 0 ? null : _breaks!.NameOf(slot);
@@ -1050,7 +1065,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 {
                     moved.Add(address);
                 }
-                else if (was == 0)
+                else if (before == 0)
                 {
                     AreaBlock cell = new(at.x / _voxels!.Resolution, at.z / _voxels.Resolution, (at.x / _voxels.Resolution) + 1, (at.z / _voxels.Resolution) + 1);
                     standAgain = standAgain?.With(cell) ?? cell;
@@ -1102,7 +1117,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             }
             else if (before != 0)
             {
-                Write(coord, Slot(new VoxelBlock(surface)));
+                Write(coord, Slot(VoxelBlock.Named(surface)));
             }
         }
 
@@ -1111,19 +1126,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
             Follow(moved);
             IncrementalVoxelEditCount++;
-            if (_breaks is not null)
-            {
-                VoxelAddress[] cleared = [.. delta.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)];
-                if (cleared.Length > 0)
-                {
-                    _breaks.Cut(cleared);
-                    VoxelKitDomain.PutOut(ctx.Runner, ctx.Area);
-                    ctx.Runner.VoxelsChanged();
-                    TellBrokenProps(ctx, _touched);
-                }
-            }
-
-            ShowEdits(slotsBefore);
+            SoundCut(gone);
+            LetGo([.. delta.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)], apart: true);
+            ShowEdits();
             lock (CostsLock)
             {
                 EditMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -1234,48 +1239,8 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>What a cubic metre of a slot weighs: its sides' surface says.</summary>
-    private float DensityOf(uint slot)
-    {
-        if (!_densities.TryGetValue(slot, out float density))
-        {
-            string surface = _slots.First(entry => entry.Value == slot).Key.Sides;
-            density = _surfaceSet!.Json.GetProperty("surfaces").GetProperty(surface).TryGetProperty("density", out System.Text.Json.JsonElement json)
-                ? json.GetSingle()
-                : VoxelDomain.DefaultDensity;
-            _densities[slot] = density;
-        }
-
-        return density;
-    }
-
-    /// <summary>Runs the area's smoke and water, when it has them, through the voxels as they now stand and past the doors that are open.</summary>
-    private void RunFlows(GameAreaContext ctx)
-    {
-        if (_field is null || _session is null || AreaFlows.Of(ctx.Area) is null)
-        {
-            return;
-        }
-
-        if (_flows?.Runs(ctx.Runner, ctx.Area, _session) != true)
-        {
-            _flows?.Dispose();
-            AreaBlock columns = _field.Columns;
-            _flows = new VoxelFlows(_engine, ctx.Runner, ctx.Area, _session, new VoxelAddress(columns.West, _field.Bottom, columns.North),
-                ((uint)(columns.East - columns.West), (uint)(_field.Top - _field.Bottom), (uint)(columns.South - columns.North)));
-        }
-
-        HashSet<string> broken = ctx.Runner.State.Features.BrokenDoors;
-        _flows.ShutDoors(DoorsNow(ctx).Where(door => !door.IsOpen && !broken.Contains(door.EdgeKey)).Select(door =>
-        {
-            (Vector3 min, Vector3 max) = SlabOf(door);
-            return (door.EdgeKey, min, max);
-        }));
-        if (_breaks is not null)
-        {
-            _breaks.Water = _flows.Water;
-        }
-    }
+    /// <summary>What the slots in use are of.</summary>
+    private VoxelMatters SlotMatters => _matters ??= new VoxelMatters(_surfaceSet!, _slots, Slot, _voxels!.Breakable && !_ownsSession, AreaFlows.Of(_shown!.Area)?.Fire is not null);
 
     private List<VoxelDoorSpec> DoorsNow(GameAreaContext ctx) => VoxelArchitecture.DoorsOf(
         _voxels!,
@@ -1317,7 +1282,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             return;
         }
 
-        uint slot = Slot(new VoxelBlock(door.Surface ?? _voxels.DoorSurface));
+        uint slot = SlotOf(door);
         (Vector3 min, Vector3 max) = SlabOf(door);
         (int x0, int x1) = (Round(min.X), Round(max.X));
         (int z0, int z1) = (Round(min.Z), Round(max.Z));
@@ -1411,7 +1376,6 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         long started = Stopwatch.GetTimestamp();
-        int slotsBefore = _slots.Count;
         List<VoxelDensityEdit> delta = new(targetCount - _appliedDensityBrushes.Count);
         for (int i = _appliedDensityBrushes.Count; i < targetCount; i++)
         {
@@ -1422,7 +1386,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         Sculpt(delta.ToArray());
         IncrementalDensityEditCount++;
-        ShowEdits(slotsBefore);
+        ShowEdits();
         lock (CostsLock)
         {
             EditMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -1430,9 +1394,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     }
 
     /// <summary>Shows edited chunks, binding materials first when an edit used a new one.</summary>
-    private void ShowEdits(int slotsBefore)
+    private void ShowEdits()
     {
-        if (_slots.Count != slotsBefore)
+        if (_slots.Count != _boundSlots)
         {
             SyncSceneMaterials();
         }
@@ -1478,7 +1442,9 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
         // A slot is given out to a block some voxel or density brush uses, and to each surface with a shape of its own.
         SyncMaterialSurfaces();
+        SlotMatters.Follow();
         VoxelBlock[] used = [.. _slots.Keys];
+        _boundSlots = used.Length;
 
         VoxelSceneMaterialBinding[] materials = used
             .Select(block => new VoxelSceneMaterialBinding(_slots[block], _materials[block.Sides]))
@@ -1507,6 +1473,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             _leaves?.Show(_bodies);
         }
 
+        SyncSounds();
         if (_scene is null)
         {
             _scene = Timed("load.present_ms", () => _engine.VoxelScenePresentation.ProjectSceneDirectional(new ProjectVoxelSceneDirectionalRequest(_session, materials, faces)));
@@ -1630,7 +1597,6 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         HashSet<string> activeKeys = new(StringComparer.Ordinal);
         string motion = _voxels.DoorMotion;
         Dictionary<string, WorldTransformOverride> overrides = state.Features.ObjectTransforms;
-        int slotsBefore = _slots.Count;
 
         foreach (VoxelDoorSpec spec in specs)
         {
@@ -1742,7 +1708,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         _leaves?.Keep(activeKeys);
-        if (_slots.Count != slotsBefore)
+        if (_slots.Count != _boundSlots)
         {
             SyncSceneMaterials();
         }
@@ -1824,6 +1790,11 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             yield return new VoxelSceneFaceMaterialBinding(_slots[block], SpatialFace.NegY, _materials![bottom]);
         }
     }
+
+    /// <summary>What a door is mostly made of.</summary>
+    private uint SlotOf(VoxelDoorSpec door) => Slot(LeafOf(door)?.Main ?? new VoxelBlock(door.Surface ?? _voxels!.DoorSurface));
+
+    private string NameOf(uint slot) => _slots.First(entry => entry.Value == slot).Key.Name;
 
     private uint Slot(VoxelBlock block)
     {
