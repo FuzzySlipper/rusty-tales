@@ -191,9 +191,10 @@ internal sealed class PlayerControlKeys(IEngineContext engine, GameSession sessi
         {
             controls?.ResetAllKeys();
         }
-        else if (actions.FirstOrDefault(action => action.Name == control) is InputAction action)
+        else if (actions.Any(action => action.Name == control))
         {
-            controls!.ResetKeys(action);
+            // What has its keys by now goes back too: it can't without.
+            controls!.TryResetKeys(control, out _, others: true);
         }
     }
 
