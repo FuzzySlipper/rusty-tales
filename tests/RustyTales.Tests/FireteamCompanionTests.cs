@@ -285,10 +285,61 @@ public sealed class FireteamCompanionTests
         });
     }
 
-    private static void WithFireteam(Action<CampaignRunner, ModuleSet> run)
+    /// <summary>Out of its sight, a foe is where it was last seen: whoever holds stays and watches the place, whoever retreats stops at their distance from it (#12644).</summary>
+    [Theory]
+    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 12", true)]
+    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 4", true)]
+    [InlineData("\"do\": \"retreat\", \"distance\": 9", false)]
+    public void AFoeOutOfSightIsWhereItWasLastSeen(string does, bool stays)
+    {
+        const double retreats = 9, step = 6.0 * 0.15, still = 0.02;
+        WithFireteam(
+            (runner, _) =>
+            {
+                TacticsState tactics = TacticsDomain.StateOf(runner.State.Domains);
+                SortedDictionary<string, TacticalBody> bodies = tactics.Areas[runner.State.Area.QualifiedId];
+                (TacticalBody bravo, TacticalBody imp) = (bodies[Companion(runner, 1)], bodies["imp_1"]);
+                runner.Execute("squad hold", DeterministicRandom.Shared);
+                runner.Execute("wait 200ms", DeterministicRandom.Shared);
+                Assert.Equal(("hold_post", "imp_1"), (bravo.Mind!.State, bravo.Mind.Target));
+
+                // It is gone behind the end of the deck, farther off than anyone sees.
+                (double seenX, double seenY) = (imp.X + 0.5, imp.Y + 0.5);
+                imp.SetWorldPose(29.5, 13.5, 0, 270);
+                (double x, double y) = (bravo.WorldX!.Value, bravo.WorldY!.Value);
+                double Off() => Math.Sqrt(Math.Pow(bravo.WorldX!.Value - seenX, 2) + Math.Pow(bravo.WorldY!.Value - seenY, 2));
+                runner.Execute("wait 3s", DeterministicRandom.Shared);
+
+                Assert.True(runner.State.Clock.ElapsedMs - bravo.Mind.SeenMs > 2500, "They still see it.");
+                double went = Math.Sqrt(Math.Pow(bravo.WorldX!.Value - x, 2) + Math.Pow(bravo.WorldY!.Value - y, 2));
+                if (stays)
+                {
+                    Assert.True(went < still, $"They hold, and went {went:F2} u to {bravo.WorldX:F2}, {bravo.WorldY:F2}.");
+                    double toIt = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(seenX - x, -(seenY - y)) * (180.0 / Math.PI));
+                    Assert.Equal(toIt, bravo.Yaw!.Value, 1.0);
+                }
+                else
+                {
+                    Assert.InRange(Off(), retreats, retreats + step);
+                }
+            },
+            rules => rules
+                .Replace("\"hold_post\": {\n        \"do\": \"follow_party\"", $"\"hold_post\": {{\n        {does}", StringComparison.Ordinal)
+                .Replace("\"do\": \"chase\",\n        \"act\": \"imp_claw\"", "\"do\": \"alert\"", StringComparison.Ordinal));
+    }
+
+    private static void WithFireteam(Action<CampaignRunner, ModuleSet> run, Func<string, string>? rewrite = null)
     {
         using TempModules scratch = new();
         string dir = WriteFireteamFixture(scratch, withEnemy: true);
+        if (rewrite is not null)
+        {
+            string path = Path.Combine(scratch.Root, "ft-rules", "defs.json");
+            string rules = File.ReadAllText(path), changed = rewrite(rules);
+            Assert.NotEqual(rules, changed);
+            File.WriteAllText(path, changed);
+        }
+
         ModuleSet set = ModuleLoader.Load(dir, [scratch.Root]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         using EngineTestHost host = EngineTestHost.Create();

@@ -1257,7 +1257,8 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
   - `chase` goes after its target and uses `act` when it reaches;
   - `search` goes to where it last saw a foe, then wanders;
   - `retreat` backs away to `distance` steps;
-  - `hold_range` keeps its target `min` to `max` steps away and uses `act`.
+  - `hold_range` keeps a target it sees `min` to `max` steps away and uses `act`.
+    While it sees none it stays, and faces where it last saw or heard one.
 - Each state lists its transitions (`to`), with a `when` guard and a `score`.
   Both are expressions that read `behavior.<name>`: `foes_seen` (whom it is
   hostile to), `threats_seen` (who is hostile to it), `distance`, `state_ms`,

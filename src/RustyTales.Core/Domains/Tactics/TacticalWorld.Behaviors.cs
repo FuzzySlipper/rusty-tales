@@ -677,7 +677,12 @@ internal sealed partial class TacticalWorld
                     break;
                 }
 
-                if (Steps(body, held) < state.Min)
+                if (target is null)
+                {
+                    // With nobody in sight there is no range to keep: it stays, and watches where it last saw one.
+                    Face(body, goal);
+                }
+                else if (Steps(body, held) < state.Min)
                 {
                     StepAway(body, held);
                 }

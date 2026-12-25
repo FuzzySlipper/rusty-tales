@@ -53,6 +53,30 @@ public sealed class TacticsBehaviorTests
         Golden.Verify("tactics-ossuary-play.txt", transcript);
     }
 
+    /// <summary>With nobody in sight, whoever holds stays, however near or far the cell is where they last saw a foe, and faces it (#12644).</summary>
+    [Theory]
+    [InlineData(4, 1, Facing.West)]
+    [InlineData(5, 2, Facing.South)]
+    [InlineData(1, 1, Facing.West)]
+    public void WhoeverHoldsStaysWhenItsFoeIsOutOfSight(int seenX, int seenY, Facing faces)
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string behaviors = Path.Combine(modules.Root, "tactics-rules", "behaviors.json");
+        Rewrite(behaviors, "\"sight\": 6,", "\"sight\": 1,");
+        Rewrite(behaviors, "\"start\": \"wait\"", "\"start\": \"keep_off\"");
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Path.Combine(modules.Root, "tactics-crawler"), modules.Root);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        TacticalBody sniper = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["sniper"];
+        long now = runner.State.Clock.ElapsedMs;
+        sniper.Mind = new BehaviorMind { State = "keep_off", SinceMs = now, NextMs = now, Target = "party", Seen = (seenX, seenY), SeenMs = now };
+
+        runner.Execute("wait 1500ms", DeterministicRandom.Shared);
+        Assert.Equal("keep_off", sniper.Mind.State);
+        Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
+    }
+
     [Fact]
     public void ASaveTakenWhileAWardenSearchesResumesExactly()
     {
