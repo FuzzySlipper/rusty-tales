@@ -114,6 +114,9 @@ public sealed class AreaFlowState
     /// <summary>Charges the host has not set off yet.</summary>
     public List<BlastCharge> Charges { get; } = [];
 
+    /// <summary>Charges whose fronts have already struck someone here, kept briefly so leader swaps trade their <see cref="BlastCharge.Struck"/> entries. Not saved.</summary>
+    internal List<(BlastCharge Charge, long SeenMs)> StruckCharges { get; } = [];
+
     /// <summary>The fronts that came to someone since the last step, which does what they do.</summary>
     public List<BlastFront> Fronts { get; } = [];
 

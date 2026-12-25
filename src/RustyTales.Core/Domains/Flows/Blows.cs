@@ -60,6 +60,9 @@ internal static class Blows
 
     private const double MillisecondsPerSecond = 1000;
 
+    /// <summary>How long a struck charge stays tracked so a squad leader swap trades its <see cref="BlastCharge.Struck"/> entries.</summary>
+    private const long ChargeMemoryMs = 30_000;
+
     /// <summary>The <c>blasts</c> block of an area's flows.</summary>
     internal static Field Block { get; } = new(
         "blasts",
@@ -198,6 +201,104 @@ internal static class Blows
         return null;
     }
 
+    /// <summary>
+    /// The player goes on as the companion in the body <paramref name="taken"/>, and whom they were stays in the body
+    /// <paramref name="left"/>: each keeps their own blast hit history, pending fronts, winds and active throw.
+    /// </summary>
+    internal static void Trade(CampaignContext campaign, Definition area, string taken, string left)
+    {
+        if (StateOf(campaign.State).Areas.GetValueOrDefault(area.QualifiedId) is not AreaFlowState state)
+        {
+            return;
+        }
+
+        static string Swap(string occupant, string taken, string left) =>
+            occupant == GridWorld.Party ? left : occupant == taken ? GridWorld.Party : occupant;
+
+        HashSet<BlastCharge> charges = new(ReferenceEqualityComparer.Instance);
+        foreach (BlastCharge charge in state.Charges)
+        {
+            charges.Add(charge);
+        }
+
+        foreach ((BlastCharge charge, _) in state.StruckCharges)
+        {
+            charges.Add(charge);
+        }
+
+        for (int i = 0; i < state.Fronts.Count; i++)
+        {
+            BlastFront front = state.Fronts[i];
+            charges.Add(front.Charge);
+            string swapped = Swap(front.Occupant, taken, left);
+            if (swapped != front.Occupant)
+            {
+                state.Fronts[i] = front with { Occupant = swapped };
+            }
+        }
+
+        for (int i = 0; i < state.Pushes.Count; i++)
+        {
+            BlastPush push = state.Pushes[i];
+            charges.Add(push.Charge);
+            string swapped = Swap(push.Occupant, taken, left);
+            if (swapped != push.Occupant)
+            {
+                state.Pushes[i] = push with { Occupant = swapped };
+            }
+        }
+
+        foreach (BlastCharge charge in charges)
+        {
+            if (charge.Struck.Count == 0)
+            {
+                continue;
+            }
+
+            bool leaderWas = charge.Struck.Remove(GridWorld.Party, out bool leaders);
+            bool companionWas = charge.Struck.Remove(taken, out bool companions);
+            if (leaderWas)
+            {
+                charge.Struck[left] = leaders;
+            }
+
+            if (companionWas)
+            {
+                charge.Struck[GridWorld.Party] = companions;
+            }
+        }
+
+        if (state.Thrown.Count > 0)
+        {
+            bool leaderWas = state.Thrown.Remove(GridWorld.Party, out (double X, double Y) leaders);
+            bool companionWas = state.Thrown.Remove(taken, out (double X, double Y) companions);
+            if (leaderWas)
+            {
+                state.Thrown[left] = leaders;
+            }
+
+            if (companionWas)
+            {
+                state.Thrown[GridWorld.Party] = companions;
+            }
+        }
+    }
+
+    private static void RememberCharge(AreaFlowState state, BlastCharge charge, long nowMs)
+    {
+        state.StruckCharges.RemoveAll(entry => nowMs - entry.SeenMs > ChargeMemoryMs);
+        for (int i = 0; i < state.StruckCharges.Count; i++)
+        {
+            if (ReferenceEquals(state.StruckCharges[i].Charge, charge))
+            {
+                state.StruckCharges[i] = (charge, nowMs);
+                return;
+            }
+        }
+
+        state.StruckCharges.Add((charge, nowMs));
+    }
+
     /// <summary>Does what the fronts do that came to someone since the last step.</summary>
     private static void Strike(CampaignContext context)
     {
@@ -207,28 +308,24 @@ internal static class Blows
             return;
         }
 
-        BlastFront[] fronts = [.. state.Fronts];
+        List<(string Occupant, BlastFront Front)> fronts = [.. state.Fronts.Select(front => (front.Occupant, front))];
         state.Fronts.Clear();
-        foreach (BlastFront front in fronts)
+        foreach ((string who, BlastFront front) in InTurn(context, area, fronts))
         {
-            if (context.Campaign.Ended || context.Campaign.Area != area)
-            {
-                return;
-            }
-
             Definition evt = front.Charge.Event;
             double share = rules.Share(front.Pressure);
-            bool hurts = share > 0, came = front.Charge.Struck.TryGetValue(front.Occupant, out bool hurt);
-            if (Spares(context, front.Charge, front.Occupant) || (hurts ? hurt : came || front.Wind < BlastRules.ThrowingWind))
+            bool hurts = share > 0, came = front.Charge.Struck.TryGetValue(who, out bool hurt);
+            if (Spares(context, front.Charge, who) || (hurts ? hurt : came || front.Wind < BlastRules.ThrowingWind))
             {
                 continue;
             }
 
-            front.Charge.Struck[front.Occupant] = hurts;
-            decimal damage = hurts ? HurtByBlast(context, front.Occupant, evt, share) : 0;
             long now = context.Campaign.Clock.ElapsedMs;
-            context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Pressure, front.Wind, damage, now));
-            context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));
+            front.Charge.Struck[who] = hurts;
+            RememberCharge(state, front.Charge, now);
+            decimal damage = hurts ? HurtByBlast(context, who, evt, share) : 0;
+            context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, who, front.Pressure, front.Wind, damage, now));
+            context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, who, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));
         }
     }
 
