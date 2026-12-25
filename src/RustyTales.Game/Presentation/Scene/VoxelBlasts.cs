@@ -45,23 +45,23 @@ internal sealed class VoxelBlasts : IDisposable
     public void Step(AreaFlowState state, Definition area, float seconds, Action<BlastCharge, Vector3> wentOff)
     {
         _effects.Update(seconds);
-        _arrivals.Step(seconds);
-        foreach (BlastCharge charge in state.Charges)
-        {
-            Vector3 at = charge.At.InEngine();
-            _engine.Blast.Detonate(_blast, at, (float)charge.Kilograms, (float)charge.Smoke);
-            _effects.GoesOff(at, (float)charge.Kilograms);
-            _arrivals.Add(charge, at);
-            wentOff(charge, at);
-        }
-
-        state.Charges.Clear();
-        if (!_arrivals.Any)
+        if (state.Charges.Count == 0 && !_arrivals.Any)
         {
             return;
         }
 
         BlastReadout read = _engine.Blast.Read(_blast);
+        _arrivals.Step(seconds, read.Time, read.DroppedSeconds);
+        foreach (BlastCharge charge in state.Charges)
+        {
+            Vector3 at = charge.At.InEngine();
+            _engine.Blast.Detonate(_blast, at, (float)charge.Kilograms, (float)charge.Smoke);
+            _effects.GoesOff(at, (float)charge.Kilograms);
+            _arrivals.Add(charge, at, read.Time + read.PendingSeconds);
+            wentOff(charge, at);
+        }
+
+        state.Charges.Clear();
         VoxelAreaRenderer.Costs["blast.cells"] = read.Cells;
         VoxelAreaRenderer.Costs["blast.work_ms"] = read.WorkMicroseconds / 1000.0;
         VoxelAreaRenderer.Costs["blast.behind_ms"] = read.PendingSeconds * 1000;

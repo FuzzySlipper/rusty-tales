@@ -7,8 +7,9 @@ namespace RustyTales.Presentation.Scene;
 
 /// <summary>
 /// Whom the fronts of an area's charges come to, and which charge each is of. The Engine runs the air and tells when a front
-/// comes to a place, but not whose it is. So with more than one about, each is followed back the way it came: every cell of
-/// air knows when the front was there. What a front does to someone is for the rules to say, which are told of all.
+/// comes to a place, but not whose it is. So with more than one about, each is followed back the way it came, to where it is
+/// as old as its way from a charge is long: every cell of air knows when the front was there. What a front does to someone is
+/// for the rules to say, which are told of all.
 /// </summary>
 /// <param name="throws">How many times as hard as it would the air drives people.</param>
 /// <param name="voxel">A voxel's edge, in world units.</param>
@@ -22,8 +23,12 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
     /// <summary>World units a second of a change that is worth telling the rules.</summary>
     private const float LeastPush = 0.01f;
 
-    /// <summary>World units a second a front runs at the least.</summary>
+    /// <summary>
+    /// World units a second a front runs, and the seconds it may be off that, since a strong one is faster. The Engine tells two
+    /// at one place apart from a quarter of a second on.
+    /// </summary>
     private const float SoundSpeed = 340f;
+    private const float Off = 0.05f;
 
     /// <summary>Seconds that a front may seem to come sooner to a cell than to the one it came from, and those it takes across one at the most.</summary>
     private const float Slack = 0.005f;
@@ -43,13 +48,18 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
     private readonly List<Charge> _charges = [];
     private readonly Dictionary<string, Person> _people = new(StringComparer.Ordinal);
 
-    /// <summary>A charge that went off, how long ago, and whom its front has come to.</summary>
-    private sealed class Charge(BlastCharge what, Vector3 at)
+    /// <summary>When the air is, in its own seconds: it is worked out beside the game and may be behind it.</summary>
+    private double _now;
+    private double _dropped;
+
+    /// <summary>A charge, when the air lets it go off, how long the game has known of it, and whom its front has come to.</summary>
+    private sealed class Charge(BlastCharge what, Vector3 at, double goesOff)
     {
         public BlastCharge What { get; } = what;
         public Vector3 At { get; } = at;
-        public HashSet<string> CameTo { get; } = new(StringComparer.Ordinal);
+        public double GoesOff { get; set; } = goesOff;
         public float Age { get; set; }
+        public HashSet<string> CameTo { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed class Person
@@ -66,14 +76,20 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
     /// <summary>Whether a charge may still come to someone.</summary>
     public bool Any => _charges.Count > 0;
 
-    public void Add(BlastCharge charge, Vector3 at) => _charges.Add(new Charge(charge, at));
+    /// <param name="goesOff">When, by the air's own time: after all that it has yet to work out.</param>
+    public void Add(BlastCharge charge, Vector3 at, double goesOff) => _charges.Add(new Charge(charge, at, goesOff));
 
-    public void Step(float seconds)
+    /// <param name="now">The air's own time.</param>
+    /// <param name="dropped">What it left out so far because it could not keep up, which brings nearer what it has yet to come to.</param>
+    public void Step(float seconds, double now, double dropped)
     {
         foreach (Charge charge in _charges)
         {
             charge.Age += seconds;
+            charge.GoesOff -= charge.GoesOff > _now ? dropped - _dropped : 0;
         }
+
+        (_now, _dropped) = (now, dropped);
     }
 
     /// <summary>Tells the state's fronts and pushes what comes to someone whose chest is at a point.</summary>
@@ -126,8 +142,9 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
 
     /// <summary>
     /// The charge of the front that came to a place so many seconds ago, or null for an echo. It is followed from cell to cell
-    /// to where it was before, never through what is solid. Where another front has gone over its trail since, it is of the
-    /// next charge that nothing stands before.
+    /// to where it was before, never through what is solid, until it is at a place that a charge's front had to come to just
+    /// then, with nothing solid between. A charge has one front, so none whose own has come to someone counts for them again,
+    /// however near it is.
     /// </summary>
     private Charge? Whence(string who, Vector3 place, float since, float cell)
     {
@@ -139,9 +156,16 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
         for (int looked = 0; looked < MostCells && trail.TryDequeue(out var here, out _); looked++)
         {
             Vector3 at = Place(here.At);
-            if (Next(who, _charges.Where(charge => Beside(charge.At - at, cell)), at) is Charge found)
+            Charge? source = _charges
+                .Where(charge => !charge.CameTo.Contains(who))
+                .Select(charge => (Charge: charge, Off: Math.Abs(_now - charge.GoesOff - here.Since - (Vector3.Distance(charge.At, at) / SoundSpeed))))
+                .Where(match => match.Off <= Off)
+                .OrderBy(match => match.Off)
+                .Select(match => match.Charge)
+                .FirstOrDefault(charge => Sees(at, charge.At));
+            if (source is not null)
             {
-                return found;
+                return source;
             }
 
             for (int way = 0; way < Ways.Length; way++)
@@ -164,23 +188,19 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
             }
         }
 
-        return Next(who, _charges.Where(charge => !charge.CameTo.Contains(who)), place);
+        return null;
 
         Vector3 Place((int X, int Y, int Z) at) => place + (new Vector3(at.X, at.Y, at.Z) * cell);
         static (int X, int Y, int Z) Beyond((int X, int Y, int Z) at, int way) => (at.X + Ways[way].X, at.Y + Ways[way].Y, at.Z + Ways[way].Z);
-        static bool Beside(Vector3 off, float cell) => Math.Max(Math.Abs(off.X), Math.Max(Math.Abs(off.Y), Math.Abs(off.Z))) <= cell;
     }
 
-    /// <summary>Of some charges the one that comes next to someone and has nothing solid between it and a place.</summary>
-    private Charge? Next(string who, IEnumerable<Charge> charges, Vector3 place) => charges
-        .OrderBy(charge => charge.CameTo.Contains(who))
-        .ThenBy(charge => (Vector3.Distance(charge.At, place) / SoundSpeed) - charge.Age)
-        .FirstOrDefault(charge =>
-        {
-            int steps = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(charge.At, place) / voxel));
-            Vector3[] line = [.. Enumerable.Range(1, steps).Select(step => Vector3.Lerp(place, charge.At, (float)step / steps))];
-            return Open(blasts.Sample(new BlastSampleRequest(blast, line)).Span);
-        });
+    /// <summary>Whether nothing solid stands between two places.</summary>
+    private bool Sees(Vector3 from, Vector3 to)
+    {
+        int steps = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(from, to) / voxel));
+        Vector3[] line = [.. Enumerable.Range(1, steps).Select(step => Vector3.Lerp(from, to, (float)step / steps))];
+        return Open(blasts.Sample(new BlastSampleRequest(blast, line)).Span);
+    }
 
     private static bool Open(ReadOnlySpan<BlastSample> samples)
     {
