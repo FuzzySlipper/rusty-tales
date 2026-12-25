@@ -85,6 +85,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private ulong _sparks;
     private float _sinceListened = ListenSeconds;
     private float _rain;
+    private bool _reading = true;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
@@ -138,6 +139,10 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
                 {
                     engine.Smoke.Puff(new SmokePuffsRequest(_place, UnpackAir(air, left)));
                 }
+                else
+                {
+                    kept.Air = null;
+                }
             }
         }
 
@@ -152,7 +157,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
     public string Area => _definition.QualifiedId;
 
-    public bool Pending { get; private set; } = true;
+    /// <summary>Once its rooms were read they are known, whatever is changed in them later.</summary>
+    public bool Pending => _reading = _reading && _engine.VoxelPlace.Read(_place).Pending;
 
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }
@@ -193,7 +199,6 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public void Step(float seconds)
     {
         _state.Keep ??= Keep;
-        Pending = Pending && _engine.VoxelPlace.Read(_place).Pending;
         _matters.Follow();
         if (_told != _matters.Count)
         {
