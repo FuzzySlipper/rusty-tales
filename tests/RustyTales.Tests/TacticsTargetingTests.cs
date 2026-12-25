@@ -1,12 +1,16 @@
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Scene;
 using RustyTales.Sdk;
 
 namespace RustyTales.Tests;
@@ -132,6 +136,18 @@ public sealed class TacticsTargetingTests
         SightLine walled = world.Trace(new WorldPoint("tactics-crawler:crypt", 2, 1), new WorldPoint("tactics-crawler:crypt", 2, 0));
         Assert.True(walled.Blocked);
         Assert.Empty(walled.Points);
+    }
+
+    /// <summary>In cells, a hit on the party is shown in the cell before it, or on its own side of the wall it faces (#12637).</summary>
+    [Fact]
+    public void AHitOnThePartyIsShownBeforeTheWallItFaces()
+    {
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);
+        Definition crypt = runner.Rules.Find(DefinitionTypes.Area, "tactics-crawler:crypt", out _)!;
+        Vector3 eye = new(2.5f, 0.6f, 1.5f);
+        const float ahead = 1.2f, offWall = 0.15f;
+        Assert.Equal(eye.X + ahead, TacticalFigures.StruckAt(runner, crypt, eye, Vector3.UnitX).X, 0.01f);
+        Assert.Equal(1 + offWall, TacticalFigures.StruckAt(runner, crypt, eye, -Vector3.UnitZ).Z, 0.01f);
     }
 
     [Fact]
