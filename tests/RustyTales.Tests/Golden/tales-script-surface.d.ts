@@ -2298,7 +2298,7 @@ declare function pools_of(member: string): readonly (ResourcePoolInfo)[];
 declare function formation(): FormationInfo | null;
 /** Returns the current tactical area's party pose and active bodies (faction, cell/pos/yaw, distance, LOS visibility, light_level, standing counts, member character IDs), or null outside a tactical area. */
 declare function tactics(): TacticalAreaInfo | null;
-/** Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, active place_mesh lights, and party torches/lighting spells). */
+/** Returns the computed illumination level in [0, 1] at world/grid position (x, y) in the current area (combining ambient light, the area's lamps that are on, and party torches/lighting spells). */
 declare function light_at(x: number, y: number): number;
 /** Returns walkable, open cells in the current area whose centers fall within [min_dist, max_dist] of (x, y), sorted deterministically by (distance, cell_y, cell_x). Optionally require out-of-LOS from (x, y) (default false) and exclude cells occupied by standing bodies/actors/blocking objects (default true). */
 declare function find_open_cells(x: number, y: number, min_dist: number, max_dist: number, require_out_of_los?: boolean, exclude_occupied?: boolean): readonly (OpenCell)[];
