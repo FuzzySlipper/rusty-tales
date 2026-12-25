@@ -13,6 +13,7 @@ using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 using Xunit;
 using BlastCharge = RustyTales.Core.Domains.Flows.BlastCharge;
+using BlastFront = RustyTales.Core.Domains.Flows.BlastFront;
 
 namespace RustyTales.Tests;
 
@@ -144,10 +145,86 @@ public sealed class BlastLeaderSwapTests
             Assert.Equal(40m, runner.State.Party[1].Tracks["hp"].Current);
         });
 
-    private static BlastCharge SetOffShell(CampaignRunner runner, AreaFlowState state)
+    [Fact]
+    public void ManualLeadSwapPreservesHitsSelfImmunityForOriginatingPerson() => Play(
+        adaHp: 100,
+        (runner, state) =>
+        {
+            string adaCompId = TacticsArea.CompanionBodyId(runner.State.Party[0].Id);
+            string beaCompId = TacticsArea.CompanionBodyId(runner.State.Party[1].Id);
+
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+            (pose.X, pose.Y, pose.Z) = (4.0, 4.0, 0.0);
+            TacticalBody beaBody = BodyOf(runner, beaCompId);
+            beaBody.SetWorldPose(4.0, 7.0, 0.0, 90.0);
+
+            // Ada ("party", body ID "squad") triggers a hits_self=false blast with no explicit origin;
+            // the host drains state.Charges before lead 2 runs.
+            BlastCharge selfSafe = SetOffEvent(runner, state, "bunker:self_safe");
+            Assert.Equal("squad", selfSafe.By);
+
+            // Swap lead to Bea WHILE the host holds the charge and BEFORE fronts/pushes arrive.
+            runner.Execute("lead 2", DeterministicRandom.Shared);
+            Assert.Equal(runner.State.Party[1].Id, TacticsDomain.ActiveLeader(runner.State)?.Id);
+
+            // Now fronts and pushes arrive for Ada (adaCompId) and Bea ("party").
+            state.Fronts.Add(new BlastFront(adaCompId, selfSafe, 60, 35));
+            state.Fronts.Add(new BlastFront(GridWorld.Party, selfSafe, 35, 25));
+            state.Pushes.Add(new BlastPush(adaCompId, selfSafe, 4, 0));
+            state.Pushes.Add(new BlastPush(GridWorld.Party, selfSafe, 0, 3.5));
+
+            (double beaX0, double beaY0) = (pose.X, pose.Y);
+            TacticalBody adaBody = BodyOf(runner, adaCompId);
+            (double adaX0, double adaY0) = (adaBody.WorldX!.Value, adaBody.WorldY!.Value);
+
+            List<BlastHitFact> hits = [.. Advance(runner, 900).OfType<BlastHitFact>()];
+
+            // Ada stays spared (100 HP, stationary); Bea takes her own 30 damage and slides south.
+            BlastHitFact hit = Assert.Single(hits);
+            Assert.Equal(GridWorld.Party, hit.Body);
+            Assert.Equal(30m, hit.Damage);
+            Assert.Equal(100m, runner.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(70m, runner.State.Party[1].Tracks["hp"].Current);
+            Assert.Equal(adaX0, adaBody.WorldX!.Value, 3);
+            Assert.Equal(adaY0, adaBody.WorldY!.Value, 3);
+            Assert.InRange(pose.Y - beaY0, 0.3, 4.0);
+            Assert.InRange(Math.Abs(pose.X - beaX0), 0.0, 0.1);
+
+            // Also test queuing fronts/pushes BEFORE lead 1 swaps back (Bea sets off a self_safe blast, then lead 1 swaps to Ada).
+            BlastCharge beaSafe = SetOffEvent(runner, state, "bunker:self_safe");
+            state.Fronts.Add(new BlastFront(GridWorld.Party, beaSafe, 60, 35));
+            state.Fronts.Add(new BlastFront(adaCompId, beaSafe, 35, 25));
+            state.Pushes.Add(new BlastPush(GridWorld.Party, beaSafe, 0, 3.5));
+            state.Pushes.Add(new BlastPush(adaCompId, beaSafe, 4, 0));
+
+            runner.Execute("lead 1", DeterministicRandom.Shared);
+            Assert.Equal(runner.State.Party[0].Id, TacticsDomain.ActiveLeader(runner.State)?.Id);
+
+            (double adaX1, double adaY1) = (pose.X, pose.Y);
+            TacticalBody beaAfter = BodyOf(runner, beaCompId);
+            (double beaX1, double beaY1) = (beaAfter.WorldX!.Value, beaAfter.WorldY!.Value);
+
+            List<BlastHitFact> hits2 = [.. Advance(runner, 900).OfType<BlastHitFact>()];
+
+            // Bea stays spared (70 HP, stationary); Ada (now "party") takes 30 damage and slides east.
+            BlastHitFact hit2 = Assert.Single(hits2);
+            Assert.Equal(GridWorld.Party, hit2.Body);
+            Assert.Equal(30m, hit2.Damage);
+            Assert.Equal(70m, runner.State.Party[0].Tracks["hp"].Current);
+            Assert.Equal(70m, runner.State.Party[1].Tracks["hp"].Current);
+            Assert.Equal(beaX1, beaAfter.WorldX!.Value, 3);
+            Assert.Equal(beaY1, beaAfter.WorldY!.Value, 3);
+            Assert.InRange(pose.X - adaX1, 0.3, 4.0);
+            Assert.InRange(Math.Abs(pose.Y - adaY1), 0.0, 0.1);
+        });
+
+    private static BlastCharge SetOffShell(CampaignRunner runner, AreaFlowState state) =>
+        SetOffEvent(runner, state, "bunker:shell");
+
+    private static BlastCharge SetOffEvent(CampaignRunner runner, AreaFlowState state, string eventId)
     {
         RuleSet rules = runner.Rules;
-        Definition shell = rules.Find(DefinitionTypes.Event, "bunker:shell", out _)!;
+        Definition shell = rules.Find(DefinitionTypes.Event, eventId, out _)!;
         runner.RunEvent(shell, DeterministicRandom.Shared);
         BlastCharge charge = state.Charges[^1];
         // Mimic VoxelBlasts.Step draining state.Charges once detonated on the Engine.
@@ -231,6 +308,7 @@ public sealed class BlastLeaderSwapTests
                 "entries": { "start": { "at": [4, 4], "pos": [4.0, 4.0, 0], "facing": "east", "yaw": 90 } }
               },
               { "type": "event", "id": "shell", "kind": "blast", "origin": [2.0, 4.0, 1.0], "radius": 6, "damage": "60", "charge": { "kilograms": 0.5 } },
+              { "type": "event", "id": "self_safe", "kind": "blast", "hits_self": false, "radius": 6, "damage": "60", "charge": { "kilograms": 0.5 } },
               { "type": "tactical_behavior", "id": "stays", "name": "Stays", "think_ms": 200, "sight": 1, "start": "stay", "states": { "stay": { "do": "patrol" } } },
               { "type": "tactics", "id": "bay_tactics", "area": "bay", "companions": { "enabled": true, "body": "trooper", "default_behavior": "stays", "slots": [[0, 3]] }, "bodies": [
                 { "id": "squad", "body": "trooper", "party": true }

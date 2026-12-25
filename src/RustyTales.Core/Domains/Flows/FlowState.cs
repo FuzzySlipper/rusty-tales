@@ -38,6 +38,9 @@ public sealed record FireBurst(FlowBox Box, double Heat, double Seconds, ulong S
 /// <param name="Seed">What the host throws it about by.</param>
 public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, double Kilograms, double Smoke, double Lights, ulong Seed)
 {
+    /// <summary>The occupant ID spared when <c>hits_self</c> is false, traded across squad leader swaps so immunity stays with the originating person.</summary>
+    internal string? SelfOccupant { get; set; } = By;
+
     /// <summary>Whom it came to, by the ID the world knows them by, and whether it hurt them: what comes to them after that is its echo.</summary>
     internal Dictionary<string, bool> Struck { get; } = new(StringComparer.Ordinal);
 
