@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
@@ -528,7 +529,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                     continue;
                 }
 
-                if (ReadPlacedBody(entry.Name, entry.Value, placement, path, context) is TacticalBody body)
+                if (ReadPlacedBody(entry.Name, entry.Value, placement, ContinuousAreaConfig.IsContinuous(setup.Area as Definition), path, context) is TacticalBody body)
                 {
                     bodies[body.Id] = body;
                 }
@@ -563,13 +564,14 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                 continue;
             }
 
-            if (TacticsArea.Find(context.Definitions, area)?.ResolvePlacement(id, state) is not BodyPlacement placement)
+            TacticsArea? setup = TacticsArea.Find(context.Definitions, area);
+            if (setup?.ResolvePlacement(id, state) is not BodyPlacement placement)
             {
                 context.Dropped(path, $"The tactics for '{area}' no longer place a body '{id}'; the fallen one is left out.");
                 continue;
             }
 
-            if (ReadPlacedBody(id, entry.GetProperty("body"), placement, $"{path}.body", context) is TacticalBody body)
+            if (ReadPlacedBody(id, entry.GetProperty("body"), placement, ContinuousAreaConfig.IsContinuous(setup.Area as Definition), $"{path}.body", context) is TacticalBody body)
             {
                 state.Fallen.Add(new FallenBody(area, body, entry.GetProperty("name").GetString()!, entry.GetProperty("expires_at_ms").GetInt64()));
             }
@@ -603,14 +605,14 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
         return body;
     }
 
-    private static TacticalBody? ReadPlacedBody(string id, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
+    private static TacticalBody? ReadPlacedBody(string id, JsonElement json, BodyPlacement placement, bool continuous, string path, StateReadContext context)
     {
         if (ReadBody(id, json, path, context) is not TacticalBody body)
         {
             return null;
         }
 
-        KeepMind(body, placement, path, context);
+        KeepMind(body, placement, continuous, path, context);
         ReadMembers(body, json, placement, path, context);
         ReadBodyContinuous(body, json);
         return body;

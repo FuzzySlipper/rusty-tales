@@ -370,6 +370,76 @@ public sealed class FireteamCompanionTests
             .Replace("\"sight\": 16,\n        \"view\": \"around\",\n        \"start\": \"chase\"", "\"sight\": 3,\n        \"view\": \"around\",\n        \"start\": \"chase\"", StringComparison.Ordinal)
             .Replace("\"do\": \"chase\",\n        \"act\": \"imp_claw\"", "\"do\": \"hold_range\", \"min\": 2, \"max\": 4", StringComparison.Ordinal));
 
+    /// <summary>Companions running the built-in follow behavior save and reload with zero dropped-mind warnings and identical save JSON (#12674).</summary>
+    [Fact]
+    public void DefaultFollowCompanionSavesAndLoadsWithoutWarning()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteFireteamFixture(scratch, withEnemy: true);
+        string campPath = Path.Combine(campDir, "defs.json");
+        string before = File.ReadAllText(campPath);
+        string withoutDefault = before.Replace("      \"default_behavior\": \"ft-rules:fireteam_ai\",\n", string.Empty, StringComparison.Ordinal);
+        Assert.NotEqual(before, withoutDefault);
+        File.WriteAllText(campPath, withoutDefault);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = StartCampaign(set, 42, new EngineSpatialBackend(engine.Spatial));
+            string saved;
+            string bravoId;
+            string? rememberedTarget;
+            (int X, int Y)? rememberedSeen;
+            try
+            {
+                runner.Execute("wait 300ms", DeterministicRandom.Shared);
+                bravoId = Companion(runner, 1);
+                TacticalBody bravo = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId][bravoId];
+                Assert.NotNull(bravo.Mind);
+                Assert.Equal("follow", bravo.Mind!.State);
+                rememberedTarget = bravo.Mind.Target;
+                rememberedSeen = bravo.Mind.Seen;
+                saved = SaveFile.ToJson(runner.State, set);
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+
+            List<ModuleDiagnostic> problems = [], warnings = [];
+            CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "save.json", set, problems, warnings);
+            Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(p => p.Message)));
+            Assert.Empty(warnings);
+
+            TacticalBody loadedBravo = TacticsDomain.StateOf(loaded!.Domains).Areas[loaded.Area.QualifiedId][bravoId];
+            Assert.NotNull(loadedBravo.Mind);
+            Assert.Equal("follow", loadedBravo.Mind!.State);
+            Assert.Equal(rememberedTarget, loadedBravo.Mind.Target);
+            Assert.Equal(rememberedSeen, loadedBravo.Mind.Seen);
+            Assert.Equal(saved, SaveFile.ToJson(loaded, set));
+
+            // A stale non-follow state on a companion without default_behavior is still dropped with a warning.
+            JsonNode mutated = JsonNode.Parse(saved)!;
+            JsonObject bravoEntry = Assert.Single(Within(mutated), node => node.ContainsKey(bravoId))[bravoId]!.AsObject();
+            bravoEntry["mind"]!["state"] = "stale_state";
+            List<ModuleDiagnostic> staleProblems = [], staleWarnings = [];
+            CampaignState? staleLoaded = SaveFile.Read(Encoding.UTF8.GetBytes(mutated.ToJsonString()), "stale.json", set, staleProblems, staleWarnings);
+            Assert.True(staleLoaded is not null && staleProblems.Count == 0, string.Join("\n", staleProblems.Select(p => p.Message)));
+            Assert.Single(staleWarnings);
+            Assert.Null(TacticsDomain.StateOf(staleLoaded!.Domains).Areas[staleLoaded.Area.QualifiedId][bravoId].Mind);
+
+            static IEnumerable<JsonObject> Within(JsonNode? node) => node switch
+            {
+                JsonObject fields => fields.SelectMany(field => Within(field.Value)).Prepend(fields),
+                JsonArray items => items.SelectMany(Within),
+                _ => [],
+            };
+        });
+    }
+
     private static void WithFireteam(Action<CampaignRunner, ModuleSet> run, Func<string, string>? rewrite = null)
     {
         using TempModules scratch = new();

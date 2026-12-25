@@ -1386,8 +1386,10 @@ internal sealed partial class TacticalWorld
         }
     }
 
+    internal const string DefaultCompanionStateName = "follow";
+
     private static readonly BehaviorState DefaultCompanionState = new(
-        Name: "follow",
+        Name: DefaultCompanionStateName,
         Do: "follow_party",
         Act: null,
         Min: 2,
@@ -1406,7 +1408,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Built-in default fireteam AI for party-backed companions when no explicit <c>default_behavior</c> is authored.</summary>
     private void ThinkDefaultCompanion(TacticalBody body)
     {
-        BehaviorMind mind = body.Mind ??= new BehaviorMind { State = "follow", SinceMs = NowMs, NextMs = NowMs };
+        BehaviorMind mind = body.Mind ??= new BehaviorMind { State = DefaultCompanionStateName, SinceMs = NowMs, NextMs = NowMs };
         if (NowMs < mind.NextMs)
         {
             return;
