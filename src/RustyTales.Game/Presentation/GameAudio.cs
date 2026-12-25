@@ -224,18 +224,18 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         UpdatePrefabSpatialVoices(set, runner, area);
-        UpdateFlowVoices(rules, set, area, runner.Flows is VoxelFlows flows && flows.Area == areaKey ? flows.Heard : [], seconds);
+        UpdateFlowVoices(rules, set, runner.Flows is VoxelFlows flows && flows.Area == areaKey ? flows.Heard : [], seconds);
     }
 
     /// <summary>Lets the loops of smoke, water and fire come, go and change softly: a level that jumps clicks.</summary>
-    private void UpdateFlowVoices(RuleSet rules, ModuleSet set, Definition area, IReadOnlyList<(FlowLoop Loop, float Loudness)> heard, float seconds)
+    private void UpdateFlowVoices(RuleSet rules, ModuleSet set, IReadOnlyList<(FlowLoop Loop, float Loudness)> heard, float seconds)
     {
         const float fadeSeconds = 0.6f, leastStep = 0.01f;
         foreach ((FlowLoop loop, float loudness) in heard)
         {
             if (!_flowVoices.ContainsKey(loop)
                 && loudness > 0
-                && (rules.Find(DefinitionTypes.SoundBank, loop.Sound.Id, out _, area.Module) ?? rules.Find(DefinitionTypes.Asset, loop.Sound.Id, out _, area.Module)) is Definition sound
+                && rules.FindSound(loop.Sound.Id, null, out _) is Definition sound
                 && ResolveLooping(set, sound, AudioBus.Ambient, (float)loop.Sound.Volume, (float)loop.Sound.Pitch) is var (clip, bus, volume, pitch))
             {
                 AudioSourceDescriptor source = SpatialSource(clip, bus, volume, pitch * Detune(), loop.At, MathF.Max(1, (float)loop.Sound.Range), RolloffOf(loop.Sound.Rolloff), AcousticsOf(loop.Sound.Acoustics));

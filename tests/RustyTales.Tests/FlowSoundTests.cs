@@ -37,11 +37,13 @@ public sealed class FlowSoundTests
         command("to-loft", () => { op({ op: "apply", do: { op: "teleport_party", area: "mill:loft", at: [0, 0], facing: "east" } }); });
         """;
 
-    private static string Write(TempModules scratch, string flows = Flows)
+    private const string Campaign = """{ "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 }, "starting_party": ["hero"], "start": { "area": "pit", "entry": "start" } }""";
+
+    private static string Write(TempModules scratch, string flows = Flows, string kind = "campaign")
     {
-        string dir = scratch.Manifest("mill", """
+        string dir = scratch.Manifest("mill", $$"""
             {
-              "format": 1, "id": "mill", "kind": "campaign", "version": "0.1.0", "title": "Mill", "provenance": "Test.",
+              "format": 1, "id": "mill", "kind": "{{kind}}", "version": "0.1.0", "title": "Mill", "provenance": "Test.",
               "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
               "scripts": { "files": ["scripts/main.ts"] }
             }
@@ -62,7 +64,7 @@ public sealed class FlowSoundTests
                 "map": ["+--+--+--+--+--+--+", "|                 |", "+--+--+--+--+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
               { "type": "area", "id": "loft", "name": "Loft", "renderer": "voxels", "clock": { "mode": "real_time" }, "voxels": {{voxels}},
                 "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } },
-              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 }, "starting_party": ["hero"], "start": { "area": "pit", "entry": "start" } }
+              {{(kind == "campaign" ? Campaign : """{ "type": "asset", "id": "gust", "media": "audio", "file": "quiet.wav" }""")}}
             ]
             """);
         scratch.Write("mill/scripts/main.ts", Script);
@@ -76,7 +78,7 @@ public sealed class FlowSoundTests
     {
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
         RuleSet rules = set.Rules!;
-        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single(one => one.Module == "mill");
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single(one => one.Id == "run");
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1));
         runner.Begin(DeterministicRandom.Shared);
         return runner;
@@ -98,9 +100,67 @@ public sealed class FlowSoundTests
         foreach (CampaignState state in (CampaignState[])[runner.State, loaded])
         {
             Assert.Equal(
-                [new FlowSound("roar", 0.6, 1, 12, "linear_db", null), new FlowSound("mill:roar", 0.85, 1.5, 8, null, "dry")],
+                [new FlowSound("mill:roar", 0.6, 1, 12, "linear_db", null), new FlowSound("mill:roar", 0.85, 1.5, 8, null, "dry")],
                 FlowsDomain.StateOf(state.Domains).SourcesIn(state.Area).Select(source => source.Sound));
         }
+    }
+
+    /// <summary>The mill has a clip "roar" and a sound_bank "splash", and the campaign of the tower beside it a clip of each name.</summary>
+    [Fact]
+    public void ASoundIsOfTheModuleThatNamedIt()
+    {
+        using TempModules scratch = new();
+        Write(scratch, kind: "extension");
+        string tower = scratch.Manifest("tower", """
+            {
+              "format": 1, "id": "tower", "kind": "campaign", "version": "0.1.0", "title": "Tower", "provenance": "Test.",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }, { "id": "mill", "version": "^0.1.0" }], "scripts": { "files": ["scripts/main.ts"] }
+            }
+            """);
+        File.WriteAllBytes(Path.Combine(tower, "quiet.wav"), TestFiles.QuietWav());
+        scratch.Write("tower/all.json", $$"""
+            [
+              {{Campaign.Replace("\"hero\"", "\"mill:hero\"", StringComparison.Ordinal).Replace("\"pit\"", "\"mill:pit\"", StringComparison.Ordinal)}},
+              { "type": "asset", "id": "roar", "media": "audio", "file": "quiet.wav" },
+              { "type": "asset", "id": "splash", "media": "audio", "file": "quiet.wav" },
+              { "type": "event", "id": "bell_rings", "kind": "set_flows", "area": "mill:pit",
+                "smoke": [{ "id": "boiler", "sound": { "sound": "mill:splash" } }, { "id": "bell", "pos": [1.5, 0.5, 0.5], "sound": { "sound": "splash" } }],
+                "fire": [{ "id": "jet", "pos": [4.5, 0.5, 0.5], "sound": { "sound": "roar" } }] },
+              { "type": "patch", "id": "stack", "target_type": "area", "target": "mill:loft", "set": {
+                "flows": { "smoke": { "sources": [{ "id": "stack", "pos": [0.5, 0.5, 0.5], "sound": { "sound": "roar" } }] }, "fire": { "sound": { "sound": "splash" } } }
+              } }
+            ]
+            """);
+        const string script = """
+            command("own-splash", () => { op({ op: "set_smoke", id: "boiler", sound: { sound: "splash" } }); });
+            command("their-drop", () => { op({ op: "set_smoke", id: "boiler", sound: { sound: "drop" } }); });
+            command("no-clang", () => { op({ op: "set_smoke", id: "boiler", sound: { sound: "clang" } }); });
+            """;
+        scratch.Write("tower/scripts/main.ts", script);
+        scratch.Write("tower/scripts/out/main.js", script);
+        ModuleSet set = ModuleLoader.Load(tower, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        CampaignRunner runner = Start(set);
+        RuleSet rules = set.Rules!;
+
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "tower:bell_rings", out _)!, DeterministicRandom.Shared);
+        Assert.Equal(["bell tower:splash", "boiler mill:splash", "jet tower:roar"], Heard(runner.State));
+        List<ModuleDiagnostic> problems = [];
+        Assert.Equal(["bell tower:splash", "boiler mill:splash", "jet tower:roar"], Heard(SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems)!));
+
+        runner.Execute("own-splash", DeterministicRandom.Shared);
+        Assert.Contains("boiler tower:splash", Heard(runner.State));
+        Assert.Contains(runner.Execute("no-clang", DeterministicRandom.Shared), fact => fact.Describe().Contains("no audio asset or sound_bank 'clang'", StringComparison.Ordinal));
+        runner.Execute("their-drop", DeterministicRandom.Shared);
+        Assert.Contains("boiler mill:drop", Heard(runner.State));
+
+        AreaFlows loft = AreaFlows.Of(rules.Find(DefinitionTypes.Area, "mill:loft", out _)!)!;
+        Assert.Equal(("tower:roar", "tower:splash"), (loft.SmokeSources[0].Sound!.Id, loft.Fire!.Sound!.Id));
+
+        // What is played for a name is that module's too, though only the mill has a sound_bank so called.
+        Assert.Equal(DefinitionTypes.Asset, rules.FindSound("tower:splash", null, out _)!.Type);
+        Assert.Equal(DefinitionTypes.SoundBank, rules.FindSound("mill:splash", null, out _)!.Type);
+
+        static List<string> Heard(CampaignState state) => [.. FlowsDomain.StateOf(state.Domains).SourcesIn(state.Area).Select(source => $"{source.Id} {source.Sound!.Id}")];
     }
 
     [Theory]
@@ -163,7 +223,7 @@ public sealed class FlowSoundTests
     [Fact]
     public void NoiseInManyPlacesIsHeardFromTheLoudestFewThatKeepTheirPlace()
     {
-        FlowNoise noise = new("fire", new FlowSound("roar", 1, 1, 8, null, null), full: 100);
+        FlowNoise noise = new("fire", new FlowSound("mill:roar", 1, 1, 60, null, null), full: 100);
         (Vector3 At, float Power)[] crate = [(new(10, 0, 0), 20), (new(11, 0, 0), 5)];
         (FlowLoop Loop, float Loudness) alone = Assert.Single(noise.Gather(crate, Vector3.Zero));
         Assert.Equal((new Vector3(10.2f, 0, 0), 0.5f), (alone.Loop.At, alone.Loudness));
@@ -173,11 +233,26 @@ public sealed class FlowSoundTests
         Assert.Equal((alone.Loop, 0.6f), grown);
 
         // It moves on, and many more burn: the loudest from where one stands, no louder than the sound says.
-        List<(FlowLoop Loop, float Loudness)> many = [.. noise.Gather([(new(13, 0, 0), 900), .. Enumerable.Range(1, 9).Select(i => (new Vector3(0, 0, i * 10), 90f))], Vector3.Zero)];
+        List<(FlowLoop Loop, float Loudness)> many = [.. noise.Gather([(new(13, 0, 0), 900), .. Enumerable.Range(1, 9).Select(i => (new Vector3(0, 0, i * 10), 36f))], Vector3.Zero)];
         Assert.Equal(FlowNoise.Most, many.Count);
         Assert.Equal((new Vector3(13, 0, 0), 1f), (many[0].Loop.At, many[0].Loudness));
         Assert.Equal([10, 20, 30], many.Skip(1).Select(one => one.Loop.At.Z));
         Assert.Empty(noise.Gather([], Vector3.Zero));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("linear_db")]
+    public void ALoudNoiseTooFarToHearTakesNoLoopFromAQuietOneThatIsNear(string? rolloff)
+    {
+        (Vector3 At, float Power)[] around(float far) => [(new(far, 0, 0), 1000), (new(-far, 0, 0), 1000), (new(0, 0, far), 1000), (new(0, 0, -far), 1000)];
+        (Vector3 At, float Power) near = (new(0, 4, 0), 25);
+        FlowNoise noise = new("fall", new FlowSound("mill:roar", 1, 1, 8, rolloff, null), full: 100);
+        Assert.Equal((near.At, 0.5f), Assert.Single(noise.Gather([.. around(10), near], Vector3.Zero).Select(one => (one.Loop.At, one.Loudness))));
+
+        // Just within range they are fainter than it, and it stays while three of them join.
+        List<(FlowLoop Loop, float Loudness)> heard = [.. noise.Gather([.. around(7.5f), near], Vector3.Zero)];
+        Assert.Equal((FlowNoise.Most, near.At), (heard.Count, heard[0].Loop.At));
     }
 
     [Fact]

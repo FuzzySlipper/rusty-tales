@@ -23,6 +23,12 @@ internal sealed class FlowNoise(string name, FlowSound sound, float full)
     /// <summary>How far its middle may go from the loop before that is let go and another begins.</summary>
     private const float Strays = 1.5f;
 
+    /// <summary>Within this many units of it, or half its range if that is less, the Engine plays a loop as loud as it is.</summary>
+    private const float Near = 1f;
+
+    /// <summary>The decades by which one with the "linear_db" rolloff is quieter just within its range.</summary>
+    private const float Decades = 3f;
+
     private List<FlowLoop> _loops = [];
 
     /// <summary>Where it is heard from <paramref name="ear"/>, and which share of the sound's volume each place has.</summary>
@@ -44,12 +50,20 @@ internal sealed class FlowNoise(string name, FlowSound sound, float full)
             places.Add((new FlowLoop(name, sound, middle), power));
         }
 
-        places = [.. places.OrderByDescending(place => Heard((place.Loop.At, place.Power))).Take(Most)];
+        // One out of range is silent, however loud it is there, and must not take a loop from one that is not.
+        places = [.. places.Where(place => Heard((place.Loop.At, place.Power)) > 0).OrderByDescending(place => Heard((place.Loop.At, place.Power))).Take(Most)];
         _loops = [.. places.Select(place => place.Loop)];
-        return places.Select(place => (place.Loop, MathF.Sqrt(Math.Min(1, place.Power / full))));
+        return places.Select(place => (place.Loop, Loudness(place.Power)));
 
-        // Everything nearer than a unit is as loud as at one.
-        float Heard((Vector3 At, float Power) noise) => noise.Power / Math.Max(1, Vector3.DistanceSquared(noise.At, ear));
+        float Loudness(float power) => MathF.Sqrt(Math.Min(1, power / full));
+
+        // As the Engine plays it from there.
+        float Heard((Vector3 At, float Power) noise)
+        {
+            float range = Math.Max(1, (float)sound.Range), near = Math.Min(Near, range / 2);
+            float share = Math.Max(0, (Vector3.Distance(noise.At, ear) - near) / (range - near));
+            return share >= 1 ? 0 : Loudness(noise.Power) * (sound.Rolloff == "linear_db" ? MathF.Pow(10, -Decades * share) : 1 - share);
+        }
 
         (Vector3 Middle, float Power)? Take(Vector3 at)
         {

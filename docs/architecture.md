@@ -289,8 +289,10 @@ What flows is heard where the module names a sound for it, and is silent without
 Any source may have a looping `sound`, as may the operations and the `set_flows` event
 that change it; a save keeps it. `fire.sound` is heard wherever something burns and
 `water.fall_sound` wherever water falls on something, the louder the more it is. Each
-plays in four places at the most, the loudest from where the camera stands
-(`FlowLoops.cs`). `water.wade` takes the place of the footstep where the water is deep
+plays in four places at the most, those that are loudest where the camera stands
+and none out of the sound's range (`FlowLoops.cs`). A bare name of a sound or an
+fx is of the module that wrote it, be that the area's, an event's or a script's:
+sources keep it as `module:id`, in a save too. `water.wade` takes the place of the footstep where the water is deep
 enough to slow the party (`WadingSteps.cs`). `GameAudio` plays them all, and lets the
 loops come and go softly.
 

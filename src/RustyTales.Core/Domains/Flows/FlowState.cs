@@ -265,19 +265,19 @@ public static class FlowSaves
             AreaFlowState flows = state.For(area);
             foreach (JsonElement source in Fitting(entry.Value, "smoke", FlowsDomain.SavedSmokeKind, path, context))
             {
-                SmokeEmitter read = AreaFlows.SmokeOf(source, null, 0) with { UntilMs = UntilOf(source) };
+                SmokeEmitter read = AreaFlows.SmokeOf(source, null, 0, (_, id) => id) with { UntilMs = UntilOf(source) };
                 flows.Smoke[read.Id] = read;
             }
 
             foreach (JsonElement source in Fitting(entry.Value, "water", FlowsDomain.SavedWaterKind, path, context))
             {
-                WaterEmitter read = AreaFlows.WaterOf(source, null, 0) with { UntilMs = UntilOf(source) };
+                WaterEmitter read = AreaFlows.WaterOf(source, null, 0, (_, id) => id) with { UntilMs = UntilOf(source) };
                 flows.Water[read.Id] = read;
             }
 
             foreach (JsonElement source in Fitting(entry.Value, "fire", Fires.SavedKind, path, context))
             {
-                FireEmitter read = AreaFlows.FireOf(source, null, 0) with { UntilMs = UntilOf(source) };
+                FireEmitter read = AreaFlows.FireOf(source, null, 0, (_, id) => id) with { UntilMs = UntilOf(source) };
                 flows.Fire[read.Id] = read;
             }
 

@@ -5,7 +5,7 @@ using RustyTales.Kernel.Definitions;
 namespace RustyTales.Core.Domains.Flows;
 
 /// <summary>A loop heard at a place while something there smokes, runs or burns.</summary>
-/// <param name="Id">The <c>asset</c> or <c>sound_bank</c> it is.</param>
+/// <param name="Id">The qualified ID of the <c>asset</c> or <c>sound_bank</c> it is.</param>
 /// <param name="Range">World units from which it is silent.</param>
 public sealed record FlowSound(string Id, double Volume, double Pitch, double Range, string? Rolloff, string? Acoustics)
 {
@@ -18,10 +18,10 @@ public sealed record FlowSound(string Id, double Volume, double Pitch, double Ra
         false,
         description);
 
-    internal static FlowSound? Of(JsonElement owner, string field) =>
+    internal static FlowSound? Of(JsonElement owner, string field, FlowNames names) =>
         owner.TryGetProperty(field, out JsonElement json)
             ? new FlowSound(
-                json.GetProperty("sound").GetString()!,
+                names($"{field}.sound", json.GetProperty("sound").GetString()!),
                 json.OptionalDouble("volume") ?? DefaultVolume,
                 json.OptionalDouble("pitch") ?? DefaultPitch,
                 json.OptionalDouble("range") ?? DefaultRange,

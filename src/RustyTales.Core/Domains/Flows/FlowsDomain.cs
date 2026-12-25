@@ -171,8 +171,8 @@ public sealed class FlowsDomain : ITalesDomain
     {
         domain.SetCheck(Rule, Check);
         domain.Kind(new DefinitionKind("event", SetFlowsEvent, RunSetFlows));
-        domain.ScriptOperation(new ScriptOperation(SetSmokeOp, (context, json) => SetSmoke(CampaignContext.Of(context), AreaOf(context, json), json)));
-        domain.ScriptOperation(new ScriptOperation(SetWaterOp, (context, json) => SetWater(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SetSmokeOp, (context, json) => SetSmoke(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
+        domain.ScriptOperation(new ScriptOperation(SetWaterOp, (context, json) => SetWater(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
         domain.ScriptOperation(new ScriptOperation(PuffSmokeOp, (context, json) => Puff(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
         Fires.Register(domain);
@@ -250,7 +250,20 @@ public sealed class FlowsDomain : ITalesDomain
             : campaign.Rules.Find(DefinitionTypes.Area, id.Trim(), out _) ?? throw new ScriptValueException($"\"{id}\" isn't a loaded area.");
     }
 
-    private static void SetSmoke(CampaignContext campaign, Definition area, JsonElement json)
+    /// <summary>What the module whose script applies an operation means by the names in it.</summary>
+    /// <exception cref="ScriptValueException">It has nothing of that name.</exception>
+    internal static FlowNames NamesOf(DomainContext context)
+    {
+        Rules.RuleSet rules = CampaignContext.Of(context).Rules;
+        return (field, id) =>
+        {
+            string? problem = null;
+            Definition? named = field == "fx" ? rules.Find(DefinitionTypes.Fx, id, out problem, context.OperatingModule) : rules.FindSound(id, context.OperatingModule, out problem);
+            return named?.QualifiedId ?? throw new ScriptValueException($"{field}: {problem}");
+        };
+    }
+
+    private static void SetSmoke(CampaignContext campaign, Definition area, JsonElement json, FlowNames names)
     {
         if (AreaFlows.Of(area)?.Smoke is null)
         {
@@ -261,17 +274,17 @@ public sealed class FlowsDomain : ITalesDomain
         string id = json.GetProperty("id").GetString()!;
         SmokeEmitter? was = state.SmokeIn(area).FirstOrDefault(source => source.Id == id);
         NeedsPlace(area, id, was is not null, json);
-        state.For(area).Smoke[id] = AreaFlows.SmokeOf(json, was, campaign.Campaign.Clock.ElapsedMs);
+        state.For(area).Smoke[id] = AreaFlows.SmokeOf(json, was, campaign.Campaign.Clock.ElapsedMs, names);
     }
 
-    private static void SetWater(CampaignContext campaign, Definition area, JsonElement json)
+    private static void SetWater(CampaignContext campaign, Definition area, JsonElement json, FlowNames names)
     {
         FlowState state = StateOf(campaign.State);
         NeedsWater(area);
         string id = json.GetProperty("id").GetString()!;
         WaterEmitter? was = state.WaterIn(area).FirstOrDefault(source => source.Id == id);
         NeedsPlace(area, id, was is not null, json);
-        state.For(area).Water[id] = AreaFlows.WaterOf(json, was, campaign.Campaign.Clock.ElapsedMs);
+        state.For(area).Water[id] = AreaFlows.WaterOf(json, was, campaign.Campaign.Clock.ElapsedMs, names);
     }
 
     private static void Puff(CampaignContext campaign, Definition area, JsonElement json)
@@ -321,13 +334,13 @@ public sealed class FlowsDomain : ITalesDomain
         Definition area = flows.Json.TryGetProperty("area", out _) ? campaign.Rules.Reference(flows, "$.area") : campaign.Campaign.Area;
         try
         {
-            Each("smoke", SetSmoke);
-            Each("water", SetWater);
-            Each("fire", Fires.Set);
-            Each("puffs", Puff);
-            Each("pours", Pour);
-            Each("flares", Fires.Flare);
-            Each("douses", Fires.Douse);
+            Each("smoke", (json, names) => SetSmoke(campaign, area, json, names));
+            Each("water", (json, names) => SetWater(campaign, area, json, names));
+            Each("fire", (json, names) => Fires.Set(campaign, area, json, names));
+            Each("puffs", (json, _) => Puff(campaign, area, json));
+            Each("pours", (json, _) => Pour(campaign, area, json));
+            Each("flares", (json, _) => Fires.Flare(campaign, area, json));
+            Each("douses", (json, _) => Fires.Douse(campaign, area, json));
         }
         catch (ScriptValueException problem)
         {
@@ -341,14 +354,12 @@ public sealed class FlowsDomain : ITalesDomain
 
         return campaign.Next(flows, "$.next");
 
-        void Each(string field, Action<CampaignContext, Definition, JsonElement> apply)
+        void Each(string list, Action<JsonElement, FlowNames> apply)
         {
-            if (flows.Json.TryGetProperty(field, out JsonElement list))
+            for (int i = 0; flows.Json.TryGetProperty(list, out JsonElement items) && i < items.GetArrayLength(); i++)
             {
-                foreach (JsonElement json in list.EnumerateArray())
-                {
-                    apply(campaign, area, json);
-                }
+                string at = $"$.{list}[{i}]";
+                apply(items[i], (field, _) => campaign.Rules.Reference(flows, $"{at}.{field}").QualifiedId);
             }
         }
     }

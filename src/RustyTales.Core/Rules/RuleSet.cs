@@ -721,6 +721,25 @@ public sealed class RuleSet : IDefinitionLookup
     }
 
     /// <summary>
+    /// Finds a sound as a definition's reference to one does: an audio asset, or else a sound_bank, of the module that
+    /// <paramref name="reference"/> or <paramref name="module"/> names. A bare ID that this module has not is anyone's who alone has it.
+    /// </summary>
+    public Definition? FindSound(string reference, string? module, out string? problem)
+    {
+        string own = reference.Contains(':', StringComparison.Ordinal) || module is null ? reference : $"{module}:{reference}";
+        problem = null;
+        Definition? sound = Find(DefinitionTypes.Asset, own, out _) ?? Find(DefinitionTypes.SoundBank, own, out _)
+            ?? Find(DefinitionTypes.Asset, reference, out _) ?? Find(DefinitionTypes.SoundBank, reference, out _);
+        if (sound is null || (sound.Type == DefinitionTypes.Asset && Media.MediaOf(sound) != "audio"))
+        {
+            problem = $"There is no audio asset or sound_bank '{reference}'{(module is null ? string.Empty : $" that '{module}' can mean")}. To refer to another module's, write module:id.";
+            return null;
+        }
+
+        return sound;
+    }
+
+    /// <summary>
     /// Checks an expression written against this rule set as if it were in
     /// <paramref name="module"/>, for example one typed into <c>tales eval</c>.
     /// </summary>

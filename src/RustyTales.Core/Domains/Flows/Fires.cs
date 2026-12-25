@@ -83,7 +83,7 @@ internal static class Fires
 
     internal static void Register(DomainRegistration domain)
     {
-        domain.ScriptOperation(new ScriptOperation(SetOp, (context, json) => Set(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SetOp, (context, json) => Set(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
         domain.ScriptOperation(new ScriptOperation(FlareOp, (context, json) => Flare(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(DouseOp, (context, json) => Douse(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ClockStep(new ClockStep(ClockPhase.Events, "flows.fire", (context, tick) => Burn(CampaignContext.Of(context), tick)));
@@ -106,14 +106,14 @@ internal static class Fires
         }
     }
 
-    internal static void Set(CampaignContext campaign, Definition area, JsonElement json)
+    internal static void Set(CampaignContext campaign, Definition area, JsonElement json, FlowNames names)
     {
         NeedsFire(area);
         FlowState state = StateOf(campaign.State);
         string id = json.GetProperty("id").GetString()!;
         FireEmitter? was = state.FireIn(area).FirstOrDefault(source => source.Id == id);
         NeedsPlace(area, id, was is not null, json);
-        state.For(area).Fire[id] = AreaFlows.FireOf(json, was, campaign.Campaign.Clock.ElapsedMs);
+        state.For(area).Fire[id] = AreaFlows.FireOf(json, was, campaign.Campaign.Clock.ElapsedMs, names);
     }
 
     internal static void Flare(CampaignContext campaign, Definition area, JsonElement json)
