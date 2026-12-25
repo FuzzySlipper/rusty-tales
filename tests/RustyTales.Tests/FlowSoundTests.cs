@@ -326,6 +326,8 @@ public sealed class FlowSoundTests
 
         public string Area => Pit;
 
+        public bool Pending => false;
+
         public AirAt Air(WorldPoint at) => default;
 
         public WaterAt Water(WorldPoint at) => at.Z < Depth ? new WaterAt(Depth - at.Z, 0, 0, 0) : default;

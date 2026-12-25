@@ -36,6 +36,8 @@ public sealed class FireAndBlastTests
 
         public string Area => Forge;
 
+        public bool Pending => false;
+
         public AirAt Air(WorldPoint at) => default;
 
         public WaterAt Water(WorldPoint at) => default;

@@ -66,7 +66,8 @@ public sealed record WaterRules(string Color, double Clear, FlowSound? Falls, st
 /// What water does to whoever stands in it: nothing up to <see cref="From"/> deep, and from <see cref="To"/> deep it leaves
 /// them <see cref="Speed"/> of their speed and takes them along with <see cref="Carries"/> of its own.
 /// </summary>
-public sealed record WadingRules(double From, double To, double Speed, double Carries)
+/// <param name="Drowns">What it does to whoever is under it for too long, or null where nobody drowns.</param>
+public sealed record WadingRules(double From, double To, double Speed, double Carries, DrowningRules? Drowns = null)
 {
     /// <summary>World units a second below which water moves nobody, so that no one creeps in a pool that is still settling.</summary>
     public const double Still = 0.2;
@@ -199,7 +200,10 @@ public sealed class AreaFlows
                 wading.OptionalDouble("from") ?? WadingRules.Default.From,
                 wading.OptionalDouble("to") ?? WadingRules.Default.To,
                 wading.OptionalDouble("speed") ?? WadingRules.Default.Speed,
-                wading.OptionalDouble("carries") ?? WadingRules.Default.Carries);
+                wading.OptionalDouble("carries") ?? WadingRules.Default.Carries,
+                Part(wading, "drowns") is JsonElement drowns
+                    ? new DrowningRules(Milliseconds(drowns, "after", DrowningRules.DefaultAfter), Milliseconds(drowns, "every", DrowningRules.DefaultEvery))
+                    : null);
         }
     }
 
@@ -290,6 +294,9 @@ public sealed class AreaFlows
 
     private static long? Until(JsonElement json, long nowMs) =>
         json.OptionalDouble("seconds") is double seconds ? nowMs + (long)(seconds * MillisecondsPerSecond) : null;
+
+    private static long Milliseconds(JsonElement json, string field, double otherwise) =>
+        Math.Max(1, (long)((json.OptionalDouble(field) ?? otherwise) * MillisecondsPerSecond));
 
     private static JsonElement? Part(JsonElement json, string field) => json.TryGetProperty(field, out JsonElement part) ? part : null;
 

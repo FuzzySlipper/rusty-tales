@@ -86,9 +86,6 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private float _sinceListened = ListenSeconds;
     private float _rain;
 
-    /// <summary>Whether what a save had in the air may not have come in yet.</summary>
-    private bool _airing;
-
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
     /// <param name="ownRooms">Whether the area's renderer keeps the rooms, so that they stay when the world's own go.</param>
@@ -140,7 +137,6 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
                 if (left >= LeastLeft)
                 {
                     engine.Smoke.Puff(new SmokePuffsRequest(_place, UnpackAir(air, left)));
-                    _airing = true;
                 }
             }
         }
@@ -155,6 +151,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     }
 
     public string Area => _definition.QualifiedId;
+
+    public bool Pending { get; private set; } = true;
 
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }
@@ -195,7 +193,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public void Step(float seconds)
     {
         _state.Keep ??= Keep;
-        _airing = _airing && _engine.VoxelPlace.Read(_place).Pending;
+        Pending = Pending && _engine.VoxelPlace.Read(_place).Pending;
         _matters.Follow();
         if (_told != _matters.Count)
         {
@@ -406,7 +404,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>Leaves what a load brought as it is until the rooms were read and it has come in.</summary>
     private void KeepAir()
     {
-        if (_airing)
+        if (Pending)
         {
             return;
         }

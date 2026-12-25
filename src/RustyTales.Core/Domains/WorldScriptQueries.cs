@@ -158,6 +158,15 @@ internal static class WorldScriptQueries
 
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
             Namespace,
+            "breath",
+            "Returns the seconds of air left to someone in the party's area: all of flows.wading.drowns.after while their head is out of the water, 0 when they drown. Null where nobody drowns, and for someone who isn't there. who is \"party\", a body's ID in the area's tactics or a character's ID.",
+            "const air = world.breath(\"party\"); if (air !== null && air < 5) say(\"Your lungs burn.\");",
+            [new("who", ScriptPrimitiveType.String)],
+            new ScriptField("seconds", ExprType.Number, "The seconds of air left, or null.", Nullable: true),
+            (context, args) => Flows.Drowning.Left(CampaignContext.Of(context), args[0].GetString()!) is decimal left ? ScriptArg.Of(left) : ScriptArg.Null));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
             "seen_through",
             "Returns the share of light, 0 to 1, that smoke lets through between two points. Walls are not looked at: world.in_sight does both, by the area's sight_threshold. area defaults to the party's.",
             "const clear = world.seen_through([2.5, 2.5, 1.5], [9.5, 2.5, 1.5]);",

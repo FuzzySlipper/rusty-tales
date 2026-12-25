@@ -27,6 +27,9 @@ public interface IAreaFlows
     /// <summary>The area it runs in, by qualified ID.</summary>
     string Area { get; }
 
+    /// <summary>Whether it has not looked at all of its rooms yet, as for a moment after a load. Until it has, all of them are clear and dry.</summary>
+    bool Pending { get; }
+
     AirAt Air(WorldPoint at);
 
     WaterAt Water(WorldPoint at);

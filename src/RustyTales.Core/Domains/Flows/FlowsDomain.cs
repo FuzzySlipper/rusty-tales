@@ -96,7 +96,8 @@ public sealed class FlowsDomain : ITalesDomain
             new("to", new NumberKind(), false, "The depth from which it slows no more (default 1.1)."),
             new("speed", new NumberKind(), false, "The share of their speed left at that depth, 0 to 1 (default 0.4)."),
             new("carries", new NumberKind(), false, "The share of the water's own speed that takes them along at that depth, 0 to 1 (default 0: it moves nobody). Only in a \"continuous\" area, and not while turns are taken."),
-        ]), false, "How water slows and carries whoever stands in it, the party and its foes alike."),
+            Drowning.Block,
+        ]), false, "How water slows and carries whoever stands in it, and what it does to whoever is under it for too long, the party and its foes alike."),
         Fires.Block,
         Blows.Block,
     ]);
@@ -178,6 +179,7 @@ public sealed class FlowsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
         Fires.Register(domain);
         Blows.Register(domain);
+        Drowning.Register(domain);
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "flows.carried", (context, tick) => Carry(CampaignContext.Of(context), tick)));
         domain.Command(new FlowsCommand());
     }
@@ -224,7 +226,7 @@ public sealed class FlowsDomain : ITalesDomain
     }
 
     /// <summary>How high eyes stand over a voxel area's floor, in cells.</summary>
-    private static double EyesOver(Definition area)
+    internal static double EyesOver(Definition area)
     {
         const double defaultCellMetres = 3, halfACell = 0.5;
         JsonElement voxels = area.Json.GetProperty("voxels");
@@ -454,6 +456,8 @@ public sealed class FlowsDomain : ITalesDomain
                 {
                     Problem("$.flows.wading.carries", "carries is the share of the water's speed that takes people along, from 0 (nobody) to 1.");
                 }
+
+                Drowning.Check(wading, Problem);
             }
         }
     }
@@ -532,6 +536,11 @@ public sealed class FlowsDomain : ITalesDomain
             else
             {
                 text.AppendLine("here: clear and dry (this game runs no smoke, water or fire)");
+            }
+
+            if (Drowning.Left(campaign, GridWorld.Party) is decimal breath)
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"air for {breath:0.#} s under water");
             }
 
             context.Emit(new TextFact(text.ToString().TrimEnd()));
