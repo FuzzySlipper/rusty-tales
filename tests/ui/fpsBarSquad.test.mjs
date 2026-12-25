@@ -1,13 +1,13 @@
 // UI regression tests for #11868: compact squad roster strip in fps_bar and
-// ruleset-agnostic lead / squad stance controls in controlsRegistry.js + main.js.
+// the lead / squad stance keys in main.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
+import { keysOfPlay } from './keysOfPlay.mjs';
 
 test('#11868 fps_bar stays solo for 1 member, renders compact squad strip + stances for 4 members, and binds F1-F4 / Z-V', async () => {
   const { root, win } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
-  const { resolveControls } = await import('../../src/ui/controlsRegistry.js');
 
   const sent = [];
   let rawPublish = null;
@@ -19,7 +19,7 @@ test('#11868 fps_bar stays solo for 1 member, renders compact squad strip + stan
     ui: { setCursorMode: () => {}, setScale: () => {} },
   });
 
-  // 1. Solo campaign (party.length === 1): squad strip hidden, squad controls hidden.
+  // 1. Solo campaign (party.length === 1): squad strip hidden.
   const soloView = {
     screen: 'play',
     status: { area: 'Hangar', campaign: 'Solo FPS' },
@@ -38,13 +38,11 @@ test('#11868 fps_bar stays solo for 1 member, renders compact squad strip + stan
   const squadStrip = root.querySelector('.gb-fpsbar-squad');
   assert.equal(fpsBar.dataset.squad, 'false');
   assert.equal(squadStrip.hidden, true);
-  const soloCtrlIds = resolveControls(soloView).map((c) => c.id);
-  assert.ok(!soloCtrlIds.includes('lead_1'), 'Solo FPS must not expose lead_1');
-  assert.ok(!soloCtrlIds.includes('squad_hold'), 'Solo FPS must not expose squad_hold');
 
   // 2. 4-member fireteam in fps_bar: compact squad strip + stances + active pointman highlight!
   const squadView = {
     screen: 'play',
+    controls: keysOfPlay('fps'),
     status: { area: 'Hangar', campaign: 'Fireteam' },
     skin: { layoutPreset: 'fps_bar' },
     position: { continuous: true },
@@ -82,10 +80,6 @@ test('#11868 fps_bar stays solo for 1 member, renders compact squad strip + stan
   assert.deepEqual(sent.at(-1), { action: 'play', command: 'squad focus' });
 
   // Keyboard bindings in multi-member FPS: F3 -> `lead 3`, KeyZ -> `squad follow`, KeyV -> `squad focus`.
-  const squadCtrlIds = resolveControls(squadView).map((c) => c.id);
-  assert.ok(squadCtrlIds.includes('lead_1') && squadCtrlIds.includes('lead_4'));
-  assert.ok(squadCtrlIds.includes('squad_follow') && squadCtrlIds.includes('squad_focus'));
-
   sent.length = 0;
   win.dispatchEvent({ type: 'keydown', code: 'F3', target: root });
   assert.deepEqual(sent.at(-1), { action: 'play', command: 'lead 3' });

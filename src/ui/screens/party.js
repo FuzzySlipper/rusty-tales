@@ -78,7 +78,7 @@ function pointBuyRange(costRows, attribute) {
  * point buy, attribute boosts, lifepath, and post-roll staged skill points).
  * Core remains the sole rule authority; the UI surfaces hints and keeps local drafts.
  */
-export function createParty(send, rerender) {
+export function createParty(send, rerender, openOptions) {
   // Inputs live outside the re-rendered body so typing survives updates.
   const name = element('input', { value: SUGGESTED_NAMES[0], size: '14', placeholder: 'Character name', 'aria-label': 'Character name', 'data-focus-key': 'party:new:name' });
   const race = selectBox({ 'aria-label': 'Race', 'data-focus-key': 'party:new:race' });
@@ -583,6 +583,7 @@ export function createParty(send, rerender) {
             readyToBegin ? `${party.length}/${size.max} Ready` : `${party.length}/${size.max} · Need ${size.min}+`),
           ...(view.extensions?.length ? [element('span', { class: 'gb-pill' }, `Extensions: ${view.extensions.join(', ')}`)] : []))),
       element('div', { class: 'gb-header-actions' },
+        button('Options', openOptions),
         button(view.hasTitleScreen ? 'Back to Title' : 'Back', () => send({ action: view.hasTitleScreen ? 'campaign-title' : 'quit' })),
         beginButton));
 

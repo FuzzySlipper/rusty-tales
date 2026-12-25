@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
+import { keysOfPlay } from './keysOfPlay.mjs';
 
 test('#11735 / #11746 widescreen_bar CSS gives full-bleed viewport, compact .gb-inventory, and shrink-wraps .gb-overlay', async () => {
   const { BASE_LOOK, skinLook } = await import('../../src/ui/look.js');
@@ -38,6 +39,7 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
   publish({
     value: {
       screen: 'play',
+      controls: keysOfPlay('fps'),
       skin: { layoutPreset: 'fps_bar' },
       position: { name: 'E1M1 Hangar', x: 1, y: 1, facing: 'north', continuous: true },
       clock: { mode: 'real_time', paused: false },
@@ -103,6 +105,7 @@ test('#11732 FPS pointer lock sets data-rusty-ui-interactive and coalesces mouse
   publish({
     value: {
       screen: 'play',
+      controls: keysOfPlay('fps'),
       skin: { layoutPreset: 'fps_bar' },
       position: { name: 'E1M1 Hangar', x: 1, y: 1, facing: 'north', continuous: true },
       clock: { mode: 'real_time', paused: false },
@@ -270,6 +273,7 @@ test('#11746-#11749 Cutout HUD, dual HP/SP bars, portrait hotbar switching, Spel
 
   const makeView = (overrides = {}) => ({
     screen: 'play',
+    controls: keysOfPlay('grid'),
     skin: {
       layoutPreset: 'widescreen_bar',
       minimapShape: 'circle',
@@ -476,6 +480,7 @@ test('#11752-#11755 right_stack status_bottom, unified center HUD bar with full-
 
   const playProjection = (skin) => ({
     screen: 'play',
+    controls: keysOfPlay('grid'),
     skin,
     position: { name: 'Emerald Isle', x: 1, y: 1, facing: 'north' },
     slices: {
@@ -649,6 +654,7 @@ test('#11779 Continuous-3D radar minimap renders party arrow, landmarks, actors,
   publish({
     value: {
       screen: 'play',
+      controls: keysOfPlay('free'),
       skin: { layoutPreset: 'classic' },
       position: { name: 'Emerald Isle', x: 20, y: 20, facing: 'north', continuous: true },
       map: '+--+\n|..|\n+--+',
@@ -835,6 +841,7 @@ test('#11816 FPS hold-and-release primary action dispatches act on mousedown/Con
 
   const makeView = (holdWindup) => ({
     screen: 'play',
+    controls: keysOfPlay('fps'),
     skin: { layoutPreset: 'fps_bar' },
     position: { name: 'Delve', x: 1, y: 1, facing: 'north', continuous: true },
     clock: { mode: 'real_time', paused: false },
@@ -888,7 +895,7 @@ test('#11816 FPS hold-and-release primary action dispatches act on mousedown/Con
 
   // 4. Window blur while holding Control releases windup cleanly.
   payloads.length = 0;
-  win.dispatch('keydown', { code: 'ControlRight', repeat: false });
+  win.dispatch('keydown', { code: 'ControlLeft', repeat: false });
   win.dispatch('blur');
   assert.deepEqual(
     payloads.filter((p) => p.action === 'play').map((p) => p.command),

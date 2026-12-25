@@ -133,30 +133,7 @@ public sealed class AudioSoundscapesTests
             StartVale(session, engine, vale.Bundle);
             Assert.Equal(Screen.Play, session.Screen);
 
-            // Set all 4 buses and verify persistence & projection.
-            session.SetVolume("music", 0.30f);
-            session.SetVolume("sound", 0.70f);
-            session.SetVolume("ambient", 0.55f);
-            session.SetVolume("ui", 0.80f);
-            PlayerSettings.Save(engine, session);
-
-            GameSession reloaded = new(library);
-            reloaded.Refresh();
-            PlayerSettings.Load(engine, reloaded);
-            Assert.Equal(0.30f, reloaded.MusicVolume, 3);
-            Assert.Equal(0.70f, reloaded.SoundVolume, 3);
-            Assert.Equal(0.55f, reloaded.AmbientVolume, 3);
-            Assert.Equal(0.80f, reloaded.UiVolume, 3);
-
-            JsonObject projected = SessionProjection.Build(session);
-            Assert.Equal(0.55f, projected["volumes"]!["ambient"]!.GetValue<float>(), 3);
-            Assert.Equal(0.80f, projected["volumes"]!["ui"]!.GetValue<float>(), 3);
-
             audio.Update(session);
-            Assert.Equal(0.30f, engine.Audio.ReadBus(new AudioBusReadRequest(AudioBus.Music)).Volume, 3);
-            Assert.Equal(0.70f, engine.Audio.ReadBus(new AudioBusReadRequest(AudioBus.Sfx)).Volume, 3);
-            Assert.Equal(0.55f, engine.Audio.ReadBus(new AudioBusReadRequest(AudioBus.Ambient)).Volume, 3);
-            Assert.Equal(0.80f, engine.Audio.ReadBus(new AudioBusReadRequest(AudioBus.Ui)).Volume, 3);
 
             // Oakvale has 1 looping ambient bed (amb_village) + 1 spatial 3D emitter (brook_flow at [8,5]).
             AudioResult oakvaleAudio = engine.Audio.Read();

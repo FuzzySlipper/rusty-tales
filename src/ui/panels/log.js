@@ -150,7 +150,7 @@ export function createLog(send, ui) {
     }
   });
   const onGlobalKey = (event) => {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || ui?.isMenuOpen?.()) {
       return;
     }
     const target = event.target;

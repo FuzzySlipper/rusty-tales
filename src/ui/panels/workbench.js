@@ -6,7 +6,7 @@ import { element, button, selectBox } from '../dom.js';
  * combatant) into it, handles click-to-jump debug commands back into the Game,
  * and lets the player drop review pins directly from gameplay.
  */
-export function createWorkbench(send, getWorkbenchCode = () => 'F9') {
+export function createWorkbench(send, isWorkbenchKey = () => 'F9') {
   let isOpen = false;
   let lastLive = null;
   let currentUrl = 'http://127.0.0.1:4173';
@@ -235,8 +235,7 @@ export function createWorkbench(send, getWorkbenchCode = () => 'F9') {
   window.addEventListener('message', onMessage);
 
   const onKeyDown = (ev) => {
-    const wbCode = getWorkbenchCode();
-    if (wbCode && ev.code === wbCode) {
+    if (isWorkbenchKey(ev.code)) {
       ev.preventDefault();
       ev.stopImmediatePropagation?.();
       toggle();

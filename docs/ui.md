@@ -30,7 +30,7 @@ changes shape:
 | count-driven | portraits (`panels/portraits.js`) | Cards sized by the visible page and portrait scale; previous/next controls reach every member, and the panel scrolls independently; in play a card opens that member's sheet, in combat it shows the party's side and who acts |
 | fill | map (`panels/map.js`) | A vector SVG minimap of the current area (walls, doors and directional player marker) in play; the clickable enemy list in combat (clicking a legal target selects or attacks it) |
 | strip | status (`panels/status.js`), controls (`panels/controls.js`) | Fixed thickness: where the party is and the ≡ Menu; the movement pad and the commands that fit what the party is doing |
-| overlay | `panels/overlays.js` | Covers the view: the game menu (save, quit, sound and look) or a member's sheet when the player opens one, else the shop, temple or trainer the party is at |
+| overlay | `panels/overlays.js` | Covers the view: a member's sheet when the player opens one, else the shop, temple or trainer the party is at |
 
 `layout.js` picks one of three arrangements from the window's aspect ratio:
 **standard** (the view over the log, then a side column of portraits, map and
@@ -40,16 +40,11 @@ column, the map riding on the view's corner). It sets the layout's proportions
 the panel root, so one stylesheet serves every shape.
 
 The proportions are the projection's `layout` (part name to number): the
-Game's defaults, then the active skin's `layout`, then the player's own
-(`layoutPicked` says one is set). `layoutParts` lists what may be set with
-each part's range (`SkinLayout` in Core owns the names, ranges and defaults).
-The ≡ Menu has a slider per part: dragging previews the proportions locally,
-letting go sends `{ action: "layout-config", layout: { part: number, ... } }`,
-which the Game checks whole and keeps; Reset sends `layout: null` to go back
-to the skin's.
+Game's defaults, then the active skin's `layout`, then the player's own from
+the options menu (`SkinLayout` in Core owns the names, ranges and defaults).
 
 The title and party screens are one framed sheet over the whole window, with
-the menu's sound and look settings at the foot.
+a button for the options at the foot.
 
 The open overlay, roster page, scroll position and keyboard focus are
 presentation state. The roster shows six cards per page, retains each card's
@@ -169,20 +164,35 @@ the C# (`RustyTalesProduct`) and DOM callers aligned when an action or field
 changes. Dispose event listeners and subscriptions when the host unmounts the
 UI.
 
-Music and sound volume sliders, the skin select, the interface scale and the
-layout sliders sit in the ≡ Menu in play and at the foot of the title and
-party screens. The Game keeps the volumes, the picked skin, the interface scale
-and the player's layout for the next run (`PlayerSettings`).
+## The options menu
 
-The interface scale is the Engine's UI scale (`context.ui.setScale`, read in
-CSS as `--rusty-ui-scale`), which every panel size is multiplied by on top of
-the layout's text and control scales. The UI applies the projection's saved
-`uiScale` when it arrives; its slider sets the scale live while dragging and
-sends `{ action: "ui-scale", scale }` on release, which the Game checks (0.5
-to 2.5) and keeps. They are made once, so a drag
-isn't interrupted by re-renders, take their values from the projection's
-`volumes` when not being dragged, and send a `volume` action (`bus` music or
-sound, `volume` from 0 to 1) on change.
+Escape, the ≡ Menu and the title's Options open the Engine's own options menu
+(`@rusty-engine/options-menu`, `docs/player-options.md` in the Engine). The page
+gives it one tab, Adventure (`overlays.js`): save, the stable, the Workbench,
+playing together and leaving. Escape closes what the page has open first, and
+in mouselook it gives the mouse back.
+
+`PlayerChoices` puts the Game's own options on it: the skin, the panels'
+proportions, the diagnostic journal, the movement mode, and on a Modules tab
+what the open modules declare in `options`. The Engine keeps what the player
+chose, the volumes, the interface size and the keys, and the Game takes a
+change into the session at the start of the next update. The commands `skin`,
+`layout-config`, `module-option`, `movement-mode`, `verbose-journal`, `volume`,
+`ui-scale`, `set-keybind` and `reset-keybinds` change the same choices.
+
+`PlayerControlKeys` declares the keys of play: the standard controls the way of
+playing now has, less the campaign's `controls.hide`, with its `show` and
+`extra`. The projection's `controls.list` has each with the keys the player
+gave it, and the page dispatches a key press, a mouse button in mouselook or a
+turn of the wheel by that list (`controlsRegistry.js`), so that nothing in the
+page names a key. On a grid map the Game's own key intents move the party until
+the player changes those keys (`pageOwns`). `controls.mouseSpeed` and
+`mouseInverted` are the player's, over the campaign's own `camera` feel.
+
+The menu has the skin's colours and letters: `look.js` sets the
+`--rusty-options-*` properties from the theme variables. The interface size
+reaches CSS as `--rusty-ui-scale`, which every panel size is multiplied by on
+top of the layout's text and control scales.
 
 The look is one stylesheet (`look.js`) of theme variables (`--gb-background`,
 `--gb-text`, `--gb-muted`, `--gb-accent`, `--gb-border`, `--gb-inset`,

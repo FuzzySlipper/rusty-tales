@@ -62,7 +62,9 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     {
         _view.PrewarmVdtmShader();
         _session.Refresh();
-        PlayerSettings.Load(_engine, _session);
+        SaveIndexStore.Load(_engine, _session);
+        _session.Choices = new PlayerChoices(_engine, _session);
+        _session.Choices.Follow();
         CharacterStable.Load(_engine, _session);
         OpenPageStart();
         Publish();
@@ -93,8 +95,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         {
             _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, update.Facts.HostElapsedSeconds);
             _session.ScenePreparing = _view.PollResourcePreparation();
-            bool changed = false;
-            bool onlyClock = true;
+            bool changed = _session.Choices!.Follow();
+            bool onlyClock = !changed;
             foreach (ProductInputEvent input in update.Input)
             {
                 if (GameCommands.Apply(_session, _engine, input, _view))
@@ -277,6 +279,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     public void Dispose()
     {
         _session.DisposeHelpers();
+        _session.Choices?.Dispose();
         _session.Wake.Dispose();
         _video.Dispose();
         _view.Dispose();

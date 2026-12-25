@@ -3,7 +3,6 @@ import { renderSpells, renderMemorised } from './members.js';
 import { invitation } from '../table.js';
 import { createModulePanels } from './modulePanels.js';
 import { renderContinuousRadarSvg } from './map.js';
-import { resolveControls, formatKeyCode } from '../controlsRegistry.js';
 import {
   createItemFilterBar,
   filterAndSortEntries,
@@ -13,7 +12,7 @@ import {
 } from './itemControls.js';
 
 /**
- * What covers the view for a while: the game menu or a member's sheet when the
+ * What covers the view for a while: a member's sheet when the
  * player opens one, else the shop, temple or trainer the party is at. None of
  * them has permanent space.
  */
@@ -23,503 +22,14 @@ export function createOverlay(send, ui, dragDrop = null) {
   const play = (command) => () => send({ action: 'play', command });
   const modules = createModulePanels(send, ui, dragDrop);
 
-  // Menu inputs stay put across renders, so typing or dragging isn't interrupted; the projection sets them when idle.
   const slot = element('input', { value: 'slot-1', size: '10', 'aria-label': 'Save slot' });
-  const slider = (bus, label) => {
-    const input = element('input', { type: 'range', min: '0', max: '1', step: '0.05', 'aria-label': `${label} volume` });
-    const shown = element('output', { class: 'gb-slider-value' }, '100%');
-    input.addEventListener('input', () => {
-      shown.textContent = `${Math.round(Number(input.value) * 100)}%`;
-    });
-    input.addEventListener('change', () => send({ action: 'volume', bus, volume: Number(input.value) }));
-    return { input, shown };
-  };
-  const musicVolume = slider('music', 'Music');
-  const soundVolume = slider('sound', 'Sound');
-  const ambientVolume = slider('ambient', 'Ambient');
-  const uiVolume = slider('ui', 'UI');
-  const skinPick = selectBox({ 'aria-label': 'Skin' });
-  skinPick.addEventListener('change', () => send({ action: 'skin', skin: skinPick.value || null }));
-  const verboseJournal = element('input', { type: 'checkbox', 'aria-label': 'Show diagnostic log in Journal' });
-  verboseJournal.addEventListener('change', () => send({ action: 'verbose-journal', verbose: verboseJournal.checked }));
-  const movementPick = selectBox({ 'aria-label': 'Continuous movement mode' });
-  fill(movementPick, [
-    { id: '', name: '(campaign default)' },
-    { id: 'free', name: 'Free Movement (smooth)' },
-    { id: 'step', name: 'Step-Based Movement (discrete stride)' },
-  ]);
-  movementPick.addEventListener('change', () => send({ action: 'movement-mode', mode: movementPick.value || null }));
-  const movementHint = element('small', { class: 'gb-opt-desc' }, '');
-  const uiScale = element('input', { type: 'range', min: '0.5', max: '2.5', step: '0.05', value: '1', 'aria-label': 'Interface scale' });
-  const uiScaleShown = element('output', { class: 'gb-slider-value' }, '1.00×');
-  uiScale.addEventListener('input', () => {
-    uiScaleShown.textContent = `${Number(uiScale.value).toFixed(2)}×`;
-    ui.scale(Number(uiScale.value));
-  });
-  uiScale.addEventListener('change', () => send({ action: 'ui-scale', scale: Number(uiScale.value) }));
-
-  // Layout sliders, one per part the projection says may be set, made once the parts arrive.
-  // Dragging previews the proportions; letting go sends the whole layout, which the Game checks and keeps.
-  const layoutSliders = new Map();
-  const layoutRows = element('div', { class: 'gb-slider-grid' });
-  const layoutValues = () => Object.fromEntries([...layoutSliders].map(([id, { input }]) => [id, Number(input.value)]));
-  const layoutReset = button('Reset to the skin\'s', () => send({ action: 'layout-config', layout: null }));
-  const buildLayoutSliders = (parts) => {
-    for (const part of parts) {
-      const input = element('input', { type: 'range', min: String(part.min), max: String(part.max), step: String((part.max - part.min) / 100), 'aria-label': part.name });
-      const shown = element('output', { class: 'gb-slider-value' });
-      input.addEventListener('input', () => {
-        shown.textContent = Number(input.value).toFixed(2);
-        ui.preview({ ...lastLayout, ...layoutValues() });
-      });
-      input.addEventListener('change', () => send({ action: 'layout-config', layout: layoutValues() }));
-      layoutSliders.set(part.id, { input, shown });
-      layoutRows.append(element('label', { class: 'gb-slider-field' },
-        element('span', { class: 'gb-slider-label' }, part.name),
-        input,
-        shown));
-    }
-  };
-  let lastLayout = {};
-  const moduleOptionsBody = element('div', { class: 'gb-mod-options' });
-  const moduleOptionControls = new Map();
-  let moduleOptionsSignature = '';
-
-  const rebuildModuleOptions = (items) => {
-    moduleOptionControls.clear();
-    if (!items.length) {
-      moduleOptionsBody.replaceChildren(
-        element('p', { class: 'gb-muted gb-opt-empty' }, 'No module-specific options are declared by the active modules.'),
-      );
-      return;
-    }
-
-    const groups = new Map();
-    for (const item of items) {
-      const groupKey = item.moduleId || 'module';
-      if (!groups.has(groupKey)) {
-        groups.set(groupKey, { title: item.moduleTitle || groupKey, items: [] });
-      }
-      groups.get(groupKey).items.push(item);
-    }
-
-    const sections = [];
-    for (const group of groups.values()) {
-      const rows = [];
-      for (const item of group.items) {
-        const key = item.qualifiedId;
-        if (item.kind === 'toggle') {
-          const input = element('input', { type: 'checkbox', 'aria-label': item.label });
-          input.checked = Boolean(item.value);
-          input.addEventListener('change', () => send({ action: 'module-option', id: key, value: input.checked }));
-          moduleOptionControls.set(key, { kind: 'toggle', input });
-          rows.push(element('div', { class: 'gb-opt-row' },
-            element('label', { class: 'gb-opt-toggle' }, input, element('span', {}, item.label)),
-            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
-        } else if (item.kind === 'select') {
-          const box = selectBox({ 'aria-label': item.label });
-          fill(box, (item.choices ?? []).map((c) => ({ id: c.value, name: c.label })));
-          box.value = String(item.value ?? item.default ?? '');
-          box.addEventListener('change', () => send({ action: 'module-option', id: key, value: box.value }));
-          moduleOptionControls.set(key, { kind: 'select', input: box });
-          rows.push(element('div', { class: 'gb-opt-row' },
-            element('label', { class: 'gb-slider-field gb-slider-select' },
-              element('span', { class: 'gb-slider-label' }, item.label),
-              box),
-            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
-        } else if (item.kind === 'range') {
-          const min = item.min ?? 0;
-          const max = item.max ?? 100;
-          const step = item.step ?? ((max - min) >= 10 ? 1 : 0.1);
-          const input = element('input', {
-            type: 'range',
-            min: String(min),
-            max: String(max),
-            step: String(step),
-            value: String(item.value ?? item.default ?? min),
-            'aria-label': item.label,
-          });
-          const shown = element('output', { class: 'gb-slider-value' }, String(item.value ?? item.default ?? min));
-          input.addEventListener('input', () => {
-            shown.textContent = String(Number(input.value));
-          });
-          input.addEventListener('change', () => send({ action: 'module-option', id: key, value: Number(input.value) }));
-          moduleOptionControls.set(key, { kind: 'range', input, shown });
-          rows.push(element('div', { class: 'gb-opt-row' },
-            element('label', { class: 'gb-slider-field' },
-              element('span', { class: 'gb-slider-label' }, item.label),
-              input,
-              shown),
-            ...(item.description ? [element('small', { class: 'gb-opt-desc' }, item.description)] : [])));
-        }
-      }
-
-      sections.push(element('div', { class: 'gb-mod-opt-group' },
-        element('h4', { class: 'gb-opt-heading' }, group.title),
-        ...rows));
-    }
-
-    moduleOptionsBody.replaceChildren(...sections);
-  };
-
-  /** Keeps the menu's inputs in step with the projection; called on every screen, as the title screen shows them too. */
-  const syncSettings = (view) => {
-    if (layoutSliders.size === 0 && view.layoutParts?.length) {
-      buildLayoutSliders(view.layoutParts);
-    }
-
-    if (document.activeElement !== verboseJournal) {
-      verboseJournal.checked = Boolean(view.verboseJournal);
-    }
-
-    if (document.activeElement !== movementPick) {
-      movementPick.value = view.movementModePicked ?? '';
-    }
-
-    const activeMode = view.movementMode === 'step' ? 'Step-Based' : 'Free';
-    const stride = typeof view.stepStride === 'number' ? view.stepStride : 2;
-    const turnDeg = typeof view.turnStepDegrees === 'number' ? view.turnStepDegrees : 22.5;
-    movementHint.textContent = `Active: ${activeMode} (Step stride ${stride}m · Turn snap ${turnDeg}° in continuous 3D areas). Console: movement free|step|toggle`;
-
-    if (typeof view.uiScale === 'number' && document.activeElement !== uiScale) {
-      uiScale.value = String(view.uiScale);
-      uiScaleShown.textContent = `${view.uiScale.toFixed(2)}×`;
-    }
-
-    lastLayout = view.layout ?? lastLayout;
-    layoutReset.disabled = !view.layoutPicked;
-    for (const [id, { input, shown }] of layoutSliders) {
-      if (document.activeElement !== input && lastLayout[id] !== undefined) {
-        input.value = String(lastLayout[id]);
-        shown.textContent = Number(lastLayout[id]).toFixed(2);
-      }
-    }
-
-    if (document.activeElement !== skinPick) {
-      fill(skinPick, [{ id: '', name: "(the campaign's own)" }, ...(view.skins ?? [])]);
-      skinPick.value = view.skinPicked ?? '';
-    }
-
-    for (const [{ input, shown }, value] of [
-      [musicVolume, view.volumes?.music],
-      [soundVolume, view.volumes?.sound],
-      [ambientVolume, view.volumes?.ambient],
-      [uiVolume, view.volumes?.ui],
-    ]) {
-      if (value !== undefined && document.activeElement !== input) {
-        input.value = String(value);
-        shown.textContent = `${Math.round(Number(value) * 100)}%`;
-      }
-    }
-
-    const modOpts = Array.isArray(view.moduleOptions) ? view.moduleOptions : [];
-    const sig = JSON.stringify(modOpts.map((o) => [o.qualifiedId, o.kind, o.label, o.description ?? '', o.min ?? null, o.max ?? null, o.step ?? null, o.choices ?? null]));
-    if (sig !== moduleOptionsSignature) {
-      moduleOptionsSignature = sig;
-      rebuildModuleOptions(modOpts);
-    } else {
-      for (const item of modOpts) {
-        const ctrl = moduleOptionControls.get(item.qualifiedId);
-        if (!ctrl || document.activeElement === ctrl.input) {
-          continue;
-        }
-        if (ctrl.kind === 'toggle') {
-          ctrl.input.checked = Boolean(item.value);
-        } else if (ctrl.kind === 'select') {
-          ctrl.input.value = String(item.value ?? item.default ?? '');
-        } else if (ctrl.kind === 'range') {
-          ctrl.input.value = String(item.value ?? item.default ?? 0);
-          ctrl.shown.textContent = String(Number(ctrl.input.value));
-        }
-      }
-    }
-
-    if (modulesTabBadge) {
-      modulesTabBadge.textContent = modOpts.length > 0 ? ` (${modOpts.length})` : '';
-    }
-
-    syncControlsUi(view);
-  };
-
-  // Interactive Controls binding menu: shows mode-appropriate standard controls plus
-  // module `controls.extra` (minus `controls.hide`), with click-to-rebind and conflict handling.
-  const keybindList = element('div', { class: 'gb-keybind-list' });
-  const keybindStatus = element('div', { class: 'gb-keybind-status', 'aria-live': 'polite' }, '');
-  const keybindResetAll = button('Reset All Defaults', () => {
-    stopKeyCapture();
-    keybindStatus.textContent = 'Restored default controls.';
-    send({ action: 'reset-keybinds' });
-  }, { class: 'gb-btn-sm' });
-  const keybindFootnote = element('small', { class: 'gb-opt-desc' }, '');
-  let latestControlsView = null;
-  let controlsSignature = '';
-  let capturingControlId = null;
-
-  const stopKeyCapture = () => {
-    if (capturingControlId === null) {
-      return;
-    }
-    capturingControlId = null;
-    window.removeEventListener('keydown', onCaptureKeyDown, true);
-    if (latestControlsView) {
-      controlsSignature = '';
-      syncControlsUi(latestControlsView);
-    }
-  };
-
-  const onCaptureKeyDown = (ev) => {
-    if (capturingControlId === null) {
-      return;
-    }
-    ev.preventDefault();
-    ev.stopImmediatePropagation();
-    const targetId = capturingControlId;
-    if (ev.code === 'Escape') {
-      keybindStatus.textContent = 'Rebind cancelled.';
-      stopKeyCapture();
-      return;
-    }
-    if (ev.code === 'Backspace' || ev.code === 'Delete') {
-      keybindStatus.textContent = 'Control unbound.';
-      stopKeyCapture();
-      send({ action: 'set-keybind', id: targetId, code: '' });
-      return;
-    }
-    const newCode = ev.code;
-    if (!newCode) {
-      return;
-    }
-    const visible = latestControlsView ? resolveControls(latestControlsView) : [];
-    const target = visible.find((item) => item.id === targetId);
-    const conflict = visible.find((item) => item.id !== targetId && item.code === newCode);
-    stopKeyCapture();
-    if (conflict) {
-      send({ action: 'set-keybind', id: conflict.id, code: '' });
-      keybindStatus.textContent = `Bound ${target?.label ?? targetId} to ${formatKeyCode(newCode)} (unbound ${conflict.label}).`;
-    } else {
-      keybindStatus.textContent = `Bound ${target?.label ?? targetId} to ${formatKeyCode(newCode)}.`;
-    }
-    send({ action: 'set-keybind', id: targetId, code: newCode });
-  };
-
-  const startKeyCapture = (controlId, label) => {
-    if (capturingControlId === controlId) {
-      stopKeyCapture();
-      return;
-    }
-    stopKeyCapture();
-    capturingControlId = controlId;
-    keybindStatus.textContent = `Press a key for "${label}" (Esc cancels, Backspace unbinds)…`;
-    window.addEventListener('keydown', onCaptureKeyDown, true);
-    if (latestControlsView) {
-      controlsSignature = '';
-      syncControlsUi(latestControlsView);
-    }
-  };
-
-  const syncControlsUi = (view) => {
-    latestControlsView = view;
-    const items = resolveControls(view);
-    const isFps = Boolean(view?.position?.continuous && view?.camera?.controls === 'fps');
-    const sig = JSON.stringify([
-      isFps,
-      capturingControlId,
-      items.map((item) => [item.id, item.category, item.label, item.code, item.isCustom, item.description ?? '']),
-    ]);
-    if (sig === controlsSignature) {
-      return;
-    }
-    controlsSignature = sig;
-
-    const groups = new Map();
-    for (const item of items) {
-      const cat = item.category || 'Controls';
-      if (!groups.has(cat)) {
-        groups.set(cat, []);
-      }
-      groups.get(cat).push(item);
-    }
-
-    const sections = [];
-    for (const [category, list] of groups.entries()) {
-      const rows = list.map((item) => {
-        const capturing = capturingControlId === item.id;
-        const badgeText = capturing
-          ? 'Press key…'
-          : item.code
-            ? (item.altKey && !item.isCustom ? `${formatKeyCode(item.code)} / ${formatKeyCode(item.altKey)}` : formatKeyCode(item.code))
-            : 'Unbound';
-        const bindBtn = button(badgeText, () => startKeyCapture(item.id, item.label), {
-          class: `gb-keybind-btn${capturing ? ' gb-keybind-capturing' : ''}${!capturing && !item.code ? ' gb-keybind-unbound' : ''}`,
-          'data-control-id': item.id,
-          'data-focus-key': `controls:bind:${item.id}`,
-          'aria-label': `Rebind ${item.label} (current: ${formatKeyCode(item.code)})`,
-        });
-        const resetBtn = item.isCustom
-          ? button('↺', () => {
-            stopKeyCapture();
-            keybindStatus.textContent = `Reset ${item.label} to default.`;
-            send({ action: 'reset-keybinds', id: item.id });
-          }, {
-            class: 'gb-keybind-reset',
-            title: `Reset to ${formatKeyCode(item.defaultKey)}`,
-            'aria-label': `Reset ${item.label} to default`,
-          })
-          : element('span', {});
-        const meta = element('div', { class: 'gb-keybind-meta' },
-          element('span', { class: 'gb-keybind-label' }, item.label),
-          ...(item.description ? [element('span', { class: 'gb-keybind-desc' }, item.description)] : []));
-        return element('div', { class: 'gb-keybind-row', 'data-control-row': item.id }, meta, bindBtn, resetBtn);
-      });
-      sections.push(
-        element('div', { class: 'gb-keybind-group' },
-          element('h4', { class: 'gb-opt-heading' }, category),
-          ...rows),
-      );
-    }
-
-    if (sections.length === 0) {
-      keybindList.replaceChildren(element('p', { class: 'gb-opt-desc gb-opt-empty' }, 'No rebindable controls are configured for this campaign.'));
-    } else {
-      keybindList.replaceChildren(...sections);
-    }
-
-    const hasCustom = Object.keys(view?.controls?.bindings ?? {}).length > 0;
-    keybindResetAll.disabled = !hasCustom;
-    keybindFootnote.textContent = isFps
-      ? 'Also: Left Click primary action · 1–9 weapon hotbar · Esc unlock mouselook / close menu.'
-      : 'Also: 1–9 choices & hotbar · F1–F6 select party member · Esc close menu.';
-  };
-
-  // The Engine's video options: a player's choice wins over what the campaign asks for, and
-  // "Game default" returns to the campaign's value. It talks to the product host itself.
-  let disposed = false;
-  let disposeVideoOptions = null;
   let modulePanelShowing = false;
   let modulePanelPauses = false;
   let modulePanelFullscreen = false;
-  const video = element('div', { class: 'gb-video-options' });
-  import('@rusty-engine/video-options')
-    .then(({ mountVideoOptions }) => {
-      if (disposed) {
-        return;
-      }
-      const mounted = mountVideoOptions(video, {
-        title: '',
-        hide: ['clusteredLighting', 'gpuCulling', 'occlusionCulling'],
-      });
-      const teardown = typeof mounted === 'function' ? mounted : mounted?.dispose?.bind(mounted);
-      if (disposed) {
-        teardown?.();
-      } else {
-        disposeVideoOptions = teardown ?? null;
-      }
-    })
-    .catch(() => {
-      if (!disposed) {
-        video.replaceChildren(element('small', {}, 'Video options are unavailable on this host.'));
-      }
-    });
-
-  // Built once: moving a control between containers would drop a drag or a focus in progress.
-  // Reorganized into clean top tabs (Game, Video, Audio, Controls, Modules) for compact navigation.
-  const modulesTabBadge = element('span', { class: 'gb-opt-badge' }, '');
-  const gameTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'game' },
-    element('h4', { class: 'gb-opt-heading' }, 'Journal'),
-    element('div', { class: 'gb-opt-row' },
-      element('label', { class: 'gb-opt-toggle' }, verboseJournal, element('span', {}, 'Show diagnostic log in Journal')),
-      element('small', { class: 'gb-opt-desc' }, 'Includes continuous movement poses, periodic calendar ticks, and internal state mutations.')),
-    element('h4', { class: 'gb-opt-heading' }, 'Appearance & Layout'),
-    element('div', { class: 'gb-slider-grid' },
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Interface scale'), uiScale, uiScaleShown),
-      element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Skin'), skinPick)),
-    layoutRows,
-    row(layoutReset));
-
-  const videoTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'video', hidden: true },
-    video);
-
-  const audioTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'audio', hidden: true },
-    element('div', { class: 'gb-slider-grid' },
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Music'), musicVolume.input, musicVolume.shown),
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Sound'), soundVolume.input, soundVolume.shown),
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Ambient'), ambientVolume.input, ambientVolume.shown),
-      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'UI'), uiVolume.input, uiVolume.shown)));
-
-  const controlsTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'controls', hidden: true },
-    element('h4', { class: 'gb-opt-heading' }, 'Continuous 3D Movement'),
-    element('div', { class: 'gb-opt-row' },
-      element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Movement mode'), movementPick),
-      movementHint),
-    element('div', { class: 'gb-keybind-footer' },
-      keybindStatus,
-      keybindResetAll),
-    keybindList,
-    keybindFootnote);
-
-  const modulesTabPanel = element('div', { class: 'gb-opt-panel', role: 'tabpanel', 'data-opt-tab': 'modules', hidden: true },
-    moduleOptionsBody);
-
-  const optTabs = [
-    { id: 'game', label: 'Game', panel: gameTabPanel },
-    { id: 'video', label: 'Video', panel: videoTabPanel },
-    { id: 'audio', label: 'Audio', panel: audioTabPanel },
-    { id: 'controls', label: 'Controls', panel: controlsTabPanel },
-    { id: 'modules', label: 'Modules', badge: modulesTabBadge, panel: modulesTabPanel },
-  ];
-  let activeOptTab = 'game';
-  const optTabButtons = [];
-  const selectOptTab = (id) => {
-    if (id !== 'controls') {
-      stopKeyCapture();
-    }
-    activeOptTab = id;
-    for (const tab of optTabs) {
-      const selected = tab.id === id;
-      tab.panel.hidden = !selected;
-    }
-    for (const btn of optTabButtons) {
-      const selected = btn.dataset.optTab === id;
-      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
-      btn.tabIndex = selected ? 0 : -1;
-      btn.classList.toggle('gb-opt-tab-active', selected);
-    }
+  const leaveTo = (action) => {
+    ui.closeMenu();
+    send({ action });
   };
-  const optTabBar = element('div', { class: 'gb-opt-tabs', role: 'tablist', 'aria-label': 'Options categories' });
-  optTabs.forEach((tab, index) => {
-    const btn = element('button', {
-      type: 'button',
-      role: 'tab',
-      class: `gb-opt-tab${tab.id === activeOptTab ? ' gb-opt-tab-active' : ''}`,
-      'aria-selected': tab.id === activeOptTab ? 'true' : 'false',
-      tabindex: tab.id === activeOptTab ? '0' : '-1',
-      'data-opt-tab': tab.id,
-      'data-focus-key': `options:tab:${tab.id}`,
-    }, tab.label, ...(tab.badge ? [tab.badge] : []));
-    btn.addEventListener('click', () => selectOptTab(tab.id));
-    btn.addEventListener('keydown', (ev) => {
-      let nextIdx = -1;
-      if (ev.key === 'ArrowRight') nextIdx = (index + 1) % optTabs.length;
-      else if (ev.key === 'ArrowLeft') nextIdx = (index - 1 + optTabs.length) % optTabs.length;
-      else if (ev.key === 'Home') nextIdx = 0;
-      else if (ev.key === 'End') nextIdx = optTabs.length - 1;
-      if (nextIdx >= 0) {
-        ev.preventDefault();
-        selectOptTab(optTabs[nextIdx].id);
-        optTabButtons[nextIdx].focus();
-      }
-    });
-    optTabButtons.push(btn);
-    optTabBar.append(btn);
-  });
-
-  const settings = element('div', { class: 'gb-settings' },
-    optTabBar,
-    gameTabPanel,
-    videoTabPanel,
-    audioTabPanel,
-    controlsTabPanel,
-    modulesTabPanel);
   // Playing together: the invitation to share and leaving the session, kept in place so the copy button stays clickable.
   const together = element('div', {});
   let togetherShown = '';
@@ -531,7 +41,7 @@ export function createOverlay(send, ui, dragDrop = null) {
 
     togetherShown = key;
     together.replaceChildren(...(view.hosting && !view.hosting.ended
-      ? [element('h3', {}, 'Playing together'), ...invitation(view.hosting), row(button('Leave the game', () => send({ action: 'leave' })))]
+      ? [element('h3', {}, 'Playing together'), ...invitation(view.hosting), row(button('Leave the game', () => leaveTo('leave')))]
       : []));
   };
   const leaveRow = element('div', { class: 'gb-row' });
@@ -542,7 +52,7 @@ export function createOverlay(send, ui, dragDrop = null) {
     row(button('Export party to stable', () => send({ action: 'stable-export-party' }))),
     element('h3', {}, 'Tools'),
     row(button('⚙ Workbench', () => {
-      ui.close();
+      ui.closeMenu();
       ui.workbench?.();
     }, { title: 'Open in-game Workbench debug surface (F9)' })),
     element('h3', {}, 'Leave'),
@@ -555,8 +65,8 @@ export function createOverlay(send, ui, dragDrop = null) {
     }
     lastHasTitleScreen = hasTs;
     leaveRow.replaceChildren(
-      ...(hasTs ? [button('Campaign title', () => send({ action: 'campaign-title' }))] : []),
-      button(hasTs ? 'All campaigns' : 'Quit to title', () => send({ action: 'quit' })),
+      ...(hasTs ? [button('Campaign title', () => leaveTo('campaign-title'))] : []),
+      button(hasTs ? 'All campaigns' : 'Quit to title', () => leaveTo('quit')),
     );
   };
 
@@ -568,9 +78,8 @@ export function createOverlay(send, ui, dragDrop = null) {
     ];
   };
 
-  const menuRail = element('div', { class: 'gb-menu-rail' }, saving, together);
-  const menuColumns = element('div', { class: 'gb-menu-layout' });
-  const menu = frame('Game & Options', '', menuColumns);
+  // The menu's tab for the game itself: the same nodes every time, so that what is typed stays.
+  const adventure = element('div', { class: 'gb-adventure' }, saving, together);
 
   const member = (view, index) => {
     const who = view.party?.[index];
@@ -1105,33 +614,12 @@ export function createOverlay(send, ui, dragDrop = null) {
   };
 
   const render = (view, open) => {
-    if (open?.kind !== 'menu') {
-      stopKeyCapture();
-    }
     const anyPlayerPanel = modules.playerPanel(view);
-    syncSettings(view);
     syncLeaveButtons(view);
-    if (open?.kind === 'menu') {
-      modulePanelShowing = false;
-      modulePanelPauses = false;
-      modulePanelFullscreen = false;
-      node.classList.remove('gb-overlay-fullscreen');
-      // The menu is the same nodes every time; leave it in place so its controls keep their state.
-      // A pending live combat is a save boundary too. Keep the menu usable
-      // over the fight so saving never requires resolving a player's choice.
-      // Only the host saves a game played together.
-      saving.hidden = (view.screen !== 'play' && view.screen !== 'combat') || Boolean(view.table && view.you !== 1);
-      syncTogether(view);
-      if (node.dataset.showing !== 'menu') {
-        node.dataset.showing = 'menu';
-        // The title screen borrows the settings; take them back.
-        menuColumns.replaceChildren(menuRail, settings);
-        node.replaceChildren(...menu);
-      }
-
-      node.hidden = false;
-      return;
-    }
+    // A pending live combat is a save boundary too: saving never requires resolving a player's choice.
+    // Only the host saves a game played together.
+    saving.hidden = (view.screen !== 'play' && view.screen !== 'combat') || Boolean(view.table && view.you !== 1);
+    syncTogether(view);
 
     const playerPanel = view.screen === 'play' && !open ? anyPlayerPanel : null;
     const automaticPanel = view.screen === 'play' && !open ? modules.automaticPanel(view) : null;
@@ -1213,16 +701,12 @@ export function createOverlay(send, ui, dragDrop = null) {
     node,
     render,
     renderHud: (view, container) => modules.renderHud(view, container),
-    settings,
+    adventure,
+    hasAdventure: () => !saving.hidden || together.firstChild !== null,
     hasModulePanel: () => modulePanelShowing,
     hasFullscreenPanel: () => modulePanelFullscreen,
     pausesPlay: () => modulePanelPauses,
-    isCapturingKeybind: () => capturingControlId !== null,
     dispose: () => {
-      stopKeyCapture();
-      disposed = true;
-      disposeVideoOptions?.();
-      disposeVideoOptions = null;
       modules.dispose();
     },
   };

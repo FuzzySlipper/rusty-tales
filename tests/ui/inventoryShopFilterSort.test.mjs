@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
+import { keysOfPlay } from './keysOfPlay.mjs';
 
 createDomShim();
 globalThis.requestAnimationFrame = (fn) => { fn(); return 0; };
@@ -394,7 +395,7 @@ test('#12135 R12135-1 Tab and Shift+Tab navigate inventory and shop controls wit
     party: [hero1, hero2],
     packs: { open: 0, shared: true, spaces: 20, columns: 5, cells: [] },
     slices: { hotbar: { active_member: 1, has_bindings: true, slots: [] } },
-    controls: { bindings: {}, hide: [], show: [], extra: [] },
+    controls: keysOfPlay('grid'),
   });
 
   const invKindBtn = root.findAll((n) => n.getAttribute('data-focus-key') === 'inventory:kind')[0];
@@ -417,7 +418,7 @@ test('#12135 R12135-1 Tab and Shift+Tab navigate inventory and shop controls wit
       hotbar: { active_member: 1, has_bindings: true, slots: [] },
       shop: { text: 'Armory', balances: { 'rules:gold': 600 }, stock: buildMerchantStock20(), carried: [], canIdentify: false, canUncurse: false },
     },
-    controls: { bindings: {}, hide: [], show: [], extra: [] },
+    controls: keysOfPlay('grid'),
   });
 
   const shopKindBtn = root.findAll((n) => n.getAttribute('data-focus-key') === 'shop:kind')[0];

@@ -49,71 +49,14 @@ internal static partial class SessionProjection
                 imageUrls,
                 fontUrls,
                 (skinSet, skin) => Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset))),
-            ["skins"] = cache.GetOrBuildSkins(
-                session.Skins,
-                () => new JsonArray(session.Skins.Select(choice => (JsonNode)new JsonObject { ["id"] = choice.Id, ["name"] = choice.Name }).ToArray())),
-            ["skinPicked"] = session.PickedSkin?.Choice.Id,
-            ["volumes"] = new JsonObject
-            {
-                ["music"] = session.MusicVolume,
-                ["sound"] = session.SoundVolume,
-                ["ambient"] = session.AmbientVolume,
-                ["ui"] = session.UiVolume,
-            },
-            // The panels' proportions in force, whether the player set their own, and what may be set.
+            // The panels' proportions in force, the player's own over the skin's.
             ["layout"] = new JsonObject(session.Layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))),
-            ["layoutPicked"] = session.LayoutPicked is not null,
-            ["uiScale"] = session.UiScale,
             ["verboseJournal"] = session.VerboseJournal,
-            ["verboseJournalPicked"] = session.VerboseJournalPicked,
             ["helpers"] = HelpersProjection(session),
             ["movementMode"] = session.EffectiveMovementMode,
-            ["movementModePicked"] = session.MovementModePicked,
             ["stepStride"] = session.EffectiveStepStride,
             ["turnStepDegrees"] = session.EffectiveTurnStepDegrees,
-            ["controls"] = cache.GetOrBuildControls(session, () => ControlsProjection(session)),
-            ["moduleOptions"] = cache.GetOrBuildModuleOptions(session, () => new JsonArray(session.ResolvedModuleOptions().Select(entry =>
-            {
-                ModuleOption opt = entry.Option;
-                JsonObject item = new()
-                {
-                    ["id"] = opt.Id,
-                    ["qualifiedId"] = entry.QualifiedId,
-                    ["moduleId"] = entry.ModuleId,
-                    ["moduleTitle"] = entry.ModuleTitle,
-                    ["label"] = opt.Label,
-                    ["description"] = opt.Description,
-                    ["kind"] = opt.Kind,
-                    ["value"] = GameSession.ValueToJsonNode(session.CurrentOptionValue(entry)),
-                    ["default"] = GameSession.ValueToJsonNode(opt.Default),
-                };
-                if (opt.Min is double min)
-                {
-                    item["min"] = min;
-                }
-
-                if (opt.Max is double max)
-                {
-                    item["max"] = max;
-                }
-
-                if (opt.Step is double step)
-                {
-                    item["step"] = step;
-                }
-
-                if (opt.Choices is not null)
-                {
-                    item["choices"] = new JsonArray(opt.Choices.Select(c => (JsonNode)new JsonObject
-                    {
-                        ["value"] = c.Value,
-                        ["label"] = c.Label,
-                    }).ToArray());
-                }
-
-                return (JsonNode)item;
-            }).ToArray())),
-            ["layoutParts"] = SessionProjectionCache.StaticLayoutParts.DeepClone(),
+            ["controls"] = ControlsProjection(session),
             ["modules"] = cache.GetOrBuildModules(session.Installer, () => Modules(session.Installer)),
             ["stable"] = cache.GetOrBuildStable(session, imageUrls, () => StableProjection(session, imageUrl)),
             ["workbench"] = Workbench(session),
@@ -3795,26 +3738,23 @@ internal static partial class SessionProjection
         return null;
     }
 
-    private static JsonObject ControlsProjection(GameSession session)
+    /// <summary>The controls of play with the player's keys, and what the player chose about looking round.</summary>
+    private static JsonObject ControlsProjection(GameSession session) => new()
     {
-        ResolvedControlsConfig config = session.ResolvedControls();
-        return new JsonObject
+        ["list"] = new JsonArray((session.Choices?.Keys.Now ?? []).Select(control => (JsonNode)new JsonObject
         {
-            ["bindings"] = new JsonObject(session.Keybinds.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)pair.Value))),
-            ["hide"] = Strings(config.Hide),
-            ["show"] = Strings(config.Show),
-            ["extra"] = new JsonArray(config.Extra.Select(item => (JsonNode)new JsonObject
-            {
-                ["id"] = item.Id,
-                ["label"] = item.Label,
-                ["category"] = item.Category,
-                ["defaultKey"] = item.DefaultKey,
-                ["command"] = item.Command,
-                ["holdInput"] = item.HoldInput,
-                ["description"] = item.Description,
-            }).ToArray()),
-        };
-    }
+            ["id"] = control.Id,
+            ["keys"] = Strings(control.Keys),
+            ["key"] = control.Key,
+            ["holdInput"] = control.Hold,
+            ["gridCommand"] = control.Grid,
+            ["command"] = control.Command,
+            ["isExtra"] = control.Extra,
+            ["pageOwns"] = control.PageOwns,
+        }).ToArray()),
+        ["mouseSpeed"] = session.Choices?.Look.MouseSpeed ?? 1,
+        ["mouseInverted"] = session.Choices?.Look.MouseInverted ?? false,
+    };
 
     private static JsonObject HelpersProjection(GameSession session)
     {

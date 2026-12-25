@@ -807,29 +807,27 @@ internal static class GameCommands
                     break;
                 }
                 case "volume":
-                    session.SetVolume(Text(payload, "bus"), Volume(payload));
-                    SaveSettings(session, engine);
+                    Change(session, session.Choices?.TrySetVolume(Text(payload, "bus"), Volume(payload), out string volumeRefusal) ?? true ? null : volumeRefusal);
                     break;
                 case "ui-sound":
                     session.QueueUiSound(Text(payload, "cue"));
                     break;
                 case "skin":
                     session.PickSkin(payload.TryGetProperty("skin", out JsonElement skin) && skin.ValueKind != JsonValueKind.Null ? Text(payload, "skin") : null);
-                    SaveSettings(session, engine);
+                    session.Choices?.Keep();
                     break;
                 case "layout-config":
                     session.SetLayout(LayoutConfig(payload));
-                    SaveSettings(session, engine);
+                    session.Choices?.Keep();
                     break;
                 case "ui-scale":
-                    session.SetUiScale(Number(payload, "scale"));
-                    SaveSettings(session, engine);
+                    Change(session, session.Choices?.TrySetInterfaceScale(Number(payload, "scale"), out string scaleRefusal) ?? true ? null : scaleRefusal);
                     break;
                 case "verbose-journal":
                     session.SetVerboseJournal(payload.TryGetProperty("verbose", out JsonElement verboseEl) && verboseEl.ValueKind is JsonValueKind.True or JsonValueKind.False
                         ? verboseEl.GetBoolean()
                         : (bool?)null);
-                    SaveSettings(session, engine);
+                    session.Choices?.Keep();
                     break;
                 case "helpers-config":
                 {
@@ -884,14 +882,14 @@ internal static class GameCommands
                     session.SetMovementMode(payload.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String
                         ? modeEl.GetString()
                         : null);
-                    SaveSettings(session, engine);
+                    session.Choices?.Keep();
                     break;
                 case "module-option":
                     if (payload.TryGetProperty("value", out JsonElement optVal))
                     {
                         if (session.SetModuleOption(Text(payload, "id"), optVal))
                         {
-                            SaveSettings(session, engine);
+                            session.Choices?.Keep();
                         }
                     }
                     else
@@ -901,22 +899,17 @@ internal static class GameCommands
 
                     break;
                 case "set-keybind":
-                    if (session.SetKeybind(
-                        Text(payload, "id"),
-                        payload.TryGetProperty("code", out JsonElement keyCodeEl) && keyCodeEl.ValueKind == JsonValueKind.String
-                            ? keyCodeEl.GetString()
-                            : null))
-                    {
-                        SaveSettings(session, engine);
-                    }
-
+                {
+                    string code = payload.TryGetProperty("code", out JsonElement keyCodeEl) && keyCodeEl.ValueKind == JsonValueKind.String ? keyCodeEl.GetString()! : "";
+                    Change(session, session.Choices?.Keys.TryBind(Text(payload, "id"), code, out string bindRefusal) ?? true ? null : bindRefusal);
                     break;
+                }
                 case "reset-keybinds":
-                    session.ResetKeybinds(
+                    session.Notes.Clear();
+                    session.Choices?.Keys.Reset(
                         payload.TryGetProperty("id", out JsonElement resetIdEl) && resetIdEl.ValueKind == JsonValueKind.String
                             ? resetIdEl.GetString()
                             : null);
-                    SaveSettings(session, engine);
                     break;
                 case "module-preview":
                     session.Installer.PreviewFrom(Text(payload, "source"));
@@ -1135,23 +1128,13 @@ internal static class GameCommands
         return layout.EnumerateObject().ToDictionary(part => part.Name, part => part.Value.GetDouble());
     }
 
-    /// <summary>
-    /// Keeps the player's settings for the next run; a failure is a note, and
-    /// the change still holds for this one. A host without a persistence root
-    /// (a tool or test host) has nowhere to keep them, which is no failure.
-    /// </summary>
-    private static void SaveSettings(GameSession session, IEngineContext engine)
+    /// <summary>A change of an option of the Engine's own, with why it was not taken.</summary>
+    private static void Change(GameSession session, string? refusal)
     {
-        try
+        session.Notes.Clear();
+        if (refusal is not null)
         {
-            PlayerSettings.Save(engine, session);
-        }
-        catch (EngineCallException)
-        {
-        }
-        catch (PersistenceStorageException exception)
-        {
-            session.Notes.Add($"Can't keep the settings for next time: {exception.Message}");
+            session.Notes.Add(refusal);
         }
     }
 
@@ -1278,28 +1261,21 @@ internal static class GameCommands
             : throw new PayloadException($"\"seed\" must be a whole number from 0 to {ulong.MaxValue}, written as text");
     }
 
-    /// <summary>
-    /// Whether the page answers this key intent instead: the player rebound its
-    /// control, or bound another to one of its default keys. The page tests the
-    /// same thing (<c>pageOwnsControl</c> in <c>controlsRegistry.js</c>), so
-    /// exactly one of the two acts on a press.
-    /// </summary>
+    /// <summary>Whether the page answers this key intent instead, since its control no longer has the intent's keys.</summary>
     private static bool IsKeyIntentOverridden(GameSession session, string intent)
     {
-        (string Control, string[] DefaultCodes)? mapped = intent switch
+        string? control = intent switch
         {
-            "party.forward" => ("move_forward", ["KeyW", "ArrowUp"]),
-            "party.back" => ("move_back", ["KeyS", "ArrowDown"]),
-            "party.left" => ("strafe_left", ["KeyA", "ArrowLeft"]),
-            "party.right" => ("strafe_right", ["KeyD", "ArrowRight"]),
-            "party.around" => ("turn_around", ["KeyX"]),
-            "party.look" => ("look", ["KeyL"]),
-            InventoryIntent => ("inventory", ["KeyI"]),
+            "party.forward" => "move_forward",
+            "party.back" => "move_back",
+            "party.left" => "strafe_left",
+            "party.right" => "strafe_right",
+            "party.around" => "turn_around",
+            "party.look" => "look",
+            InventoryIntent => "inventory",
             _ => null,
         };
-        return mapped is (string control, string[] codes)
-            && (session.Keybinds.ContainsKey(control)
-                || session.Keybinds.Values.Any(bound => codes.Contains(bound, StringComparer.OrdinalIgnoreCase)));
+        return control is not null && session.Choices?.Keys.PageOwns(control) == true;
     }
 
     private static void Refuse(GameSession session, string note)

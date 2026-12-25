@@ -46,21 +46,11 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private readonly Dictionary<int, (string Signature, AudioVoice Voice)> _prefabVoices = [];
     private readonly Dictionary<FlowLoop, FlowVoice> _flowVoices = [];
     private ulong _signals;
-    private (float Music, float Sound, float Ambient, float Ui)? _volumes;
 
     /// <summary>Plays queued one-shots, updates music, ambient beds, spatial emitters, and bus volumes.</summary>
     /// <param name="seconds">How long it is since the last time, for what grows louder and softer.</param>
     public void Update(GameSession session, float seconds = 0)
     {
-        if (_volumes != (session.MusicVolume, session.SoundVolume, session.AmbientVolume, session.UiVolume))
-        {
-            _volumes = (session.MusicVolume, session.SoundVolume, session.AmbientVolume, session.UiVolume);
-            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Music, session.MusicVolume));
-            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Sfx, session.SoundVolume));
-            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Ambient, session.AmbientVolume));
-            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Ui, session.UiVolume));
-        }
-
         Finished();
 
         // Deduplicate identical sound+bus pairs within a single update tick to avoid loud stacking.

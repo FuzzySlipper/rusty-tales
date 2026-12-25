@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text;
 using System.Text.Json;
 using Rusty.Engine;
@@ -169,7 +170,7 @@ public sealed class SpellbooksLevelGateAndControlsTests
     }
 
     [Fact]
-    public void CampaignControls_ValidatesCustomization_ProjectsToUi_AndPersistsRebindingsInPlayerSettings()
+    public void CampaignControls_ValidatesCustomization_ProjectsToUi_AndKeepsThePlayersKeys()
     {
         using TempModules scratch = new();
         (string rulesDir, string assetsDir, string modDir) = WriteSpellbookFixture(scratch, includeControlsBlock: true);
@@ -196,39 +197,70 @@ public sealed class SpellbooksLevelGateAndControlsTests
         {
             PersistenceRoot = Path.Combine(scratch.Root, "persist"),
         });
-        host.Call(engine =>
+        GameSession session = null!;
+        JsonObject? Control(string id) => SessionProjection.Build(session)["controls"]!["list"]!.AsArray()
+            .Select(node => node!.AsObject()).SingleOrDefault(control => control["id"]!.GetValue<string>() == id);
+        string[] Keys(string id) => [.. Control(id)!["keys"]!.AsArray().Select(node => node!.GetValue<string>())];
+        void Send(IEngineContext engine, string payload)
+        {
+            using JsonDocument document = JsonDocument.Parse(payload);
+            GameCommands.Run(session, engine, document.RootElement);
+        }
+
+        void Open(IEngineContext engine)
         {
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
-            GameSession session = new(library);
+            session = new(library);
             session.Refresh();
+            session.Choices = new PlayerChoices(engine, session);
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "sbc");
-            GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" })).RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
+            Send(engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
+            Send(engine, """{ "action": "begin" }""");
+            session.Choices.Follow();
+        }
 
-            // Rebind interact -> KeyF and extra control -> KeyG via GameCommands.
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "set-keybind", "id": "interact", "code": "KeyF" }""").RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "set-keybind", "id": "quick_meditate", "code": "KeyG" }""").RootElement);
+        host.Call(engine =>
+        {
+            Open(engine);
+            Assert.Null(Control("fly_up"));
+            Assert.True(Control("quick_meditate")!["isExtra"]!.GetValue<bool>());
+            Send(engine, """{ "action": "set-keybind", "id": "inventory", "code": "KeyF" }""");
+            Send(engine, """{ "action": "set-keybind", "id": "quick_meditate", "code": "KeyG" }""");
+            Assert.True(session.Notes.Count == 0, string.Join("; ", session.Notes));
+            Send(engine, """{ "action": "set-keybind", "id": "fly_up", "code": "KeyG" }""");
+            Assert.Contains("'fly_up' isn't a control here", Assert.Single(session.Notes), StringComparison.Ordinal);
+        });
+        host.Call(_ =>
+        {
+            session.Choices!.Follow();
+            Assert.Equal(["KeyF"], Keys("inventory"));
+            Assert.Equal("F", Control("inventory")!["key"]!.GetValue<string>());
+            Assert.True(session.Choices.Keys.PageOwns("inventory"));
+            Assert.Equal(["KeyG"], Keys("quick_meditate"));
+            session.Choices.Dispose();
+        });
 
-            System.Text.Json.Nodes.JsonObject projected = SessionProjection.Build(session);
-            System.Text.Json.Nodes.JsonObject controlsObj = projected["controls"]!.AsObject();
-            Assert.Equal("KeyF", controlsObj["bindings"]!["interact"]!.GetValue<string>());
-            Assert.Equal("KeyG", controlsObj["bindings"]!["quick_meditate"]!.GetValue<string>());
-            Assert.Contains("fly_up", controlsObj["hide"]!.AsArray().Select(n => n!.GetValue<string>()));
-            Assert.Single(controlsObj["extra"]!.AsArray());
-
-            // PlayerSettings persistence round-trip into a fresh GameSession!
-            GameSession fresh = new(library);
-            PlayerSettings.Load(engine, fresh);
-            Assert.Equal("KeyF", fresh.Keybinds["interact"]);
-            Assert.Equal("KeyG", fresh.Keybinds["quick_meditate"]);
-
-            // Reset single binding and reset all bindings.
-            GameCommands.Run(fresh, engine, JsonDocument.Parse("""{ "action": "reset-keybinds", "id": "interact" }""").RootElement);
-            Assert.False(fresh.Keybinds.ContainsKey("interact"));
-            Assert.Equal("KeyG", fresh.Keybinds["quick_meditate"]);
-
-            GameCommands.Run(fresh, engine, JsonDocument.Parse("""{ "action": "reset-keybinds" }""").RootElement);
-            Assert.Empty(fresh.Keybinds);
+        // The next run has the player's keys, and gives them up one by one or all together.
+        host.Call(engine =>
+        {
+            Open(engine);
+            Assert.Equal(["KeyF"], Keys("inventory"));
+            Assert.Equal(["KeyG"], Keys("quick_meditate"));
+            Send(engine, """{ "action": "reset-keybinds", "id": "inventory" }""");
+        });
+        host.Call(engine =>
+        {
+            session.Choices!.Follow();
+            Assert.Equal(["KeyI"], Keys("inventory"));
+            Assert.False(session.Choices.Keys.PageOwns("inventory"));
+            Assert.Equal(["KeyG"], Keys("quick_meditate"));
+            Send(engine, """{ "action": "reset-keybinds" }""");
+        });
+        host.Call(_ =>
+        {
+            session.Choices!.Follow();
+            Assert.NotEqual(["KeyG"], Keys("quick_meditate"));
+            session.Choices.Dispose();
         });
     }
 

@@ -60,13 +60,6 @@ internal readonly record struct ProjectionOptions(
 /// </summary>
 internal sealed class SessionProjectionCache
 {
-    internal static readonly JsonArray StaticLayoutParts = new(SkinLayout.Parts.Select(part => (JsonNode)new JsonObject
-    {
-        ["id"] = part.Name,
-        ["name"] = part.Label,
-        ["min"] = part.Minimum,
-        ["max"] = part.Maximum,
-    }).ToArray());
 
     // Tracks quiet or body-motion-only real-time clock steps reported by GameSession.PassClock.
     private long _lastQuietClockStep = -1;
@@ -80,9 +73,6 @@ internal sealed class SessionProjectionCache
     private JsonNode? _skinValue;
     private bool _hasSkin;
 
-    private ulong _skinsSig;
-    private JsonArray? _skinsValue;
-
     private ulong _campaignsSig;
     private JsonArray? _campaignsValue;
 
@@ -90,13 +80,6 @@ internal sealed class SessionProjectionCache
     private JsonObject? _modulesValue;
     private bool _hasModules;
 
-    private (ModuleSet? Set, Definition? Campaign, ulong KeybindsSig) _controlsKey;
-    private JsonObject? _controlsValue;
-    private bool _hasControls;
-
-    private (ModuleSet? Set, Definition? Campaign, ulong OptionsSig) _moduleOptionsKey;
-    private JsonArray? _moduleOptionsValue;
-    private bool _hasModuleOptions;
 
     private (Screen Screen, ModuleSet? Set, ulong StableSig, object? ImgTarget, object? ImgMethod) _stableKey;
     private JsonArray? _stableValue;
@@ -213,11 +196,8 @@ internal sealed class SessionProjectionCache
     internal void InvalidateAll()
     {
         _hasSkin = false;
-        _skinsValue = null;
         _campaignsValue = null;
         _hasModules = false;
-        _hasControls = false;
-        _hasModuleOptions = false;
         _hasStable = false;
         _commandsRules = null;
         _hasGameplayStamp = false;
@@ -255,18 +235,6 @@ internal sealed class SessionProjectionCache
         return _skinValue?.DeepClone();
     }
 
-    internal JsonArray GetOrBuildSkins(IReadOnlyList<SkinChoice> skins, Func<JsonArray> build)
-    {
-        ulong sig = HashSkins(skins);
-        if (_skinsValue is null || _skinsSig != sig)
-        {
-            _skinsSig = sig;
-            _skinsValue = build();
-        }
-
-        return _skinsValue.DeepClone().AsArray();
-    }
-
     internal JsonArray GetOrBuildCampaigns(IReadOnlyList<CampaignChoice> campaigns, Func<JsonArray> build)
     {
         ulong sig = HashCampaigns(campaigns);
@@ -291,32 +259,6 @@ internal sealed class SessionProjectionCache
         }
 
         return _modulesValue!.DeepClone().AsObject();
-    }
-
-    internal JsonObject GetOrBuildControls(GameSession session, Func<JsonObject> build)
-    {
-        var key = (session.Set, session.Campaign, HashStringMap(session.Keybinds));
-        if (!_hasControls || !Equals(_controlsKey, key))
-        {
-            _controlsKey = key;
-            _controlsValue = build();
-            _hasControls = true;
-        }
-
-        return _controlsValue!.DeepClone().AsObject();
-    }
-
-    internal JsonArray GetOrBuildModuleOptions(GameSession session, Func<JsonArray> build)
-    {
-        var key = (session.Set, session.Campaign, HashModuleOptions(session));
-        if (!_hasModuleOptions || !Equals(_moduleOptionsKey, key))
-        {
-            _moduleOptionsKey = key;
-            _moduleOptionsValue = build();
-            _hasModuleOptions = true;
-        }
-
-        return _moduleOptionsValue!.DeepClone().AsArray();
     }
 
     internal JsonArray GetOrBuildStable(GameSession session, Func<ModuleSet, Definition, string?> imageUrls, Func<JsonArray> build)
@@ -918,19 +860,6 @@ internal sealed class SessionProjectionCache
         return h;
     }
 
-    private static ulong HashStringMap(IReadOnlyDictionary<string, string> map)
-    {
-        ulong h = 14695981039346656037UL;
-        h = Mix(h, (ulong)map.Count);
-        foreach (KeyValuePair<string, string> kv in map)
-        {
-            h = MixStr(h, kv.Key);
-            h = MixStr(h, kv.Value);
-        }
-
-        return h;
-    }
-
     private static ulong HashStrings(IReadOnlyCollection<string> items)
     {
         ulong h = 14695981039346656037UL;
@@ -938,27 +867,6 @@ internal sealed class SessionProjectionCache
         foreach (string s in items)
         {
             h = MixStr(h, s);
-        }
-
-        return h;
-    }
-
-    private static ulong HashModuleOptions(GameSession session)
-    {
-        ulong h = 14695981039346656037UL;
-        IReadOnlyList<ResolvedModuleOption> opts = session.ResolvedModuleOptions();
-        h = Mix(h, (ulong)opts.Count);
-        foreach (ResolvedModuleOption entry in opts)
-        {
-            h = MixStr(h, entry.QualifiedId);
-            Value val = session.CurrentOptionValue(entry);
-            h = Mix(h, (ulong)val.Type);
-            h = val.Type switch
-            {
-                ExprType.Boolean => Mix(h, val.Boolean ? 1UL : 0UL),
-                ExprType.Number => MixDec(h, val.Number),
-                _ => MixStr(h, val.Text),
-            };
         }
 
         return h;
