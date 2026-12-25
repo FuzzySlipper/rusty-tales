@@ -15,6 +15,8 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 | `adventurer_m`, `adventurer_f` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Wardrobe puppets for the party: a man and a woman with four outfits (`leather`, `plate`, `vestments`, `robe`) and three heads each, with the same clips and 192 px sheets (the sheets show the leather outfit) |
 | `skull_icon` | `icons/skull.png` | 32 × 32 encounter icon |
 | `<item>_icon` (ten, one per Wizardry Delve item) | `icons/<item>.png` | 96 × 96 inventory icons, `sampling: "linear"`; see below |
+| `crypt_relief` | `crypt_relief.json` | Voxel kit of the timbered crypt: plinths, posts, beams, burial niches, sconces and the plank door, drawn cube by cube in [`source/relief/make_kit.py`](source/relief/make_kit.py) |
+| `catacomb_timber`, `catacomb_timber_upright`, `catacomb_iron` | `surfaces/catacomb_*.png` | 128 × 128 and 64 × 64 (iron), computed by the same script; their colours are measured on the door of `catacomb_wall` |
 | `sanctum` | `backdrops/sanctum.png` | 320 × 200 gothic battle backdrop |
 | `shrine` | `pictures/shrine.png` | 1280 × 200 animated 4-frame oracle shrine (320 × 200 frames, 4 fps) |
 | `grimoire_*` | `skins/grimoire_*.png` | Gothic iron & candlelit parchment UI skin (`grimoire`) |

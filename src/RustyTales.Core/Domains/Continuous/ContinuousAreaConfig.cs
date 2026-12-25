@@ -251,6 +251,9 @@ public sealed record ContinuousAreaConfig(
     /// </summary>
     public int VoxelWalls { get; init; }
 
+    /// <summary>Whether a kit dresses those voxels, so that bodies meet them without its relief.</summary>
+    public bool DressedWalls { get; init; }
+
     public SpatialSessionOptions ToSessionOptions() => new(
         ChunkSize: 32f,
         VoxelSize: VoxelWalls > 0 ? 1f / VoxelWalls : 0.25f,
@@ -266,7 +269,8 @@ public sealed record ContinuousAreaConfig(
         MaxSpeed: (float)Math.Max(WalkSpeed, StrafeSpeed) * 1.25f,
         GroundAcceleration: GroundAcceleration is double ga ? (float)ga : null,
         GroundBraking: GroundBraking is double gb ? (float)gb : null,
-        GroundFriction: GroundFriction is double gf ? (float)gf : null);
+        GroundFriction: GroundFriction is double gf ? (float)gf : null,
+        WalkedApart: DressedWalls);
 
     /// <summary>Returns integer grid dimensions covering a continuous area's horizontal bounds.</summary>
     public static (int Width, int Height) GridExtentOf(JsonElement continuous)

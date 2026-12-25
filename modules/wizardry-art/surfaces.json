@@ -3,6 +3,9 @@
   { "type": "asset", "id": "catacomb_flags", "media": "image", "file": "surfaces/catacomb_flags.png" },
   { "type": "asset", "id": "catacomb_vault", "media": "image", "file": "surfaces/catacomb_vault.png" },
   { "type": "asset", "id": "catacomb_planks", "media": "image", "file": "surfaces/catacomb_planks.png" },
+  { "type": "asset", "id": "catacomb_timber", "media": "image", "file": "surfaces/catacomb_timber.png", "sampling": "nearest" },
+  { "type": "asset", "id": "catacomb_timber_upright", "media": "image", "file": "surfaces/catacomb_timber_upright.png", "sampling": "nearest" },
+  { "type": "asset", "id": "catacomb_iron", "media": "image", "file": "surfaces/catacomb_iron.png", "sampling": "nearest" },
   {
     "type": "surface_set",
     "id": "catacomb_surfaces",
@@ -11,7 +14,12 @@
       "flags": { "texture": "catacomb_flags", "size": [1.5, 1.5], "roughness": 0.85 },
       "vault": { "texture": "catacomb_vault", "size": [1.5, 1.5] },
       "bone": { "texture": "catacomb_stone", "size": [0.75, 0.75], "color": "#d9cdb4" },
-      "planks": { "texture": "catacomb_planks", "size": [1.2, 2.1], "roughness": 0.7 }
+      "planks": { "texture": "catacomb_planks", "size": [1.2, 2.1], "roughness": 0.7 },
+      "timber": { "texture": "catacomb_timber", "size": [1.5, 1.5], "roughness": 0.8, "tones": { "stretch": 0 } },
+      "timber_upright": { "texture": "catacomb_timber_upright", "size": [1.5, 1.5], "roughness": 0.8, "tones": { "stretch": 0 } },
+      "iron": { "texture": "catacomb_iron", "size": [0.75, 0.75], "roughness": 0.5, "metalness": 0.4, "tones": {} },
+      "soot": { "texture": "catacomb_iron", "size": [0.75, 0.75], "color": "#2a2430" },
+      "flame": { "texture": "catacomb_iron", "size": [0.75, 0.75], "color": "#ffb347", "glow": "#ff9e42", "glow_strength": 6, "tones": { "cube": 0.3 } }
     }
   }
 ]

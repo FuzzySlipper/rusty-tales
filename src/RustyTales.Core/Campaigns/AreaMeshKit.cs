@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -37,16 +39,17 @@ public sealed record MeshKitMaterial(
     float WindBend = 0f,
     float WindFlutter = 0f);
 
-/// <summary>One point light attached in piece-local kit metres to a <see cref="MeshKitPiece"/>.</summary>
+/// <summary>One light attached in piece-local kit metres to a <see cref="MeshKitPiece"/>.</summary>
 public sealed record MeshKitPieceLight(
     Vector3 Offset,
     string Color,
     float Intensity,
     float Range,
     string? WhenPath,
-    string Mode = "steady",
-    float Speed = 1.0f,
-    float MinIntensity = 0.35f);
+    string Mode,
+    float Speed,
+    float MinIntensity,
+    LightBeam Beam);
 
 /// <summary>One mesh piece declared on a <c>mesh_kit</c>.</summary>
 public sealed record MeshKitPiece(
@@ -355,9 +358,9 @@ public sealed class AreaMeshKit
 
     /// <summary>
     /// Transforms piece-attached lights on <paramref name="placements"/> from piece-local kit metres
-    /// into world <see cref="AreaPointLight"/> entries using each placement's position, yaw and scale.
+    /// into world <see cref="AreaLight"/> entries using each placement's position, yaw and scale.
     /// </summary>
-    public IReadOnlyList<AreaPointLight> PlanLights(
+    public IReadOnlyList<AreaLight> PlanLights(
         IReadOnlyList<MeshKitPlacement> placements,
         Func<string, bool>? isWhenTrue = null)
     {
@@ -366,10 +369,9 @@ public sealed class AreaMeshKit
             return [];
         }
 
-        List<AreaPointLight> lights = [];
-        for (int pIndex = 0; pIndex < placements.Count; pIndex++)
+        List<AreaLight> lights = [];
+        foreach (MeshKitPlacement placement in placements)
         {
-            MeshKitPlacement placement = placements[pIndex];
             if (!Pieces.TryGetValue(placement.PieceId, out MeshKitPiece? piece) || piece.AttachedLights.Count == 0)
             {
                 continue;
@@ -388,15 +390,18 @@ public sealed class AreaMeshKit
                     light.Offset.Y * placement.Scale.Y,
                     light.Offset.Z * placement.Scale.Z);
                 Vector3 worldPos = placement.Position + RotateClockwiseY(scaledOffset, placement.YawDegrees);
-                lights.Add(new AreaPointLight(
-                    $"mesh_kit:{placement.PieceId}:{pIndex}:{lIndex}",
-                    worldPos,
-                    light.Color,
-                    light.Intensity,
-                    light.Range,
-                    light.Mode,
-                    light.Speed,
-                    light.MinIntensity));
+
+                // Named by where its piece stands, so a door that opens elsewhere leaves it the light it was.
+                string id = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"mesh_kit:{placement.PieceId}:{placement.Position.X:0.###},{placement.Position.Y:0.###},{placement.Position.Z:0.###}:{placement.YawDegrees:0.#}:{lIndex}");
+                lights.Add(new AreaLight(id, worldPos, light.Color, light.Intensity, light.Range, light.Mode, light.Speed, light.MinIntensity)
+                {
+                    Beam = light.Beam,
+                    Aim = light.Beam.Aim is SpatialVec3 aim
+                        ? RotateClockwiseY(new Vector3((float)aim.X, (float)aim.Y, (float)aim.Z), placement.YawDegrees)
+                        : -Vector3.UnitY,
+                });
             }
         }
 
@@ -404,7 +409,7 @@ public sealed class AreaMeshKit
     }
 
     /// <summary>Convenience overload: plans placements and emits all transformed piece-attached lights.</summary>
-    public IReadOnlyList<AreaPointLight> PlanLights(
+    public IReadOnlyList<AreaLight> PlanLights(
         AreaMap? playerMap,
         AreaMap? authoredMap,
         bool sky,
@@ -908,7 +913,7 @@ public sealed class AreaMeshKit
         string mode = Text(light, "mode") ?? "steady";
         float speed = Float(light, "speed", 1.0f);
         float minIntensity = Float(light, "min_intensity", 0.35f);
-        return new MeshKitPieceLight(offset, color, intensity, range, whenPath, mode, speed, minIntensity);
+        return new MeshKitPieceLight(offset, color, intensity, range, whenPath, mode, speed, minIntensity, LightBeam.Read(light));
     }
 
     private static void ReadRoles(JsonElement parent, Dictionary<string, string> roles)

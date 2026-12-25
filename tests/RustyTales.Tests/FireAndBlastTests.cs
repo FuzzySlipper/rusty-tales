@@ -532,6 +532,7 @@ public sealed class FireAndBlastTests
             uint coal = Of(saved);
             Assert.DoesNotContain(coal, (uint[])[0, Of(later), Of(sound)]);
             edits[later] = charred;
+            runner.State.Features.WrittenIn(Forge).Add(later);
             runner.State.Features.VoxelEditRevision++;
             shown.Again();
             Assert.Equal((1, coal), (renderer.IncrementalVoxelEditCount, Of(later)));

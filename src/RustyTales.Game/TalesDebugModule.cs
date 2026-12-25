@@ -1952,7 +1952,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
     public DebugCommandResult RouteWhy(double x, double y, double x2, double y2, double cell)
     {
         if (_session.Runner is not { } runner
-            || EngineSpatialBackend.NativeSessionOf(runner.VoxelSession(runner.State.Area)) is not { } session)
+            || runner.VoxelSession(runner.State.Area) is not { } voxels
+            || (EngineSpatialBackend.NativeWalkedOf(voxels) ?? EngineSpatialBackend.NativeSessionOf(voxels)) is not { } session)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, "The current area has no breakable voxels.");
         }

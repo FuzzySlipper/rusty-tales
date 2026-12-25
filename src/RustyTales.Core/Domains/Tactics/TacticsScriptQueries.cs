@@ -455,7 +455,7 @@ internal static class TacticsScriptQueries
             }
         }
 
-        // The area's lamps that are on, wherever they come from (weaker with distance).
+        // The area's lamps that are on, wherever they come from (weaker with distance; of a spot, what falls on the ground there).
         foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(campaign.Runner, area).Where(light => light.On))
         {
             double range = Math.Max(0.5, light.Range);
@@ -465,10 +465,26 @@ internal static class TacticsScriptQueries
             if (dist < range)
             {
                 double atten = 1.0 - (dist / range);
-                level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0);
+                level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0) * ShareOnGround(campaign, area, light, x, y);
             }
         }
 
         return Math.Clamp(level, 0.0, 1.0);
+    }
+
+    /// <summary>
+    /// How much of <paramref name="light"/>'s light goes toward the ground at (<paramref name="x"/>, <paramref name="y"/>).
+    /// Indoors in place_mesh geometry the ground found is the roof over the light, and says nothing of the floor: there a
+    /// spot counts as a point light.
+    /// </summary>
+    private static double ShareOnGround(CampaignContext campaign, Definition area, AreaLightSnapshot light, double x, double y)
+    {
+        if (!light.Beam.IsSpot)
+        {
+            return 1.0;
+        }
+
+        double ground = campaign.Runner.World.Ground(new WorldPoint(area.QualifiedId, x, y));
+        return ground < light.Z ? light.Beam.ShareToward(x - light.X, y - light.Y, ground - light.Z) : 1.0;
     }
 }

@@ -83,18 +83,21 @@
       "floors": "flags",
       "ceilings": "vault",
       "doors": "planks",
+      "kit": "wizardry-art:crypt_relief",
+      "style": "gallery",
+      "detail": 4,
       "ceiling": 9,
       "eye_height": 1.5,
       "door_height": 6,
       "profiles": {
         "#": { "shape": "solid" },
-        "a": { "shape": "diagonal", "open": "south_east", "ceiling": 14 },
-        "b": { "shape": "diagonal", "open": "south_west", "ceiling": 14 },
-        "c": { "shape": "diagonal", "open": "north_east", "ceiling": 14 },
-        "d": { "shape": "diagonal", "open": "north_west", "ceiling": 14 },
-        "e": { "shape": "slope", "rises": "east", "rise": 3, "ceiling": 14 },
-        "w": { "shape": "slope", "rises": "west", "rise": 3, "ceiling": 14 },
-        "u": { "floor": 3, "ceiling": 14, "floors": "bone" }
+        "a": { "shape": "diagonal", "open": "south_east", "ceiling": 14, "style": "vault" },
+        "b": { "shape": "diagonal", "open": "south_west", "ceiling": 14, "style": "vault" },
+        "c": { "shape": "diagonal", "open": "north_east", "ceiling": 14, "style": "vault" },
+        "d": { "shape": "diagonal", "open": "north_west", "ceiling": 14, "style": "vault" },
+        "e": { "shape": "slope", "rises": "east", "rise": 3, "ceiling": 14, "style": "vault" },
+        "w": { "shape": "slope", "rises": "west", "rise": 3, "ceiling": 14, "style": "vault" },
+        "u": { "floor": 3, "ceiling": 14, "floors": "bone", "style": "vault" }
       },
       "cells": [
         "##aub##",

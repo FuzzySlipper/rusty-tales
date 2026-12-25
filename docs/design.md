@@ -1881,7 +1881,9 @@ ordinary definition JSON ──► same reader and checks
   `emit.area` holds the other area fields (name, wall set, lighting) as
   written. Features with an entry name become area
   entries, and features with cell fields become area cells. One layout
-  generator serves both views.
+  generator serves both views. For a `voxels` area `emit.voxels` says how
+  deep and high each terrain is and how its walls are dressed, and stands
+  props and pieces of the area's voxel kit where features are.
 
 **Seeds.** Generation never draws from a play command's stream
 (`tales.play.n`) or a fight's. Every draw is derived from a scope:
@@ -2113,7 +2115,8 @@ regression checks for module and rules behavior.
   - Area renderers support classic first-person wall-set meshes (`edge_walls`),
     2D overhead tilemaps (`tilemap`, batched multi-layer `AreaMesh.Tilemap`
     with alpha-cutout overlays, orthographic follow-camera and party leader),
-    retained directional voxel dungeons (`voxels`), streamed heightfield plus
+    retained directional voxel dungeons (`voxels`, breakable and dressed in
+    relief by a `voxel_kit`), streamed heightfield plus
     vegetation terrain (`terrain`), and modular `.glb` mesh-kit ("prefab
     tilemap") levels (`mesh_kit`, combining placed pieces from edge-wall maps
     and/or auto-tiled 2D glyph layers into one material-grouped area mesh). An

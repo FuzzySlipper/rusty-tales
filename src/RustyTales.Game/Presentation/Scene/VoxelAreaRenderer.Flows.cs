@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rusty.Engine;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Flows;
 
 namespace RustyTales.Presentation.Scene;
@@ -32,13 +33,14 @@ public sealed partial class VoxelAreaRenderer
         if (_flows?.Runs(ctx.Runner, ctx.Area, _session) != true)
         {
             _flows?.Dispose();
+            AreaBlock columns = _field.Columns;
             _flows = new VoxelFlows(
                 _engine,
                 ctx.Runner,
                 ctx.Area,
                 _session,
-                new VoxelAddress(0, VoxelField.Bottom, 0),
-                ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
+                new VoxelAddress(columns.West, _field.Bottom, columns.North),
+                ((uint)(columns.East - columns.West), (uint)(_field.Top - _field.Bottom), (uint)(columns.South - columns.North)),
                 _voxels!.Resolution,
                 SlotMatters,
                 _eye,
@@ -94,7 +96,9 @@ public sealed partial class VoxelAreaRenderer
         if (edits.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()));
-            LetGo([.. edits.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)], apart: false);
+            VoxelAddress[] gone = [.. edits.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)];
+            Follow(gone);
+            LetGo(gone, apart: false);
             ShowEdits();
         }
 
@@ -158,7 +162,9 @@ public sealed partial class VoxelAreaRenderer
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, dust));
         }
 
-        LetGo([.. lumps.SelectMany(lump => lump.Voxels)], apart: true);
+        VoxelAddress[] cleared = [.. lumps.SelectMany(lump => lump.Voxels)];
+        Follow(cleared);
+        LetGo(cleared, apart: true);
         ShowEdits();
         Worst("blast.break", started);
     }
@@ -206,7 +212,7 @@ public sealed partial class VoxelAreaRenderer
     {
         (int X, int Y, int Z) at = ((int)address.X, (int)address.Y, (int)address.Z);
         uint before = _field![at.X, at.Y, at.Z];
-        if (before == 0 || before == slot || (slot == 0 && _breaks?.Stays(at.X, at.Y, at.Z) != false))
+        if (before == 0 || before == slot || (slot == 0 && (_breaks is null || Stays(at.X, at.Y, at.Z))))
         {
             return false;
         }
@@ -239,8 +245,9 @@ public sealed partial class VoxelAreaRenderer
         }
 
         _breaks.Cut(cleared, apart);
+        VoxelKitDomain.PutOut(_runner!, _shown!.Area);
         _runner!.VoxelsChanged();
-        TellBrokenProps(_shown!);
+        TellBrokenProps(_shown, _touched);
     }
 
     private static void Worst(string name, long started)

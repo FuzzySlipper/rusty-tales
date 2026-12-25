@@ -90,6 +90,16 @@ internal sealed class FeatureChecks(RuleSet rules, Action<ModuleDiagnostic> repo
                 }
             }
         }
+
+        if (lighting.TryGetProperty("bounced", out JsonElement bounced))
+        {
+            AreaBouncedLight.Check(rules, area, bounced, (path, message) => Error(area, "area.lighting", $"$.lighting.bounced{path}", message));
+        }
+
+        if (lighting.OptionalDouble("exposure") is <= 0)
+        {
+            Error(area, "area.lighting", "$.lighting.exposure", "Exposure multiplies the picture's brightness and must be above 0; 1 leaves it as it is.");
+        }
     }
 
     private void CheckLightColor(Definition area, JsonElement light, string path)

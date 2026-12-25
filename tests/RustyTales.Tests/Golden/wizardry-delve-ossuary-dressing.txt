@@ -1,0 +1,75 @@
+floors and ceilings
+  rafters at [3, 0], [3, 2], [0, 1], [1, 1], [5, 1], [6, 1]
+  slab at [3, 1]
+  struts at [3, 1], [4, 1], [2, 1]
+north wall from [3, 0], 40 by 44 voxels, vault
+  torch at 17/14
+  plinth at 0/0
+  tie at 0/39
+  quoin at 0/0, 33/0
+north wall from [0, 1], 64 by 36 voxels, gallery
+  graves at 3/7
+  torch at 48/10
+  plinth at 0/0
+  tie at 0/31
+  oak at 26/0
+  corner at 0/0
+  quoin at 57/0
+north wall from [5, 1], 32 by 36 voxels, gallery
+  plinth at 0/0
+  tie at 0/31
+  corner at 29/0
+  quoin at 0/0
+north wall from [6, 1], 24 by 36 voxels, gallery
+  torch at 9/10
+  plinth at 0/0
+  tie at 0/31
+  corner at 0/0, 21/0
+east wall from [4, 1], 32 by 56 voxels, vault
+  plinth at 0/0
+  tie at 0/51
+  lintel at 0/36
+east wall from [5, 1], 24 by 36 voxels, gallery
+  plinth at 0/0
+  tie at 0/31
+  lintel at 0/24
+east wall from [6, 1], 24 by 36 voxels, gallery
+  plinth at 0/0
+  tie at 0/31
+  corner at 0/0, 21/0
+south wall from [6, 1], 24 by 36 voxels, gallery
+  graves at 2/7
+  plinth at 0/0
+  tie at 0/31
+  corner at 0/0, 21/0
+south wall from [5, 1], 32 by 36 voxels, gallery
+  plinth at 0/0
+  tie at 0/31
+  corner at 0/0
+  quoin at 25/0
+south wall from [1, 1], 64 by 36 voxels, gallery
+  graves at 41/7
+  grave at 3/5
+  plinth at 0/0
+  tie at 0/31
+  oak at 26/0
+  corner at 61/0
+  quoin at 0/0
+south wall from [3, 2], 40 by 44 voxels, vault
+  torch at 17/14
+  plinth at 0/0
+  tie at 0/39
+  quoin at 0/0, 33/0
+west wall from [0, 1], 24 by 36 voxels, gallery
+  torch at 9/10
+  plinth at 0/0
+  tie at 0/31
+  corner at 0/0, 21/0
+west wall from [2, 1], 32 by 56 voxels, vault
+  plinth at 0/0
+  tie at 0/51
+  lintel at 0/36
+west wall from [6, 1], 24 by 36 voxels, gallery
+  plinth at 0/0
+  tie at 0/31
+  lintel at 0/24

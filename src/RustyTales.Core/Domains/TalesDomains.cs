@@ -47,6 +47,7 @@ public static class TalesDomains
         new SpellsDomain(),
         new CombatDomain(),
         new VoxelDomain(),
+        new VoxelKitDomain(),
         new Flows.FlowsDomain(),
         new TerrainDomain(),
         new MeshKitDomain(),

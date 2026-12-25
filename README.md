@@ -18,7 +18,8 @@ playtest them in the local **Tales Workbench**, verify them headlessly with the
   edge-wall dungeons, 2D overhead auto-tiled maps (`tileset` + multi-layer
   `tilemap` supporting `4bit`, `wall_top`, `blob47`, and coordinate-seeded
   `variants`), greedy and Dual-Contouring reconstructed `voxels` with runtime
-  density sculpting, paged `terrain`, kit-based `mesh_kit`, continuous 3D
+  density sculpting, walls that break and a `voxel_kit` that dresses them in
+  small cubes, paged `terrain`, kit-based `mesh_kit`, continuous 3D
   `place_mesh` / sector worlds, and `continuous` free-movement areas inside the
   same campaign.
 - **Flexible clocks, combat, and simulation:** drive areas with turn-based,

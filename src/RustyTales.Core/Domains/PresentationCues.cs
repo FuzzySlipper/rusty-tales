@@ -161,6 +161,7 @@ public static class PresentationCues
             new("preserve_floor", new BooleanKind(), false, "When true (default), floor voxels at or below each cell's floor height are never carved."),
             new("preserve_perimeter", new BooleanKind(), false, "When true (default), outer map perimeter wall voxels are never carved so the area stays watertight."),
             new("scorch_surface", new TextKind(), false, "Optional surface ID from the area's voxels.surfaces set painted onto surviving rim voxels bordering the crater."),
+            new("scorch_share", new NumberKind(), false, "How much of the rim is scorched, above 0 up to 1: in ragged patches, between which what the walls are made of shows. Defaults to 1. Not with \"smooth\"."),
             new("smooth", new BooleanKind(), false, "When true, applies a smooth signed-density sphere brush (for dual_contouring / marching_cubes surfaces) instead of clearing discrete cubes, and applies scorch_surface as a density paint brush."),
             new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
         ],
@@ -1059,6 +1060,12 @@ public static class PresentationCues
             }
         }
 
+        float scorchShare = json.TryGetProperty("scorch_share", out JsonElement shareEl) ? shareEl.GetSingle() : 1f;
+        if (scorchShare is <= 0 or > 1)
+        {
+            throw new ScriptValueException($"carve_voxels $.scorch_share must be above 0 and at most 1, not {scorchShare}.");
+        }
+
         AreaMap map = campaign.Runner.Grid.Map(area);
         AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         int r = voxels.Resolution;
@@ -1131,6 +1138,15 @@ public static class PresentationCues
         }
 
         bool changed = false;
+        List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
+        void Write(int x, int y, int z, string? surface)
+        {
+            areaEdits[(x, y, z)] = surface;
+            written.Add((x, y, z));
+            changed = true;
+        }
+
+        VoxelPatches patches = new(scorchShare);
         double rSq = radius * radius;
         double outerSq = outerRadius * outerRadius;
         for (int vz = z0; vz <= z1; vz++)
@@ -1177,22 +1193,16 @@ public static class PresentationCues
                     {
                         if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing) || existing is not null)
                         {
-                            areaEdits[(vx, vy, vz)] = null;
-                            changed = true;
+                            Write(vx, vy, vz, null);
                         }
                     }
-                    else if (scorchSurface is not null)
+                    else if (scorchSurface is not null && patches.Takes(vx, vy, vz))
                     {
                         // Paint surviving rim/protected voxels without overwriting already-carved voids.
-                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing))
+                        if (!areaEdits.TryGetValue((vx, vy, vz), out string? existing)
+                            || (existing is not null && !string.Equals(existing, scorchSurface, StringComparison.Ordinal)))
                         {
-                            areaEdits[(vx, vy, vz)] = scorchSurface;
-                            changed = true;
-                        }
-                        else if (existing is not null && !string.Equals(existing, scorchSurface, StringComparison.Ordinal))
-                        {
-                            areaEdits[(vx, vy, vz)] = scorchSurface;
-                            changed = true;
+                            Write(vx, vy, vz, scorchSurface);
                         }
                     }
                 }
@@ -1201,6 +1211,7 @@ public static class PresentationCues
 
         if (changed)
         {
+            VoxelKitDomain.PutOut(campaign.Runner, area);
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }
@@ -1376,6 +1387,7 @@ public static class PresentationCues
         if (json.TryGetProperty("edits", out JsonElement editsEl))
         {
             Dictionary<(int X, int Y, int Z), string?>? areaEdits = null;
+            List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
             int idx = 0;
             foreach (JsonElement entry in editsEl.EnumerateArray())
             {
@@ -1405,6 +1417,7 @@ public static class PresentationCues
                 }
 
                 areaEdits[coord] = clear ? null : surface;
+                written.Add(coord);
                 changed = true;
                 idx++;
             }
@@ -1412,6 +1425,7 @@ public static class PresentationCues
 
         if (changed)
         {
+            VoxelKitDomain.PutOut(campaign.Runner, area);
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }

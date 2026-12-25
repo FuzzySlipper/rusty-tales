@@ -24,7 +24,7 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// Built-in 3D <c>place_mesh</c> renderer, Engine collision residency + <c>CharacterMeshInstance</c>
-/// sliding doors, switchable face groups, distance-budgeted stationary point lights, 3D trigger
+/// sliding doors, switchable face groups, stationary lights, 3D trigger
 /// volumes with costed <c>travel</c>, outdoor <c>terrain</c> + <c>place_mesh</c> composition,
 /// and binary <c>PRMESH02</c> round-trip (#11671).
 /// </summary>
@@ -139,24 +139,17 @@ public sealed class PlaceMesh3DTests
                 // One switch (magic_bridge) starts hidden, so VisiblePartCount < DrawnPartCount.
                 Assert.True(renderer.Overlay.VisiblePartCount < renderer.Overlay.DrawnPartCount);
 
-                // 1. Distance-budgeted stationary point lights: 44 lights authored, Engine cap is 40 (39 with carried torch).
-                IReadOnlyList<AreaPointLight> activeLights = PlaceMeshDomain.ActiveLights(runner, dungeon);
+                // 1. Stationary lights: all 44 authored ones are shown, near and far.
+                IReadOnlyList<AreaLight> activeLights = PlaceMeshDomain.ActiveLights(runner, dungeon);
                 Assert.Equal(44, activeLights.Count);
                 lights.ShowArea(rules, set, dungeon, dark: false, overhead: false, areaLight, areaSky, activeLights);
                 lights.Carry(new Vector3(2f, 1.5f, 5f));
-                Assert.True(lights.ActiveStationaryLights.Count <= SceneLights.MaxPointLights);
-                Assert.Equal(SceneLights.MaxPointLights - 1, lights.ActiveStationaryLights.Count);
-                Assert.Equal("brazier_near", lights.ActiveStationaryLights[0].Id);
-                Assert.DoesNotContain(lights.ActiveStationaryLights, l => l.Id == "brazier_far_42");
-
-                // Moving observer near the far end shifts the distance-selected light window.
-                lights.Carry(new Vector3(95f, 1.5f, 5f));
-                Assert.Contains(lights.ActiveStationaryLights, l => l.Id == "brazier_far_42");
+                Assert.Equal(activeLights.Select(l => l.Id).Order(), lights.ActiveStationaryLights.Select(l => l.Id).Order());
 
                 // Toggling an indoor light off removes it from ActiveLights.
                 IReadOnlyList<PlayFact> lightFacts = runner.Execute("light brazier_near off", DeterministicRandom.Shared);
                 Assert.Contains(lightFacts, f => f is PlaceLightFact { LightId: "brazier_near", Enabled: false });
-                IReadOnlyList<AreaPointLight> afterToggle = PlaceMeshDomain.ActiveLights(runner, dungeon);
+                IReadOnlyList<AreaLight> afterToggle = PlaceMeshDomain.ActiveLights(runner, dungeon);
                 Assert.Equal(43, afterToggle.Count);
                 Assert.DoesNotContain(afterToggle, l => l.Id == "brazier_near");
 
@@ -467,7 +460,7 @@ public sealed class PlaceMesh3DTests
               "belongings": { "balances": { "gold": 10 } } }
             """);
 
-        // Build 44 stationary point lights (1 near at x=2.0 + 42 spread along X + 1 far at x=96.0) to prove distance-budgeted selection.
+        // 44 stationary lights: one near at x=2.0, 42 spread along X and one far at x=96.0.
         StringBuilder lightsJson = new();
         lightsJson.Append("""{ "id": "brazier_near", "pos": [2.0, 5.0, 2.2], "color": "#ffbb66", "intensity": 2.5, "range": 10.0 }""");
         for (int i = 1; i <= 42; i++)
