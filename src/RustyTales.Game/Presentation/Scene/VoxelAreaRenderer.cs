@@ -537,7 +537,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
                 _beforeEdits[coord] = before;
                 if (before != 0)
                 {
-                    built[coord.x, coord.y, coord.z] = surface is null ? 0 : Slot(new VoxelBlock(surface));
+                    built[coord.x, coord.y, coord.z] = surface is null ? 0 : Slot(VoxelBlock.Named(surface));
                 }
             }
         }
@@ -836,7 +836,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
                 }
                 else if (before != 0)
                 {
-                    Write(coord, Slot(new VoxelBlock(surface)));
+                    Write(coord, Slot(VoxelBlock.Named(surface)));
                 }
             }
 

@@ -234,14 +234,22 @@ wall beside it.
   held up falls. A `flare` is over in a moment and most of its heat goes into the
   room, so it leaves fuel burning on what lies in its box for its `seconds`: five
   light boards. A load or a way back into the area lights what burned the same way.
-- **Charges** (`Blows.cs`, `VoxelBlasts.cs`). A `blast` event with a `charge`
+  Rain falls on it where the area's `atmosphere.precipitation` has a `rain` in
+  millimetres an hour, whatever the drops look like: under the open sky and not
+  under a roof. A crate well alight goes out within 25 seconds at 100 and within
+  15 at 300; at 50 and less it hardly does.
+- **Charges** (`Blows.cs`, `VoxelBlasts.cs`, `BlastArrivals.cs`). A `blast` event with a `charge`
   sets it off where the area has `flows.blasts`: a front runs through the rooms
   and breaks what does not stand it, shut doors with it, and `blasts.hurts` says
   how its pressure turns into the event's damage. Floors and ceilings stand
   whatever comes, and of a wall over four voxels thick only the face goes. With
   `lights` it throws burning fuel about, which burns once the front is past. The front and the damage come
   some moments after the event, as `blast_hit` facts and the `flows.blast_hit`
-  hook. In a continuous area the wind behind the front throws bodies. A locked
+  hook; a front that only blows, at 20 m/s or more, is told with no damage. The
+  Engine tells that a front came and not of which charge, so with several about
+  `BlastArrivals` follows each back through the air it came by. Two that come to a
+  place within some 0.3 s are one to the Engine, and only the first charge hurts
+  there. In a continuous area the wind behind the front throws bodies. A locked
   door stands unless it says `"blasts": true`. Everywhere else, and in `tales
   play`, the same event hurts by its `radius`.
 - **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
@@ -320,7 +328,8 @@ light, a sun and the light the party carries) from what
   (`SetSkyLight`).
 
 Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
-`atmosphere`), and placed lights are FX and prefab light layers. Any of
+`atmosphere`; `VoxelFlows` hands the `rain` in it to the rooms), and placed
+lights are FX and prefab light layers. Any of
 these lights casts shadows when it says `shadows`, and only while the
 renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
 `rendering` (shadows, their budget, ambient occlusion) through

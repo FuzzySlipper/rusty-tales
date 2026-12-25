@@ -64,6 +64,10 @@ public static class AreaAtmosphereResolver
         };
     }
 
+    /// <summary>The rain that falls in <paramref name="area"/> now, in millimetres an hour, as the campaign, the area or a script has it.</summary>
+    public static double RainIn(Definition area, CampaignState campaign) =>
+        Resolve(area, campaign.Campaign, runtime: campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId)).Precipitation?.OptionalDouble("rain") ?? 0;
+
     private static ResolvedAreaAtmosphere ResolveAuthored(Definition area, Definition? campaign, AreaSky? sky)
     {
         bool hasArea = area.Json.TryGetProperty("atmosphere", out JsonElement areaAtmo) && areaAtmo.ValueKind == JsonValueKind.Object;

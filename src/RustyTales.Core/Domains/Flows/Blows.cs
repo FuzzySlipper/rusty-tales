@@ -55,9 +55,6 @@ internal static class Blows
     /// <summary>World units a second from which someone is thrown, and under which they stand again.</summary>
     private const double SlowestThrown = 0.4;
 
-    /// <summary>World units a second from which a wind throws people.</summary>
-    private const double ThrowingWind = 20;
-
     /// <summary>World units a second by which someone sliding over a floor slows in each second.</summary>
     private const double Drag = 6;
 
@@ -154,7 +151,7 @@ internal static class Blows
         }
 
         double kilograms = charge.GetProperty("kilograms").GetDouble();
-        StateOf(context.State).For(area).Charges.Add(new BlastCharge(evt, at, by, kilograms, charge.OptionalDouble("smoke") ?? 0, charge.OptionalDouble("lights") ?? 0));
+        StateOf(context.State).For(area).Charges.Add(new BlastCharge(evt, at, by, kilograms, charge.OptionalDouble("smoke") ?? 0, charge.OptionalDouble("lights") ?? 0, SeedOf(context)));
         context.Emit(new BlastFact(area.QualifiedId, at.X, at.Y, at.Z, evt.Json.GetProperty("radius").GetDouble(), [], context.Campaign.Clock.ElapsedMs, kilograms));
         return true;
     }
@@ -215,12 +212,14 @@ internal static class Blows
 
             Definition evt = front.Charge.Event;
             double share = rules.Share(front.Pressure);
-            if (Spares(context, front.Charge, front.Occupant) || (share <= 0 && front.Wind < ThrowingWind))
+            bool hurts = share > 0, came = front.Charge.Struck.TryGetValue(front.Occupant, out bool hurt);
+            if (Spares(context, front.Charge, front.Occupant) || (hurts ? hurt : came || front.Wind < BlastRules.ThrowingWind))
             {
                 continue;
             }
 
-            decimal damage = share > 0 ? HurtByBlast(context, front.Occupant, evt, share) : 0;
+            front.Charge.Struck[front.Occupant] = hurts;
+            decimal damage = hurts ? HurtByBlast(context, front.Occupant, evt, share) : 0;
             long now = context.Campaign.Clock.ElapsedMs;
             context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Pressure, front.Wind, damage, now));
             context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, front.Occupant, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));

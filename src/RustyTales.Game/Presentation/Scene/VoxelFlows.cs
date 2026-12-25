@@ -46,12 +46,16 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly VoxelMatters _matters;
     private readonly VoxelFire? _fire;
     private readonly ulong _flashId;
+    private readonly int _resolution;
+    private readonly bool _ownRooms;
     private VoxelBlasts? _blasts;
     private VoxelBreaks? _breaks;
     private ulong _shocks;
+    private float _rain;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
     /// <param name="resolution">Voxels to a world unit.</param>
+    /// <param name="ownRooms">Whether the area's renderer keeps the rooms, so that they stay when the world's own go.</param>
     /// <param name="flashId">The light of a charge that goes off.</param>
     public VoxelFlows(
         IEngineContext engine,
@@ -62,9 +66,10 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         (uint Width, uint Height, uint Depth) size,
         int resolution,
         VoxelMatters matters,
+        bool ownRooms,
         ulong flashId)
     {
-        (_engine, _runner, _definition, Session, _matters, _flashId) = (engine, runner, area, session, matters, flashId);
+        (_engine, _runner, _definition, Session, _matters, _flashId, _resolution, _ownRooms) = (engine, runner, area, session, matters, flashId, resolution, ownRooms);
         _flows = AreaFlows.Of(area)!;
         _state = FlowsDomain.StateOf(runner.State.Domains);
         AreaFlowState kept = _state.For(area);
@@ -123,7 +128,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         }
 
         _blasts?.Dispose();
-        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _flashId) : null;
+        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _resolution, _flashId) : null;
     }
 
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
@@ -131,12 +136,21 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         _runner == runner && _definition == area && Session == session && _state == FlowsDomain.StateOf(runner.State.Domains);
 
     /// <summary>Whether its rooms went, as they do when the party leaves the area: nothing in it can be asked or told any more.</summary>
-    public bool Gone => _state.Keep is null;
+    public bool Gone => !_ownRooms && _state.Keep is null;
 
     /// <summary>Hands over what began, changed or stopped since.</summary>
     public void Step(float seconds)
     {
+        _state.Keep ??= Keep;
         _matters.Follow();
+        float rain = (float)AreaAtmosphereResolver.RainIn(_definition, _runner.State);
+        if (rain != _rain)
+        {
+            // A place that was never told of any weather is indoors all over.
+            _rain = rain;
+            _engine.VoxelPlace.SetWeather(_place, Vector3.Zero, rain: rain);
+        }
+
         long now = _runner.State.Clock.ElapsedMs;
         _smoking.Match(_state.SmokeIn(_definition).Where(source => source.RunsAt(now)), source => source.Id,
             (source, id) => _engine.Smoke.SetSource(_place, new SmokeSource(id, source.Box.EngineMiddle(), source.Box.EngineHalf(), (float)source.Heat * WattsPerKilowatt, (float)source.Smoke, source.Heat > 0 ? Radiant : 0)),
@@ -262,7 +276,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         _breaks?.Wake(at, (float)charge.Event.Json.GetProperty("radius").GetDouble());
         if (charge.Lights > 0)
         {
-            _fire?.Throw(at, (float)charge.Lights);
+            _fire?.Throw(at, (float)charge.Lights, charge.Seed);
         }
     }
 
