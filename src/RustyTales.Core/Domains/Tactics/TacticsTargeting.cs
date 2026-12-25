@@ -26,9 +26,9 @@ public static class TacticsTargeting
     /// <summary>A body that names this in a knockback or interrupt event means the body a hit struck.</summary>
     public const string Struck = "target";
 
-    private const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
+    internal const Roots Reads = Roots.Self | Roots.Item | Roots.Campaign | Roots.Area | Roots.Action;
 
-    private static readonly string[] Operations = ["damage", "heal", "kill", "revive", "set_attitude", "apply_condition", "remove_condition", "alter_stat", "check", "if"];
+    internal static readonly string[] Operations = ["damage", "heal", "kill", "revive", "set_attitude", "apply_condition", "remove_condition", "alter_stat", "check", "if"];
 
     private static readonly ListKind CellKind = new(new IntegerKind(), 2);
 
@@ -89,10 +89,12 @@ public static class TacticsTargeting
     /// <summary>A <c>blast</c> event: 3D LOS-occluded AoE explosion with distance falloff and FIFO chain detonation.</summary>
     public static DefinitionType Blast { get; } = new(
         "blast",
-        "Triggers a 3D LOS-occluded area-of-effect blast (for example an exploding barrel, grenade, or fireball) with linear or flat distance falloff, armor absorption, and bounded FIFO chain detonation when struck bodies are defeated.",
+        "Triggers a 3D LOS-occluded area-of-effect blast (for example an exploding barrel, grenade, or fireball) with linear or flat distance falloff, armor absorption, and bounded FIFO chain detonation when struck bodies are defeated. "
+        + "With a charge, in an area with flows.blasts, its front runs through the rooms instead and hurts, throws and breaks what it comes to, some moments later.",
         [
             new("origin", new ListKind(new NumberKind(), 3), false, "Optional world-space [x, y, z] blast center; when omitted, defaults to the most recently defeated or struck tactical body's position, else the party's position."),
-            new("radius", new NumberKind(), true, "Blast radius in world units (> 0)."),
+            new("radius", new NumberKind(), true, "Blast radius in world units (> 0). Where the charge goes off, how far fallen pieces are woken."),
+            Flows.BlastCharge.Field,
             new("damage", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Base damage expression applied at the center (for example \"128\" or \"6d6\")."),
             new("track", new ReferenceKind("track"), false, "Optional track damaged by the blast (defaults to the ruleset's primary combat track)."),
             new("damage_type", new TextKind(), false, "Optional damage type tag (for example \"explosive\" or \"fire\")."),
@@ -125,9 +127,10 @@ public static class TacticsTargeting
     {
         domain.ReadCheck(TacticsActionTypes.TimedAction.Name, null, "timed_action.target", CheckTarget);
         domain.ReadCheck("event", Projectile.Name, "event.projectile", CheckProjectile);
+        domain.ReadCheck("event", Blast.Name, "event.blast", Flows.Blows.CheckCharge);
         domain.Kind(new DefinitionKind("event", Projectile, LooseProjectile));
         domain.Kind(new DefinitionKind("event", Blast, RunBlast));
-        domain.Fact("blast", "A 3D LOS-occluded blast detonated at origin, reporting its radius and struck body IDs.");
+        domain.Fact("blast", "A 3D LOS-occluded blast detonated at origin, reporting its radius and struck body IDs. With kilograms, a charge went off there whose front is still on its way: a blast_hit follows for each body it comes to.");
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.fly", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.EndMs - tick.StepMs)?.Fly(tick.EndMs)));
         domain.Fact("action_aimed", "An actor's action aims at a body: when it starts, and again at the effect if the body it aimed at is out of reach.");
         domain.Fact("action_missed", "An actor's action struck nothing at its effect: no body in reach (no target), or a wall in the way (wall).");
@@ -294,6 +297,10 @@ public static class TacticsTargeting
         if (TacticalWorld.Open(campaign, state.Now(campaign.Campaign.Clock)) is TacticalWorld world)
         {
             world.ExecuteBlast((Definition)evt);
+        }
+        else
+        {
+            Flows.Blows.SetOffWithoutBodies(campaign, (Definition)evt);
         }
 
         return campaign.Next((Definition)evt, "$.next");

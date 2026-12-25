@@ -2,8 +2,11 @@ using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Domains.Tactics;
 
-/// <summary>A 3D LOS-occluded blast detonated at (<c>X</c>, <c>Y</c>, <c>Z</c>) with radius <c>Radius</c>.</summary>
-public sealed record BlastFact(string Area, double X, double Y, double Z, double Radius, IReadOnlyList<string> HitBodies, long AtMs) : PlayFact
+/// <summary>
+/// A 3D LOS-occluded blast detonated at (<c>X</c>, <c>Y</c>, <c>Z</c>) with radius <c>Radius</c>. With <c>Kilograms</c>
+/// its front is still on its way to whoever it hits.
+/// </summary>
+public sealed record BlastFact(string Area, double X, double Y, double Z, double Radius, IReadOnlyList<string> HitBodies, long AtMs, double? Kilograms = null) : PlayFact
 {
     public override string Kind => "blast";
 
@@ -13,10 +16,13 @@ public sealed record BlastFact(string Area, double X, double Y, double Z, double
         origin = new[] { X, Y, Z },
         radius = Radius,
         hit_bodies = HitBodies,
+        kilograms = Kilograms,
         at_ms = AtMs,
     });
 
-    public override string Describe() => HitBodies.Count > 0
+    public override string Describe() => Kilograms is double kilograms
+        ? $"A charge of {kilograms:0.###} kg goes off at [{X:F1}, {Y:F1}, {Z:F1}]."
+        : HitBodies.Count > 0
         ? $"Blast at [{X:F1}, {Y:F1}, {Z:F1}] (r={Radius:F1}) strikes {string.Join(", ", HitBodies)}."
         : $"Blast at [{X:F1}, {Y:F1}, {Z:F1}] (r={Radius:F1}) hits nothing.";
 }

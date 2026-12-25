@@ -1,10 +1,9 @@
 namespace RustyTales.Presentation.Scene;
 
-/// <summary>The pictures water is drawn with, made of waves that repeat across them: ripples as a normal map, foam, and a drop.</summary>
+/// <summary>The pictures water is drawn with, made of waves that repeat across them: ripples as a normal map, and foam.</summary>
 internal static class WaterPictures
 {
     public const int Size = 128;
-    public const int DropSize = 32;
 
     private const int Waves = 26;
     private const int LongestWave = 2;
@@ -52,25 +51,6 @@ internal static class WaterPictures
         {
             byte white = (byte)(255 * Math.Clamp(((heights[i] / highest) - FoamFrom) / (1 - FoamFrom), 0, 1));
             (rgba[i * 4], rgba[(i * 4) + 1], rgba[(i * 4) + 2], rgba[(i * 4) + 3]) = (white, white, white, white);
-        }
-
-        return rgba;
-    }
-
-    /// <summary>A soft round drop.</summary>
-    public static byte[] Drop()
-    {
-        byte[] rgba = new byte[DropSize * DropSize * 4];
-        const float middle = (DropSize - 1) / 2f;
-        for (int y = 0; y < DropSize; y++)
-        {
-            for (int x = 0; x < DropSize; x++)
-            {
-                float off = MathF.Sqrt(((x - middle) * (x - middle)) + ((y - middle) * (y - middle))) / (DropSize / 2f);
-                float inside = Math.Clamp(1 - off, 0, 1);
-                int i = ((y * DropSize) + x) * 4;
-                (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]) = (255, 255, 255, (byte)(255 * inside * inside));
-            }
         }
 
         return rgba;

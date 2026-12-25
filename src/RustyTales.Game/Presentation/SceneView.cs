@@ -48,6 +48,7 @@ internal sealed class SceneView : IDisposable
     private ModuleSet? _previewSet;
     private readonly SceneIds _ids = new();
     private readonly SceneArt _art;
+    private readonly ImpactSounds _sounds;
     private readonly SceneRenderers _renderers;
     private readonly ulong _backdropObject;
     // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
@@ -313,6 +314,7 @@ internal sealed class SceneView : IDisposable
         _library = library;
         _art = new SceneArt(engine, library);
         SceneServices services = new(engine, _ids, _art);
+        _sounds = services.Sounds;
         _sceneEye = services.Eye;
         _renderers = renderers.Open(services);
         _backdropObject = _ids.Objects.Take();
@@ -400,6 +402,11 @@ internal sealed class SceneView : IDisposable
     internal TacticalFigures Tactical => _tactical;
 
     internal RagdollController Ragdolls => _ragdolls;
+
+    internal ImpactSounds Sounds => _sounds;
+
+    /// <summary>The voxels that muffle and echo what is heard now, or null.</summary>
+    internal SpatialSession? HeardThrough { get; private set; }
 
     /// <summary>Live spatial streaming and GPU pooling counters for the active area (used by debug telemetry and checks).</summary>
     internal SceneStreamingStats StreamingStats
@@ -663,6 +670,11 @@ internal sealed class SceneView : IDisposable
                     }
                 }
 
+                if (_groundArea != (runner, state.Area))
+                {
+                    _sounds.Leave();
+                }
+
                 SceneFacts scene = new(facts, jointAttachments);
                 ResolvedView2D? view2d = !isOverhead ? AreaView2D.ResolveForParty(runner) : null;
                 _activeView2D = view2d;
@@ -708,6 +720,11 @@ internal sealed class SceneView : IDisposable
                 _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
                     ? Math.Clamp(fovOverride, 30.0, 130.0)
                     : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
+
+                foreach (StrikeFact strike in news.OfType<StrikeFact>().Where(strike => strike.Area == state.Area.QualifiedId))
+                {
+                    _sounds.Play(rules, session.Set, state.Area, strike);
+                }
 
                 foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
                 {
@@ -914,8 +931,10 @@ internal sealed class SceneView : IDisposable
             _areaRenderer = null;
             _layout = AreaLayout.Grid(1, 1);
             _groundArea = null;
+            _sounds.Leave();
         }
 
+        HearThrough(_showingOverhead ? null : _areaRenderer?.CollisionSession);
         if (!_showingCombat)
         {
             _combat.Leave();
@@ -1045,6 +1064,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
+        _sounds.Step((float)_admittedSeconds);
         bool changed = false;
         bool rebuildCombat = false;
         if (_showingCombat)
@@ -2261,6 +2281,28 @@ internal sealed class SceneView : IDisposable
             : null;
     }
 
+    /// <summary>
+    /// Names what stands between a sound and the ear, or nothing, where sounds are only quieter farther off. The ear is the
+    /// camera's, so an area seen from above is not heard through its own ceilings.
+    /// </summary>
+    private void HearThrough(SpatialSession? walls)
+    {
+        if (walls == HeardThrough)
+        {
+            return;
+        }
+
+        HeardThrough = walls;
+        if (walls is null)
+        {
+            _engine.Audio.ClearAcousticSpace();
+        }
+        else
+        {
+            _engine.Audio.SetAcousticSpace(walls);
+        }
+    }
+
     private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
     {
         SpatialSession? collisionSession = _areaRenderer?.CollisionSession;
@@ -2430,6 +2472,7 @@ internal sealed class SceneView : IDisposable
         RetireAreaFigures();
         ReleaseRetired();
         _renderers.Dispose();
+        _sounds.Dispose();
         _art.Dispose();
         _lights.Dispose();
         _partyProjectileAppearance.Dispose();

@@ -11,6 +11,9 @@ public sealed record SceneServices(IEngineContext Engine, SceneIds Ids, SceneArt
 {
     /// <summary>Where the camera showing the scene stands; the scene moves it with the camera.</summary>
     public SceneEye Eye { get; } = new();
+
+    /// <summary>What sounds where things hit each other in the scene.</summary>
+    public ImpactSounds Sounds { get; } = new(Engine, Art.Library);
 }
 
 /// <summary>

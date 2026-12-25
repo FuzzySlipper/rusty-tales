@@ -423,6 +423,11 @@ public sealed partial class RuleSetBuilder
                 Error(owner, rule, "$.atmosphere.precipitation.pixel_size", "pixel_size must be 0 or greater.");
             }
 
+            if (precip.TryGetProperty("rain", out JsonElement rain) && rain.GetDouble() < 0)
+            {
+                Error(owner, rule, "$.atmosphere.precipitation.rain", "rain must be 0 or greater.");
+            }
+
             if (precip.TryGetProperty("color", out JsonElement c))
             {
                 CheckFxHexColor(owner, rule, "$.atmosphere.precipitation.color", c.GetString()!);

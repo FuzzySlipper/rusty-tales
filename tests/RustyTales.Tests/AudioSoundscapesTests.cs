@@ -21,7 +21,7 @@ public sealed class AudioSoundscapesTests
     public void AudioSchemaValidatesSoundBanksSoundCuesAndSpatialEmitters()
     {
         using TempModules scratch = new();
-        byte[] wav = TinyWav();
+        byte[] wav = TestFiles.QuietWav();
 
         scratch.Module("audio-rules", "ruleset");
         scratch.Write("audio-rules/rules.json", """
@@ -231,33 +231,6 @@ public sealed class AudioSoundscapesTests
         string? error = ContentPacker.Pack(sourceDir, outputPath);
         Assert.Null(error);
         return outputPath;
-    }
-
-    private static byte[] TinyWav()
-    {
-        using MemoryStream ms = new();
-        using BinaryWriter bw = new(ms);
-        const int sampleCount = 256;
-        const int dataBytes = sampleCount * 2;
-        bw.Write("RIFF"u8);
-        bw.Write(36 + dataBytes);
-        bw.Write("WAVE"u8);
-        bw.Write("fmt "u8);
-        bw.Write(16);
-        bw.Write((short)1);
-        bw.Write((short)1);
-        bw.Write(22050);
-        bw.Write(22050 * 2);
-        bw.Write((short)2);
-        bw.Write((short)16);
-        bw.Write("data"u8);
-        bw.Write(dataBytes);
-        for (int i = 0; i < sampleCount; i++)
-        {
-            bw.Write((short)0);
-        }
-
-        return ms.ToArray();
     }
 }
 

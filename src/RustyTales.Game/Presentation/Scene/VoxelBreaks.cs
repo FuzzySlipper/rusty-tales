@@ -7,6 +7,11 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
 
+/// <summary>Voxels of one kind side by side that a blast broke, and how they leave.</summary>
+/// <param name="Slot">What they are of, by material slot.</param>
+/// <param name="Middle">In the Engine's frame.</param>
+internal sealed record VoxelLump(VoxelAddress[] Voxels, uint Slot, Vector3 Middle, Vector3 Velocity);
+
 /// <summary>
 /// What falls in a breakable voxel area. Whatever a cut leaves without a hold on the floor leaves the scene as a voxel
 /// body and breaks up where it hits hard. Once it lies still, walking, shots and navigation meet it as they meet a wall:
@@ -39,6 +44,18 @@ internal sealed class VoxelBreaks : IDisposable
     private const float LongestFall = 8f;
 
     private const float PushSpeed = 1.1f;
+
+    /// <summary>How many pieces fly and fall at once, at the most, when a blast adds to them. The rest of what it broke is dust.</summary>
+    private const int MostThrown = 32;
+
+    /// <summary>How many of them begin in one update, at the most: each takes a good part of a millisecond, and a front breaks things for several updates.</summary>
+    private const int MostThrownAtOnce = 6;
+
+    /// <summary>World units a second a piece is thrown at, at the most.</summary>
+    private const float FastestThrown = 18f;
+
+    /// <summary>How far from its middle, in world units, a piece is hit, so that it tumbles.</summary>
+    private const float OffMiddle = 0.12f;
 
     /// <summary>How far, as the sine of the angle, a piece may lie from square and still become voxels.</summary>
     private const float Square = 0.06f;
@@ -106,11 +123,14 @@ internal sealed class VoxelBreaks : IDisposable
 
     public required Func<string, uint> SlotOf { get; init; }
 
-    /// <summary>Kilograms in a cubic metre of what a slot is made of.</summary>
-    public required Func<uint, float> DensityOf { get; init; }
+    /// <summary>What the slots are of, for what pieces of them weigh.</summary>
+    public required VoxelMatters Matters { get; init; }
 
     /// <summary>The place whose water pieces float in, sink in and drift with, or null.</summary>
     public VoxelPlace? Water { get; set; }
+
+    /// <summary>What falls moves in it, and so what a blast throws.</summary>
+    public DynamicsWorld World => _world;
 
     private int _nextLying;
 
@@ -179,7 +199,7 @@ internal sealed class VoxelBreaks : IDisposable
 
             if (piece.Falling)
             {
-                _falling.Add(new Falling(body, _engine.VoxelBodies.Bind(Moving(body)), piece.Breaks));
+                _falling.Add(new Falling(body, _engine.VoxelBodies.Bind(Moving(body, Swept)), piece.Breaks));
             }
             else
             {
@@ -234,6 +254,71 @@ internal sealed class VoxelBreaks : IDisposable
         return woke;
     }
 
+    /// <summary>Lets what lies near a point move, as a blast is about to push it.</summary>
+    public void Wake(Vector3 at, float reach)
+    {
+        foreach (Lying piece in _lying.Where(piece => Vector3.Distance(at, Vector3.Clamp(at, piece.Min, piece.Max)) < reach).ToList())
+        {
+            Wake(piece);
+        }
+    }
+
+    /// <summary>Makes what fell what a fire says is left of it. True when something that lay gave way.</summary>
+    public bool Burn(ReadOnlyMemory<FireChange> changes)
+    {
+        HashSet<VoxelBodyReference> thinner = [];
+        foreach (FireChange change in changes.Span)
+        {
+            if (change.Body.Value != 0 && change.Event == FireEvent.Burnt && !change.Solid)
+            {
+                thinner.Add(change.Body);
+            }
+        }
+
+        // The scene collides with a lying piece as it lay down, so one that loses a part lies down anew.
+        List<Lying> woken = [.. _lying.Where(piece => thinner.Contains(piece.Body))];
+        woken.ForEach(Wake);
+        changes.BurnBodies(
+            _engine.VoxelBodies,
+            result =>
+            {
+                if (result.Changed && _falling.Find(piece => result.Body == piece.Body) is Falling piece)
+                {
+                    Divide(piece, result, piece.Breaks);
+                }
+            },
+            Dust);
+        return woken.Count > 0;
+    }
+
+    /// <summary>
+    /// Throws the largest lumps of what a blast broke out of the scene. The others come back: they are dust, for the scene to
+    /// clear.
+    /// </summary>
+    public List<VoxelLump> Throw(IEnumerable<VoxelLump> lumps)
+    {
+        int room = Math.Min(MostThrownAtOnce, MostThrown - _falling.Count);
+        List<VoxelLump> dust = [];
+        foreach (VoxelLump lump in lumps.OrderByDescending(lump => lump.Voxels.Length))
+        {
+            if (room <= 0 || lump.Voxels.Length < Dust)
+            {
+                dust.Add(lump);
+                continue;
+            }
+
+            room--;
+            float speed = lump.Velocity.Length();
+            Vector3 velocity = speed > FastestThrown ? lump.Velocity * (FastestThrown / speed) : lump.Velocity;
+            Falling piece = Loosen(lump.Voxels, swept: true);
+            Vector3 off = new Vector3((float)_random.NextDouble() - 0.5f, (float)_random.NextDouble() - 0.5f, (float)_random.NextDouble() - 0.5f) * (2 * OffMiddle);
+            _engine.Dynamics.ApplyPointImpulse(new DynamicsPointImpulseRequest(piece.Dynamics, lump.Middle + off, velocity * MassOf(piece.Body, lump.Voxels.Length)));
+            piece.Velocity = velocity;
+        }
+
+        return dust;
+    }
+
     private uint Dust => (uint)Math.Max(1, SmallestPiece * Math.Pow(_resolution, 3));
 
     private static bool Overlaps(Vector3 min, Vector3 max, Vector3 otherMin, Vector3 otherMax) =>
@@ -280,7 +365,8 @@ internal sealed class VoxelBreaks : IDisposable
     }
 
     /// <summary>The scene was cut: takes out of it whatever the cut left loose. True when something fell.</summary>
-    public bool Cut(IReadOnlyList<VoxelAddress> cleared)
+    /// <param name="apart">Whether what falls is pushed away from the cut, as a blow does and a fire does not.</param>
+    public bool Cut(IReadOnlyList<VoxelAddress> cleared, bool apart = true)
     {
         _collisionMoved = true;
         long started = Stopwatch.GetTimestamp();
@@ -317,24 +403,13 @@ internal sealed class VoxelBreaks : IDisposable
                 continue;
             }
 
-            VoxelBodyDetachReceipt taken = _engine.VoxelBodies.Detach(new VoxelBodyDetachRequest(_session, piece));
-            VoxelBody body = _engine.VoxelBodies.Take(taken.Body);
-            DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(body));
-            if (_look is not null)
-            {
-                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, body));
-            }
-
-            DynamicsReadout now = _engine.Dynamics.Read(new DynamicsReadRequest(dynamics));
+            Falling loosened = Loosen(piece, Swept);
             Vector3 away = MiddleOf(piece) - middle;
             away.Y = 0;
-            if (away.LengthSquared() > 1e-4f)
+            if (apart && away.LengthSquared() > 1e-4f)
             {
-                float mass = Weigh(body) * piece.Length / (_resolution * _resolution * (float)_resolution);
-                _engine.Dynamics.ApplyPointImpulse(new DynamicsPointImpulseRequest(dynamics, middle, Vector3.Normalize(away) * mass * PushSpeed));
+                _engine.Dynamics.ApplyPointImpulse(new DynamicsPointImpulseRequest(loosened.Dynamics, middle, Vector3.Normalize(away) * MassOf(loosened.Body, piece.Length) * PushSpeed));
             }
-
-            _falling.Add(new Falling(body, dynamics, 0) { Velocity = now.LinearVelocity });
         }
 
         if (gone.Count > 0)
@@ -348,17 +423,34 @@ internal sealed class VoxelBreaks : IDisposable
         return true;
     }
 
+    /// <summary>Takes voxels out of the scene as a piece that falls.</summary>
+    private Falling Loosen(VoxelAddress[] voxels, bool swept)
+    {
+        VoxelBody body = _engine.VoxelBodies.Take(_engine.VoxelBodies.Detach(new VoxelBodyDetachRequest(_session, voxels)).Body);
+        DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(body, swept));
+        if (_look is not null)
+        {
+            _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, body));
+        }
+
+        Falling piece = new(body, dynamics, 0);
+        _falling.Add(piece);
+        return piece;
+    }
+
     /// <summary>
     /// Whether falling pieces are swept along their path within a step (<c>tales.voxel-sweep</c>). Off: a piece falls less
     /// than its own thickness in a step, and sweeping makes every step of a piece resting on a rough cut several times dearer.
     /// </summary>
     public static bool Swept { get; set; }
 
-    private VoxelBodyBindRequest Moving(VoxelBody body)
+    private VoxelBodyBindRequest Moving(VoxelBody body, bool swept)
     {
-        VoxelBodyBindRequest request = new(body, _world, Weigh(body));
-        return request with { Properties = request.Properties with { ContinuousCollision = Swept } };
+        VoxelBodyBindRequest request = new(body, _world, VoxelDomain.DefaultDensity);
+        return request with { Properties = request.Properties with { ContinuousCollision = swept }, Weights = Matters.Table.Weights };
     }
+
+    private float MassOf(VoxelBody body, int voxels) => Weigh(body) * voxels / (_resolution * _resolution * (float)_resolution);
 
     /// <summary>Kilograms in a cubic metre of a piece, over all its voxels.</summary>
     private float Weigh(VoxelBody body)
@@ -369,7 +461,7 @@ internal sealed class VoxelBreaks : IDisposable
         {
             if (cell.MaterialSlot != 0)
             {
-                weight += DensityOf(cell.MaterialSlot);
+                weight += Matters.DensityOf(cell.MaterialSlot);
                 solid++;
             }
         }
@@ -580,7 +672,7 @@ internal sealed class VoxelBreaks : IDisposable
         _lying.Remove(piece);
         _collision.ApplyCollisionResidency(new SpatialCollisionResidency([], [], [], [piece.Part]));
         _collisionMoved = true;
-        DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(piece.Body));
+        DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(piece.Body, Swept));
         _falling.Add(new Falling(piece.Body, dynamics, piece.Breaks));
     }
 

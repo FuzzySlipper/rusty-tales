@@ -43,6 +43,10 @@ public sealed class FlowsTests
 
         public WaterAt Water(WorldPoint at) => at.Z < Depth ? new WaterAt(Depth - at.Z, 0.5, 0, 0) : default;
 
+        public FireAt Fire(WorldPoint at) => default;
+
+        public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet) => [.. feet.Select(_ => (double?)null)];
+
         public double SeenThrough(WorldPoint from, WorldPoint to) => Seen;
     }
 
@@ -187,7 +191,7 @@ public sealed class FlowsTests
         Assert.Equal(40, Assert.Single(flows.WaterIn(area)).Rate);
 
         byte[] cell = [.. Enumerable.Range(1, AreaFlowState.StandingCell).Select(part => (byte)part)];
-        flows.KeepStanding = () => flows.For(area).Standing = cell;
+        flows.Keep = () => flows.For(area).Standing = cell;
         List<ModuleDiagnostic> problems = [];
         CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems);
         Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
@@ -456,15 +460,15 @@ public sealed class FlowsTests
             IAreaFlows flows = Assert.IsAssignableFrom<IAreaFlows>(runner.Flows);
             Assert.Equal(Cellar, flows.Area);
             FlowState state = FlowsDomain.StateOf(runner.State.Domains);
-            state.KeepStanding!();
+            state.Keep!();
             byte[] standing = state.For(area).Standing!;
             Assert.NotEmpty(standing);
 
             renderer.Leave();
             Assert.Null(runner.Flows);
-            Assert.Null(state.KeepStanding);
+            Assert.Null(state.Keep);
             renderer.Show(scene, new SceneFacts([], []));
-            state.KeepStanding!();
+            state.Keep!();
             Assert.Equal(standing, state.For(area).Standing);
             renderer.Leave();
             runner.DisposeSpatial();

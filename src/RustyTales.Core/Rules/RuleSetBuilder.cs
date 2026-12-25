@@ -773,6 +773,12 @@ public sealed partial class RuleSetBuilder
                 }
             }
 
+            if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "strike"
+                && Domains.SurfaceSounds.Problem(element) is string strikeProblem)
+            {
+                Error(definition, "operation.strike", path, strikeProblem);
+            }
+
             if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "grant_budget"
                 && _rules.References.TryGetValue((definition, $"{path}.track"), out Definition? resource)
                 && resource.Type != DefinitionTypes.Track)

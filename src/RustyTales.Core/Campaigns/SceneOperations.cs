@@ -1654,6 +1654,12 @@ public sealed class SceneOperations(CampaignRunner runner)
 
                     break;
                 }
+                case "strike":
+                {
+                    (Domains.StrikeFact? strike, string? problem) = Domains.SurfaceSounds.StrikeOf(Rules, State.Area, operation);
+                    facts.Add(strike is null ? new RefusedFact(problem!) : strike);
+                    break;
+                }
                 case "set_variable":
                 {
                     Definition variableDef = Rules.Reference(owner, $"{path}.variable");

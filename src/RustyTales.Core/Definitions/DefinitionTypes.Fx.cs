@@ -166,6 +166,7 @@ public static partial class DefinitionTypes
                 new("radius", new NumberKind(), false, "Horizontal radius around the camera in cells (> 0; defaults to 6.0)."),
                 new("height", new NumberKind(), false, "Vertical spawn column height in cells (> 0; defaults to 4.0)."),
                 new("pixel_size", new NumberKind(), false, "Optional screen pixel snapping size (>= 0; > 0 snaps drops for crisp pixel art)."),
+                new("rain", new NumberKind(), false, "The rain that falls with them under the open sky of a voxel area with flows, in millimetres an hour (>= 0; default 0, only the look): 2 a drizzle, 10 heavy rain, 50 a cloudburst. It wets what does not burn yet, and gathers as water where something holds it. A crate well alight goes out within 25 seconds at 100 and within 15 at 300, and hardly at 50; what burns under a roof burns on."),
             ]), false, "Area-wide weather particles (rain, snow, ash, dungeon dust, glowing spores) via Engine PrecipitationRequest."),
             new("fx", new ListKind(new ReferenceKind("fx")), false, "Looping environmental FX anchored around the party while exploring this area."),
             new("ambient", AreaAmbientFieldKind, false, "Optional looping area ambient soundscape played on the Ambient bus while exploring this area."),

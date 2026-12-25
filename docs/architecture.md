@@ -124,8 +124,9 @@ What the view window draws is made by renderers chosen by kind, in
   built-in `VoxelDomain`, `TerrainDomain`, `MeshKitDomain`, `PlaceMeshDomain`
   and `ContinuousWorldDomain` declare). `Open` makes one scene's
   `SceneRenderers` over `SceneServices` (the Engine, the scene's `SceneIds`,
-  its `SceneArt`, and its `SceneEye`: where the camera stands, which
-  `SceneView` sets whenever it moves the camera).
+  its `SceneArt`, its `SceneEye`: where the camera stands, which
+  `SceneView` sets whenever it moves the camera; and its `ImpactSounds`: what
+  things sound like where they hit each other).
 - `SceneIds` hands out every Engine ID a scene uses, in four namespaces
   (objects, emitters, lights, decals): `Take()` for one, `Reserve(n)` for a
   block numbered from its start each step. IDs are never reused.
@@ -205,26 +206,94 @@ The game owns this field, not Core. Falling pieces need the Engine's
 physics, which `tales play` doesn't have, so there a breakable area's map
 stands for its walls and nothing breaks.
 
-`flows` puts smoke, heat and water into a voxel area. The Engine moves them
-through its rooms, past open doors and through whatever hole play makes
-(`VoxelFlows.cs`, over the Engine's `VoxelPlace`, `Smoke` and `PlaceWater`), and
-rubble lighter than water floats. `FlowsDomain` (Core) has the rest: the sources
-and fills of the `area.flows` block or of a generator's `emit.flows`, the
-`set_smoke`, `set_water`, `puff_smoke` and `pour_water` operations with the
+`flows` puts smoke, heat, water, fire and the fronts of charges into a voxel
+area. The Engine moves them through its rooms, past open doors and through
+whatever hole play makes (`VoxelFlows.cs`, over the Engine's `VoxelPlace`,
+`Smoke`, `PlaceWater`, `Fire` and `Blast`), and rubble lighter than water floats.
+`FlowsDomain` (Core) has the rest: the sources and fills of the `area.flows`
+block or of a generator's `emit.flows`, the `set_smoke`, `set_water`,
+`set_fire`, `puff_smoke`, `pour_water`, `flare` and `douse` operations with the
 `set_flows` event, the `flows` command, how much smoke hides a target
 (`sight_threshold`), and how water slows whoever wades (`wading`). Nobody, the
 player's figures included, picks a target that smoke hides; a shot along the way
 the player looks still strikes whoever stands in it. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
-`world.water_at` and `world.seen_through`. A unit of the world counts as a metre.
+`world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world
+counts as a metre.
 
-The features section saves the sources as play left them, the water as it stands
-and what is still to be poured in: water poured into an area the party is not in
-waits there for them. The smoke in the air is not saved: it comes again from what
-still burns.
-`tales play` has nothing to run them in, so there the air is clear and the floors
-dry, and the sources are only kept. After an area is shown its smoke and water
-start as soon as the Engine has read its rooms, a few seconds for a large one.
+What a surface does stands with it on `surface_set.surfaces.<name>`, beside
+`density` (`SurfaceMatter.cs`): `burns` says that it catches fire, how long it
+lasts and which surface it leaves behind; `stands` the pressure that one voxel of
+it stands; `conducts` that a current runs in it. `VoxelMatters.cs` makes one Engine
+material of all that a surface says, `sounds` and `density` too, for each voxel slot,
+and fire, blasts, heat, shocks, sounds and falling pieces all go by that table. How a
+wall takes up warmth and what flies of it as it breaks follow from what it burns or
+sounds `like`. On a floor its own surface counts, not that of the wall beside it.
+
+`sounds` says what a surface sounds like (`SurfaceSounds.cs`): `like` wood, stone,
+brick, metal, glass, bone or earth, tuned by `pitch`, `ring`, `brightness`, `volume`
+and `hollow`, with clips of its own in `hits`. The Engine makes the sounds
+(`engine.Impacts`), so a module brings no recordings. Pieces that fall, hit and scrape
+then sound by themselves, on their own surface and on what they land on. So does what a
+shot, a carve or a blast takes out of a wall, as one blow for each surface, as heavy as
+what went of it (`VoxelAreaRenderer.Sounds.cs`). Fire takes voxels without a blow. A
+surface without `sounds` is silent, and an area without any costs nothing. Leave them out
+of a `scorch_surface`: what it marked then goes on sounding as before. Footsteps stay
+with `sound_cue.footstep`.
+
+While a voxel area is seen in first person, its voxels and shut doors stand between
+what sounds in it and the ear (`SceneView.HearThrough`): bangs, blows and the area's
+and prefabs' looping sounds are dull behind a wall, come round through doorways and
+echo as the room does. A shut door is thin, so it makes them quieter but hardly duller.
+A looping sound with `acoustics` `dry` is left as it is, and so is every one-shot clip.
+
+The operation `strike`, in an event or a script, sounds one blow that nothing in the
+area makes: a mesh prop that breaks, a casing on the floor. It takes `pos`, `kilograms`,
+`speed` and either a `surface` of the area or what it sounds `like`. It acts on the area
+the party is in and is heard only while that area is shown: `tales play` prints nothing
+for it, and it leaves nothing in a save. `ImpactSounds.cs` owns the Engine's one list of
+materials and slots; `SceneServices.Sounds` hands it to every renderer.
+
+- **Fire** (`Fires.cs`, `VoxelFire.cs`). It spreads by itself over what burns,
+  smokes where the area has `smoke`, warms and lights the rooms, and water puts
+  it out. `fire.hurts` runs its operations on whoever stands in more heat than
+  its `from`. Voxels that char or burn away are cuts like any other, so what they
+  held up falls. A `flare` is over in a moment and most of its heat goes into the
+  room, so it leaves fuel burning on what lies in its box for its `seconds`: five
+  light boards. A load or a way back into the area lights what burned the same way.
+  Rain falls on it where the area's `atmosphere.precipitation` has a `rain` in
+  millimetres an hour, whatever the drops look like: under the open sky and not
+  under a roof. A crate well alight goes out within 25 seconds at 100 and within
+  15 at 300; at 50 and less it hardly does.
+- **Charges** (`Blows.cs`, `VoxelBlasts.cs`, `BlastArrivals.cs`). A `blast` event with a `charge`
+  sets it off where the area has `flows.blasts`: a front runs through the rooms
+  and breaks what does not stand it, shut doors with it, and `blasts.hurts` says
+  how its pressure turns into the event's damage. The Engine draws and sounds it:
+  a charge bangs by itself, so its event needs no `sound`. `blasts.volume` says how
+  loud, 0 for a module that plays a clip of its own. Floors and ceilings stand
+  whatever comes, and of a wall over four voxels thick only the face goes. With
+  `lights` it throws burning fuel about, which burns once the front is past. The
+  front and the damage come some moments after the event, as `blast_hit` facts and
+  the `flows.blast_hit` hook; a front that only blows, at 20 m/s or more, is told
+  with no damage. The Engine tells that a front came and not of which charge, so
+  with several about `BlastArrivals` follows each back through the air it came by to
+  a charge that went off there and then, by the air's own clock, which may be behind
+  the game's. Two that come to a place within some 0.3 s are one to the Engine, and only the
+  first charge hurts there. In a continuous area the wind behind the front throws
+  bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
+  in `tales play`, the same event hurts by its `radius`.
+- **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
+  a point through water and what `conducts`, and run operations on everyone it
+  comes to.
+
+The features section saves the sources as play left them, the water as it stands,
+what burns and what is still to be poured in: water poured into an area the party
+is not in waits there for them. The smoke in the air is not saved: it comes again
+from what still burns.
+`tales play` has nothing to run them in, so there the air is clear, the floors
+dry and nothing burns, and the sources are only kept. After an area is shown its
+flows start as soon as the Engine has read its rooms, a few seconds for a large
+one.
 
 `terrain` (`TerrainAreaRenderer.cs`) draws open country from an area's
 `terrain` block over the Engine's `Heightfield` and `Vegetation` services.
@@ -289,7 +358,8 @@ light, a sun and the light the party carries) from what
   (`SetSkyLight`).
 
 Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
-`atmosphere`), and placed lights are FX and prefab light layers. Any of
+`atmosphere`; `VoxelFlows` hands the `rain` in it to the rooms), and placed
+lights are FX and prefab light layers. Any of
 these lights casts shadows when it says `shadows`, and only while the
 renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
 `rendering` (shadows, their budget, ambient occlusion) through
@@ -380,7 +450,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts (`script_view`, `script_action`, `script_timer_cancelled`, etc.), scheduled timer work in the Events phase, the `scripts` projection slice (each module's script state), and the `views` projection slice (evaluating pure read-only, dice-free TS `project()` views for `"source": "view:<name>"` panels, with input-key caching: own state, declared reads and the own state of each module whose exported `query()` a view calls, and fresh evaluation whenever a view or a query it calls uses `read()`, `slice()` or a domain query); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`, with `{ costs_time: false }` for zero-turn, zero-dice UI/panel toggles), and `view <name>` (or `view view:<name>` when an area object shares the noun) inspects raw projected JSON headlessly with zero game time and zero dice |
 | `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type (modal `"overlay"` or non-blocking `"hud"` placement beside play) and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
 | `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares (`tales schema scripts` lists every one with its query, answer and events). Among them: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeat` hook point (`PartyStatus.TryRespawn`, returning `"area/entry"`, or an object that says what waking there costs, before wipe/game-over runs), the `party.defeated` event point `PartyStatus.Defeat` and `Fights` raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
-| `src/RustyTales.Core/Domains/PresentationCues.cs` | The named presentation cue script operations beside `play_sound`, `spawn_fx`, `set_light` and `tween_object`: `set_atmosphere` (an area's saved fog, bloom, wind, precipitation and sky override, layered by `AreaAtmosphereResolver` and `Lighting.EvaluateSky`, which the Game eases over its `transition`), `set_decal` (saved stamps of an fx definition's decals, drawn by `EnvironmentalFx`, each with its own image), `camera_cue` (a `camera_cue` fact the Game plays as a shake) and `change_cells` (a trigger's `set_walls`/`set_tiles`/`open_cells` changes from a script). Each checks its fields against the op's declared shape and its references against what's loaded; registered by `RpgScriptsDomain` |
+| `src/RustyTales.Core/Domains/PresentationCues.cs` | The named presentation cue script operations beside `play_sound`, `spawn_fx`, `set_light` and `tween_object`: `strike` (one blow that sounds, also in events; `SurfaceSounds.cs`), `set_atmosphere` (an area's saved fog, bloom, wind, precipitation and sky override, layered by `AreaAtmosphereResolver` and `Lighting.EvaluateSky`, which the Game eases over its `transition`), `set_decal` (saved stamps of an fx definition's decals, drawn by `EnvironmentalFx`, each with its own image), `camera_cue` (a `camera_cue` fact the Game plays as a shake) and `change_cells` (a trigger's `set_walls`/`set_tiles`/`open_cells` changes from a script). Each checks its fields against the op's declared shape and its references against what's loaded; registered by `RpgScriptsDomain` |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
 | `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `EventsDomain` and `ChoicesDomain` (`Events/`: the chain's `events` section, menus, pay and choose), `InteractionDomain` (`Interaction/`: area objects, the parser and ask), `ScenesDomain` (`Scenes/`: check and effect), `PartyDomain` (`Party/`: the `party` section), `SpellsDomain` (`Spells/`), `CombatDomain` (`Combat/`: turn fights), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain`, `TavernDomain` and `TravelServiceDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `SkillsDomain` (`Skills/`: ranked skills, mastery tiers, skill teachers and branching class promotions), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `FlowsDomain` (`Flows/`: smoke, heat and water in them), `TerrainDomain` (terrain areas), `MeshKitDomain` (modular mesh-kit areas), `ContinuousWorldDomain` (continuous 3D areas over `ISpatialWorld`), `PlaceMeshDomain` (3D `place_mesh` worlds, sliding doors, switches, point lights and trigger volumes), `WorldInteractionDomain` (3D world-space reticle targeting, fixtures, doors, locked/trapped chests, perception secrets, characters and the `world_interaction` section), `AutomapDomain` (continuous/3D explored-cell bitset automap, landmarks, live detection markers and the `automap` section), `TacticsDomain` (`Tactics/`: tactics on the grid or in continuous 3D worlds, real-time, stepped, or live-toggled turn-based), `WorldCameraDomain` (`Camera/`: world-renderer-agnostic camera presets, orthographic isometric/dimetric/overhead overrides, deterministic `camera` commands, `world_camera` save section and slice), `ScriptsDomain` (the script tier), `SimulationsDomain` (groups of the distant world and the `simulations` section), `PanelsDomain` (module UI panels), `ModifiersDomain` (`Modifiers/`: keyed runtime modifiers, `set_modifier`/`clear_modifier` by source tag, the `modifiers` section for price, xp and loot, and per-character stat and check modifiers) and `RpgScriptsDomain` (the RPG's hook and event points, with `RpgScriptReads` and `WorldScriptQueries`, the read-only `world.cell`/`path`/`raycast`/`in_sight`/`nearby` queries over `AreaGrid`, `GridSearch`, the spatial world, `BoardObjects`, the actors and `TacticalWorld`); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store`, and standalone callers |
@@ -489,7 +559,8 @@ over creatures, objects, items, actors and tiles, the derived cross-area
 hotbar bindings + generalized `ui-drop` drag-and-drop dispatch and `ui.drop`
 script hooks), `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block), `FlowsDomain`
-(an area's `flows`: its smoke and water, and what they do to sight and walking),
+(an area's `flows`: its smoke, water, fire, charges and shocks, and what they do
+to sight, walking and whoever they come to),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `MeshKitDomain` (the `mesh_kit` area renderer kind, the
 reusable `mesh_kit` definition type and the checks on an area's `mesh_kit`

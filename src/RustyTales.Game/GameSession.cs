@@ -3354,7 +3354,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 LastRefusal = refused.Reason;
             }
 
-            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ProjectileStoppedFact or ActionMissedFact or ScriptFxCueFact or ScriptCameraCueFact)
+            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact or ProjectileStoppedFact or ActionMissedFact or ScriptFxCueFact or ScriptCameraCueFact or StrikeFact)
             {
                 _sceneFacts.Add(fact);
             }
