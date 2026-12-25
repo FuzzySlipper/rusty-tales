@@ -56,7 +56,7 @@ public sealed class FlowsTests
         public double SeenThrough(WorldPoint from, WorldPoint to) => Seen;
     }
 
-    private static ModuleSet Load(TempModules scratch, string flows = DefaultFlows, bool valid = true)
+    private static ModuleSet Load(TempModules scratch, string flows = DefaultFlows, bool valid = true, string rounds = "")
     {
         string dir = scratch.Module("brewery", "campaign", requires: TempModules.Require("classic", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
@@ -109,7 +109,8 @@ public sealed class FlowsTests
               },
               { "type": "tactics", "id": "cellar_people", "area": "cellar", "bodies": [
                 { "id": "party", "body": "walker", "name": "Brewer", "party": true },
-                { "id": "cooper", "body": "cooper", "name": "Cooper", "at": [5, 0], "pos": [5.5, 0.5, 0] } ] },
+                { "id": "cooper", "body": "cooper", "name": "Cooper", "at": [5, 0], "pos": [5.5, 0.5, 0]{{rounds}} } ] },
+              { "type": "tactical_behavior", "id": "rounds", "name": "Rounds", "think_ms": 200, "sight": 1, "start": "go", "states": { "go": { "do": "patrol" } } },
               {
                 "type": "generator", "id": "brewhouse", "size": [9, 6],
                 "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
@@ -388,6 +389,31 @@ public sealed class FlowsTests
         });
     }
 
+    /// <summary>Water that runs over an edge takes a foe over it, and they land on the floor below, dry as it is.</summary>
+    [Fact]
+    public void WhoeverIsCarriedOverAnEdgeFalls()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = Load(scratch, Carrying);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = Start(set, engine);
+            const double edge = 3, high = 1.2;
+            runner.Flows = new StillFlows(Cellar) { Depth = high + 1, From = edge, Current = (-4, 0) };
+            TacticalBody cooper = Cooper(runner);
+            cooper.SetWorldPose(edge + 0.1, 0.5, high, 90);
+            Steps(runner, 0.1);
+            Assert.True(cooper.WorldX < edge && cooper.WorldZ > high / 2, $"at {cooper.WorldX:0.00}, {cooper.WorldZ:0.00} high");
+            Steps(runner, 1);
+            Assert.InRange(cooper.WorldZ!.Value, -0.05, 0.05);
+            double x = cooper.WorldX!.Value;
+            Steps(runner, 0.5);
+            Assert.Equal(x, cooper.WorldX!.Value, 0.02);
+            runner.DisposeSpatial();
+        });
+    }
+
     /// <summary>Nobody is carried where the area says nothing of it, nor while turns are taken.</summary>
     [Theory]
     [InlineData(DefaultFlows, false)]
@@ -458,35 +484,42 @@ public sealed class FlowsTests
         });
     }
 
-    /// <summary>A foe that looks where it goes keeps out of water it could not wade back out of, and gets out of it when it stands in it.</summary>
+    /// <summary>A foe on its rounds turns back at water it could not wade back out of, and struggles on when it stands in it.</summary>
     [Fact]
     public void WhoeverMindsHazardsKeepsOutOfWaterThatWouldSweepThemAway()
     {
         using TempModules scratch = new();
-        ModuleSet set = Load(scratch, Carrying);
+        ModuleSet set = Load(scratch, Carrying, rounds: """, "behavior": "rounds", "waypoints": [[1.5, 0.5], [5.5, 0.5]]""");
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
             CampaignRunner runner = Start(set, engine);
-            StillFlows flows = new(Cellar) { Depth = 1, From = 3 };
+            const double shore = 3;
+            StillFlows flows = new(Cellar) { Depth = 1, From = shore };
             runner.Flows = flows;
 
-            // The cooper walks two cells a second on dry ground, one in water a metre deep.
+            // On dry ground the cooper walks two cells a second, in a metre of water one, and half of the current carries them.
             flows.Current = (1.8, 0);
-            Assert.True(Walks(from: 2.9, to: 4.5));
+            Assert.True(Farthest(from: 1.5, seconds: 3) > shore + 1);
             flows.Current = (2.4, 0);
-            Assert.False(Walks(from: 2.9, to: 4.5));
-            Assert.True(Walks(from: 3.3, to: 1.5));
+            Assert.InRange(Farthest(from: 1.5, seconds: 3), shore - 0.6, shore);
+
+            // Alone, the current would take them 1.2 cells further.
+            Assert.InRange(Farthest(from: 3.8, seconds: 1), 3.8, 4.6);
             runner.DisposeSpatial();
 
-            bool Walks(double from, double to)
+            double Farthest(double from, double seconds)
             {
-                CampaignContext context = new(runner, new DiceRoller(DeterministicRandom.Shared, 1, "test"), []);
-                TacticalWorld world = TacticalWorld.Open(context, runner.State.Clock.PresentMs)!;
                 TacticalBody cooper = Cooper(runner);
                 cooper.SetWorldPose(from, 0.5, 0, 90);
-                cooper.NavContinuation = default;
-                return world.StepContinuousBody(cooper, new WorldPoint(Cellar, to, 0.5, 0), toward: true, stepSeconds: 0.25, avoidHazards: true);
+                double far = from;
+                for (double s = 0; s < seconds; s += 0.1)
+                {
+                    Steps(runner, 0.1);
+                    far = Math.Max(far, cooper.WorldX!.Value);
+                }
+
+                return far;
             }
         });
     }
@@ -512,7 +545,6 @@ public sealed class FlowsTests
         TacticalBody cooper = Cooper(runner);
         (pose.X, pose.Y, pose.Z, pose.Yaw, pose.Continuation) = (0.5, 0.5, 0, 90, default);
         cooper.SetWorldPose(3.5, 0.5, 0, 90);
-        cooper.CarriedContinuation = default;
         Steps(runner, seconds);
         return (Math.Round(pose.X - 0.5, 2), Math.Round(cooper.WorldX!.Value - 3.5, 2));
     }
