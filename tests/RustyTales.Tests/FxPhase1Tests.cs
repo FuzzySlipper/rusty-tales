@@ -1,8 +1,10 @@
+using System.Reflection;
 using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
@@ -291,6 +293,108 @@ public sealed class FxPhase1Tests
             Assert.Null(fx.Decals.Image);
             Assert.Empty(fx.Decals.Images);
             Assert.Equal(0, fx.Decals.Readout()["placed"]!.GetValue<int>());
+        });
+    }
+
+    [Fact]
+    public void WhatComesAndGoesLeavesTheAreasOwnFxAsTheyAre()
+    {
+        // rusty-goldbox #12622: a fire, a stamp or an opened door made every lamp, flame and decal of the area anew.
+        using TempModules modules = new();
+        string rulesDir = modules.Module("rules", "ruleset");
+        modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
+        modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
+        string artDir = modules.Module("art", "assets");
+        File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
+        modules.Write("art/assets.json", """[ { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" } ]""");
+        string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
+        const string flames = """ "particles": [{ "sprite": "art:scorch", "rate": 10, "max_particles": 24, "lifetime": [0.4, 1.0] }], "lights": [{ "color": "#ffaa44", "range": 4 }] """;
+        modules.Write("tale/campaign.json", $$"""
+            [
+              { "type": "campaign", "id": "tale", "name": "Lamp Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|  D  |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } },
+                "cells": [{ "at": [0, 0], "fx": [{ "fx": "lamp" }] }] },
+              { "type": "fx", "id": "lamp", "name": "Lamp", {{flames}}, "decals": [{ "asset": "art:scorch" }] },
+              { "type": "fx", "id": "jet", "name": "Gas jet", {{flames}} },
+              { "type": "fx", "id": "burn", "name": "Burn", "decals": [{ "asset": "art:scorch" }] }
+            ]
+            """);
+        string packedDir = Path.Combine(modules.Root, "packed");
+        Directory.CreateDirectory(packedDir);
+        List<string> containers = [];
+        foreach (string dir in new[] { rulesDir, artDir, taleDir })
+        {
+            string rpak = Path.Combine(packedDir, $"{Path.GetFileName(dir)}.rpak");
+            Assert.Null(ContentPacker.Pack(dir, rpak));
+            containers.Add(rpak);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            const string light = nameof(IGraphicsService.CreateLight), emitter = nameof(IPresentationService.CreateEmitter), decal = nameof(ICameraViewService.SetDecal);
+            List<string> made = [];
+            object? Noted(MethodInfo method)
+            {
+                if (method.Name is light or emitter or decal)
+                {
+                    made.Add(method.Name);
+                }
+
+                return null;
+            }
+
+            object graphics = Relay.Of(engine.Graphics, (method, _) => Noted(method));
+            object presentation = Relay.Of(engine.Presentation, (method, _) => Noted(method));
+            object cameraView = Relay.Of(engine.CameraView, (method, _) => Noted(method));
+            IEngineContext watched = Relay.Of(engine, (method, _) => method.Name switch
+            {
+                "get_Graphics" => graphics,
+                "get_Presentation" => presentation,
+                "get_CameraView" => cameraView,
+                _ => null,
+            });
+
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            using SceneView view = new(watched, library);
+            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
+            Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
+            Run(session, engine, """{ "action": "begin" }""");
+            Core.Campaigns.CampaignState state = session.Runner!.State;
+            string yard = state.Area.QualifiedId;
+            string[] Show()
+            {
+                made.Clear();
+                view.Show(session);
+                return [.. made.Order()];
+            }
+
+            Assert.Equal([emitter, light, decal], Show().Distinct());
+            Assert.Empty(Show());
+
+            // A fire brings its own flames and lamp, and takes them along.
+            SortedDictionary<string, FireEmitter> fires = FlowsDomain.StateOf(state.Domains).For(state.Area).Fire;
+            fires["jet"] = new FireEmitter("jet", new FlowBox(1.5, 0.5, 0.5, 0.2, 0.2, 0.2), Heat: 5, On: true, Fx: "tale:jet");
+            Assert.Equal([emitter, light], Show());
+            Assert.Equal(2u, engine.Presentation.Read().ActiveEmitters);
+            fires["jet"] = fires["jet"] with { Heat = 8 };
+            Assert.Empty(Show());
+            fires.Clear();
+            Assert.Empty(Show());
+            Assert.Equal(1u, engine.Presentation.Read().ActiveEmitters);
+
+            state.Features.ScriptDecals[$"{yard}@mark"] = new Core.Domains.ScriptDecal("tale:burn", 1, 0, 0);
+            Assert.Equal([decal], Show());
+            Assert.Equal(2u, engine.CameraView.ReadDecals().Decals);
+            state.Features.ScriptDecals.Clear();
+            Assert.Empty(Show());
+            Assert.Equal(1u, engine.CameraView.ReadDecals().Decals);
+
+            state.OpenedDoors.Add(state.EdgeKey(state.Area, new Core.Campaigns.AreaEdge(0, 0, Core.Campaigns.Facing.East)));
+            Assert.Empty(Show());
         });
     }
 
