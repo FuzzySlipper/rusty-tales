@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
@@ -66,15 +67,22 @@ public sealed class TacticsBehaviorTests
         Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
     }
 
-    /// <summary>Whoever was attacked from farther off than they see comes into range, or one could be shot at for ever without doing anything.</summary>
+    /// <summary>Whoever was attacked from farther off than they see comes into range, or one could be shot at for ever without doing anything. It goes for whoever did it, as long as they stand, and not for those with them.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void WhoeverWasAttackedKeepsTheirRangeOutOfSightToWhoDidIt(bool byTheParty)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void WhoeverWasAttackedKeepsTheirRangeOutOfSightToWhoDidIt(bool byTheParty, bool andFell)
     {
-        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), runner => byTheParty ? runner.State.Party[0].Id : "someone.who.fell");
+        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), runner =>
+        {
+            Assert.Equal(2, runner.State.Party.Count);
+            Character ada = runner.State.Party[0];
+            ada.Tracks["hp"].Current = andFell ? 0 : ada.Tracks["hp"].Current;
+            return byTheParty ? ada.Id : "someone.else";
+        });
         Assert.Equal("party", sniper.Mind!.Target);
-        Assert.True(byTheParty == sniper.X < 5, $"It is at [{sniper.X}, {sniper.Y}].");
+        Assert.True((byTheParty && !andFell) == sniper.X < 5, $"It is at [{sniper.X}, {sniper.Y}].");
     }
 
     /// <summary>The ossuary's sniper after a second and a half of holding, which sees one cell far and last saw the party at <paramref name="seen"/>. The party is at [0, 1].</summary>
