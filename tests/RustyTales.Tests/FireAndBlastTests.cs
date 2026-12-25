@@ -90,6 +90,7 @@ public sealed class FireAndBlastTests
                 "progression": { "creation": "foundry-rules:standard", "levels": [{ "class": "foundry-rules:smith", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
               { "type": "event", "id": "keg_bursts", "kind": "blast", "radius": 3, "damage": "40", "charge": {{charge}} },
               { "type": "event", "id": "shell_bursts", "kind": "blast", "radius": 3, "damage": "40", "origin": [1.5, 0.5, 0.5], "charge": {{charge}} },
+              { "type": "event", "id": "pipe_bursts", "kind": "blast", "radius": 3, "damage": "40", "origin": [1.5, 0.5, 1.2], "charge": {{charge}} },
               { "type": "event", "id": "vault_bursts", "kind": "blast", "radius": 3, "damage": "12", "origin": [7.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "bench_bursts", "kind": "blast", "radius": 3, "damage": "16", "origin": [5.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "cable_falls", "kind": "shock", "pos": [1.5, 0.5, 0.1], "reach": 2, "operations": [{ "op": "damage", "track": "foundry-rules:hp", "amount": "7" }], "text": "The cable falls." },
@@ -219,23 +220,32 @@ public sealed class FireAndBlastTests
 
     private const float AirCell = 0.5f, Chest = 1.2f;
 
-    /// <summary>Lets charges go off in the forge's air, one after another, and gives what the host tells of whoever stands in it.</summary>
+    /// <summary>
+    /// Lets charges go off in the forge's air, one after another, and gives what the host tells of whoever stands in it. The
+    /// air is behind the game, as the Engine's may be.
+    /// </summary>
     private static List<string> Blow(CampaignRunner runner, AreaFlowState state, Func<Vector3, bool> stands, (string Who, float X)[] people, params (string Event, float After, float Peak, float Wind)[] charges)
     {
         (IBlastService blasts, HallAir air) = HallAir.Create(8, 3, 1, stands);
         BlastArrivals arrivals = new(blasts, null!, throws: 1, HallAir.Voxel);
         List<string> hits = [];
-        const float step = 1f / 60, longEnough = 1.5f;
+        Queue<(float At, Action Burst)> late = [];
+        const float step = 1f / 60, behind = 12 * step, longEnough = 1.5f;
         for (; air.Now < longEnough; air.Now += step)
         {
-            arrivals.Step(step);
+            arrivals.Step(step, air.Now, 0);
             foreach ((string evt, _, float peak, float wind) in charges.Where(charge => charge.After <= air.Now && charge.After > air.Now - step))
             {
                 Run(runner, evt);
                 BlastCharge charge = Assert.Single(state.Charges);
                 state.Charges.Clear();
-                arrivals.Add(charge, charge.At.InEngine());
-                air.Burst(charge.At.InEngine(), peak, wind);
+                arrivals.Add(charge, charge.At.InEngine(), air.Now + behind);
+                late.Enqueue((air.Now + behind, () => air.Burst(charge.At.InEngine(), peak, wind)));
+            }
+
+            while (late.TryPeek(out var next) && next.At <= air.Now + (step / 2))
+            {
+                late.Dequeue().Burst();
             }
 
             foreach ((string who, float x) in people)
@@ -274,6 +284,25 @@ public sealed class FireAndBlastTests
         // Neither charge is in sight, and the one that never comes is the older.
         Assert.Equal(["guard bench_bursts 8", "guard pushed west by bench_bursts"],
             Blow(runner, state, OverTheWall, [("guard", 2.5f)], ("vault_bursts", 0, 35_000, 15), ("bench_bursts", 0.1f, 35_000, 15)).Order());
+    });
+
+    [Theory]
+    [InlineData(9_000, 5, new[] { "guard pushed east by pipe_bursts", "guard bench_bursts 8", "guard pushed west by bench_bursts" })]
+    [InlineData(35_000, 15, new[] { "guard pipe_bursts 20", "guard pushed east by pipe_bursts", "guard bench_bursts 8", "guard pushed west by bench_bursts" })]
+    public void AFrontIsNotOfAChargeBesideWhoseOwnFrontHasBeen(float peak, float wind, string[] told) => Play((_, runner, _, state) =>
+    {
+        // The pipe is within a cell of the guard, and still about as the bench's front comes.
+        Assert.Equal(told.Order(), Blow(runner, state, Vault, [("guard", 1.8f)], ("pipe_bursts", 0, peak, wind), ("bench_bursts", 0.4f, 35_000, 15)).Order());
+    });
+
+    [Fact]
+    public void AFrontIsNotOfAChargeBesideWhoseFrontWasLostInAnother() => Play((_, runner, _, state) =>
+    {
+        // The Engine tells the shell's front and the pipe's as one, so the pipe has come to nobody when the bench's does.
+        Assert.Equal(
+            ["guard shell_bursts 20", "guard bench_bursts 8"],
+            Blow(runner, state, Vault, [("guard", 1.8f)], ("shell_bursts", 0, 35_000, 15), ("pipe_bursts", 0.1f, 35_000, 15), ("bench_bursts", 0.5f, 35_000, 15))
+                .Where(hit => !hit.Contains("pushed", StringComparison.Ordinal)));
     });
 
     [Theory]
