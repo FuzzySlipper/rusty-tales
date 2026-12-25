@@ -909,6 +909,9 @@ public sealed class FeatureState
     /// </summary>
     public Dictionary<string, List<(int X, int Y, int Z)>> VoxelsWritten { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Which of an area's prop lamps are out, and the changes that says it for. Not saved: it follows from what was cut and fell.</summary>
+    internal (string Area, ulong Edits, int Changes, IReadOnlySet<string> Out)? PropLampsOut { get; set; }
+
     /// <summary>Where to note the places written in an area's <see cref="VoxelEdits"/>.</summary>
     public List<(int X, int Y, int Z)> WrittenIn(string areaId) =>
         VoxelsWritten.TryGetValue(areaId, out List<(int X, int Y, int Z)>? written) ? written : VoxelsWritten[areaId] = [];

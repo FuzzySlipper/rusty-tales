@@ -587,6 +587,7 @@ public static partial class DefinitionTypes
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
         new("breakable", new BooleanKind(), false, "Whether walls, pillars and props stop bodies and shots as the voxels they are, so a hole is a way through, and whatever loses its last hold on the floor falls as a body and lies where it lands. Floors, ceilings and the area's outer cells stay. Needs surface_mode \"greedy_cubes\". Defaults to false."),
         new("prop_shapes", new MapKind(new TextKind(), new ListKind(AreaVoxelBoxFieldKind)), false, "Props made of voxels, by name: boxes laid over each other in order. Sizes are in cells' widths, so they hold at any resolution."),
+        new("prop_lights", new MapKind(new TextKind(), Domains.VoxelKitDomain.PropLightKind), false, "The light each prop of a shape gives, by the shape's name in prop_shapes. It goes out for good once more than half of the prop is shot away or has fallen. set_light reaches it by its name in lights(): \"lantern:3,4\" is the lantern in the cell [3, 4]."),
         new("props", new ListKind(new ObjectKind(
         [
             new("shape", new TextKind(), true, "The prop's name in prop_shapes."),

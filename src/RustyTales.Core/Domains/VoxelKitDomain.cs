@@ -25,10 +25,9 @@ public sealed class VoxelKitDomain : ITalesDomain
         new("surface", new TextKind(), false, "What it is made of: one of the style's materials, \"main\" for the wall's own surface, or a surface of the kit's set. Without it the layer is cut away."),
     ]);
 
-    private static readonly ObjectKind LightKind = new(
+    /// <summary>What the light of a piece or a prop has besides where it shines from.</summary>
+    private static IReadOnlyList<Field> Shining(string aim, string spent) =>
     [
-        new("at", new ListKind(new IntegerKind(), 2), false, "[column, row] of the piece, from 0 at the top left, that it shines from; of those that repeat, their middle. Defaults to the middle of the piece. Once what stands there is shot away, the light is out."),
-        new("out", new NumberKind(), false, "How far out of the face it shines from, in the kit's voxels. Defaults to right in front of what stands there."),
         new("color", new TextKind(), false, "Light colour as #rgb or #rrggbb. Defaults to #ffbb77."),
         new("intensity", new NumberKind(), false, "Light intensity (>= 0; defaults to 1.5)."),
         new("range", new NumberKind(), false, "How far the light reaches, in cells (> 0; defaults to 3.5)."),
@@ -36,8 +35,26 @@ public sealed class VoxelKitDomain : ITalesDomain
         new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "\"steady\" (the default), \"flicker\", \"pulse\" or \"strobe\"."),
         new("speed", new NumberKind(), false, "How fast the mode runs (> 0; default 1)."),
         new("min_intensity", new NumberKind(), false, "The least share of its intensity it falls to in its mode (0..1; default 0.35)."),
-        .. LightBeam.Fields("[right, up, out] as seen from the piece's front, [0, 0, 1] (straight out of its face)"),
-        new("spent", new MapKind(new TextKind(), new TextKind()), false, "What materials of the piece turn into, wherever they still stand, once the light is shot out: { \"tube\": \"soot\" } leaves a broken lamp dark. Those not named stay as they were."),
+        .. LightBeam.Fields(aim),
+        new("spent", new MapKind(new TextKind(), new TextKind()), false, spent),
+    ];
+
+    private static readonly ObjectKind LightKind = new(
+    [
+        new("at", new ListKind(new IntegerKind(), 2), false, "[column, row] of the piece, from 0 at the top left, that it shines from; of those that repeat, their middle. Defaults to the middle of the piece. Once what stands there is shot away, the light is out."),
+        new("out", new NumberKind(), false, "How far out of the face it shines from, in the kit's voxels. Defaults to right in front of what stands there."),
+        .. Shining(
+            "[right, up, out] as seen from the piece's front, [0, 0, 1] (straight out of its face)",
+            "What materials of the piece turn into, wherever they still stand, once the light is shot out: { \"tube\": \"soot\" } leaves a broken lamp dark. Those not named stay as they were."),
+    ]);
+
+    /// <summary>The light of a prop's shape.</summary>
+    internal static readonly ObjectKind PropLightKind = new(
+    [
+        new("at", new ListKind(new NumberKind(), 3), true, "[east, south, up] it shines from, in cells' widths from the middle of the prop's cell at its floor, as the shape's boxes have them; it turns with the prop. For a prop that hangs from the ceiling, up counts down from there. A light inside the prop lights only what its own voxels leave open."),
+        .. Shining(
+            "[east, south, up] of the shape, turned with the prop, [0, 0, -1] (straight down)",
+            "What surfaces of the shape turn into, wherever they still stand, once the light is out: { \"screen\": \"dark_glass\" }. They are the lamp's own glass: with more than half of it shot away, the light is out too."),
     ]);
 
     private static readonly ObjectKind PieceKind = new(
@@ -686,10 +703,13 @@ public sealed class VoxelKitDomain : ITalesDomain
         dressing.WallAt(placed.X, placed.Y, placed.Side)?.Wall.Style ?? kit.Bare;
 
     /// <summary>
-    /// The lights that the pieces on an area's walls, floors and ceilings give. One whose piece was shot away, or whose
-    /// wall is no longer the one the area's data wrote, is gone.
+    /// The lights that the pieces on an area's walls, floors and ceilings and its voxel props give. One whose piece or prop
+    /// was shot away, or whose wall is no longer the one the area's data wrote, is gone.
     /// </summary>
-    public static IEnumerable<PlaceLightDef> LightsOf(CampaignRunner runner, Definition area)
+    public static IEnumerable<PlaceLightDef> LightsOf(CampaignRunner runner, Definition area) =>
+        PieceLightsOf(runner, area).Concat(VoxelPropLamps.LightsOf(runner, area));
+
+    private static IEnumerable<PlaceLightDef> PieceLightsOf(CampaignRunner runner, Definition area)
     {
         if (!area.Json.TryGetProperty("voxels", out JsonElement voxels) || !voxels.TryGetProperty("kit", out _))
         {
@@ -734,23 +754,23 @@ public sealed class VoxelKitDomain : ITalesDomain
     public static void PutOut(CampaignRunner runner, Definition area)
     {
         FeatureState features = runner.State.Features;
-        if (VoxelDressing.Read(runner.Rules, runner.State, area) is not VoxelDressing dressing
-            || !features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? edits))
+        if (!features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? edits))
         {
             return;
         }
 
         Dictionary<(int X, int Y, int Z), string?>? falls = features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
+        VoxelDressing? dressing = VoxelDressing.Read(runner.Rules, runner.State, area);
+        IEnumerable<((int X, int Y, int Z) At, string Surface)> ofPieces = dressing is null
+            ? []
+            : dressing.Lamps.Where(lamp => lamp.Light.Spent.Count > 0 && IsShotOut(lamp, edits, falls)).SelectMany(dressing.SpentBy);
         List<(int X, int Y, int Z)> written = features.WrittenIn(area.QualifiedId);
         int before = written.Count;
-        foreach (VoxelLamp lamp in dressing.Lamps.Where(lamp => lamp.Light.Spent.Count > 0 && IsShotOut(lamp, edits, falls)))
+        foreach (((int X, int Y, int Z) at, string surface) in ofPieces.Concat(VoxelPropLamps.SpentIn(runner, area)))
         {
-            foreach (((int X, int Y, int Z) at, string surface) in dressing.SpentBy(lamp))
+            if (falls?.ContainsKey(at) != true && edits.TryAdd(at, surface))
             {
-                if (falls?.ContainsKey(at) != true && edits.TryAdd(at, surface))
-                {
-                    written.Add(at);
-                }
+                written.Add(at);
             }
         }
 
@@ -763,7 +783,11 @@ public sealed class VoxelKitDomain : ITalesDomain
 
     /// <summary>Whether the voxel that a lamp shines from was cut away or fell.</summary>
     private static bool IsShotOut(VoxelLamp lamp, Dictionary<(int X, int Y, int Z), string?>? cuts, Dictionary<(int X, int Y, int Z), string?>? falls) =>
-        (cuts is not null && cuts.TryGetValue(lamp.Voxel, out string? now) && now is null) || falls?.ContainsKey(lamp.Voxel) == true;
+        IsGone(lamp.Voxel, cuts, falls);
+
+    /// <summary>Whether what the area's data has at a voxel was cut away or fell.</summary>
+    internal static bool IsGone((int X, int Y, int Z) at, Dictionary<(int X, int Y, int Z), string?>? cuts, Dictionary<(int X, int Y, int Z), string?>? falls) =>
+        (cuts is not null && cuts.TryGetValue(at, out string? now) && now is null) || falls?.ContainsKey(at) == true;
 
     /// <summary>What a script tells to have a wall piece of an area show <paramref name="piece"/> can't be done for, or null when it can.</summary>
     public static string? ProblemWithPiece(RuleSet rules, Definition area, string id, string? piece)

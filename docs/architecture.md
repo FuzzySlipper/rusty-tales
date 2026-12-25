@@ -202,7 +202,10 @@ break. `inside` is what solid parts are made of behind their faces. `props`
 are boxes of voxels too, and one tells the game when less than half of it
 stands: its `on_break` event runs once (`VoxelDomain`, step `voxels.props`).
 A prop is one box or one of the area's `prop_shapes`, built from several, with
-parts cut out of it.
+parts cut out of it. `prop_lights` gives every prop of a shape a light
+(`VoxelPropLamps`), turned with it. It goes out for good with more than half
+of the prop, or of the glass its `spent` names, and what still stands of that
+glass turns dark.
 The features section saves the cuts, what fell and the props that broke, the
 cuts and falls as runs (`VoxelRuns`).
 

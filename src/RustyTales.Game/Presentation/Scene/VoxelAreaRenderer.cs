@@ -615,7 +615,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             VoxelProp prop = _voxels.Props[i];
             if (prop.TellsBreak && !features.BrokenProps.Contains(ctx.Runner.State.CellKey(ctx.Area, prop.X, prop.Y)))
             {
-                AddWhole("props", i, VoxelArchitecture.PlacesOf(_voxels, prop));
+                AddWhole("props", i, VoxelProps.PlacesOf(_voxels, prop).Keys);
             }
         }
 

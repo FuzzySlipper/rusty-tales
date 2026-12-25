@@ -153,69 +153,14 @@ public static class VoxelArchitecture
         });
     }
 
-    /// <summary>Where a prop's own voxels stand once its boxes are laid, without the walls that share its cell.</summary>
-    public static List<(int X, int Y, int Z)> PlacesOf(AreaVoxels voxels, VoxelProp prop)
-    {
-        HashSet<(int X, int Y, int Z)> places = [];
-        foreach (VoxelPropBox box in prop.Boxes)
-        {
-            Lay(voxels, prop, box, (x, z, low, high) =>
-            {
-                for (int y = low; y < high; y++)
-                {
-                    if (box.Surface is null)
-                    {
-                        places.Remove((x, y, z));
-                    }
-                    else
-                    {
-                        places.Add((x, y, z));
-                    }
-                }
-            });
-        }
-
-        return [.. places];
-    }
-
     /// <summary>Lays a prop's boxes over each other in its cell.</summary>
     private static void Stand(VoxelField field, AreaVoxels voxels, VoxelProp prop, Func<VoxelBlock, uint> slot)
     {
         foreach (VoxelPropBox box in prop.Boxes)
         {
             uint fill = box.Surface is null ? 0 : slot(new VoxelBlock(box.Surface));
-            Lay(voxels, prop, box, (x, z, low, high) => field.Fill(x, z, low, high, fill));
+            VoxelProps.Lay(voxels, prop, box, (x, z, low, high) => field.Fill(x, z, low, high, fill));
         }
-    }
-
-    /// <summary>Hands over the columns (x, z, from, to) of a prop's box, each voxel by where its middle is.</summary>
-    private static void Lay(AreaVoxels voxels, VoxelProp prop, VoxelPropBox box, Action<int, int, int, int> column)
-    {
-        int r = voxels.Resolution;
-        VoxelProfile cell = voxels.At(prop.X, prop.Y);
-        (double x0, double x1, double y0, double y1) = prop.Turn switch
-        {
-            1 => (-box.MaxY, -box.MinY, box.MinX, box.MaxX),
-            2 => (-box.MaxX, -box.MinX, -box.MaxY, -box.MinY),
-            3 => (box.MinY, box.MaxY, -box.MaxX, -box.MinX),
-            _ => (box.MinX, box.MaxX, box.MinY, box.MaxY),
-        };
-        int left = First(prop.X + 0.5 + x0, r);
-        int right = First(prop.X + 0.5 + x1, r);
-        int near = First(prop.Y + 0.5 + y0, r);
-        int far = First(prop.Y + 0.5 + y1, r);
-        (int low, int high) = prop.Hangs
-            ? (cell.Ceiling - First(box.MaxZ, r), cell.Ceiling - First(box.MinZ, r))
-            : (cell.Floor + First(box.MinZ, r), cell.Floor + First(box.MaxZ, r));
-        for (int z = near; z < far; z++)
-        {
-            for (int x = left; x < right; x++)
-            {
-                column(x, z, low, high);
-            }
-        }
-
-        static int First(double at, int resolution) => (int)Math.Ceiling((at * resolution) - 0.5);
     }
 
     private static AreaBlock Whole(AreaMap map) => new(0, 0, map.Width, map.Height);
