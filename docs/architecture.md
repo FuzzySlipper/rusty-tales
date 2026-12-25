@@ -346,8 +346,9 @@ loops come and go softly.
 
 The features section saves the sources as play left them, the water as it stands,
 what burns and what is still to be poured in: water poured into an area the party
-is not in waits there for them. The smoke in the air is not saved: it comes again
-from what still burns.
+is not in waits there for them. The smoke and the warmth in the air are saved cell
+by cell, and thin out by the area's `smoke.settles` for as long as the party is away.
+The heat in walls and floors is not saved.
 `tales play` has nothing to run them in, so there the air is clear, the floors
 dry and nothing burns, and the sources are only kept. After an area is shown its
 flows start as soon as the Engine has read its rooms, a few seconds for a large

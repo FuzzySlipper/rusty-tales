@@ -90,6 +90,15 @@ public sealed class AreaFlowState
     /// <summary>The water that stood there when the host last looked, as the host writes it, cell by cell; null until it first ran.</summary>
     public byte[]? Standing { get; set; }
 
+    /// <summary>Bytes a cell with smoke or warmth takes in <see cref="Air"/>: its number, its grams and its joules.</summary>
+    public const int AirCell = sizeof(uint) + sizeof(float) + sizeof(float);
+
+    /// <summary>The smoke and the warmth in the air when the host last looked, as the host writes them, cell by cell; null where it was clear.</summary>
+    public byte[]? Air { get; set; }
+
+    /// <summary>The clock when it looked. Smoke nobody is with thins out from then on.</summary>
+    public long AirAtMs { get; set; }
+
     /// <summary>Puffs the host has not let in yet. Not saved.</summary>
     public List<SmokeBurst> Puffs { get; } = [];
 
@@ -115,7 +124,7 @@ public sealed class AreaFlowState
     public SortedDictionary<string, (double X, double Y)> Thrown { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Whether a save has anything to keep of it.</summary>
-    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null;
+    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null || Air is not null;
 }
 
 public sealed class FlowState
@@ -124,7 +133,7 @@ public sealed class FlowState
     public SortedDictionary<string, AreaFlowState> Areas { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Brings <see cref="AreaFlowState.Standing"/> and <see cref="AreaFlowState.Burning"/> up to date before a save. The host
+    /// Brings <see cref="AreaFlowState.Standing"/>, <see cref="AreaFlowState.Air"/> and <see cref="AreaFlowState.Burning"/> up to date before a save. The host
     /// that runs the area sets it; not saved.
     /// </summary>
     public Action? Keep { get; set; }
@@ -164,8 +173,8 @@ public sealed class FlowState
 }
 
 /// <summary>
-/// Saves the sources play changed, the water that stands, what burns and what is still to be poured in, beside the voxels
-/// they run through. Smoke in the air is not saved, and neither is a blast, which is over in two seconds.
+/// Saves the sources play changed, the water that stands, the smoke in the air, what burns and what is still to be poured
+/// in, beside the voxels they run through. A blast is not saved: it is over in two seconds.
 /// </summary>
 public static class FlowSaves
 {
@@ -226,6 +235,12 @@ public static class FlowSaves
                 writer.WriteBase64String("standing", standing);
             }
 
+            if (flows.Air is byte[] air)
+            {
+                writer.WriteBase64String("air", air);
+                writer.WriteNumber("air_at", flows.AirAtMs);
+            }
+
             writer.WriteEndObject();
         }
 
@@ -283,18 +298,37 @@ public static class FlowSaves
 
             flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context, SizeError).Select(BoxOf)];
             flows.Pours.AddRange(Fitting(entry.Value, "pours", FlowsDomain.PourKind, path, context).Select(WaterPour.Of));
-            if (entry.Value.TryGetProperty("standing", out JsonElement standing))
+            flows.Standing = Cells(entry.Value, "standing", AreaFlowState.StandingCell, path, "The water that stood here is damaged, so it stands as the area says.", context);
+            const string clear = "The smoke that hung here is damaged, so the air is clear.";
+            if (Cells(entry.Value, "air", AreaFlowState.AirCell, path, clear, context) is byte[] air)
             {
-                if (standing.ValueKind == JsonValueKind.String && standing.TryGetBytesFromBase64(out byte[]? cells) && cells.Length % AreaFlowState.StandingCell == 0)
+                if (entry.Value.TryGetProperty("air_at", out JsonElement at) && at.ValueKind == JsonValueKind.Number && at.TryGetInt64(out long looked))
                 {
-                    flows.Standing = cells;
+                    (flows.Air, flows.AirAtMs) = (air, looked);
                 }
                 else
                 {
-                    context.Dropped($"{path}.standing", "The water that stood here is damaged, so it stands as the area says.");
+                    context.Dropped($"{path}.air_at", clear);
                 }
             }
         }
+    }
+
+    /// <summary>What a host wrote cell by cell, <paramref name="size"/> bytes each, or null where nothing is saved or it is damaged, which is reported.</summary>
+    private static byte[]? Cells(JsonElement json, string field, int size, string path, string damaged, StateReadContext context)
+    {
+        if (!json.TryGetProperty(field, out JsonElement packed))
+        {
+            return null;
+        }
+
+        if (packed.ValueKind == JsonValueKind.String && packed.TryGetBytesFromBase64(out byte[]? cells) && cells.Length % size == 0)
+        {
+            return cells;
+        }
+
+        context.Dropped($"{path}.{field}", damaged);
+        return null;
     }
 
     /// <summary>The entries of a saved list that have the shape of <paramref name="kind"/>. The others are reported and left out.</summary>

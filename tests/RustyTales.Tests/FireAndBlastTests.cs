@@ -551,6 +551,111 @@ public sealed class FireAndBlastTests
         }, before: runner => runner.State.Features.VoxelEdits[Forge] = edits, breakable: false, floors: "oak");
     }
 
+    /// <summary>The middle room is full of smoke. A load brings it back as thick and as warm, and less of it to who was away.</summary>
+    [Fact]
+    public void SmokeInTheAirIsThereAgainAfterALoad()
+    {
+        const int settles = 60, second = 1000;
+        const double grams = 6, kilojoules = 90, close = 0.01;
+        WorldPoint west = new(Forge, 4.5, 0.5, 1), east = new(Forge, 6.2, 0.5, 1), nextDoor = new(Forge, 1.5, 0.5, 1);
+        FlowBox room = new(5.5, 0.5, 1.5, 2.6, 0.8, 2.6);
+        using TempModules scratch = new();
+        Load(scratch, flows: $$"""{ "smoke": { "settles": {{settles}} } }""");
+        string[] ids = ["foundry-rules", "foundry-art", "foundry"];
+        List<string> containers = [.. ids.Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))];
+        using EngineTestHost host = EngineTestHost.Create();
+        (ModuleSet set, ModuleLibrary library) = host.Call(engine =>
+        {
+            ModuleLibrary packed = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            return (packed.Load(packed.NewestBundleOf("foundry")!, []), packed);
+        });
+
+        (CampaignRunner runner, VoxelAreaRenderer renderer, SceneArt art) = Enter(null);
+        host.Call(_ =>
+        {
+            Here(runner.State).Puffs.Add(new SmokeBurst(room, grams, kilojoules));
+            renderer.Step(0);
+        });
+        (AirAt air, double seen) before = Smoky();
+        Assert.InRange(before.seen, 0, 0.2);
+        Assert.InRange(before.air.Warmth, 5, 30);
+        string save = host.Call(_ => Save());
+        Leave();
+
+        // Saved again before the rooms were read, it has lost nothing.
+        (runner, renderer, art) = Enter(Read(save));
+        Assert.Equal(Here(Read(save)).Air, Here(Read(host.Call(_ => Save()))).Air);
+        (AirAt air, double seen) after = Smoky();
+        Near(before.air.Smoke, after.air.Smoke);
+        Near(before.air.Warmth, after.air.Warmth);
+        Assert.Equal(before.seen, after.seen, close);
+        Leave();
+
+        (runner, renderer, art) = Enter(Away(settles));
+        Near(before.air.Smoke / 2, Smoky().Air.Smoke);
+        Leave();
+
+        (runner, renderer, art) = Enter(Away(20 * settles));
+        Assert.Null(Here(Read(host.Call(_ => Save()))).Air);
+        Leave();
+
+        static void Near(double expected, double actual) => Assert.Equal(expected, actual, expected * close);
+
+        CampaignState Away(int seconds)
+        {
+            CampaignState state = Read(save);
+            Here(state).AirAtMs -= seconds * second;
+            return state;
+        }
+
+        (CampaignRunner Runner, VoxelAreaRenderer Renderer, SceneArt Art) Enter(CampaignState? state) => host.Call(engine =>
+        {
+            CampaignRunner playing = state is null ? Start(set, engine, null) : new CampaignRunner(set.Rules!, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial), HostFillsVoxels = true };
+            SceneArt pictures = new(engine, library);
+            VoxelAreaRenderer shown = new(new SceneServices(engine, new SceneIds(), pictures));
+            new Shown(engine, set, pictures, playing, shown).Again();
+            return (playing, shown, pictures);
+        });
+
+        void Leave() => host.Call(_ =>
+        {
+            renderer.Dispose();
+            art.Dispose();
+            runner.DisposeSpatial();
+        });
+
+        // The Engine reads the rooms, and lets into them what is to come, on a thread of its own.
+        (AirAt Air, double Seen) Smoky()
+        {
+            const int tries = 1000, pause = 10;
+            for (int i = 0; i < tries; i++)
+            {
+                (AirAt air, double seen, AirAt beyond) = host.Call(_ => (runner.Flows!.Air(west), runner.Flows.SeenThrough(west, east), runner.Flows.Air(nextDoor)));
+                Assert.Equal(0, beyond.Smoke);
+                if (air.Smoke > 0)
+                {
+                    return (air, seen);
+                }
+
+                Thread.Sleep(pause);
+            }
+
+            throw new TimeoutException("No smoke came into the room.");
+        }
+
+        string Save() => SaveFile.ToJson(runner.State, set);
+
+        CampaignState Read(string json)
+        {
+            List<ModuleDiagnostic> problems = [];
+            CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(json), "save.json", set, problems);
+            Assert.Empty(problems);
+            return loaded!;
+        }
+    }
+
+    private static AreaFlowState Here(CampaignState state) => FlowsDomain.StateOf(state.Domains).For(state.Area);
+
     [Fact]
     public void RainIsTheAreasUntilAScriptSaysOtherwise()
     {

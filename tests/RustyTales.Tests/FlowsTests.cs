@@ -256,6 +256,11 @@ public sealed class FlowsTests
     [InlineData("""{ "brewery:cellar": { "standing": 7 } }""", "standing")]
     [InlineData("""{ "brewery:cellar": { "standing": "not base64" } }""", "standing")]
     [InlineData("""{ "brewery:cellar": { "standing": "AQID" } }""", "standing")]
+    [InlineData("""{ "brewery:cellar": { "air": 7, "air_at": 50 } }""", "air")]
+    [InlineData("""{ "brewery:cellar": { "air": "AQID", "air_at": 50 } }""", "air")]
+    [InlineData("""{ "brewery:cellar": { "air": "AAAAAAAAAAAAAAAA" } }""", "air_at")]
+    [InlineData("""{ "brewery:cellar": { "air": "AAAAAAAAAAAAAAAA", "air_at": null } }""", "air_at")]
+    [InlineData("""{ "brewery:cellar": { "air": "AAAAAAAAAAAAAAAA", "air_at": 1.5 } }""", "air_at")]
     public void ADamagedSaveGoesOnWithoutWhatIsDamaged(string flows, string path)
     {
         using TempModules scratch = new();
@@ -274,6 +279,7 @@ public sealed class FlowsTests
         FlowState state = FlowsDomain.StateOf(loaded.Domains);
         Assert.Empty(state.WaterIn(area));
         Assert.Null(state.For(area).Standing);
+        Assert.Null(state.For(area).Air);
 
         static IEnumerable<JsonObject> Within(JsonNode? node) => node switch
         {
