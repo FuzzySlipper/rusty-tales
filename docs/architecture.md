@@ -235,7 +235,8 @@ need.
 A surface with `tones` gives every voxel a shade of its own (`VoxelTones`,
 drawn by `modules/voxel_tones.wgsl`): by voxel, by patches of a few and by
 whole stretches, with grime in the corners. The shade goes with the voxel, so
-a piece that breaks off keeps it and faces of one surface still merge.
+a piece that breaks off keeps it and faces of one surface still merge. A far
+cube that the Engine draws wider has one shade too.
 
 Bodies don't meet relief. A dressed breakable area holds two collision
 sessions: the shown one takes shots, sight and falling pieces, and a plain

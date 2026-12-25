@@ -47,10 +47,11 @@ fn patch_chance(cell: vec2<f32>, size: vec2<f32>, seed: f32) -> f32 {
 
 fn shade(surface: Surface) -> vec4<f32> {
     let tones = material.parameters[0];
-    let cell = floor(surface.uv);
+    // A far cube that is drawn wider has one tone, as the small ones have.
+    let cell = floor(surface.uv / surface.cube_width) * surface.cube_width;
     // What is smaller than a pixel melts into its mean instead of sparkling.
     let across = max(max(fwidth(surface.uv.x), fwidth(surface.uv.y)), 1e-4);
-    let cubes_show = 1.0 - smoothstep(0.35, 1.1, across);
+    let cubes_show = 1.0 - smoothstep(0.35, 1.1, across / surface.cube_width);
     let patch_size = material.parameters[5].xy;
     let patches_show = 1.0 - smoothstep(0.35, 1.1, across / min(patch_size.x, patch_size.y));
 
