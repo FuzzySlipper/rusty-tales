@@ -161,11 +161,15 @@ public sealed class VoxelPropTests
 
     [Theory]
     // Of 24 voxels, 4 are glass, in its upper third.
-    [InlineData(12, 0, true)]
-    [InlineData(13, 0, false)]
-    [InlineData(0, 2, true)]
-    [InlineData(0, 3, false)]
-    public void APropsLampGoesOutWithMostOfItOrOfItsGlassAndASaveKeepsIt(int wood, int glass, bool shines)
+    [InlineData(12, 0, true, false)]
+    [InlineData(12, 0, true, true)]
+    [InlineData(13, 0, false, false)]
+    [InlineData(13, 0, false, true)]
+    [InlineData(0, 2, true, false)]
+    [InlineData(0, 2, true, true)]
+    [InlineData(0, 3, false, false)]
+    [InlineData(0, 3, false, true)]
+    public void APropsLampGoesOutWithMostOfItOrOfItsGlassAndASaveKeepsIt(int wood, int glass, bool shines, bool blast)
     {
         using TempModules modules = new();
         ModuleSet set = Load(modules, Lanterns, lights: Lit(""", "spent": { "glass": "soot" }"""));
@@ -187,7 +191,9 @@ public sealed class VoxelPropTests
         Assert.Equal((20, 4), (Of("wood").Length, Of("glass").Length));
 
         (int X, int Y, int Z)[] cut = [.. Of("wood").Take(wood), .. Of("glass").Take(glass)];
-        state.Features.VoxelEdits[area.QualifiedId] = cut.ToDictionary(at => at, _ => (string?)null);
+        // What a blast takes is written down as fallen, and nothing else is written of an area that was whole.
+        Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> gone = blast ? state.Features.VoxelFalls : state.Features.VoxelEdits;
+        gone[area.QualifiedId] = cut.ToDictionary(at => at, _ => (string?)null);
         VoxelKitDomain.PutOut(runner, area);
         runner.VoxelsChanged();
         Check(runner);
@@ -200,8 +206,8 @@ public sealed class VoxelPropTests
         void Check(CampaignRunner played)
         {
             Assert.Equal(shines ? ["lantern:1,0", "lantern:0,0"] : ["lantern:0,0"], PlaceMeshDomain.ActiveLights(played, area).Select(light => light.Id));
-            Dictionary<(int X, int Y, int Z), string?> edits = played.State.Features.VoxelEdits[area.QualifiedId];
-            Assert.Equal(cut.Order(), edits.Where(edit => edit.Value is null).Select(edit => edit.Key).Order());
+            Dictionary<(int X, int Y, int Z), string?> edits = played.State.Features.VoxelEdits.GetValueOrDefault(area.QualifiedId) ?? [];
+            Assert.Equal(blast ? [] : cut.Order(), edits.Where(edit => edit.Value is null).Select(edit => edit.Key).Order());
             Assert.Equal(shines ? [] : Of("glass").Except(cut).Order(), edits.Where(edit => edit.Value == "soot").Select(edit => edit.Key).Order());
         }
     }

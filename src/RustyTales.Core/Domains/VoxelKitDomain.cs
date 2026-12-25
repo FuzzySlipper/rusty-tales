@@ -754,12 +754,13 @@ public sealed class VoxelKitDomain : ITalesDomain
     public static void PutOut(CampaignRunner runner, Definition area)
     {
         FeatureState features = runner.State.Features;
-        if (!features.VoxelEdits.TryGetValue(area.QualifiedId, out Dictionary<(int X, int Y, int Z), string?>? edits))
+        Dictionary<(int X, int Y, int Z), string?>? edits = features.VoxelEdits.GetValueOrDefault(area.QualifiedId);
+        Dictionary<(int X, int Y, int Z), string?>? falls = features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
+        if (edits is null && falls is null)
         {
             return;
         }
 
-        Dictionary<(int X, int Y, int Z), string?>? falls = features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
         VoxelDressing? dressing = VoxelDressing.Read(runner.Rules, runner.State, area);
         IEnumerable<((int X, int Y, int Z) At, string Surface)> ofPieces = dressing is null
             ? []
@@ -768,7 +769,14 @@ public sealed class VoxelKitDomain : ITalesDomain
         int before = written.Count;
         foreach (((int X, int Y, int Z) at, string surface) in ofPieces.Concat(VoxelPropLamps.SpentIn(runner, area)))
         {
-            if (falls?.ContainsKey(at) != true && edits.TryAdd(at, surface))
+            if (falls?.ContainsKey(at) == true)
+            {
+                continue;
+            }
+
+            // What a blast takes counts as fallen, so an area may have no cuts yet.
+            edits ??= features.VoxelEdits[area.QualifiedId] = [];
+            if (edits.TryAdd(at, surface))
             {
                 written.Add(at);
             }
