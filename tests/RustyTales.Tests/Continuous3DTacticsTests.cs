@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
@@ -11,6 +12,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation.Scene;
 using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 
@@ -467,6 +469,41 @@ public sealed class Continuous3DTacticsTests
                 const double Reach = 3.0;
                 double toParty = Math.Sqrt(Math.Pow(goblin.WorldX!.Value - 2.0, 2) + Math.Pow(goblin.WorldY!.Value - 8.0, 2));
                 Assert.True(toParty < Reach, $"The goblin did not get round the wall to the party: {string.Join(" ", way)}");
+            }
+            finally
+            {
+                runner.DisposeSpatial();
+            }
+        });
+    }
+
+    /// <summary>A hit on the party is shown the same way off whichever way it looks, but never behind a wall (#12637).</summary>
+    [Fact]
+    public void AHitOnThePartyIsShownBeforeItsEyesAndNotBehindAWall()
+    {
+        using TempModules scratch = new();
+        ModuleSet set = ModuleLoader.Load(WriteContinuousTacticsFixture(scratch), [scratch.Root]);
+        RuleSet rules = set.Rules!;
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 42))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            try
+            {
+                runner.Begin(DeterministicRandom.Shared);
+                const float ahead = TacticalFigures.StruckAhead, offWall = TacticalFigures.StruckOffWall, crate = 6f, tolerance = 0.01f;
+                Vector3 free = new(4f, 1.5f, 8f), before = new(crate - 0.7f, 1.5f, 3f), east = Vector3.UnitX, north = -Vector3.UnitZ;
+                Near(free + (ahead * east), Struck(free, east));
+                Near(free + (ahead * north), Struck(free, north));
+                Near(before with { X = crate - offWall }, Struck(before, east));
+                Near(before + (ahead * north), Struck(before, north));
+
+                Vector3 Struck(Vector3 eye, Vector3 look) => TacticalFigures.StruckAt(runner, runner.State.Area, eye, look);
+                static void Near(Vector3 expected, Vector3 actual) => Assert.True(Vector3.Distance(expected, actual) < tolerance, $"{actual}, not {expected}");
             }
             finally
             {
