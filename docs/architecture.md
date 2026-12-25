@@ -266,9 +266,15 @@ walking goes in longer steps. Whoever stands in their way holds them up
 grid, in the air or while turns are taken. Those who mind hazards keep out of water that would carry them off faster
 than they wade. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
-`world.water_at`, `world.fire_at` and `world.seen_through`. For a moment after a
-load, while the Engine reads the rooms, it is `Pending` and everything is clear and dry. A unit of the world
-counts as a metre.
+`world.water_at`, `world.fire_at` and `world.seen_through`. On entering an area and
+after a load the Engine first reads its rooms: until then it is `Pending` and
+everything is clear and dry. Nobody sees that, because the area's cover
+(`SceneView.PollResourcePreparation`) stays and the clock stands until the smoke
+and the water are there, 10 s at the most. The clock stands from the update that
+loads or enters the area, before it was ever drawn (`GameSession.AwaitsFlows`);
+only a command that passes time itself, such as `wait`, still does. Steps of a clock that is run by hand
+(`engine.time.advance`) pass by meanwhile; `clock.holding` in `tales.observe`
+says so. A unit of the world counts as a metre.
 
 What a surface does stands with it on `surface_set.surfaces.<name>`, beside
 `density` (`SurfaceMatter.cs`): `burns` says that it catches fire, how long it

@@ -59,6 +59,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private const float LeastLeft = 0.001f;
 
     private const double MillisecondsPerSecond = 1000;
+    private const double MicrosecondsPerMillisecond = 1000;
 
     private readonly IEngineContext _engine;
     private readonly CampaignRunner _runner;
@@ -158,7 +159,20 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public string Area => _definition.QualifiedId;
 
     /// <summary>Once its rooms were read they are known, whatever is changed in them later.</summary>
-    public bool Pending => _reading = _reading && _engine.VoxelPlace.Read(_place).Pending;
+    public bool Pending
+    {
+        get
+        {
+            if (_reading)
+            {
+                VoxelPlaceReadout rooms = _engine.VoxelPlace.Read(_place);
+                _reading = rooms.Pending;
+                VoxelAreaRenderer.Costs["rooms.read_ms"] = rooms.ReadMicroseconds / MicrosecondsPerMillisecond;
+            }
+
+            return _reading;
+        }
+    }
 
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }

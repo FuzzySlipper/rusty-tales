@@ -477,25 +477,28 @@ public sealed partial class CampaignRunner
     /// All of it counts when a failed wake or a pause for too much work did, since the rest passes later, and when
     /// a request for the player did, since a replay's own wait stops at that same moment.
     /// </summary>
-    public List<PlayFact> Advance(int deltaMs, ITalesRandom random, out long ranMs)
+    public List<PlayFact> Advance(int deltaMs, ITalesRandom random, out long ranMs) => Advance(deltaMs, random, null, out ranMs);
+
+    /// <summary>As <see cref="Advance(int, ITalesRandom, out long)"/>, for a host that has to do something first once <paramref name="holds"/> is true: no step starts then.</summary>
+    public List<PlayFact> Advance(int deltaMs, ITalesRandom random, Func<bool>? holds, out long ranMs)
     {
         List<PlayFact> facts = [];
         FinishPassing(random, facts);
         BeginWork();
         long ran = 0;
-        Answering(random, facts, () => ran = AdvanceBy(deltaMs, new OwedSteps(Interruptible: true), random, facts, paced: true));
+        Answering(random, facts, () => ran = AdvanceBy(deltaMs, new OwedSteps(Interruptible: true), random, facts, paced: true, holds));
         ranMs = ran;
         return facts;
     }
 
-    private long AdvanceBy(int deltaMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced)
+    private long AdvanceBy(int deltaMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced, Func<bool>? holds = null)
     {
         if (Paused || TimeStopped || ClockBlocked() || deltaMs <= 0)
         {
             return 0;
         }
 
-        ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, steps, random, facts, paced);
+        ClockAdvanceResult result = PassSteps(deltaMs * TimelineScale, steps, random, facts, paced, holds);
         return result.StopReason is FailedWake or WorkPause or Interrupted ? deltaMs : deltaMs - result.RemainingMs;
     }
 

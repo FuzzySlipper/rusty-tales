@@ -287,9 +287,9 @@ public sealed partial class CampaignRunner
     /// Passes calendar time in clock steps, until something holds the clock or, where that may stop it, asks
     /// for the player. A <c>wait</c> then tells how far it came.
     /// </summary>
-    private ClockAdvanceResult PassSteps(decimal gameMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced)
+    private ClockAdvanceResult PassSteps(decimal gameMs, OwedSteps steps, ITalesRandom random, List<PlayFact> facts, bool paced, Func<bool>? holds = null)
     {
-        Func<string?> stop = _unplayed ?? (() => ClockBlocked() ? "held" : null);
+        Func<string?> stop = _unplayed ?? (() => ClockBlocked() || holds?.Invoke() == true ? "held" : null);
         ClockAdvanceResult result = Owing(AdvanceSteps(gameMs, random, facts, stop, steps.Interruptible && _unplayed is null, paced), Passing.Steps, steps: steps);
         if (steps.WaitGameMs is decimal asked
             && result.StopReason is not (FailedWake or WorkPause)
