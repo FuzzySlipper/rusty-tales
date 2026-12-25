@@ -110,17 +110,18 @@ public static class Drowning
     private static void Breathe(CampaignContext campaign, ClockTick tick)
     {
         Definition area = campaign.Campaign.Area;
+        DrowningRules? rules = AreaFlows.Of(area)?.Wading.Drowns;
         FlowState all = StateOf(campaign.State);
-        foreach ((string id, AreaFlowState left) in all.Areas)
+        foreach ((string id, AreaFlowState held) in all.Areas)
         {
-            // Nobody holds their breath in an area the party has left.
-            if (id != area.QualifiedId)
+            // Nobody holds their breath in an area the party has left, or in one where nobody drowns any more.
+            if (id != area.QualifiedId || rules is null)
             {
-                left.Under.Clear();
+                held.Under.Clear();
             }
         }
 
-        if (AreaFlows.Of(area)?.Wading.Drowns is not DrowningRules rules || In(campaign.Runner, area) is not { Pending: false } flows)
+        if (rules is null || In(campaign.Runner, area) is not { Pending: false } flows)
         {
             return;
         }
@@ -149,9 +150,9 @@ public static class Drowning
 
             if (!IsUnder(world, flows, area, who, feet))
             {
-                if (under.Remove(who, out long held))
+                if (under.Remove(who, out long ms))
                 {
-                    campaign.Raise(FlowHooks.CameUp, new CameUpRaised(area.QualifiedId, who, held / 1000m, tick.EndMs));
+                    campaign.Raise(FlowHooks.CameUp, new CameUpRaised(area.QualifiedId, who, ms / 1000m, tick.EndMs));
                 }
 
                 continue;
