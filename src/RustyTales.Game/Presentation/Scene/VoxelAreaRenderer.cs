@@ -722,7 +722,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
 
     /// <summary>
     /// The voxels of <paramref name="cells"/> with all that play did to them: the doors that broke, the cuts and what fell.
-    /// Also lists where that was, and notes what each cut in <paramref name="part"/> went through.
+    /// Also lists where a voxel went or came to stand by that, and notes what each cut in <paramref name="part"/> went through.
     /// </summary>
     private (VoxelField Field, List<(int X, int Y, int Z)> Changed) Fresh(
         GameAreaContext ctx,
@@ -749,7 +749,10 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
             if (before != 0)
             {
                 built[x, y, z] = surface is null ? 0 : Slot(new VoxelBlock(surface));
-                changed.Add((x, y, z));
+                if (surface is null)
+                {
+                    changed.Add((x, y, z));
+                }
             }
         }
 
@@ -1025,9 +1028,15 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         List<VoxelEdit> delta = [];
         BreakDoors(ctx, cuts, delta);
 
+        // Where a voxel went or a broken door's stands. One that only changes its look is no matter to bodies: relief stays out of
+        // their way whatever is painted on it.
+        List<VoxelAddress> moved = [.. delta.Select(edit => edit.Address)];
+        AreaBlock? standAgain = null;
+
         void Write((int x, int y, int z) at, uint slot)
         {
-            if (_field![at.x, at.y, at.z] != slot && !(slot == 0 && Stays(at.x, at.y, at.z)))
+            uint was = _field![at.x, at.y, at.z];
+            if (was != slot && !(slot == 0 && Stays(at.x, at.y, at.z)))
             {
                 _field[at.x, at.y, at.z] = slot;
                 if (_falls?.ContainsKey(at) == true)
@@ -1035,7 +1044,17 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                     _falls[at] = slot == 0 ? null : _breaks!.NameOf(slot);
                 }
 
-                delta.Add(new VoxelEdit(slot == 0 ? VoxelEditKind.Clear : VoxelEditKind.Set, new VoxelAddress(at.x, at.y, at.z), slot));
+                VoxelAddress address = new(at.x, at.y, at.z);
+                delta.Add(new VoxelEdit(slot == 0 ? VoxelEditKind.Clear : VoxelEditKind.Set, address, slot));
+                if (slot == 0)
+                {
+                    moved.Add(address);
+                }
+                else if (was == 0)
+                {
+                    AreaBlock cell = new(at.x / _voxels!.Resolution, at.z / _voxels.Resolution, (at.x / _voxels.Resolution) + 1, (at.z / _voxels.Resolution) + 1);
+                    standAgain = standAgain?.With(cell) ?? cell;
+                }
             }
         }
 
@@ -1090,7 +1109,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         if (delta.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
-            Follow(delta.Select(edit => edit.Address));
+            Follow(moved);
             IncrementalVoxelEditCount++;
             if (_breaks is not null)
             {
@@ -1110,6 +1129,12 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
                 EditMilliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
             Costs["edit.voxels"] = delta.Count;
+        }
+
+        if (_walked is not null && standAgain is AreaBlock cells)
+        {
+            // A script set voxels where some had been cut. What bodies meet there follows from the walls as they were drawn.
+            BuildParts(ctx, [cells]);
         }
     }
 

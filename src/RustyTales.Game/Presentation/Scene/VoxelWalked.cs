@@ -68,7 +68,7 @@ public sealed class VoxelSolids
 /// <summary>
 /// The walls bodies meet in a dressed area: its voxels without the relief, so that nobody catches on a rivet or steps into
 /// a vent. They follow what is shown: what a cut or a fall takes there goes here as well, with the recess in front of it,
-/// and what comes to rest there stands here.
+/// and what comes to rest there stands here. How a voxel looks is no matter to them.
 /// </summary>
 /// <param name="solids">The area's plain voxels.</param>
 /// <param name="deepest">How many voxels the kit's deepest cut goes into a wall.</param>
@@ -91,7 +91,7 @@ public sealed class VoxelWalked(VoxelSolids solids, int deepest)
         return changes;
     }
 
-    /// <summary>Takes up a change of <paramref name="shown"/>, which already holds it.</summary>
+    /// <summary>Takes up that a voxel of <paramref name="shown"/>, which already holds it, went or came to rest.</summary>
     public void Follow(VoxelField shown, int x, int y, int z)
     {
         if (shown[x, y, z] != 0)

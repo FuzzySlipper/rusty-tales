@@ -174,9 +174,13 @@ public sealed class VoxelKitTests
             command("hit-door", () => { carve(4.0, 1.5, 1.0, 1.5); });
             command("nick-lamp", () => { carve(73.5 / 16, 19 / 16, 6.5 / 16, 0.5); });
             command("break-lamp", () => { carve(71.5 / 16, 19 / 16, 7.5 / 16, 0.5); });
-            const scorch = (share: number) => op({ op: "carve_voxels", pos: { x: 4.5, y: 1.125, z: 0.75 }, radius_voxels: 5, scorch_surface: "dark", scorch_share: share });
-            command("scorch-all", () => { scorch(1); });
-            command("scorch-some", () => { scorch(0.4); });
+            const scorch = (share: number, x: number) => op({ op: "carve_voxels", pos: { x, y: 1.125, z: 0.75 }, radius_voxels: 5, scorch_surface: "dark", scorch_share: share });
+            command("scorch-all", () => { scorch(1, 4.5); });
+            command("scorch-some", () => { scorch(0.4, 4.5); });
+            command("scorch-rib", () => { scorch(1, 3.0); });
+            const opening = [...Array(20 * 30 * 6).keys()].map((i) => [100 + (i % 20), 1 + (Math.trunc(i / 20) % 30), 16 + Math.trunc(i / 600)]);
+            command("open-wall", () => { op({ op: "set_voxels", edits: opening.map((at) => ({ at, clear: true })) }); });
+            command("close-wall", () => { op({ op: "set_voxels", edits: opening.map((at) => ({ at, surface: "dark" })) }); });
             command("dim", () => { op({ op: "set_light", id: lights()[0]!.id, on: false }); });
             command("lamps", () => { say(lights().map((l) => `${l.id}=${l.on}`).join(" ")); });
             command("before-panel", () => { say(light_at(4.5, 1.9) > 0.2 ? "light" : "dark"); });
@@ -1228,6 +1232,20 @@ public sealed class VoxelKitTests
             GameAreaScene.Create(Runner.Rules, Set, Runner, Area, AreaViewMode.FirstPerson, false, Runner.Lighting.EvaluateLighting(Area)),
             new SceneFacts([], []));
 
+        /// <summary>The same place from a save of it.</summary>
+        public Stage Loaded()
+        {
+            List<ModuleDiagnostic> problems = [];
+            byte[] saved = Encoding.UTF8.GetBytes(SaveFile.ToJson(Runner.State, Set));
+            Stage loaded = this with
+            {
+                Runner = new CampaignRunner(Set.Rules!, SaveFile.Read(saved, "save.json", Set, problems, problems)!) { HostFillsVoxels = true, SpatialBackend = Runner.SpatialBackend },
+            };
+            Assert.Empty(problems);
+            loaded.Show();
+            return loaded;
+        }
+
         /// <summary>What a shot from one place to another, in voxels, meets; null when it meets nothing.</summary>
         public Vector3? Shot(Vector3 from, Vector3 to)
         {
@@ -1374,5 +1392,67 @@ public sealed class VoxelKitTests
 
         // It went by within its own radius of the ribs' faces, so they did stand in its way.
         Assert.Contains(dressed[0], at => at.Y < ((Cell + Wall + 4) / (double)Cell) + 0.33);
+    }
+
+    [Fact]
+    public void ReliefStaysOutOfABodysWayWhateverIsPaintedOnIt()
+    {
+        // Ribs four voxels out, of which a scorch blackens the ends about its hole; a lamp two out that goes dark when it is shot;
+        // and a piece of wall with a rib on it that a script takes and sets again.
+        const string Ribbed = """ "bay": 1, "rib": "rib" """;
+        string spent = Pieces.Replace("\"angle\": 90", "\"angle\": 90, \"spent\": { \"lamp\": \"dark\" }", StringComparison.Ordinal);
+        (string Command, int Column, int Up, double Out)[] marks =
+        [
+            ("scorch-rib", 48, 21, 4),
+            ("break-lamp", 72, 6, 2),
+            ("open-wall", 110, 12, -Wall),
+            ("close-wall", 110, 12, 4),
+        ];
+        List<List<(double X, double Y)>> Walks(Stage stage, Action<Stage, int> look)
+        {
+            List<List<(double X, double Y)>> walks = [Walk(stage.Runner, 1.6, 1.5, 70, 45)];
+            for (int i = 0; i < marks.Length; i++)
+            {
+                Say(stage.Runner, marks[i].Command);
+                stage.Show();
+                look(stage, i);
+                walks.Add(Walk(stage.Runner, 1.6, 1.5, 70, 45));
+            }
+
+            Stage loaded = stage.Loaded();
+            Assert.All([0, 1, 3], mark => look(loaded, mark));
+            walks.Add(Walk(loaded.Runner, 1.6, 1.5, 70, 45));
+            loaded.Renderer.Leave();
+            loaded.Runner.DisposeSpatial();
+            return walks;
+        }
+
+        List<List<(double X, double Y)>> plain = [];
+        List<List<(double X, double Y)>> dressed = [];
+        Play(Dug, Rock, stage => plain = Walks(stage, (_, _) => { }));
+        Play(
+            Dug,
+            Dressed + Rock + Panel.Replace("vent", "lamp", StringComparison.Ordinal),
+            stage =>
+            {
+                uint dark = 0;
+                dressed = Walks(stage, (now, i) =>
+                {
+                    // What the mark left is still there for a shot, and dark.
+                    (string command, int column, int up, double stands) = marks[i];
+                    Assert.Equal(stands, ShotAt(now.Runner, column, up), 3);
+                    if (command != "open-wall")
+                    {
+                        uint shows = now.Renderer.MaterialAt(column, up, Cell + Wall + (int)stands - 1);
+                        dark = dark == 0 ? shows : dark;
+                        Assert.True(now.Runner != stage.Runner || shows == dark, $"{command}: {shows}, not {dark}");
+                    }
+                });
+            },
+            Ribbed,
+            spent);
+
+        Assert.All(plain, way => Assert.True(way[^1].X > 6, $"came only to {way[^1]}"));
+        Assert.Equal(plain, dressed);
     }
 }
