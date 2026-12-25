@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -60,6 +61,7 @@ public sealed class FlowsTests
     {
         string dir = scratch.Module("brewery", "campaign", requires: TempModules.Require("classic", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
+        File.WriteAllBytes(Path.Combine(dir, "cooper.png"), TestFiles.SolidPng(24, 16, 90, 90, 60));
         scratch.Write("brewery/module.json", $$"""
             { "format": 1, "id": "brewery", "kind": "campaign", "version": "0.1.0", "title": "Brewery", "requires": [{{TempModules.Require("classic", "^0.1.0")}}, {{TempModules.Require("placeholder-art", "^0.1.0")}}], "provenance": "Test fixture.", "scripts": { "files": ["scripts/cellar.ts"] } }
             """);
@@ -85,6 +87,8 @@ public sealed class FlowsTests
               { "type": "timed_action", "id": "throw_hook", "name": "Throw Hook", "effect_ms": "50", "target": { "shape": "line", "range": 8 } },
               { "type": "timed_action", "id": "loose_bolt", "name": "Loose Bolt", "effect_ms": "50", "target": { "shape": "line", "range": 8, "aim": "crosshair", "require_target": false, "vertical_assist_deg": 40 } },
               { "type": "body", "id": "cooper", "name": "Cooper", "faction": "foe", "step_ms": 500, "radius": 0.3, "height": 1.7 },
+              { "type": "asset", "id": "cooper_sheet", "media": "sheet", "file": "cooper.png", "frame_size": [8, 16], "faces": "right", "height": 1.7, "animations": { "idle": { "frames": [0], "fps": 4, "loop": true }, "walk": { "frames": [1, 2], "fps": 6, "loop": true } } },
+              { "type": "figure", "id": "cooper_figure", "body": "cooper", "sprite": "cooper_sheet" },
               {
                 "type": "area", "id": "cellar", "name": "Cellar", "renderer": "voxels", "clock": { "mode": "real_time" },
                 "continuous": { "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5, "walk_speed": 4, "strafe_speed": 4 },
@@ -344,6 +348,75 @@ public sealed class FlowsTests
     private const string Carrying = """
         "flows": { "water": {}, "wading": { "from": 0, "to": 1, "speed": 0.5, "carries": 0.5 } },
         """;
+
+    /// <summary>Whoever a current takes along glides without walking, and goes on from where they are drawn when it takes them in the middle of a step.</summary>
+    [Fact]
+    public void WhoeverIsCarriedGlidesAndDoesNotWalk()
+    {
+        using TempModules scratch = new();
+        Load(scratch, Carrying);
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> packs = [];
+        foreach (string dir in new[] { Path.Combine(scratch.Root, "brewery"), Path.Combine(modules, "classic"), Path.Combine(modules, "placeholder-art") })
+        {
+            packs.Add(Path.Combine(scratch.Root, Path.GetFileName(dir) + ".rpak"));
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", dir, "--output", packs[^1], "--modules", modules);
+            Assert.True(code == 0, printed);
+        }
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            ModuleSet set = library.Load(session.Campaigns.Single(campaign => campaign.Bundle.Contains("brewery", StringComparison.Ordinal)).Bundle, []);
+            CampaignRunner runner = Start(set, engine);
+            StillFlows flows = new(Cellar) { Current = (-2, 0) };
+            runner.Flows = flows;
+            SceneIds ids = new();
+            using SceneArt art = new(engine, library);
+            using SceneRenderers renderers = GameRenderers.BuiltIn().Open(new SceneServices(engine, ids, art));
+            using EnvironmentalFx around = new(engine, ids);
+            using CombatChoreography fx = new(engine, ids, around, art.TextureFor);
+            using Appearance shot = engine.Graphics.CreatePrimitive(new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, new Color(1f, 1f, 0f, 1f)));
+            using TacticalFigures figures = new(engine, ids, renderers, fx, (_, _) => { }, shot, shot);
+            Definition area = runner.State.Area;
+            AreaScene scene = GameAreaScene.Create(set.Rules!, set, runner, area, AreaViewMode.FirstPerson, false, runner.Lighting.EvaluateLighting(area));
+            TacticalBody cooper = TacticsDomain.StateOf(runner.State.Domains).Areas[Cellar]["cooper"];
+            const double step = 0.5;
+            const int thinkMs = 200, frameMs = 50;
+
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Show();
+            double before = cooper.WorldX!.Value;
+            flows.Depth = 1;
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Show();
+            Assert.True(cooper.WorldX < before, "the current took nobody");
+            Assert.Equal("idle", figures.StandingOf("cooper"));
+
+            // A step of its own, and the current in the middle of it.
+            flows.Depth = 0;
+            runner.Advance(thinkMs, DeterministicRandom.Shared);
+            Show();
+            double from = Drawn();
+            Assert.Equal(cooper.WorldX!.Value, from, 0.001);
+            cooper.SetWorldPose(from - step, cooper.WorldY!.Value, cooper.WorldZ!.Value, 270);
+            Show();
+            Assert.Equal("walk", figures.StandingOf("cooper"));
+            flows.Depth = 1;
+            runner.Advance(frameMs, DeterministicRandom.Shared);
+            Assert.True(cooper.WorldX < from - step, "the current took nobody");
+            Show();
+            Assert.Equal(from - (step * frameMs / thinkMs), Drawn(), 0.01);
+            Assert.Equal("walk", figures.StandingOf("cooper"));
+            runner.DisposeSpatial();
+
+            void Show() => figures.Show(scene, [], (_, _) => 0f, Vector3.Zero, Vector3.UnitZ);
+            double Drawn() => figures.DrawnAt("cooper", runner.State.Clock.ElapsedMs)!.Value.Ground.X;
+        });
+    }
 
     /// <summary>A current takes whoever stands in it along, the party and a foe alike, as deep and as fast as it is, until a wall stops them.</summary>
     [Fact]

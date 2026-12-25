@@ -527,7 +527,7 @@ public sealed class FlowsDomain : ITalesDomain
                 const double eyes = 1.5;
                 AirAt air = flows.Air(feet with { Z = feet.Z + eyes });
                 WaterAt water = flows.Water(feet with { Z = feet.Z + 0.05 });
-                text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep, fire {flows.Fire(feet with { Z = feet.Z + ChestHeight }).Heat:0.#} kW/m2");
+                text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep and running {Math.Sqrt((water.FlowX * water.FlowX) + (water.FlowY * water.FlowY)):0.##} a second, fire {flows.Fire(feet with { Z = feet.Z + ChestHeight }).Heat:0.#} kW/m2");
             }
             else
             {

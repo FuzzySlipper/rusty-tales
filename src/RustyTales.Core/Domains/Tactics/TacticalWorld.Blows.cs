@@ -267,6 +267,7 @@ internal sealed partial class TacticalWorld
             Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y),
             Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z));
         SetBodyWorldPose(body, x, y, z, YawOf(body));
+        body.Taken = new(body.Taken.X + x - from.X, body.Taken.Y + y - from.Y, body.Taken.Z + z - from.Z);
         CommitContinuousBodyMovement(body, from, x, y, z);
         return result;
     }

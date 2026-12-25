@@ -2080,7 +2080,8 @@ internal sealed class SceneView : IDisposable
 
         // Compare actual player world position (not pitched rig ground) so looking up/down in place never triggers fps_walk (#12001).
         Vector3 playerPos = new((float)pose.Point.X, (float)pose.Point.Z, (float)pose.Point.Y);
-        bool moved = _hasLastFpsBodyPos && Vector3.Distance(playerPos, _lastFpsBodyPos) > 1e-3f;
+        bool moved = _hasLastFpsBodyPos && Vector3.Distance(playerPos, _lastFpsBodyPos) > 1e-3f
+            && news.OfType<ContinuousMovedFact>().LastOrDefault() is not { Walked: false };
         _lastFpsBodyPos = playerPos;
         _hasLastFpsBodyPos = true;
 

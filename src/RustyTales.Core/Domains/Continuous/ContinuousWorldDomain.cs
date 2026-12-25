@@ -14,6 +14,7 @@ using RustyTales.Sdk.Presentation;
 namespace RustyTales.Core.Domains;
 
 /// <summary>Play fact emitted when the party moves or turns in a continuous 3D area.</summary>
+/// <param name="Walked">Whether it went there itself: false when water, a blast or a fall took it.</param>
 public sealed record ContinuousMovedFact(
     string AreaId,
     double X,
@@ -23,7 +24,8 @@ public sealed record ContinuousMovedFact(
     double Pitch,
     bool Grounded,
     bool Flying,
-    string? SurfaceId) : PlayFact
+    string? SurfaceId,
+    bool Walked = true) : PlayFact
 {
     public override string Kind => "continuous_moved";
 
@@ -366,7 +368,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             || Math.Abs(pitchDeltaDegrees) > 1e-5;
         if (emitMovedFact && changed)
         {
-            facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, endpointSurfaceId));
+            facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, endpointSurfaceId, Walked: !thrown && (forward != 0 || strafe != 0)));
         }
 
         // Capture clamped solved endpoint before fall/surface/pipeline events so relocation detection compares against clamped pose.

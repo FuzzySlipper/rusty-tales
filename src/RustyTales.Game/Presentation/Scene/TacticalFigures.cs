@@ -32,6 +32,9 @@ public sealed class TacticalFigures : IDisposable
     /// <summary>How long a body takes to slide back to its cell when its move is cut short, or to be pushed aside at once.</summary>
     private const float SettleSeconds = 0.15f;
 
+    /// <summary>How long a body that a current takes along glides to where it is now: past the next step of the clock, so that it never stops between two.</summary>
+    private const float CarriedSeconds = 0.05f;
+
     /// <summary>How high above the ground a shot flies, in cells.</summary>
     private const float ShotHeight = 0.5f;
 
@@ -130,6 +133,9 @@ public sealed class TacticalFigures : IDisposable
 
     /// <summary>The standing/walking clip currently held for <paramref name="id"/>, for checks.</summary>
     internal string? StandingOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Standing : null;
+
+    /// <summary>Where a body is drawn at <paramref name="nowMs"/> of the clock.</summary>
+    internal Pose? DrawnAt(string id, long nowMs) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.At(nowMs) : null;
 
     /// <summary>Whether the area showing has tactics bodies drawn.</summary>
     public bool IsActive => _areaId is not null;
@@ -333,7 +339,10 @@ public sealed class TacticalFigures : IDisposable
                 ? Vector3.Distance(shown.Ground, drawn.LastGround)
                 : 0f;
             bool movedContinuous = moveDist > 1e-4f;
-            drawn.MovedThisShow = movedContinuous;
+            Vector3 taken = new((float)(body.Taken.X - drawn.Taken.X), (float)(body.Taken.Z - drawn.Taken.Z), (float)(body.Taken.Y - drawn.Taken.Y));
+            bool walked = movedContinuous && Vector3.Distance(shown.Ground, drawn.LastGround + taken) > 1e-3f;
+            drawn.Taken = body.Taken;
+            drawn.WalkedThisShow = walked;
             if (body.HasWorldPose && drawn.HasLastGround)
             {
                 int thinkMs = 200;
@@ -348,11 +357,22 @@ public sealed class TacticalFigures : IDisposable
                 float stepSec = Math.Clamp(thinkMs / 1000f, 0.06f, 0.8f);
                 if (movedContinuous && moveDist < 8f)
                 {
-                    _pending.Add(new Pending(drawn, new Pose(drawn.LastGround, drawn.LastYaw), shown, stepSec, 0f, TweenEasing.Linear, null));
-                    drawn.WalkHoldUntilMs = nowMs + thinkMs + 140L;
-                    drawn.WalkHoldRemaining = (thinkMs + 140) / 1000f;
+                    // Water takes a body along in short steps, often in the middle of a long one of its own: it goes on from where it is drawn.
+                    Pose from = drawn.At(nowMs);
+                    float seconds = walked ? stepSec : MathF.Max((drawn.GlideEndMs - nowMs) / 1000f, CarriedSeconds);
+                    _pending.Add(new Pending(drawn, from, shown, seconds, 0f, TweenEasing.Linear, null));
+                    (drawn.GlideFrom, drawn.GlideStartMs, drawn.GlideEndMs) = (from, nowMs, nowMs + (long)(seconds * 1000f));
+                    if (walked)
+                    {
+                        drawn.WalkHoldUntilMs = nowMs + thinkMs + 140L;
+                        drawn.WalkHoldRemaining = (thinkMs + 140) / 1000f;
+                    }
                 }
-                else if (!movedContinuous && MathF.Abs(ShortestTurn(shown.Yaw - drawn.LastYaw)) > 0.02f)
+                else if (movedContinuous)
+                {
+                    drawn.GlideEndMs = nowMs;
+                }
+                else if (MathF.Abs(ShortestTurn(shown.Yaw - drawn.LastYaw)) > 0.02f)
                 {
                     _pending.Add(new Pending(drawn, new Pose(drawn.LastGround, drawn.LastYaw), shown, SettleSeconds, 0f, TweenEasingKind.QuadOut, null));
                 }
@@ -584,7 +604,7 @@ public sealed class TacticalFigures : IDisposable
                 }
                 else if (!acting && !drawn.Dead)
                 {
-                    bool walking = (body.Motion is { Kind: not "turn" } || drawn.MovedThisShow || nowMs < drawn.WalkHoldUntilMs)
+                    bool walking = (body.Motion is { Kind: not "turn" } || drawn.WalkedThisShow || nowMs < drawn.WalkHoldUntilMs)
                         && drawn.Figure.HasAnimation("walk");
                     drawn.Stand(walking ? "walk" : "idle");
                 }
@@ -1697,7 +1717,24 @@ public sealed class TacticalFigures : IDisposable
 
         public bool HasLastGround { get; set; }
 
-        public bool MovedThisShow { get; set; }
+        /// <summary>How far water and blasts had taken it when it was last shown.</summary>
+        public SpatialVec3 Taken { get; set; }
+
+        public bool WalkedThisShow { get; set; }
+
+        /// <summary>Where the glide to its last place began, and when on the clock it begins and ends.</summary>
+        public Pose GlideFrom { get; set; }
+
+        public long GlideStartMs { get; set; }
+
+        public long GlideEndMs { get; set; }
+
+        /// <summary>Where it is drawn at <paramref name="nowMs"/>, on its way to its last place or there.</summary>
+        public Pose At(long nowMs)
+        {
+            float left = nowMs >= GlideEndMs ? 0f : MathF.Min(1f, (GlideEndMs - nowMs) / (float)(GlideEndMs - GlideStartMs));
+            return new Pose(Vector3.Lerp(LastGround, GlideFrom.Ground, left), LastYaw + (ShortestTurn(GlideFrom.Yaw - LastYaw) * left));
+        }
 
         /// <summary>Clock ms until which a continuous moving body holds its looping walk clip between think_ms ticks.</summary>
         public long WalkHoldUntilMs { get; set; }

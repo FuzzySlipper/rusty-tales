@@ -182,6 +182,9 @@ public sealed class TacticalBody(string id)
     /// <summary>Optional spawner ID that created this body.</summary>
     public string? SpawnerId { get; set; }
 
+    /// <summary>How far, all in all, water and blasts have taken it, apart from its own steps (not saved).</summary>
+    public SpatialVec3 Taken { get; internal set; }
+
     /// <summary>Transient Engine spatial solver continuation for continuous 3D character movement (not saved).</summary>
     internal SpatialContinuation NavContinuation { get; set; }
 

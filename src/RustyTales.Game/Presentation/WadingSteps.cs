@@ -33,7 +33,7 @@ internal sealed class WadingSteps
                 WorldPoint cell = new(area.QualifiedId, runner.State.X, runner.State.Y);
                 feet = cell with { X = cell.X + 0.5, Y = cell.Y + 0.5, Z = runner.World.Ground(cell) };
                 break;
-            case ContinuousMovedFact { Grounded: true } moved when moved.AreaId == area.QualifiedId:
+            case ContinuousMovedFact { Grounded: true, Walked: true } moved when moved.AreaId == area.QualifiedId:
                 if (_stepped.Area == moved.AreaId
                     && Math.Sqrt(Math.Pow(moved.X - _stepped.X, 2) + Math.Pow(moved.Y - _stepped.Y, 2)) < Stride * ContinuousAreaConfig.Read(area).EyeHeight)
                 {
