@@ -4,6 +4,7 @@ using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Flows;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
@@ -47,10 +48,24 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private readonly Dictionary<FlowLoop, FlowVoice> _flowVoices = [];
     private ulong _signals;
 
+    /// <summary>The share of the world's sounds that the party's ears hear, less under water.</summary>
+    private float _heard = 1;
+
     /// <summary>Plays queued one-shots, updates music, ambient beds, spatial emitters, and bus volumes.</summary>
     /// <param name="seconds">How long it is since the last time, for what grows louder and softer.</param>
     public void Update(GameSession session, float seconds = 0)
     {
+        // The world is dull to an ear under water. The Engine can only make it quieter yet (rusty-engine #12664).
+        const float leftUnderWater = 0.35f, secondsToDip = 0.15f;
+        float to = session.Runner is CampaignRunner played && Drowning.PartyIsUnder(played) ? leftUnderWater : 1;
+        float heard = _heard + Math.Clamp(to - _heard, -seconds / secondsToDip, seconds / secondsToDip);
+        if (heard != _heard)
+        {
+            _heard = heard;
+            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Sfx, heard));
+            engine.Audio.SetBusVolume(new AudioBusVolumeRequest(AudioBus.Ambient, heard));
+        }
+
         Finished();
 
         // Deduplicate identical sound+bus pairs within a single update tick to avoid loud stacking.

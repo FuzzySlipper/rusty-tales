@@ -266,7 +266,8 @@ walking goes in longer steps. Whoever stands in their way holds them up
 grid, in the air or while turns are taken. Those who mind hazards keep out of water that would carry them off faster
 than they wade. Core asks what
 is where through `IAreaFlows` (Sdk), which scripts read as `world.air_at`,
-`world.water_at`, `world.fire_at` and `world.seen_through`. A unit of the world
+`world.water_at`, `world.fire_at` and `world.seen_through`. For a moment after a
+load, while the Engine reads the rooms, it is `Pending` and everything is clear and dry. A unit of the world
 counts as a metre.
 
 What a surface does stands with it on `surface_set.surfaces.<name>`, beside
@@ -330,6 +331,20 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
   first charge hurts there. In a continuous area the wind behind the front throws
   bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
   in `tales play`, the same event hurts by its `radius`.
+- **Breath** (`Drowning.cs`). `wading.drowns` says how long someone holds their
+  breath and which operations run on them once it is gone, each `every` seconds
+  until their head is out, which gives them all of it back. The party's head is as
+  high as the area's `eye_height`, another's at nine tenths of their body's height,
+  so a small one goes under before a tall one. The clock counts for it while turns
+  are taken as well. Who needs no air says so with a modifier on the operations'
+  `damage_type`, and an area without the block drowns nobody. Scripts read
+  `world.breath(who)`, null where nobody drowns, and hear `flows.went_under` and
+  `flows.came_up`; all of them name people as the world does: `"party"`, a body's
+  ID or a character's. A save keeps how long each has been under, and when the player
+  goes on as another of the squad each keeps the breath they have. While the party's
+  eyes are under, `GameAudio` turns the world's sounds down, as the Engine cannot
+  muffle a bus yet (rusty-engine #12664); music and the interface stay. The Engine
+  draws the water from inside by itself.
 - **Shocks** (`Blows.cs`). The `shock` event and operation let a current run from
   a point through water and what `conducts`, and run operations on everyone it
   comes to.

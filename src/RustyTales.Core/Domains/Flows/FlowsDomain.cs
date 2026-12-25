@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
@@ -96,7 +97,8 @@ public sealed class FlowsDomain : ITalesDomain
             new("to", new NumberKind(), false, "The depth from which it slows no more (default 1.1)."),
             new("speed", new NumberKind(), false, "The share of their speed left at that depth, 0 to 1 (default 0.4)."),
             new("carries", new NumberKind(), false, "The share of the water's own speed that takes them along at that depth, 0 to 1 (default 0: it moves nobody). Only in a \"continuous\" area, and not while turns are taken."),
-        ]), false, "How water slows and carries whoever stands in it, the party and its foes alike."),
+            Drowning.Block,
+        ]), false, "How water slows and carries whoever stands in it, and what it does to whoever is under it for too long, the party and its foes alike."),
         Fires.Block,
         Blows.Block,
     ]);
@@ -178,6 +180,7 @@ public sealed class FlowsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
         Fires.Register(domain);
         Blows.Register(domain);
+        Drowning.Register(domain);
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "flows.carried", (context, tick) => Carry(CampaignContext.Of(context), tick)));
         domain.Command(new FlowsCommand());
     }
@@ -198,6 +201,31 @@ public sealed class FlowsDomain : ITalesDomain
             WorldPoint at = occupant.Pose.Point;
             yield return (occupant.Id, cells ? at with { X = at.X + 0.5, Y = at.Y + 0.5, Z = runner.World.Ground(at) } : at);
         }
+    }
+
+    /// <summary>
+    /// Takes <paramref name="all"/> of <paramref name="area"/> one after the other, for as long as the party is there.
+    /// What befalls the one the player is makes the next of the squad go on as the party, so each comes by the ID they
+    /// have when it is their turn: nobody is left out, and nobody comes twice.
+    /// </summary>
+    internal static IEnumerable<(string Id, T What)> InTurn<T>(CampaignContext campaign, Definition area, IReadOnlyList<(string Id, T What)> all)
+    {
+        bool squad = ContinuousAreaConfig.IsContinuous(area) && TacticsArea.Find(campaign.Definitions, area.QualifiedId)?.Companions is { Enabled: true };
+        string? led = Leaders();
+        foreach ((string id, T what) in all)
+        {
+            if (campaign.Campaign.Ended || campaign.Campaign.Area != area)
+            {
+                yield break;
+            }
+
+            string? leads = Leaders();
+            yield return (led is null || leads is null || leads == led ? id : id == GridWorld.Party ? led : id == leads ? GridWorld.Party : id, what);
+        }
+
+        // The body the leader of a squad has while another of them leads.
+        string? Leaders() =>
+            squad && TacticsDomain.ActiveLeader(campaign.Campaign) is Characters.Character leader ? TacticsArea.CompanionBodyId(leader.Id) : null;
     }
 
     /// <summary>Whether smoke hides <paramref name="to"/> from <paramref name="from"/>, by the area's own threshold.</summary>
@@ -224,7 +252,7 @@ public sealed class FlowsDomain : ITalesDomain
     }
 
     /// <summary>How high eyes stand over a voxel area's floor, in cells.</summary>
-    private static double EyesOver(Definition area)
+    internal static double EyesOver(Definition area)
     {
         const double defaultCellMetres = 3, halfACell = 0.5;
         JsonElement voxels = area.Json.GetProperty("voxels");
@@ -454,6 +482,8 @@ public sealed class FlowsDomain : ITalesDomain
                 {
                     Problem("$.flows.wading.carries", "carries is the share of the water's speed that takes people along, from 0 (nobody) to 1.");
                 }
+
+                Drowning.Check(wading, Problem);
             }
         }
     }
@@ -532,6 +562,11 @@ public sealed class FlowsDomain : ITalesDomain
             else
             {
                 text.AppendLine("here: clear and dry (this game runs no smoke, water or fire)");
+            }
+
+            if (Drowning.Left(campaign, GridWorld.Party) is decimal breath)
+            {
+                text.AppendLine(CultureInfo.InvariantCulture, $"air for {breath:0.#} s under water");
             }
 
             context.Emit(new TextFact(text.ToString().TrimEnd()));

@@ -337,22 +337,13 @@ internal static class Blows
 
         List<(string Id, WorldPoint Feet)> all = [.. Everyone(context.Runner, area)];
         IReadOnlyList<double?> distances = flows.Shock(from, reach, [.. all.Select(one => one.Feet)]);
-        for (int i = 0; i < all.Count; i++)
+        List<(string Id, double Distance)> reached = [.. all.Zip(distances).Where(one => one.Second is not null).Select(one => (one.First.Id, one.Second!.Value))];
+        foreach ((string who, double distance) in InTurn(context, area, reached))
         {
-            if (distances[i] is not double distance)
-            {
-                continue;
-            }
-
-            if (context.Campaign.Ended || context.Campaign.Area != area)
-            {
-                return;
-            }
-
-            context.Emit(new ShockHitFact(area.QualifiedId, all[i].Id, distance, context.Campaign.Clock.ElapsedMs));
+            context.Emit(new ShockHitFact(area.QualifiedId, who, distance, context.Campaign.Clock.ElapsedMs));
             if (operations is not null)
             {
-                Fires.OperateOn(context, all[i].Id, operations, "$.operations");
+                Fires.OperateOn(context, who, operations, "$.operations");
             }
         }
     }

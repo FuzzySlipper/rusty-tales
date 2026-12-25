@@ -46,6 +46,8 @@ public sealed class FlowsTests
 
         public string Area => area;
 
+        public bool Pending { get; set; }
+
         public AirAt Air(WorldPoint at) => new(0.25, 12);
 
         public WaterAt Water(WorldPoint at) => at.Z < Depth && at.X >= From ? new WaterAt(Depth - at.Z, Current.X, Current.Y, 0) : default;

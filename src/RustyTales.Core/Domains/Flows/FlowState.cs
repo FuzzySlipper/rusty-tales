@@ -123,8 +123,11 @@ public sealed class AreaFlowState
     /// <summary>Those whom a blast threw and who still slide, by the ID the world knows them by: how fast east and south.</summary>
     public SortedDictionary<string, (double X, double Y)> Thrown { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>How long the head of everyone who is under water has been there, in milliseconds, by the ID the world knows them by. Only where someone may drown.</summary>
+    public SortedDictionary<string, long> Under { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Whether a save has anything to keep of it.</summary>
-    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null || Air is not null;
+    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null || Air is not null || Under.Count > 0;
 }
 
 public sealed class FlowState
@@ -241,6 +244,17 @@ public static class FlowSaves
                 writer.WriteNumber("air_at", flows.AirAtMs);
             }
 
+            if (flows.Under.Count > 0)
+            {
+                writer.WriteStartObject("under");
+                foreach ((string who, long ms) in flows.Under)
+                {
+                    writer.WriteNumber(who, ms);
+                }
+
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -310,6 +324,35 @@ public static class FlowSaves
                 {
                     context.Dropped($"{path}.air_at", clear);
                 }
+            }
+
+            ReadUnder(entry.Value, flows, path, context);
+        }
+    }
+
+    /// <summary>Reads who was under water, and for how long. Whoever's time is damaged has all their air again.</summary>
+    private static void ReadUnder(JsonElement json, AreaFlowState flows, string path, StateReadContext context)
+    {
+        if (!json.TryGetProperty("under", out JsonElement under))
+        {
+            return;
+        }
+
+        if (under.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped($"{path}.under", "How long everyone has been under water is damaged, so they have all their air.");
+            return;
+        }
+
+        foreach (JsonProperty one in under.EnumerateObject())
+        {
+            if (one.Value.ValueKind == JsonValueKind.Number && one.Value.TryGetInt64(out long ms) && ms > 0)
+            {
+                flows.Under[one.Name] = ms;
+            }
+            else
+            {
+                context.Dropped($"{path}.under['{one.Name}']", "How long they have been under water is damaged, so they have all their air.");
             }
         }
     }
