@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
@@ -23,14 +24,14 @@ namespace RustyTales.Tests;
 /// <summary>Voxel props that tell when they break, and what solid parts are made of inside (#12320).</summary>
 public sealed class VoxelPropTests
 {
-    private static ModuleSet Load(TempModules modules, string moreProps = "", bool valid = true)
+    private static ModuleSet Load(TempModules modules, string moreProps = "", bool valid = true, string lights = "")
     {
         string dir = modules.Module("prop-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 90, 90, 95));
         modules.Write("prop-test/all.json", $$"""
             [
               { "type": "asset", "id": "tex", "media": "image", "file": "wall.png" },
-              { "type": "surface_set", "id": "set", "surfaces": { "wall": { "texture": "tex" }, "floor": { "texture": "tex" }, "wood": { "texture": "tex" }, "concrete": { "texture": "tex" } } },
+              { "type": "surface_set", "id": "set", "surfaces": { "wall": { "texture": "tex" }, "floor": { "texture": "tex" }, "wood": { "texture": "tex" }, "concrete": { "texture": "tex" }, "glass": { "texture": "tex" }, "soot": { "texture": "tex" } } },
               { "type": "event", "id": "smashed", "kind": "treasure", "currency": "classic:gold", "amount": "7" },
               {
                 "type": "area", "id": "hall", "name": "Hall", "renderer": "voxels", "clock": { "mode": "real_time" },
@@ -42,7 +43,10 @@ public sealed class VoxelPropTests
                     { "min": [-0.25, -0.25, 0.1], "max": [0.25, 0.25, 0.7] }
                   ], "chain": [
                     { "min": [-0.125, -0.125, 0.125], "max": [0.125, 0.125, 0.25], "surface": "wood", "repeat": { "by": [0, 0, 0.25], "times": 3 } }
-                  ] },
+                  ], "lantern": [
+                    { "min": [-0.125, -0.125, 0], "max": [0.125, 0.125, 0.75], "surface": "wood" },
+                    { "min": [-0.125, -0.125, 0.5], "max": [0.125, 0, 0.75], "surface": "glass" }
+                  ] },{{lights}}
                   "props": [{ "shape": "crate", "at": [0, 0], "on_break": "smashed" }, { "shape": "crate", "at": [1, 0] }{{moreProps}}]
                 },
                 "map": ["+--+--+--+", "|     |  |", "+--+--+--+"],
@@ -86,7 +90,7 @@ public sealed class VoxelPropTests
         });
 
         // The cell's west, north and south walls stand beside the crate and are no part of it.
-        List<(int X, int Y, int Z)> places = VoxelArchitecture.PlacesOf(voxels, voxels.Props[0]);
+        List<(int X, int Y, int Z)> places = [.. VoxelProps.PlacesOf(voxels, voxels.Props[0]).Keys];
         Assert.NotEmpty(places);
         Assert.All(places, at => Assert.Equal("wood", surfaces[(int)field[at.X, at.Y, at.Z]]));
         Assert.DoesNotContain(places, at => at is { X: 4, Y: 3, Z: 4 });
@@ -104,13 +108,13 @@ public sealed class VoxelPropTests
         using TempModules modules = new();
         Definition area = Load(modules, """, { "shape": "chain", "at": [1, 0] }, { "shape": "chain", "at": [1, 0], "anchor": "ceiling" }""").Rules!.OfType(DefinitionTypes.Area).Single();
         AreaVoxels voxels = AreaVoxels.Read(area, "prop-test:set", 3, 1);
-        int[] Heights(int prop) => [.. VoxelArchitecture.PlacesOf(voxels, voxels.Props[prop]).Select(at => at.Y).Distinct().Order()];
+        int[] Heights(int prop) => [.. VoxelProps.PlacesOf(voxels, voxels.Props[prop]).Keys.Select(at => at.Y).Distinct().Order()];
         Assert.Equal([1, 3, 5], Heights(2));
         Assert.Equal([2, 4, 6], Heights(3));
     }
 
     [Theory]
-    [InlineData("""{ "shape": "barrel", "at": [1, 0] }""", ".shape", "'barrel' is not one of this area's prop_shapes, which are chain, crate.")]
+    [InlineData("""{ "shape": "barrel", "at": [1, 0] }""", ".shape", "'barrel' is not one of this area's prop_shapes, which are chain, crate, lantern.")]
     [InlineData("""{ "shape": "crate", "at": [3, 0] }""", ".at", "[3, 0] is outside the map, which is 3 by 1.")]
     public void AMistakenPropNamesItsPlace(string prop, string path, string says)
     {
@@ -148,6 +152,86 @@ public sealed class VoxelPropTests
         loaded.Features.PropsToBreak.Add((area, "props", 0));
         Assert.Empty(new CampaignRunner(rules, loaded).Advance(200, DeterministicRandom.Shared).OfType<TreasureFact>());
         Assert.Empty(loaded.Features.PropsToBreak);
+    }
+
+    private const string Lanterns = """, { "shape": "lantern", "at": [1, 0], "turn": 1 }, { "shape": "lantern", "at": [0, 0], "anchor": "ceiling" }""";
+
+    private static string Lit(string spent) =>
+        $$""" "prop_lights": { "lantern": { "at": [0, -0.25, 0.625], "range": 2, "kind": "spot", "aim": [0, -1, 0]{{spent}} } },""";
+
+    [Theory]
+    // Of 24 voxels, 4 are glass, in its upper third.
+    [InlineData(12, 0, true, false)]
+    [InlineData(12, 0, true, true)]
+    [InlineData(13, 0, false, false)]
+    [InlineData(13, 0, false, true)]
+    [InlineData(0, 2, true, false)]
+    [InlineData(0, 2, true, true)]
+    [InlineData(0, 3, false, false)]
+    [InlineData(0, 3, false, true)]
+    public void APropsLampGoesOutWithMostOfItOrOfItsGlassAndASaveKeepsIt(int wood, int glass, bool shines, bool blast)
+    {
+        using TempModules modules = new();
+        ModuleSet set = Load(modules, Lanterns, lights: Lit(""", "spent": { "glass": "soot" }"""));
+        RuleSet rules = set.Rules!;
+        Definition area = rules.OfType(DefinitionTypes.Area).Single();
+        CampaignState state = CampaignRunner.NewState(rules, rules.OfType(DefinitionTypes.Campaign).Single(), [Hero(modules, set)], seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // The turned one shines east of its middle, 5 of 8 voxels up; the hanging one north of its own, as far under the ceiling.
+        List<AreaLight> lights = [.. PlaceMeshDomain.ActiveLights(runner, area)];
+        Assert.Equal(["lantern:1,0", "lantern:0,0"], lights.Select(light => light.Id));
+        Assert.Equal((new Vector3(1.75f, 0.625f, 0.5f), Vector3.UnitX), (lights[0].Position, lights[0].Aim));
+        Assert.Equal((new Vector3(0.5f, 0.375f, 0.25f), -Vector3.UnitZ), (lights[1].Position, lights[1].Aim));
+
+        AreaVoxels voxels = AreaVoxels.Read(area, "prop-test:set", 3, 1);
+        Dictionary<(int X, int Y, int Z), string> places = VoxelProps.PlacesOf(voxels, voxels.Props[2]);
+        (int X, int Y, int Z)[] Of(string surface) => [.. places.Where(place => place.Value == surface).Select(place => place.Key)];
+        Assert.Equal((20, 4), (Of("wood").Length, Of("glass").Length));
+
+        (int X, int Y, int Z)[] cut = [.. Of("wood").Take(wood), .. Of("glass").Take(glass)];
+        // What a blast takes is written down as fallen, and nothing else is written of an area that was whole.
+        Dictionary<string, Dictionary<(int X, int Y, int Z), string?>> gone = blast ? state.Features.VoxelFalls : state.Features.VoxelEdits;
+        gone[area.QualifiedId] = cut.ToDictionary(at => at, _ => (string?)null);
+        VoxelKitDomain.PutOut(runner, area);
+        runner.VoxelsChanged();
+        Check(runner);
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "save.json", set, problems);
+        Assert.True(loaded is not null && problems.Count == 0, string.Join("\n", problems.Select(problem => problem.Message)));
+        Check(new CampaignRunner(rules, loaded));
+
+        void Check(CampaignRunner played)
+        {
+            Assert.Equal(shines ? ["lantern:1,0", "lantern:0,0"] : ["lantern:0,0"], PlaceMeshDomain.ActiveLights(played, area).Select(light => light.Id));
+            Dictionary<(int X, int Y, int Z), string?> edits = played.State.Features.VoxelEdits.GetValueOrDefault(area.QualifiedId) ?? [];
+            Assert.Equal(blast ? [] : cut.Order(), edits.Where(edit => edit.Value is null).Select(edit => edit.Key).Order());
+            Assert.Equal(shines ? [] : Of("glass").Except(cut).Order(), edits.Where(edit => edit.Value == "soot").Select(edit => edit.Key).Order());
+        }
+    }
+
+    [Theory]
+    [InlineData(""" "prop_lights": { "barrel": { "at": [0, 0, 1] } },""", "prop_lights.barrel", "'barrel' is not one of this area's prop_shapes, which are chain, crate, lantern.")]
+    [InlineData(""" "prop_lights": { "lantern": { "at": [0, 0, 1], "spent": { "steel": "soot" } } },""", "prop_lights.lantern.spent.steel", "Nothing of the shape is made of 'steel'. It has glass, wood.")]
+    [InlineData(""" "prop_lights": { "lantern": { "at": [0, 0, 1], "range": 0 } },""", "prop_lights.lantern.range", "light range must be above 0.")]
+    public void AMistakenPropLightNamesItsPlace(string lights, string path, string says)
+    {
+        using TempModules modules = new();
+        ModuleDiagnostic problem = Assert.Single(Load(modules, valid: false, lights: lights).Diagnostics);
+        Assert.EndsWith($"voxels.{path}", problem.JsonPath, StringComparison.Ordinal);
+        Assert.Equal(says, problem.Message);
+    }
+
+    private static Character Hero(TempModules modules, ModuleSet set)
+    {
+        string path = Path.Combine(modules.Root, "hero.json");
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(
+            ["character", "new", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", path],
+            new StringWriter(),
+            Rules.RepositoryRoot));
+        return CharacterFile.Read(path, set, [])!;
     }
 
     [Fact]

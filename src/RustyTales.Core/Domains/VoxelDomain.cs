@@ -366,6 +366,36 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
+        if (voxels.TryGetProperty("prop_lights", out JsonElement propLights))
+        {
+            foreach (JsonProperty light in propLights.EnumerateObject())
+            {
+                string lightPath = $"$.voxels.prop_lights.{light.Name}";
+                if (!shapes.Contains(light.Name))
+                {
+                    problem(lightPath, $"'{light.Name}' is not one of this area's prop_shapes{(shapes.Count == 0 ? "" : $", which are {string.Join(", ", shapes.Order(StringComparer.Ordinal))}")}.");
+                    continue;
+                }
+
+                MeshKitDomain.CheckPieceLight(light.Value, lightPath, problem);
+                if (!light.Value.TryGetProperty("spent", out JsonElement spent))
+                {
+                    continue;
+                }
+
+                HashSet<string> made = propShapes.GetProperty(light.Name).EnumerateArray()
+                    .Select(box => box.OptionalText("surface")).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                foreach (JsonProperty entry in spent.EnumerateObject())
+                {
+                    Surface(spent, entry.Name, $"{lightPath}.spent");
+                    if (!made.Contains(entry.Name))
+                    {
+                        problem($"{lightPath}.spent.{entry.Name}", $"Nothing of the shape is made of '{entry.Name}'. It has {string.Join(", ", made.Order(StringComparer.Ordinal))}.");
+                    }
+                }
+            }
+        }
+
         if (voxels.TryGetProperty("props", out JsonElement props))
         {
             HashSet<(int X, int Y)> telling = [];

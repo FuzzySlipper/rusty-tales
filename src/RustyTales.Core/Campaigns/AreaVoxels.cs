@@ -114,8 +114,11 @@ public readonly record struct VoxelPropBox(double MinX, double MinY, double MinZ
 /// <param name="TellsBreak">Whether it names an event that runs when it breaks.</param>
 public sealed record VoxelPlacedPiece(string Id, string Piece, int X, int Y, Facing Side, int Height, bool TellsBreak = false);
 
+/// <summary>The light every prop of a shape gives, and where it shines from, in cells' widths as the shape's boxes have them.</summary>
+public sealed record VoxelPropLight(double East, double South, double Up, VoxelPieceLight Light);
+
 /// <summary>A voxel prop standing in a cell, or hanging from its ceiling. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
-public sealed record VoxelProp(int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak, bool Hangs = false);
+public sealed record VoxelProp(string Shape, int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak, bool Hangs = false, VoxelPropLight? Light = null);
 
 /// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
@@ -208,6 +211,11 @@ public sealed class AreaVoxels
 
     /// <summary>The props made of voxels.</summary>
     public IReadOnlyList<VoxelProp> Props { get; }
+
+    private IReadOnlyList<VoxelPropLamp>? _propLamps;
+
+    /// <summary>The lamps among them.</summary>
+    public IReadOnlyList<VoxelPropLamp> PropLamps => _propLamps ??= VoxelProps.LampsOf(this);
 
     /// <summary>The kit whose styles dress the area, as it is written, or null for plain walls.</summary>
     public string? Kit { get; private init; }
@@ -403,6 +411,7 @@ public sealed class AreaVoxels
         }
 
         JsonElement shapes = voxels.GetProperty("prop_shapes");
+        bool shine = voxels.TryGetProperty("prop_lights", out JsonElement lights);
         Dictionary<string, List<VoxelPropBox>> read = new(StringComparer.Ordinal);
         foreach (JsonElement prop in placed.EnumerateArray())
         {
@@ -435,8 +444,15 @@ public sealed class AreaVoxels
                 read[name] = boxes;
             }
 
+            VoxelPropLight? shines = null;
+            if (shine && lights.TryGetProperty(name, out JsonElement light))
+            {
+                JsonElement from = light.GetProperty("at");
+                shines = new VoxelPropLight(from[0].GetDouble(), from[1].GetDouble(), from[2].GetDouble(), VoxelKit.ReadLight(light, $"$.voxels.prop_lights.{name}"));
+            }
+
             JsonElement at = prop.GetProperty("at");
-            props.Add(new VoxelProp(at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _), Text(prop, "anchor") == "ceiling"));
+            props.Add(new VoxelProp(name, at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _), Text(prop, "anchor") == "ceiling", shines));
         }
 
         return props;
