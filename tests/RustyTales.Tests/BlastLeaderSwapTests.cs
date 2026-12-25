@@ -13,6 +13,7 @@ using RustyTales.Presentation.Spatial;
 using RustyTales.Sdk;
 using Xunit;
 using BlastCharge = RustyTales.Core.Domains.Flows.BlastCharge;
+using BlastFront = RustyTales.Core.Domains.Flows.BlastFront;
 
 namespace RustyTales.Tests;
 
