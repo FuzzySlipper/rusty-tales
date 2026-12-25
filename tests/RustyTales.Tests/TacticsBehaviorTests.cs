@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
@@ -51,6 +52,57 @@ public sealed class TacticsBehaviorTests
         Assert.Contains("Carrion rat goes from watch to flee", transcript, StringComparison.Ordinal);
         Assert.Contains("Bone sniper steps from [3, 1] to [4, 1]", transcript, StringComparison.Ordinal);
         Golden.Verify("tactics-ossuary-play.txt", transcript);
+    }
+
+    /// <summary>With nobody in sight, whoever holds stays, however near or far the cell is where they last saw a foe, and faces it (#12644).</summary>
+    [Theory]
+    [InlineData(4, 1, 0, Facing.West)]
+    [InlineData(5, 2, 0, Facing.South)]
+    [InlineData(1, 1, 0, Facing.West)]
+    [InlineData(5, 2, 9, Facing.West)]
+    public void WhoeverHoldsStaysWhenItsFoeIsOutOfSight(int seenX, int seenY, int hearing, Facing faces)
+    {
+        TacticalBody sniper = HoldingSniper(hearing, (seenX, seenY));
+        Assert.Equal("keep_off", sniper.Mind!.State);
+        Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
+    }
+
+    /// <summary>Whoever was attacked from farther off than they see comes into range, or one could be shot at for ever without doing anything. It goes for whoever did it, as long as they stand, and not for those with them.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void WhoeverWasAttackedKeepsTheirRangeOutOfSightToWhoDidIt(bool byTheParty, bool andFell)
+    {
+        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), runner =>
+        {
+            Assert.Equal(2, runner.State.Party.Count);
+            Character ada = runner.State.Party[0];
+            ada.Tracks["hp"].Current = andFell ? 0 : ada.Tracks["hp"].Current;
+            return byTheParty ? ada.Id : "someone.else";
+        });
+        Assert.Equal("party", sniper.Mind!.Target);
+        Assert.True((byTheParty && !andFell) == sniper.X < 5, $"It is at [{sniper.X}, {sniper.Y}].");
+    }
+
+    /// <summary>The ossuary's sniper after a second and a half of holding, which sees one cell far and last saw the party at <paramref name="seen"/>. The party is at [0, 1].</summary>
+    private static TacticalBody HoldingSniper(int hearing, (int X, int Y) seen, Func<CampaignRunner, string>? attacker = null)
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string behaviors = Path.Combine(modules.Root, "tactics-rules", "behaviors.json");
+        Rewrite(behaviors, "\"sight\": 6,", $"\"sight\": 1, \"hearing\": {hearing},");
+        Rewrite(behaviors, "\"start\": \"wait\"", "\"start\": \"keep_off\"");
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Path.Combine(modules.Root, "tactics-crawler"), modules.Root);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        TacticalBody sniper = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["sniper"];
+        long now = runner.State.Clock.ElapsedMs;
+        sniper.Mind = new BehaviorMind { State = "keep_off", SinceMs = now, NextMs = now, Target = "party", Seen = seen, SeenMs = now };
+        (sniper.Provoked, sniper.ProvokedBy) = (attacker is not null, attacker?.Invoke(runner));
+
+        runner.Execute("wait 1500ms", DeterministicRandom.Shared);
+        return sniper;
     }
 
     [Fact]

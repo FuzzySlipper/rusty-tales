@@ -315,11 +315,17 @@ internal sealed partial class TacticalWorld
     private bool Notices(TacticalBody body, TacticalBehavior behavior, TacticalBody other)
     {
         double distance = IsContinuous ? Distance3D(body, other) : Steps(body, (other.X, other.Y));
-        if (Hears(body, behavior, distance))
-        {
-            return true;
-        }
+        return Hears(body, behavior, distance) || Watches(body, behavior, other, distance);
+    }
 
+    /// <summary>Whether whoever holds keeps their range to <paramref name="other"/>: to one they see, and to whoever attacked them last while they stand, wherever that is. Anyone else they only hear they wait for.</summary>
+    private bool KeepsRangeTo(TacticalBody body, TacticalBehavior behavior, TacticalBody other) =>
+        (body.ProvokedBy is string attacker && (other.Id == attacker || ActorsOf(other).Any(actor => actor.Member?.Id == attacker && !Down(actor))))
+        || Watches(body, behavior, other, IsContinuous ? Distance3D(body, other) : Steps(body, (other.X, other.Y)));
+
+    /// <summary>Whether <paramref name="body"/> sees <paramref name="other"/>, that far off, within the sight and view of its behavior.</summary>
+    private bool Watches(TacticalBody body, TacticalBehavior behavior, TacticalBody other, double distance)
+    {
         (double x, double y) = (other.X - body.X, other.Y - body.Y);
         (double aheadX, double aheadY) = Facings.Step(body.Facing);
         if (IsContinuous)
@@ -677,15 +683,17 @@ internal sealed partial class TacticalWorld
                     break;
                 }
 
-                if (Steps(body, held) < state.Min)
+                // It keeps its range to a foe it sees. With none in sight it stays, and watches where it last saw or heard one.
+                int off = Steps(body, held);
+                if (off < state.Min && target is not null && KeepsRangeTo(body, behavior, target))
                 {
                     StepAway(body, held);
                 }
-                else if (Steps(body, held) > state.Max)
+                else if (off > state.Max && target is not null && KeepsRangeTo(body, behavior, target))
                 {
                     StepToward(body, held);
                 }
-                else if (!TryAct(body, state, target))
+                else if (off < state.Min || off > state.Max || !TryAct(body, state, target))
                 {
                     Face(body, goal);
                 }

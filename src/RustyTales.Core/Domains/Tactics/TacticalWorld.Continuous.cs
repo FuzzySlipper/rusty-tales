@@ -1277,6 +1277,18 @@ internal sealed partial class TacticalWorld
         }
     }
 
+    /// <summary>How far <paramref name="body"/> is from the foe it sees, or over the floor from where it last saw one.</summary>
+    private double DistanceTo(TacticalBody body, TacticalBody? target, WorldPoint remembered)
+    {
+        if (target is not null)
+        {
+            return Distance3D(body, target);
+        }
+
+        SpatialVec3 from = WorldPosOf(body);
+        return Math.Sqrt(Math.Pow(remembered.X - from.X, 2) + Math.Pow(remembered.Y - from.Y, 2));
+    }
+
     /// <summary>Executes one continuous 3D AI behavior state tick (ground Engine navigation or 3D flying steering + actions).</summary>
     internal void DoContinuous(TacticalBody body, TacticalBehavior behavior, BehaviorState state, BehaviorMind mind, TacticalBody? target, (int X, int Y)? goalCell)
     {
@@ -1315,10 +1327,7 @@ internal sealed partial class TacticalWorld
                 if (goalPoint is not WorldPoint cp) break;
                 FaceContinuous(body, cp);
                 if (TryAct(body, state, target)) break;
-                double chaseDist = target is not null
-                    ? Distance3D(body, target)
-                    : Math.Sqrt(Math.Pow(cp.X - WorldPosOf(body).X, 2) + Math.Pow(cp.Y - WorldPosOf(body).Y, 2));
-                if (chaseDist > meleeStop)
+                if (DistanceTo(body, target, cp) > meleeStop)
                 {
                     StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
@@ -1341,8 +1350,7 @@ internal sealed partial class TacticalWorld
                 break;
             case "retreat":
                 if (goalPoint is not WorldPoint rp) break;
-                double retDist = target is not null ? Distance3D(body, target) : 0;
-                if (retDist < state.Distance)
+                if (DistanceTo(body, target, rp) < state.Distance)
                 {
                     StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
@@ -1355,19 +1363,17 @@ internal sealed partial class TacticalWorld
                 break;
             case "hold_range":
                 if (goalPoint is not WorldPoint hp) break;
-                double holdDist = target is not null ? Distance3D(body, target) : 0;
                 FaceContinuous(body, hp);
-                if (holdDist < state.Min)
-                {
-                    StepContinuousBody(body, hp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
-                }
-                else if (holdDist > state.Max)
-                {
-                    StepContinuousBody(body, hp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
-                }
-                else
+                // It keeps its range to a foe it sees. With none in sight it stays, and watches where it last saw or heard one.
+                if (target is null) break;
+                double holdDist = Distance3D(body, target);
+                if (holdDist >= state.Min && holdDist <= state.Max)
                 {
                     TryAct(body, state, target);
+                }
+                else if (KeepsRangeTo(body, behavior, target))
+                {
+                    StepContinuousBody(body, hp, toward: holdDist > state.Max, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
 
                 break;
