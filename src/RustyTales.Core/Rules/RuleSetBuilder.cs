@@ -357,7 +357,7 @@ public sealed partial class RuleSetBuilder
 
     private Definition? ResolveReference(Definition from, string sourceModule, ReferenceKind reference, string text, string path)
     {
-        if (reference.DefinitionType == "asset" && reference.Slot == "sound")
+        if (reference.IsSound)
         {
             int colon = text.IndexOf(':', StringComparison.Ordinal);
             string module = colon < 0 ? sourceModule : text[..colon];

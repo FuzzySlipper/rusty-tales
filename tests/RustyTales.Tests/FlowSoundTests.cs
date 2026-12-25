@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
@@ -156,11 +157,54 @@ public sealed class FlowSoundTests
         AreaFlows loft = AreaFlows.Of(rules.Find(DefinitionTypes.Area, "mill:loft", out _)!)!;
         Assert.Equal(("tower:roar", "tower:splash"), (loft.SmokeSources[0].Sound!.Id, loft.Fire!.Sound!.Id));
 
+        Assert.Null(rules.FindSound("splash", null, out string? whose));
+        Assert.Contains("more than one module", whose, StringComparison.Ordinal);
+
         // What is played for a name is that module's too, though only the mill has a sound_bank so called.
         Assert.Equal(DefinitionTypes.Asset, rules.FindSound("tower:splash", null, out _)!.Type);
         Assert.Equal(DefinitionTypes.SoundBank, rules.FindSound("mill:splash", null, out _)!.Type);
 
         static List<string> Heard(CampaignState state) => [.. FlowsDomain.StateOf(state.Domains).SourcesIn(state.Area).Select(source => $"{source.Id} {source.Sound!.Id}")];
+    }
+
+    /// <summary>Strict TypeScript takes a clip and a sound_bank by name, in an operation and in an event written in the script, and nothing else.</summary>
+    [Fact]
+    public void AScriptMayNameAClipOrASoundBank()
+    {
+        using TempModules scratch = new();
+        string dir = Write(scratch);
+        scratch.Write("mill/scripts/main.ts", """
+            command("bank-op", () => { op({ op: "set_smoke", id: "boiler", sound: { sound: "mill:splash" } }); });
+            command("clip-op", () => { op({ op: "set_fire", id: "jet", pos: [4.5, 0.5, 0.5], sound: { sound: "mill:drop" } }); });
+            command("both-event", () => {
+                op({ op: "event", event: { kind: "set_flows", smoke: [{ id: "boiler", sound: { sound: "mill:drop" } }], fire: [{ id: "jet", pos: [4.5, 0.5, 0.5], sound: { sound: "mill:splash" } }] } });
+            });
+            """);
+        (int code, string said) = Validate();
+        Assert.True(code == TalesCli.Ok, said);
+
+        CampaignRunner runner = Start(Load(dir));
+        Assert.Equal(["boiler mill:splash"], Heard("bank-op"));
+        Assert.Equal(["boiler mill:splash", "jet mill:drop"], Heard("clip-op"));
+        Assert.Equal(["boiler mill:drop", "jet mill:splash"], Heard("both-event"));
+
+        scratch.Write("mill/scripts/main.ts", """command("no-sound", () => { op({ op: "set_smoke", id: "boiler", sound: { sound: "mill:tex2" } }); });""");
+        (code, said) = Validate();
+        Assert.NotEqual(TalesCli.Ok, code);
+        Assert.Contains("mill:tex2", said, StringComparison.Ordinal);
+
+        (int Code, string Said) Validate()
+        {
+            using StringWriter output = new();
+            int result = TalesCli.Run(["module", "validate", dir, "--json", "--modules", Path.Combine(Rules.RepositoryRoot, "modules")], output, scratch.Root, TalesDomains.Default);
+            return (result, output.ToString());
+        }
+
+        List<string> Heard(string command)
+        {
+            runner.Execute(command, DeterministicRandom.Shared);
+            return [.. FlowsDomain.StateOf(runner.State.Domains).SourcesIn(runner.State.Area).Select(source => $"{source.Id} {source.Sound!.Id}")];
+        }
     }
 
     [Theory]
