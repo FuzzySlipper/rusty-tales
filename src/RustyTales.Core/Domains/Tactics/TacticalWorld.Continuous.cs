@@ -1364,20 +1364,16 @@ internal sealed partial class TacticalWorld
             case "hold_range":
                 if (goalPoint is not WorldPoint hp) break;
                 FaceContinuous(body, hp);
-                // With nobody in sight there is no range to keep: it stays, and watches where it last saw one.
+                // It keeps its range to a foe it sees. With none in sight it stays, and watches where it last saw or heard one.
                 if (target is null) break;
                 double holdDist = Distance3D(body, target);
-                if (holdDist < state.Min)
-                {
-                    StepContinuousBody(body, hp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
-                }
-                else if (holdDist > state.Max)
-                {
-                    StepContinuousBody(body, hp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
-                }
-                else
+                if (holdDist >= state.Min && holdDist <= state.Max)
                 {
                     TryAct(body, state, target);
+                }
+                else if (KeepsRangeTo(body, behavior, target))
+                {
+                    StepContinuousBody(body, hp, toward: holdDist > state.Max, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
                 }
 
                 break;

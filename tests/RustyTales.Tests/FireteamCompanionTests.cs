@@ -287,10 +287,11 @@ public sealed class FireteamCompanionTests
 
     /// <summary>Out of its sight, a foe is where it was last seen: whoever holds stays and watches the place, whoever retreats stops at their distance from it (#12644).</summary>
     [Theory]
-    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 12", true)]
-    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 4", true)]
-    [InlineData("\"do\": \"retreat\", \"distance\": 9", false)]
-    public void AFoeOutOfSightIsWhereItWasLastSeen(string does, bool stays)
+    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 12", 0, true)]
+    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 4", 0, true)]
+    [InlineData("\"do\": \"hold_range\", \"min\": 2, \"max\": 12", 40, true)]
+    [InlineData("\"do\": \"retreat\", \"distance\": 9", 0, false)]
+    public void AFoeOutOfSightIsWhereItWasLastSeen(string does, int hearing, bool stays)
     {
         const double retreats = 9, step = 6.0 * 0.15, still = 0.02;
         WithFireteam(
@@ -306,11 +307,18 @@ public sealed class FireteamCompanionTests
                 // It is gone behind the end of the deck, farther off than anyone sees.
                 (double seenX, double seenY) = (imp.X + 0.5, imp.Y + 0.5);
                 imp.SetWorldPose(29.5, 13.5, 0, 270);
+                if (hearing > 0)
+                {
+                    // They hear it where it is now.
+                    (seenX, seenY) = (29.5, 13.5);
+                }
+
                 (double x, double y) = (bravo.WorldX!.Value, bravo.WorldY!.Value);
                 double Off() => Math.Sqrt(Math.Pow(bravo.WorldX!.Value - seenX, 2) + Math.Pow(bravo.WorldY!.Value - seenY, 2));
                 runner.Execute("wait 3s", DeterministicRandom.Shared);
 
-                Assert.True(runner.State.Clock.ElapsedMs - bravo.Mind.SeenMs > 2500, "They still see it.");
+                Assert.True(hearing > 0 || runner.State.Clock.ElapsedMs - bravo.Mind.SeenMs > 2500, "They still see it.");
+                Assert.Equal(hearing > 0 ? 29 : (int)(seenX - 0.5), bravo.Mind.Seen!.Value.X);
                 double went = Math.Sqrt(Math.Pow(bravo.WorldX!.Value - x, 2) + Math.Pow(bravo.WorldY!.Value - y, 2));
                 if (stays)
                 {
@@ -325,6 +333,7 @@ public sealed class FireteamCompanionTests
             },
             rules => rules
                 .Replace("\"hold_post\": {\n        \"do\": \"follow_party\"", $"\"hold_post\": {{\n        {does}", StringComparison.Ordinal)
+                .Replace("\"think_ms\": 150,", $"\"think_ms\": 150, \"hearing\": {hearing},", StringComparison.Ordinal)
                 .Replace("\"do\": \"chase\",\n        \"act\": \"imp_claw\"", "\"do\": \"alert\"", StringComparison.Ordinal));
     }
 

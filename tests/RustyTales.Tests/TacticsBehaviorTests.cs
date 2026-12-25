@@ -55,26 +55,43 @@ public sealed class TacticsBehaviorTests
 
     /// <summary>With nobody in sight, whoever holds stays, however near or far the cell is where they last saw a foe, and faces it (#12644).</summary>
     [Theory]
-    [InlineData(4, 1, Facing.West)]
-    [InlineData(5, 2, Facing.South)]
-    [InlineData(1, 1, Facing.West)]
-    public void WhoeverHoldsStaysWhenItsFoeIsOutOfSight(int seenX, int seenY, Facing faces)
+    [InlineData(4, 1, 0, Facing.West)]
+    [InlineData(5, 2, 0, Facing.South)]
+    [InlineData(1, 1, 0, Facing.West)]
+    [InlineData(5, 2, 9, Facing.West)]
+    public void WhoeverHoldsStaysWhenItsFoeIsOutOfSight(int seenX, int seenY, int hearing, Facing faces)
+    {
+        TacticalBody sniper = HoldingSniper(hearing, (seenX, seenY), roused: false);
+        Assert.Equal("keep_off", sniper.Mind!.State);
+        Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
+    }
+
+    /// <summary>Whoever was attacked from farther off than they see comes into range, or one could be shot at for ever without doing anything.</summary>
+    [Fact]
+    public void WhoeverIsRousedKeepsTheirRangeOutOfSightToo()
+    {
+        TacticalBody sniper = HoldingSniper(hearing: 0, (0, 1), roused: true);
+        Assert.True(sniper.X < 5, $"It stayed at [{sniper.X}, {sniper.Y}].");
+    }
+
+    /// <summary>The ossuary's sniper after a second and a half of holding, which sees one cell far and last saw the party at <paramref name="seen"/>. The party is at [0, 1].</summary>
+    private static TacticalBody HoldingSniper(int hearing, (int X, int Y) seen, bool roused)
     {
         using TempModules modules = new();
         TacticsMovementTests.CopyFixtures(modules);
         string behaviors = Path.Combine(modules.Root, "tactics-rules", "behaviors.json");
-        Rewrite(behaviors, "\"sight\": 6,", "\"sight\": 1,");
+        Rewrite(behaviors, "\"sight\": 6,", $"\"sight\": 1, \"hearing\": {hearing},");
         Rewrite(behaviors, "\"start\": \"wait\"", "\"start\": \"keep_off\"");
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Path.Combine(modules.Root, "tactics-crawler"), modules.Root);
         runner.Execute("interact", DeterministicRandom.Shared);
         runner.Execute("interact", DeterministicRandom.Shared);
         TacticalBody sniper = TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["sniper"];
         long now = runner.State.Clock.ElapsedMs;
-        sniper.Mind = new BehaviorMind { State = "keep_off", SinceMs = now, NextMs = now, Target = "party", Seen = (seenX, seenY), SeenMs = now };
+        sniper.Mind = new BehaviorMind { State = "keep_off", SinceMs = now, NextMs = now, Target = "party", Seen = seen, SeenMs = now };
+        sniper.Provoked = roused;
 
         runner.Execute("wait 1500ms", DeterministicRandom.Shared);
-        Assert.Equal("keep_off", sniper.Mind.State);
-        Assert.Equal((5, 1, faces), (sniper.X, sniper.Y, sniper.Facing));
+        return sniper;
     }
 
     [Fact]
