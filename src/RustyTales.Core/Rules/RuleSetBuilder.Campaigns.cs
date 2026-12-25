@@ -4,6 +4,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -295,11 +296,9 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition campaign in _rules.OfType(DefinitionTypes.Campaign))
         {
-            if (campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
-                && rendering.TryGetProperty("shadow_budget", out JsonElement budget)
-                && budget.GetInt32() < 0)
+            if (campaign.Json.TryGetProperty("rendering", out JsonElement rendering))
             {
-                Error(campaign, "campaign.rendering", "$.rendering.shadow_budget", "A shadow budget counts shadow layers and can't be negative; 0 means no limit.");
+                CheckRendering(campaign, rendering);
             }
 
             CheckAtmosphere(campaign, "campaign.atmosphere");
@@ -329,6 +328,24 @@ public sealed partial class RuleSetBuilder
                     Error(campaign, "campaign.definition", "$", $"Only campaign modules can define a campaign; '{module.Id}' is a {ModuleKinds.Name(module.Kind)}.");
                 }
             }
+        }
+    }
+
+    private void CheckRendering(Definition campaign, JsonElement rendering)
+    {
+        if (rendering.OptionalInt32("shadow_budget") is < 0)
+        {
+            Error(campaign, "campaign.rendering", "$.rendering.shadow_budget", "A shadow budget counts shadow layers and can't be negative; 0 means no limit.");
+        }
+
+        if (rendering.OptionalDouble("ambient_occlusion_strength") is < 0)
+        {
+            Error(campaign, "campaign.rendering", "$.rendering.ambient_occlusion_strength", "ambient_occlusion_strength is 0 (none) or more; 1 is full.");
+        }
+
+        if (rendering.OptionalDouble("ambient_occlusion_radius") is <= 0)
+        {
+            Error(campaign, "campaign.rendering", "$.rendering.ambient_occlusion_radius", "ambient_occlusion_radius is a distance in world units and must be above 0. To draw without ambient occlusion, leave ambient_occlusion out.");
         }
     }
 

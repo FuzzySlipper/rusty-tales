@@ -27,6 +27,7 @@ public static partial class GenEmitter
             return;
         }
 
+        emit.TryGetProperty("voxels", out JsonElement voxels);
         JsonArray boxes = List(Child(flows, "water"), "fills");
         foreach (GenFeature feature in canvas.Features)
         {
@@ -36,7 +37,7 @@ public static partial class GenEmitter
             }
 
             (double width, double depth, double height) = FlowBox.Point(fill.GetProperty("size"));
-            if (TurnsAcross(canvas, feature))
+            if (int.IsOddInteger(PropTurn(voxels, canvas, feature)))
             {
                 (width, depth) = (depth, width);
             }

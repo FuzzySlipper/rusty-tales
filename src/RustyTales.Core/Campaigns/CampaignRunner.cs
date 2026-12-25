@@ -1905,7 +1905,7 @@ public sealed partial class CampaignRunner
             hasGrid,
             isTactics,
             isPlaceMesh,
-            _state.Area.Json.TryGetProperty("lights", out _),
+            _state.Area.Json.TryGetProperty("lights", out _) || VoxelKitDomain.LightsOf(this, _state.Area).Any(),
             hasClock,
             hasSpells,
             hasSkills,

@@ -10,12 +10,13 @@ using RustyTales.Core.Rules;
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>
-/// The scene's world lights and sky, from an area's authored <c>lighting</c>
-/// and <c>sky</c>: the hemisphere fill and exposure (ambient and tint), the
-/// sun, the light the party carries, and the Engine sky (clear colour or
-/// panorama, the atmosphere's haze and sun disc, the sky's light). Tales owns
-/// every light (the Engine's default rig is off); without authored lighting
-/// the scene gets a neutral fill and a plain warm torch.
+/// The scene's world lights and sky, from an area's authored <c>lighting</c>,
+/// <c>lights</c> and <c>sky</c>: the fill (ambient and tint), the exposure and
+/// tone curve, the bounced light, the sun, the stationary lights, the light
+/// the party carries, and the Engine sky (clear colour or panorama, the
+/// atmosphere's haze and sun disc, the sky's light). Tales owns every light
+/// (the Engine's default rig is off); without authored lighting the scene gets
+/// a neutral fill and a plain warm torch.
 /// </summary>
 public sealed class SceneLights : IDisposable
 {
@@ -26,7 +27,7 @@ public sealed class SceneLights : IDisposable
 
     // The Engine's neutral world rig, which lit every Tales scene before Tales owned its lights: a white
     // hemisphere over a slate ground and a white key light from (5, 8, 6). It stays under the scene's own fill,
-    // and the key gives way to an area's sun.
+    // and the key gives way to an area's sun. Bounced light has neither: they would wash it out.
     private static readonly Vector3 RigSky = new(2.4f);
     private static readonly Vector3 RigGround = new Vector3(0.0194f, 0.0319f, 0.0395f) * 2.4f;
     private static readonly Vector3 KeyDirection = Vector3.Normalize(new Vector3(-5f, -8f, -6f));
@@ -36,25 +37,43 @@ public sealed class SceneLights : IDisposable
     // The party's torch where an area authors none: first person, and overhead while a member carries a light.
     private static readonly AreaCarriedLight FirstPersonTorch = new("#ffcc8a", 1.9f, 7.0f, 1.4f, false, null);
 
-    /// <summary>Total Engine fragment point-light budget (including the party's carried light).</summary>
-    public const int MaxPointLights = 40;
+    /// <summary>
+    /// The most stationary and carried lights shown where the renderer goes through every light at every pixel: without
+    /// clustered lighting, which is a setting of the player's and which some adapters lack. With clusters a pixel reads
+    /// only the lights that reach its part of the view, and an area shows all it has.
+    /// </summary>
+    public const int MaxUnclusteredLights = 40;
 
     private readonly IEngineContext _engine;
     private readonly SceneIds _ids;
     private readonly SceneArt _art;
-    private readonly ulong _hemisphereId;
+    private readonly ulong _fillId;
     private readonly ulong _sunId;
     private readonly ulong _carriedId;
     private readonly ulong _keyId;
-    private readonly Light _hemisphere;
+    private readonly Light _fill;
     private readonly Light _key;
     private readonly Light _sun;
     private readonly Light _carried;
-    private readonly List<(ulong Id, Light Handle)> _stationary = [];
-    private IReadOnlyList<AreaPointLight> _areaPointLights = [];
-    private IReadOnlyList<AreaPointLight> _selectedPointLights = [];
-    private bool _hasAnimatedStationaryLights;
-    private double _lastAnimationSeconds = double.NaN;
+
+    /// <summary>A stationary light that is shown: its Engine light, and what that was last sent.</summary>
+    private sealed class StationaryLight(ulong id, Light handle)
+    {
+        public ulong Id { get; } = id;
+
+        public Light Handle { get; } = handle;
+
+        public required AreaLight Light { get; set; }
+
+        public required LightDescriptor Sent { get; set; }
+    }
+
+    // The area's stationary lights, those of them last picked to be shown, and the shown ones by their own ID.
+    private IReadOnlyList<AreaLight> _areaLights = [];
+    private IReadOnlyList<AreaLight> _pickedLights = [];
+    private readonly Dictionary<string, StationaryLight> _stationary = [];
+    private AreaBouncedLight? _bounced;
+    private string? _toneKey;
     private string? _fillKey;
     private string? _sunKey;
     private string? _skyKey;
@@ -70,7 +89,10 @@ public sealed class SceneLights : IDisposable
     private readonly record struct PlainSkyLook(Color Background, Vector3 Haze, float HazeStrength, bool SunDisc);
     private readonly Dictionary<string, RenderResource> _plainSkies = [];
     private string? _carriedKey;
-    private string? _campaignKey;
+    private Definition? _campaign;
+
+    // What the game itself asks of the renderer, as it was before a campaign asked for anything.
+    private RendererSettingsRequest? _ownSettings;
     private float _keyScale = 1f;
     private AreaCarriedLight? _carriedLight;
     private bool _carriedLit;
@@ -81,11 +103,11 @@ public sealed class SceneLights : IDisposable
         _engine = engine;
         _ids = ids;
         _art = art;
-        _hemisphereId = ids.Lights.Take();
+        _fillId = ids.Lights.Take();
         _sunId = ids.Lights.Take();
         _carriedId = ids.Lights.Take();
         _keyId = ids.Lights.Take();
-        _hemisphere = engine.Graphics.CreateLight(Hemisphere(FillSky, FillGround, 0.65f));
+        _fill = engine.Graphics.CreateLight(Hemisphere(FillSky, FillGround, 0.65f));
         _key = engine.Graphics.CreateLight(KeyRequest(1f));
         _sun = engine.Graphics.CreateLight(SunRequest(Vector3.One, 0, -Vector3.UnitY, false, false));
         _carried = engine.Graphics.CreateLight(CarriedRequest(FirstPersonTorch, false, Vector3.Zero));
@@ -93,49 +115,66 @@ public sealed class SceneLights : IDisposable
 
     /// <summary>
     /// Asks the renderer for what the campaign's <c>rendering</c> wants
-    /// (shadows, their budget, ambient occlusion) as the game's own values,
-    /// and for none of it without a campaign or a <c>rendering</c> block. The
-    /// Engine applies a player's video options over these, so a player's
-    /// choice wins and forgetting it returns to the campaign's.
+    /// (shadows, ambient occlusion, antialiasing), and for the game's own
+    /// values where it says nothing or there is no campaign. The Engine
+    /// applies a player's video options over these, so a player's choice wins
+    /// and forgetting it returns to the campaign's.
     /// </summary>
     public void ShowCampaign(Definition? campaign)
     {
-        string key = campaign?.QualifiedId ?? "";
-        if (key == _campaignKey)
+        // A campaign that was loaded again is another definition, and may ask for something else.
+        if (_ownSettings is not null && ReferenceEquals(campaign, _campaign))
         {
             return;
         }
 
-        _campaignKey = key;
-        bool shadows = false;
-        uint budget = 0;
-        AmbientOcclusionMode occlusion = AmbientOcclusionMode.Disabled;
+        _campaign = campaign;
+        RendererSettingsRequest asked = _ownSettings ??= _engine.RendererSettings.Read().Requested;
         if (campaign is not null && campaign.Json.TryGetProperty("rendering", out JsonElement rendering))
         {
-            shadows = rendering.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
-            budget = rendering.TryGetProperty("shadow_budget", out JsonElement budgetEl) ? (uint)budgetEl.GetInt32() : 0;
-            if (rendering.TryGetProperty("ambient_occlusion", out JsonElement occlusionEl) && occlusionEl.GetString() == "screen_space")
+            foreach (JsonProperty option in rendering.EnumerateObject())
             {
-                occlusion = AmbientOcclusionMode.ScreenSpace;
+                asked = Ask(asked, option.Name, option.Value);
             }
         }
 
-        RendererSettingsRequest current = _engine.RendererSettings.Read().Requested;
-        _engine.RendererSettings.Set(current with { Shadows = shadows, ShadowBudget = budget, AmbientOcclusion = occlusion });
+        _engine.RendererSettings.Set(asked);
     }
+
+    private static RendererSettingsRequest Ask(RendererSettingsRequest settings, string option, JsonElement value) => option switch
+    {
+        "shadows" => settings with { Shadows = value.GetBoolean() },
+        "shadow_budget" => settings with { ShadowBudget = value.GetUInt32() },
+        "steady_sun_shadows" => settings with { SteadySunShadows = value.GetBoolean() },
+        "gpu_culling" => settings with { GpuCulling = value.GetBoolean() },
+        "ambient_occlusion" => settings with { AmbientOcclusion = value.GetString() == "screen_space" ? AmbientOcclusionMode.ScreenSpace : AmbientOcclusionMode.Disabled },
+        "ambient_occlusion_strength" => settings with { AmbientOcclusionStrength = value.GetSingle() },
+        "ambient_occlusion_radius" => settings with { AmbientOcclusionRadius = value.GetSingle() },
+        "antialiasing" => settings with
+        {
+            Antialiasing = value.GetString() switch
+            {
+                "msaa" => Antialiasing.Msaa4,
+                "temporal" => Antialiasing.Temporal,
+                _ => Antialiasing.Off,
+            },
+        },
+        _ => settings,
+    };
 
     /// <summary>Whether the shown first-person area is open to daylight, so the party needs no torch.</summary>
     public bool Daylight { get; private set; }
 
-    /// <summary>Stationary point lights currently active inside the Engine's distance budget.</summary>
-    public IReadOnlyList<AreaPointLight> ActiveStationaryLights => _selectedPointLights;
+    /// <summary>The stationary lights that are shown.</summary>
+    public IReadOnlyCollection<AreaLight> ActiveStationaryLights => [.. _stationary.Values.Select(shown => shown.Light)];
 
     /// <summary>Applies a global combat lighting override (for example magical darkness or eclipse).</summary>
     public void ShowCombatLighting(float ambient, string? tint, bool dark)
     {
         if (dark)
         {
-            Fill(0.02f, 1.0f, FillSky, FillGround);
+            Fill(0.02f, FillSky, FillGround);
+            Tone(1f);
             Key(0.08f);
         }
         else
@@ -149,46 +188,63 @@ public sealed class SceneLights : IDisposable
                 groundColor = parsedTint * 0.85f;
             }
 
-            Fill(0.02f + (MathF.Pow(clamped, 1.6f) * 0.63f), 0.14f + (clamped * 0.86f), skyColor, groundColor, clamped);
+            Fill(0.02f + (MathF.Pow(clamped, 1.6f) * 0.63f), skyColor, groundColor, clamped);
+            Tone(ExposureUnder(clamped));
             Key(clamped);
         }
 
         Sun(null, dark: dark);
-        Sky(null, null, null, null, dark: true, overhead: true);
-        Daylight = false;
-        _carriedLight = null;
-        Carry(false, Vector3.Zero);
-        _areaPointLights = [];
-        ClearStationaryLights();
+        LeaveArea();
     }
 
     /// <summary>Lights a scene that isn't an area (combat, the title, the paperdoll on its own): the neutral fill, no sun, no torch, the dark background.</summary>
     public void ShowNeutral()
     {
-        Fill(0.65f, 1.0f, FillSky, FillGround);
+        Fill(0.65f, FillSky, FillGround);
+        Tone(1f);
         Sun(null, dark: false);
         Key(1f);
+        LeaveArea();
+    }
+
+    /// <summary>Puts out what only an area has: its sky, its lamps and the light they throw back, and the party's torch.</summary>
+    private void LeaveArea()
+    {
         Sky(null, null, null, null, dark: true, overhead: true);
         Daylight = false;
         _carriedLight = null;
         Carry(false, Vector3.Zero);
-        _areaPointLights = [];
-        ClearStationaryLights();
+        Bounce(null);
+        _areaLights = [];
+        ShowStationaryLights([], 0);
     }
 
     /// <summary>Lights the area the party stands in.</summary>
-    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky, IReadOnlyList<AreaPointLight>? stationaryLights = null, double skyTransition = 0)
+    public void ShowArea(RuleSet rules, ModuleSet set, Definition area, bool dark, bool overhead, AreaLighting lighting, AreaSky sky, IReadOnlyList<AreaLight>? stationaryLights = null, double skyTransition = 0)
     {
-        _areaPointLights = dark || stationaryLights is null ? [] : stationaryLights;
-        if (_areaPointLights.Count == 0)
+        _areaLights = dark || stationaryLights is null ? [] : [.. stationaryLights.Where(Shines)];
+        if (_areaLights.Count == 0)
         {
-            ClearStationaryLights();
+            ShowStationaryLights([], 0);
         }
+
         _overhead = overhead;
+        AreaBouncedLight? bounced = dark ? null : lighting.Bounced;
+        Bounce(bounced);
         float keyScale = 1f;
         if (dark)
         {
-            Fill(0.02f, 1.0f, FillSky, FillGround);
+            Fill(0.02f, FillSky, FillGround);
+            Tone(1f);
+        }
+        else if (bounced is not null)
+        {
+            // The probes add what the lamps, the sun and the sky throw back, so all the scene gives of itself is an even
+            // floor of light under that.
+            Vector3 color = AreaMaterials.TryParseHexColor(lighting.Tint, out Vector3 tint) ? Linear(tint) : FillSky;
+            FillEvenly(Math.Clamp(lighting.Ambient, 0f, 1f), color);
+            Tone(lighting);
+            keyScale = 0f;
         }
         else if (lighting.HasLighting)
         {
@@ -204,12 +260,14 @@ public sealed class SceneLights : IDisposable
             // An area that authors its lighting sets the rig's share too: the fill and key follow its ambient, so a
             // dungeon goes dark and night falls; under a sun the fill is the sky's smaller share beside it.
             float rig = lighting.Sun is null ? ambient : ambient * SkyShareUnderSun;
-            Fill(0.02f + (MathF.Pow(ambient, 1.6f) * 0.63f), 0.14f + (ambient * 0.86f), skyColor, groundColor, rig);
+            Fill(0.02f + (MathF.Pow(ambient, 1.6f) * 0.63f), skyColor, groundColor, rig);
+            Tone(lighting);
             keyScale = ambient;
         }
         else
         {
-            Fill(0.65f, 1.0f, FillSky, FillGround);
+            Fill(0.65f, FillSky, FillGround);
+            Tone(1f);
         }
 
         Sun(lighting.Sun, dark);
@@ -238,10 +296,10 @@ public sealed class SceneLights : IDisposable
     }
 
     /// <summary>
-    /// Evaluates the deterministic client-side intensity of a stationary point light at <paramref name="elapsedSeconds"/>.
+    /// Evaluates the deterministic client-side intensity of a stationary light at <paramref name="elapsedSeconds"/>.
     /// Zero impact on Core determinism or headless transcripts (#11896).
     /// </summary>
-    public static float EvaluateLightIntensity(AreaPointLight light, double elapsedSeconds)
+    public static float EvaluateLightIntensity(AreaLight light, double elapsedSeconds)
     {
         if (light.Intensity <= 0f || !float.IsFinite(light.Intensity))
         {
@@ -319,191 +377,192 @@ public sealed class SceneLights : IDisposable
         return (hash & 0xFFFFu) / 65536.0;
     }
 
-    /// <summary>Places the party's light and updates distance-budgeted stationary point lights relative to <paramref name="eye"/>.</summary>
+    /// <summary>Places the party's light at <paramref name="eye"/>, and brings the area's stationary lights up to date.</summary>
     public void Carry(Vector3 eye, double elapsedSeconds = 0.0)
     {
         Carry(_carriedLit, _overhead ? new Vector3(eye.X, eye.Y + 1.9f, eye.Z) : eye + new Vector3(0, 0.1f, 0));
-        UpdateStationaryLights(eye, elapsedSeconds: elapsedSeconds);
+        UpdateStationaryLights(eye, elapsedSeconds);
     }
 
     /// <summary>
-    /// Selects the nearest active stationary point lights within the Engine's fragment point-light budget
-    /// (<see cref="MaxPointLights"/> minus carried light) and updates retained Engine handles only when changed
-    /// (or when animated lights advance in time).
+    /// Shows the area's stationary lights: all of them, or the nearest <see cref="MaxUnclusteredLights"/> to
+    /// <paramref name="observer"/> where the renderer goes through every light at every pixel. A light keeps its Engine
+    /// light for as long as it is shown and is sent only when it changes, so that a walk past a row of lamps redraws no
+    /// shadow and bakes no bounced light again.
     /// </summary>
-    public void UpdateStationaryLights(Vector3 observerPosition, IReadOnlyList<AreaPointLight>? overrideLights = null, double elapsedSeconds = 0.0)
+    private void UpdateStationaryLights(Vector3 observer, double elapsedSeconds)
     {
-        IReadOnlyList<AreaPointLight> source = overrideLights ?? _areaPointLights;
-        if (source.Count == 0)
+        IReadOnlyList<AreaLight> wanted = _areaLights;
+        if (wanted.Count > MaxUnclusteredLights && !_engine.RendererSettings.Read().Effective.ClusteredLighting)
         {
-            ClearStationaryLights();
-            return;
+            int carried = _carriedLit && _carriedLight is not null ? 1 : 0;
+            wanted = [.. wanted
+                .OrderBy(light => Vector3.DistanceSquared(light.Position, observer))
+                .ThenBy(light => light.Id, StringComparer.Ordinal)
+                .Take(MaxUnclusteredLights - carried)];
         }
 
-        int carriedUsed = _carriedLit && _carriedLight is not null ? 1 : 0;
-        int capacity = Math.Max(0, MaxPointLights - carriedUsed);
-        List<AreaPointLight> selected = source
-            .Where(l => l.Range > 0f && float.IsFinite(l.Range)
-                && l.Intensity > 0f && float.IsFinite(l.Intensity)
-                && float.IsFinite(l.Position.X) && float.IsFinite(l.Position.Y) && float.IsFinite(l.Position.Z))
-            .OrderBy(l => Vector3.DistanceSquared(l.Position, observerPosition))
-            .ThenBy(l => l.Id, StringComparer.Ordinal)
-            .Take(capacity)
-            .ToList();
-
-        if (SamePointLights(selected))
+        if (!ReferenceEquals(wanted, _pickedLights))
         {
-            if (_hasAnimatedStationaryLights && Math.Abs(elapsedSeconds - _lastAnimationSeconds) >= 1e-4)
-            {
-                UpdateAnimatedStationaryLights(elapsedSeconds);
-            }
-
-            return;
+            _pickedLights = wanted;
+            ShowStationaryLights(wanted, elapsedSeconds);
         }
 
-        _selectedPointLights = selected;
-        _hasAnimatedStationaryLights = selected.Any(l => IsAnimatedMode(l.Mode));
-        _lastAnimationSeconds = elapsedSeconds;
-        ApplyStationaryLights(selected, elapsedSeconds);
-    }
-
-    private void UpdateAnimatedStationaryLights(double elapsedSeconds)
-    {
-        _lastAnimationSeconds = elapsedSeconds;
-        for (int i = 0; i < _selectedPointLights.Count && i < _stationary.Count; i++)
+        foreach (StationaryLight shown in _stationary.Values)
         {
-            AreaPointLight point = _selectedPointLights[i];
-            if (!IsAnimatedMode(point.Mode))
+            if (IsAnimatedMode(shown.Light.Mode))
             {
-                continue;
+                Send(shown, shown.Sent with { Intensity = EvaluateLightIntensity(shown.Light, elapsedSeconds) });
             }
-
-            if (!AreaMaterials.TryParseHexColor(point.Color, out Vector3 color))
-            {
-                color = Vector3.One;
-            }
-
-            float intensity = EvaluateLightIntensity(point, elapsedSeconds);
-            LightDescriptor descriptor = new(
-                LightKind.Point,
-                color,
-                intensity,
-                true,
-                point.Position,
-                -Vector3.UnitY,
-                true,
-                point.Range,
-                0f,
-                0f,
-                0f,
-                LightShadowIntent.Disabled);
-            (ulong id, Light handle) = _stationary[i];
-            _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, descriptor)));
         }
     }
 
-    private bool SamePointLights(IReadOnlyList<AreaPointLight> selected)
+    private void ShowStationaryLights(IReadOnlyList<AreaLight> wanted, double elapsedSeconds)
     {
-        if (_selectedPointLights.Count != selected.Count)
+        HashSet<string> leaving = [.. _stationary.Keys];
+        foreach (AreaLight light in wanted)
         {
-            return false;
-        }
-
-        for (int i = 0; i < selected.Count; i++)
-        {
-            if (_selectedPointLights[i] != selected[i])
+            leaving.Remove(light.Id);
+            LightDescriptor descriptor = Describe(light, elapsedSeconds);
+            if (_stationary.TryGetValue(light.Id, out StationaryLight? shown))
             {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private void ApplyStationaryLights(IReadOnlyList<AreaPointLight> selected, double elapsedSeconds = 0.0)
-    {
-        for (int i = 0; i < selected.Count; i++)
-        {
-            AreaPointLight point = selected[i];
-            if (!AreaMaterials.TryParseHexColor(point.Color, out Vector3 color))
-            {
-                color = Vector3.One;
-            }
-
-            float intensity = EvaluateLightIntensity(point, elapsedSeconds);
-            LightDescriptor descriptor = new(
-                LightKind.Point,
-                color,
-                intensity,
-                true,
-                point.Position,
-                -Vector3.UnitY,
-                true,
-                point.Range,
-                0f,
-                0f,
-                0f,
-                LightShadowIntent.Disabled);
-
-            if (i < _stationary.Count)
-            {
-                (ulong id, Light handle) = _stationary[i];
-                _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, descriptor)));
+                shown.Light = light;
+                Send(shown, descriptor);
             }
             else
             {
                 ulong id = _ids.Lights.Take();
                 Light handle = _engine.Graphics.CreateLight(new LightRequest(id, false, 0, descriptor));
-                _stationary.Add((id, handle));
+                _stationary[light.Id] = new StationaryLight(id, handle) { Light = light, Sent = descriptor };
             }
         }
 
-        for (int i = selected.Count; i < _stationary.Count; i++)
+        foreach (string id in leaving)
         {
-            (ulong id, Light handle) = _stationary[i];
-            LightDescriptor off = new(LightKind.Point, Vector3.One, 0f, false, Vector3.Zero, -Vector3.UnitY, true, 1f, 0f, 0f, 0f, LightShadowIntent.Disabled);
-            _engine.Graphics.UpdateLight(new LightUpdateRequest(handle, new LightRequest(id, false, 0, off)));
+            _stationary.Remove(id, out StationaryLight? gone);
+            gone!.Handle.Dispose();
         }
     }
 
-    private void ClearStationaryLights()
+    private void Send(StationaryLight shown, LightDescriptor descriptor)
     {
-        if (_selectedPointLights.Count == 0)
+        if (descriptor != shown.Sent)
         {
-            return;
+            shown.Sent = descriptor;
+            _engine.Graphics.UpdateLight(new LightUpdateRequest(shown.Handle, new LightRequest(shown.Id, false, 0, descriptor)));
         }
+    }
 
-        _selectedPointLights = [];
-        _hasAnimatedStationaryLights = false;
-        _lastAnimationSeconds = double.NaN;
-        ApplyStationaryLights([]);
+    private static bool Shines(AreaLight light) =>
+        light.Range > 0f && float.IsFinite(light.Range)
+        && light.Intensity > 0f && float.IsFinite(light.Intensity)
+        && float.IsFinite(light.Position.X) && float.IsFinite(light.Position.Y) && float.IsFinite(light.Position.Z);
+
+    private static LightDescriptor Describe(AreaLight light, double elapsedSeconds)
+    {
+        LightBeam beam = light.Beam;
+        Vector3 color = AreaMaterials.TryParseHexColor(light.Color, out Vector3 parsed) ? parsed : Vector3.One;
+        return new LightDescriptor(
+            beam.IsSpot ? LightKind.Spot : LightKind.Point,
+            color,
+            EvaluateLightIntensity(light, elapsedSeconds),
+            true,
+            light.Position,
+            Vector3.Normalize(light.Aim),
+            true,
+            light.Range,
+            beam.Falloff,
+            beam.IsSpot ? float.DegreesToRadians(beam.ConeAngle) / 2 : 0f,
+            beam.IsSpot ? beam.ConeSoftness : 0f,
+            beam.CastsShadows ? LightShadowIntent.Requested : LightShadowIntent.Disabled)
+        {
+            ShadowResolution = (uint)(beam.ShadowSize ?? 0),
+        };
     }
 
     private void Carry(bool lit, Vector3 position)
     {
         AreaCarriedLight light = _carriedLight ?? FirstPersonTorch;
         bool on = lit && _carriedLight is not null;
-        string key = $"{on}|{light}|{position.X:F3},{position.Y:F3},{position.Z:F3}";
+        Vector3 at = on ? position : Vector3.Zero;
+        string key = $"{on}|{light}|{at.X:F3},{at.Y:F3},{at.Z:F3}";
         if (key == _carriedKey)
         {
             return;
         }
 
         _carriedKey = key;
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_carried, CarriedRequest(light, on, on ? position : Vector3.Zero)));
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_carried, CarriedRequest(light, on, at)));
     }
 
-    private void Fill(float intensity, float exposure, Vector3 skyColor, Vector3 groundColor, float rig = 1f)
+    private void Fill(float intensity, Vector3 skyColor, Vector3 groundColor, float rig = 1f) =>
+        Fill($"{intensity:F3}|{skyColor}|{groundColor}|{rig:F3}", Hemisphere(skyColor, groundColor, intensity, rig));
+
+    private void FillEvenly(float intensity, Vector3 color) =>
+        Fill($"{intensity:F3}|{color}", new LightRequest(_fillId, false, 0, new LightDescriptor(
+            LightKind.Ambient, color, intensity, true, Vector3.Zero, -Vector3.UnitY, false, 0, 0, 0, 0, LightShadowIntent.Disabled)));
+
+    private void Fill(string key, LightRequest light)
     {
-        string key = $"{intensity:F3}|{exposure:F3}|{skyColor}|{groundColor}|{rig:F3}";
         if (key == _fillKey)
         {
             return;
         }
 
         _fillKey = key;
-        _engine.CameraView.SetToneMapping(new ToneMappingRequest(ToneMappingOperator.None, exposure));
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_hemisphere, Hemisphere(skyColor, groundColor, intensity, rig)));
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_fill, light));
+    }
+
+    // The picture's brightness where an area doesn't say: it darkens with the ambient.
+    private static float ExposureUnder(float ambient) => 0.14f + (ambient * 0.86f);
+
+    private void Tone(AreaLighting lighting) =>
+        Tone(lighting.Exposure ?? ExposureUnder(Math.Clamp(lighting.Ambient, 0f, 1f)), lighting.ToneMapping);
+
+    private void Tone(float exposure, string? curve = null)
+    {
+        string key = $"{exposure:F3}|{curve}";
+        if (key == _toneKey)
+        {
+            return;
+        }
+
+        _toneKey = key;
+        ToneMappingOperator mapping = curve switch
+        {
+            "neutral" => ToneMappingOperator.Neutral,
+            "aces" => ToneMappingOperator.AcesFilmic,
+            "rolloff" => ToneMappingOperator.Rolloff,
+            _ => ToneMappingOperator.None,
+        };
+        _engine.CameraView.SetToneMapping(new ToneMappingRequest(mapping, exposure));
+    }
+
+    private void Bounce(AreaBouncedLight? light)
+    {
+        if (light == _bounced)
+        {
+            return;
+        }
+
+        _bounced = light;
+        _engine.CameraView.SetIndirectLight(light is null ? default : ProbesOf(light));
+    }
+
+    private static IndirectLightRequest ProbesOf(AreaBouncedLight light)
+    {
+        Vector3 min = new((float)light.Min.X, (float)light.Min.Z, (float)light.Min.Y);
+        Vector3 max = new((float)light.Max.X, (float)light.Max.Z, (float)light.Max.Y);
+        return new IndirectLightRequest
+        {
+            Center = (min + max) / 2,
+            Extent = (max - min) / 2,
+            Spacing = (float)light.Spacing,
+            Bounces = (uint)light.Bounces,
+
+            // The even fill stays where the probes are too, and they add to it.
+            Ambient = IndirectAmbient.Floor,
+        };
     }
 
     private void Key(float scale)
@@ -669,7 +728,7 @@ public sealed class SceneLights : IDisposable
 
     // The scene's fill over the rig's hemisphere, as one light.
     private LightRequest Hemisphere(Vector3 skyColor, Vector3 groundColor, float intensity, float rig = 1f) =>
-        new(_hemisphereId, false, 0, new LightDescriptor(
+        new(_fillId, false, 0, new LightDescriptor(
             LightKind.Hemisphere, (RigSky * rig) + (skyColor * intensity), 1f, true, Vector3.Zero, -Vector3.UnitY, false, 0, 0, 0, 0,
             LightShadowIntent.Disabled, 0, 0, false, (RigGround * rig) + (groundColor * intensity)));
 
@@ -728,15 +787,10 @@ public sealed class SceneLights : IDisposable
         }
 
         _plainSkies.Clear();
-        foreach ((ulong _, Light handle) in _stationary)
-        {
-            handle.Dispose();
-        }
-
-        _stationary.Clear();
+        ShowStationaryLights([], 0);
         _carried.Dispose();
         _sun.Dispose();
         _key.Dispose();
-        _hemisphere.Dispose();
+        _fill.Dispose();
     }
 }

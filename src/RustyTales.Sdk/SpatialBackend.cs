@@ -39,6 +39,10 @@ public sealed record SpatialCollisionMesh(
 }
 
 /// <summary>Character controller and spatial session configuration for a continuous 3D area.</summary>
+/// <param name="WalkedApart">
+/// Whether bodies and their routes meet voxels of their own, which the host fills apart from those that shots and lines
+/// of sight meet. Collision meshes are in both.
+/// </param>
 public sealed record SpatialSessionOptions(
     float ChunkSize = 32f,
     float VoxelSize = 0.25f,
@@ -54,7 +58,8 @@ public sealed record SpatialSessionOptions(
     float MaxSpeed = 6f,
     float? GroundAcceleration = null,
     float? GroundBraking = null,
-    float? GroundFriction = null);
+    float? GroundFriction = null,
+    bool WalkedApart = false);
 
 /// <summary>One fixed-step character movement command solved by <see cref="ISpatialSession.ProposeCharacterStep"/>.</summary>
 /// <param name="Along">World units a second that something else, such as a current, takes the character along on top of its own walking. Whoever leaves the ground keeps it until they land.</param>

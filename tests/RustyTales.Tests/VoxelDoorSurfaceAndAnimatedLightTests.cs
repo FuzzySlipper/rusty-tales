@@ -307,23 +307,23 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
     [Fact]
     public void AnimatedLightModes_ValidateAndEvaluateDeterministically()
     {
-        AreaPointLight steady = new("l_steady", Vector3.Zero, "#ffffff", 2.0f, 8f, "steady", 1.0f, 0.35f);
+        AreaLight steady = new("l_steady", Vector3.Zero, "#ffffff", 2.0f, 8f, "steady", 1.0f, 0.35f);
         Assert.Equal(2.0f, SceneLights.EvaluateLightIntensity(steady, 0.0));
         Assert.Equal(2.0f, SceneLights.EvaluateLightIntensity(steady, 12.34));
 
-        AreaPointLight pulse = new("l_pulse", Vector3.Zero, "#44ccff", 2.0f, 8f, "pulse", 1.0f, 0.25f);
+        AreaLight pulse = new("l_pulse", Vector3.Zero, "#44ccff", 2.0f, 8f, "pulse", 1.0f, 0.25f);
         List<float> pulseSamples = Enumerable.Range(0, 20).Select(i => SceneLights.EvaluateLightIntensity(pulse, i * 0.05)).ToList();
         Assert.All(pulseSamples, v => Assert.InRange(v, 0.499f, 2.001f));
         Assert.True(pulseSamples.Max() - pulseSamples.Min() > 1.2f);
         Assert.Equal(pulseSamples[4], SceneLights.EvaluateLightIntensity(pulse, 0.20));
 
-        AreaPointLight strobe = new("l_strobe", Vector3.Zero, "#ff2222", 3.0f, 8f, "strobe", 2.0f, 0.1f);
+        AreaLight strobe = new("l_strobe", Vector3.Zero, "#ff2222", 3.0f, 8f, "strobe", 2.0f, 0.1f);
         List<float> strobeSamples = Enumerable.Range(0, 20).Select(i => SceneLights.EvaluateLightIntensity(strobe, i * 0.05)).ToList();
         Assert.Contains(strobeSamples, v => MathF.Abs(v - 3.0f) < 1e-4f);
         Assert.Contains(strobeSamples, v => MathF.Abs(v - 0.3f) < 1e-4f);
 
-        AreaPointLight flickerA = new("torch_a", Vector3.Zero, "#ffaa44", 2.5f, 8f, "flicker", 1.5f, 0.4f);
-        AreaPointLight flickerB = new("torch_b", Vector3.Zero, "#ffaa44", 2.5f, 8f, "flicker", 1.5f, 0.4f);
+        AreaLight flickerA = new("torch_a", Vector3.Zero, "#ffaa44", 2.5f, 8f, "flicker", 1.5f, 0.4f);
+        AreaLight flickerB = new("torch_b", Vector3.Zero, "#ffaa44", 2.5f, 8f, "flicker", 1.5f, 0.4f);
         List<float> flickerSamples = Enumerable.Range(0, 30).Select(i => SceneLights.EvaluateLightIntensity(flickerA, i * 0.07)).ToList();
         Assert.All(flickerSamples, v => Assert.InRange(v, 0.999f, 2.501f));
         Assert.True(flickerSamples.Max() - flickerSamples.Min() > 0.3f);
@@ -411,13 +411,13 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         Assert.Contains("beacon_1:strobe:#ff1111:on", t2);
         Assert.Contains("flare_1:flicker:#ffdd44:on:dyn", t2);
 
-        IReadOnlyList<AreaPointLight> active = PlaceMeshDomain.ActiveLights(runner, area);
+        IReadOnlyList<AreaLight> active = PlaceMeshDomain.ActiveLights(runner, area);
         Assert.Equal(3, active.Count);
-        AreaPointLight alarm = Assert.Single(active, l => l.Id == "beacon_1");
+        AreaLight alarm = Assert.Single(active, l => l.Id == "beacon_1");
         Assert.Equal("strobe", alarm.Mode);
         Assert.Equal("#ff1111", alarm.Color);
         Assert.Equal(3.0f, alarm.Speed);
-        AreaPointLight flare = Assert.Single(active, l => l.Id == "flare_1");
+        AreaLight flare = Assert.Single(active, l => l.Id == "flare_1");
         Assert.Equal(2.5f, flare.Position.X);
         Assert.Equal(0.6f, flare.Position.Y); // Tales Z -> Engine Y
         Assert.Equal(0.5f, flare.Position.Z); // Tales Y -> Engine Z

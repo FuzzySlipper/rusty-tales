@@ -199,10 +199,22 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "set_door_surface", "door": "red_bulkhead", "surface": "door_open_green", "jamb_surface": "trim_green" }""");
 
+    /// <summary><c>{ "op": "set_voxel_piece", "id": "gate_panel", "piece": "panel_green" }</c>.</summary>
+    public static DefinitionType SetVoxelPieceOp { get; } = new(
+        "set_voxel_piece",
+        "Has a wall piece that an area places by hand (voxels.pieces) show another piece of the area's voxel kit: a lever thrown, a screen gone dark. Its light, if the new piece gives one, keeps the id. Kept in saves.",
+        [
+            new("id", new TextKind(), true, "The piece's id in the area's voxels.pieces."),
+            new("piece", new OrNullKind(new TextKind()), false, "The piece of the kit it shows now, or null for none, which leaves the wall as its style dresses it."),
+            new("reset", new BooleanKind(), false, "If true, it shows again what the area wrote."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to current area)."),
+        ],
+        """{ "op": "set_voxel_piece", "id": "gate_panel", "piece": "panel_green" }""");
+
     /// <summary><c>{ "op": "set_light", "id": "alarm_1", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }</c>.</summary>
     public static DefinitionType SetLightOp { get; } = new(
         "set_light",
-        "Updates an authored area/place_mesh point light or spawns/mutates/removes a dynamic runtime point light (works in voxel, classic, mesh_kit, continuous, and place_mesh areas; persists in saves).",
+        "Updates an authored area/place_mesh light or spawns/mutates/removes a dynamic runtime light (works in voxel, classic, mesh_kit, continuous, and place_mesh areas; persists in saves). A field left out keeps what the light has; the defaults below are a new light's.",
         [
             new("id", new TextKind(), true, "Light ID (existing authored light ID to override, or new ID to spawn a dynamic runtime light)."),
             new("on", new BooleanKind(), false, "Optional explicit enabled flag (true = on, false = off)."),
@@ -213,6 +225,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "Optional animation mode: \"steady\", \"flicker\", \"pulse\", or \"strobe\"."),
             new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0)."),
             new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1)."),
+            .. LightBeam.Fields(),
             new("pos", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] world position in Tales coordinates (moves an existing light or places a new dynamic light)."),
             new("at", new ListKind(new NumberKind(), 2), false, "Optional [x, y] grid cell shorthand placing the light at [x + 0.5, y + 0.5, height]."),
             new("height", new NumberKind(), false, "Optional Z height in world units used with \"at\" (default 0.75)."),
@@ -552,6 +565,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(BoardOperation(WithValue(OperationTypes.SetObjectState, "value", new ScalarKind(), "New value for \"state\", itself rather than an expression (omit to clear).")));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
+        domain.ScriptOperation(new ScriptOperation(SetVoxelPieceOp, ApplySetVoxelPiece));
         domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
         domain.ScriptOperation(new ScriptOperation(AdvanceLevelsOp, ApplyAdvanceLevels));
         domain.ScriptOperation(new ScriptOperation(AwardXpOp, ApplyAwardXp));
@@ -1144,6 +1158,39 @@ public sealed class RpgScriptsDomain : ITalesDomain
         }
     }
 
+    private static void ApplySetVoxelPiece(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = Text(json, "id").Trim();
+        bool reset = json.OptionalBoolean("reset") == true;
+        if (!reset && !json.TryGetProperty("piece", out _))
+        {
+            throw new ScriptValueException("set_voxel_piece needs \"piece\" (a piece of the area's kit, or null for none) or \"reset\".");
+        }
+
+        string? piece = reset ? null : json.OptionalText("piece");
+        if (VoxelKitDomain.ProblemWithPiece(campaign.Rules, area, id, piece) is string problem)
+        {
+            throw new ScriptValueException($"set_voxel_piece: {problem}");
+        }
+
+        Dictionary<string, Dictionary<string, string?>> areas = campaign.Campaign.Features.VoxelPieces;
+        if (!areas.TryGetValue(area.QualifiedId, out Dictionary<string, string?>? pieces))
+        {
+            areas[area.QualifiedId] = pieces = new(StringComparer.Ordinal);
+        }
+
+        if (reset)
+        {
+            pieces.Remove(id);
+        }
+        else
+        {
+            pieces[id] = piece;
+        }
+    }
+
     private static void ApplySetLight(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -1259,6 +1306,11 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
             ov.MinIntensity = val;
         }
+
+        LightBeam beam = LightBeam.Read(json);
+        bool spot = beam.Over(existingSnap?.Beam ?? LightBeam.Plain).IsSpot;
+        LightBeam.Check(json, spot, (field, message) => throw new ScriptValueException($"set_light {field}: {message}"));
+        ov.Beam = beam.Over(ov.Beam);
 
         if (json.TryGetProperty("pos", out JsonElement posEl))
         {

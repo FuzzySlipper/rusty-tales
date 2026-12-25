@@ -526,6 +526,7 @@ public static partial class DefinitionTypes
         new("walls", new TextKind(), false, "The surface this cell's walls wear, instead of the area's."),
         new("floors", new TextKind(), false, "The surface this cell's floor wears, instead of the area's."),
         new("ceilings", new TextKind(), false, "The surface this cell's ceiling wears, instead of the area's."),
+        new("style", new TextKind(), false, "The style of the area's kit that dresses this cell's walls, floor and ceiling, instead of the area's. On a solid cell it dresses the walls the cell shows to the rooms about it, over their own style, and they wear this profile's \"walls\"."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelBrushFieldKind = new(
@@ -542,9 +543,14 @@ public static partial class DefinitionTypes
 
     internal static readonly ObjectKind AreaVoxelBoxFieldKind = new(
     [
-        new("min", new ListKind(new NumberKind(), 3), true, "The box's low corner [east, south, up] in cells' widths from the middle of the prop's cell at its floor."),
+        new("min", new ListKind(new NumberKind(), 3), true, "The box's low corner [east, south, up] in cells' widths from the middle of the prop's cell at its floor. For a prop that hangs from the ceiling, up counts down from there."),
         new("max", new ListKind(new NumberKind(), 3), true, "The box's high corner [east, south, up]."),
         new("surface", new TextKind(), false, "The surface it is made of. Without one the box is cut out of those before it."),
+        new("repeat", new ObjectKind(
+        [
+            new("by", new ListKind(new NumberKind(), 3), true, "The step [east, south, up] from each box to the next, in cells' widths."),
+            new("times", new IntegerKind(), true, "How many boxes there are, with the first."),
+        ]), false, "Stands the box more than once: a ladder's rungs, a crate's slats."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelsFieldKind = new(
@@ -555,6 +561,17 @@ public static partial class DefinitionTypes
         new("ceilings", new TextKind(), false, "The surface ceilings wear underneath. Defaults to the walls'."),
         new("inside", new TextKind(), false, "The surface of what walls and other solid parts are made of behind their faces, seen where a breakable area is broken open. Defaults to each part's own surface."),
         new("doors", new TextKind(), false, "The surface a closed door wears. Defaults to the walls'."),
+        new("kit", new ReferenceKind("voxel_kit"), false, "The voxel kit whose styles dress the area in relief: panels, vents, pipes and frames made of voxels, laid by rules. Its pieces are drawn at the area's resolution times its detail, or at a whole fraction of it."),
+        new("style", new TextKind(), false, "The style of the kit that dresses every cell whose profile names no other. Without one only those cells are dressed."),
+        new("pieces", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), true, "The piece's name in this area, for scripts."),
+            new("piece", new TextKind(), true, "The kit's piece."),
+            new("at", new ListKind(new IntegerKind(), 2), true, "The cell [x, y] whose wall it is on."),
+            new("wall", new EnumKind(Campaigns.Facings.Names), true, "The side of the cell the wall is on."),
+            new("height", new IntegerKind(), false, "Its lowest row, in the kit's voxels above the floor. Defaults to 0."),
+            new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the piece is shot away or has fallen. In a breakable area, as the game shows it."),
+        ])), false, "Single pieces of the kit put on walls by hand. Each stands free: no insert and no rib of the style goes where it hangs, and bands end at it. set_voxel_piece changes one in play."),
         new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
         new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
         new("detail", new IntegerKind(), false, "Splits every authored voxel into this many a side, for finer cubes. Defaults to 1. Heights, wall_thickness and radius_voxels stay in authored voxels, so changing it restates nothing."),
@@ -562,7 +579,7 @@ public static partial class DefinitionTypes
         new("eye_height", new NumberKind(), false, "The first-person eye above the floor, in metres. Defaults to half a cell."),
         new("wall_thickness", new IntegerKind(), false, "Voxels an edge wall on the map reaches into each cell it bounds. Defaults to 1."),
         new("door_height", new IntegerKind(), false, "Voxels a door stands; wall fills above it. Defaults to three quarters of the ceiling. An opened door stands as an arch."),
-        new("door_motion", new EnumKind(["swing", "slide", "none"]), false, "How voxel map doors animate when opened: \"swing\" (default: hinged 90° swing into the jamb), \"slide\" (slides into the adjacent wall pocket), or \"none\" (hides when open). Doors can also be driven directly from TypeScript via tween_object."),
+        new("door_motion", new EnumKind(["swing", "slide", "lift", "none"]), false, "How voxel map doors animate when opened: \"swing\" (default: hinged 90° swing into the jamb), \"slide\" (slides into the adjacent wall pocket), \"lift\" (rises into the wall over it), or \"none\" (hides when open). Doors can also be driven directly from TypeScript via tween_object."),
         new("surface_mode", new EnumKind(Campaigns.AreaVoxels.SurfaceModeNames), false, "Default voxel surfacing mode for the area: \"greedy_cubes\" (default crisp cube faces), \"dual_contouring\" (reconstructed smooth/sharp surfaces that preserve corners and support density sculpting), or \"marching_cubes\". Individual surfaces in the surface_set can override their own surface_mode to mix crisp architecture with organic rock."),
         new("vertex_occlusion", new NumberKind(), false, "Ambient vertex occlusion strength on reconstructed voxel surfaces (0..1; defaults to 0, off)."),
         new("brushes", new ListKind(AreaVoxelBrushFieldKind), false, "Static signed-density brushes (sphere or box add/subtract/smooth/paint) applied in order over the area's voxels on load to sculpt organic caves, rounded arches, mounds, and surface blends."),
@@ -575,6 +592,7 @@ public static partial class DefinitionTypes
             new("shape", new TextKind(), true, "The prop's name in prop_shapes."),
             new("at", new ListKind(new IntegerKind(), 2), true, "The cell it stands in, on its floor."),
             new("turn", new IntegerKind(), false, "Quarter turns clockwise. Defaults to 0."),
+            new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (the default) stands the prop on its cell's floor; \"ceiling\" hangs it from the cell's ceiling, and its boxes' heights count down from there."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
         ])), false, "Where the area's voxel props stand."),
     ]);
@@ -705,6 +723,9 @@ public static partial class DefinitionTypes
         new("los", new BooleanKind(), false, "If true, enables tile-based overhead line-of-sight visibility using tile blocks_sight flags and map walls."),
         new("sun", AreaSunFieldKind, false, "Optional sun (or moon): a directional light, placed by the hour of the day or by a fixed direction, that may cast shadows."),
         new("carried", AreaCarriedLightFieldKind, false, "Optional light the party carries at its eye (a torch or lantern): its color, strength, reach, falloff and shadows, and when it is lit. Without it the party carries a plain warm torch in first-person areas without open daylight, and in overhead areas while a member carries a light."),
+        new("bounced", Domains.AreaBouncedLight.FieldKind, false, "Optional bounced light: what the area's lamps, sun, sky and glowing surfaces throw back from its walls and floors lights the rest of it. The scene's own fill then stands down to a plain, even one of ambient in its tint, so a low ambient lets the lamps do the work. For \"voxels\", \"edge_walls\" and place_mesh areas, and continuous ones with bounds. A light that moves is followed up to two seconds late: among bright lamps the party may do better without its plain torch (\"carried\": { \"when\": \"false\" })."),
+        new("exposure", new NumberKind(), false, "What the picture's brightness is multiplied by (above 0; 1 leaves it as it is). Without it the picture follows the ambient: 0.14 + 0.86 x ambient."),
+        new("tone_mapping", new EnumKind(["none", "neutral", "aces", "rolloff"]), false, "How light brighter than the screen can show is brought into it: \"none\" (the default) clips it to white, \"neutral\" compresses only the highlights and keeps colors true, \"aces\" adds film-like contrast and rolls highlights off to white, \"rolloff\" changes only what is near white and keeps its color. Choose it before tuning lights: the same ones read differently under each."),
     ]);
 
 
@@ -1093,7 +1114,7 @@ public static partial class DefinitionTypes
                 new("surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this door leaf instead of voxels.doors (for example keycard-coded, exit, or secret doors)."),
                 new("jamb_surface", new TextKind(), false, "With renderer \"voxels\": optional surface name in voxels.surfaces rendered on this doorway's arch lintel and flanking jamb posts so special/locked doorways telegraph down a corridor."),
             ])), false, "Locked door declarations. Each one names a DD map edge and at least one key, pick, force or event mechanism when locked."),
-            new("lights", new ListKind(Domains.PlaceMeshDomain.LightFieldKind), false, "Optional distance-budgeted stationary point lights in this area (supported in voxel, classic, mesh_kit, continuous, and place_mesh areas, with optional steady/flicker/pulse/strobe animation and runtime TS set_light control)."),
+            new("lights", new ListKind(Domains.PlaceMeshDomain.LightFieldKind), false, "Optional stationary lights in this area, point lights and spots (supported in voxel, classic, mesh_kit, continuous, and place_mesh areas, with optional steady/flicker/pulse/strobe animation and runtime TS set_light control)."),
             new("edges", new ListKind(new ObjectKind(
             [
                 new("id", new TextKind(), true, "Unique edge ID within this area, referenced by set_walls and area.edge.<id> / area.edge_open.<id> expressions."),
@@ -1123,16 +1144,30 @@ public static partial class DefinitionTypes
           ],
           "doors": [ { "id": "gate", "at": [1, 0], "facing": "south", "key": "classic:key" } ],
           "cells": [ { "at": [1, 1], "event": "gate", "once": true } ],
-          "lighting": { "ambient": "0.4", "carried": { "color": "#ffc68a", "range": 5, "decay": 1.6 } },
+          "lighting": {
+            "ambient": "0.4",
+            "bounced": { "spacing": 0.5, "bounces": 3 },
+            "exposure": 1.6,
+            "tone_mapping": "aces",
+            "carried": { "color": "#ffc68a", "range": 5, "decay": 1.6 }
+          },
+          "lights": [
+            { "id": "lamp", "pos": [0.5, 0.5, 0.9], "color": "#ffebcf", "intensity": 8, "range": 5, "kind": "spot", "angle": 150, "softness": 0.8, "shadows": true }
+          ],
           "entries": { "start": { "at": [0, 0], "facing": "east" } }
         }
         """);
 
     internal static readonly ObjectKind CampaignRenderingFieldKind = new(
     [
-        new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
-        new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a point light takes 6, a sun 4)."),
+        new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light, an area's lamp or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
+        new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a spot takes 1, a sun 4, a point light 6)."),
+        new("steady_sun_shadows", new BooleanKind(), false, "If true, a sun's shadows hold still on the world while the camera turns and moves, instead of being fitted anew to each view (defaults to false)."),
+        new("gpu_culling", new BooleanKind(), false, "If true, the graphics card finds out which parts are in view, and the processor needn't list them anew whenever the camera moves: worth trying for areas of thousands of parts, such as halls of small voxels, though it helps some machines and not others (defaults to false)."),
         new("ambient_occlusion", new EnumKind(["off", "screen_space"]), false, "Ambient occlusion darkening creases and corners (defaults to off)."),
+        new("ambient_occlusion_strength", new NumberKind(), false, "How dark ambient occlusion makes a crease (>= 0; defaults to 1)."),
+        new("ambient_occlusion_radius", new NumberKind(), false, "How far ambient occlusion looks for what closes a crease in, in world units, a cell being 1 wide (> 0; defaults to 0.75)."),
+        new("antialiasing", new EnumKind(["off", "msaa", "temporal"]), false, "How edges are smoothed: \"msaa\" (the default) smooths the edges of shapes, \"temporal\" gathers fine detail and glints over several frames too, \"off\" leaves them jagged."),
         new("cursor", new EnumKind(["unlocked", "confined"]), false, "The mouse cursor while playing: \"unlocked\" (the default) moves freely in and out of the window; \"confined\" keeps it inside the game window."),
     ]);
 
@@ -1199,7 +1234,7 @@ public static partial class DefinitionTypes
                 new("event", new ReferenceKind("event"), false, "Optional event to open immediately on return (for example a tavern event to assemble a rescue party)."),
                 new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
-            new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
+            new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion, antialiasing), applied as the game's defaults when it starts; a player's own video options win."),
             new("atmosphere", AreaAtmosphereFieldKind, false, "Optional default environmental FX atmosphere (distance fog, bloom, wind, precipitation, ambient fx, ambient audio) inherited by areas that do not override each sub-block. Areas with continuous.indoor: true skip inherited fog/wind/precipitation unless they author their own; fog.mode: \"off\" disables inherited fog on any area."),
             new("camera", new ObjectKind(
             [
@@ -1319,7 +1354,7 @@ public static partial class DefinitionTypes
           "name": "The Crypt",
           "start": { "area": "hall", "entry": "start" },
           "party": { "min": 1, "max": 6 },
-          "rendering": { "shadows": true, "shadow_budget": 24 },
+          "rendering": { "shadows": true, "shadow_budget": 24, "ambient_occlusion": "screen_space", "antialiasing": "temporal" },
           "codex": [
             {
               "id": "crypt_quest",

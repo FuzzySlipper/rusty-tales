@@ -172,23 +172,25 @@ through `UpdateStaticMeshMaterialFactors`, unless they `keep_colors`. The
 colours in play, and they are saved with the character.
 
 `voxels` (`VoxelAreaRenderer.cs`, ported from Rusty Rifles' dungeon scene)
-builds an area from voxels over its map: `VoxelArchitecture` (plain C#)
-turns the map's edges into walls `wall_thickness` voxels into each cell,
-with posts where walls meet, doors to `door_height` and arches when they
-open, and each cell's floor and ceiling at the heights its profile in the
-area's `voxels` block gives (`AreaVoxels` in Core: open, solid rock, a slope
-or a diagonal, at floor and ceiling heights in voxels, the shapes
-Underworld's tiles need). The voxels live in an Engine spatial session,
-edited by difference when a door opens or a secret is found, and show
-through a retained directional voxel scene: each distinct block (the
-surface on its sides, and on its top or bottom when a floor or ceiling) is
-one material slot, faced with `VoxelSurfaceMaterials`, an authored catalog of
-a `surface_set`'s surfaces repeating every `size` metres. The area is laid out
-one world unit a cell like every other; `cell_size` turns its metre-valued
-fields (eye height, surface sizes) into cells. The voxels are presentation:
-the map still says where the party may go, and `tales play` never builds
-them. `detail` splits every authored voxel for finer cubes; heights and
-radii stay in authored voxels.
+builds an area from voxels over its map: `VoxelArchitecture` (plain C#) turns
+the map's edges into walls `wall_thickness` voxels into each cell, with posts
+where walls meet, doors to `door_height` and arches when they open, and each
+cell's floor and ceiling at the heights its profile in the area's `voxels`
+block gives (`AreaVoxels` in Core: open, solid rock, a slope or a diagonal, at
+floor and ceiling heights in voxels, the shapes Underworld's tiles need). The
+voxels live in an Engine spatial session, edited by difference when a secret
+is found, a door's jambs change or a wall piece shows another: `VoxelPlan`
+compares what the area was built from with what it is now, and only the cells
+about a change are built anew, unless that is most of them. They show through
+a retained directional voxel scene: each distinct block (the surface on its
+sides, and on its top or bottom when a floor or ceiling) is one material slot,
+faced with `VoxelSurfaceMaterials`, an authored catalog of a `surface_set`'s
+surfaces repeating every `size` metres. The area is laid out one world unit a
+cell like every other; `cell_size` turns its metre-valued fields (eye height,
+surface sizes) into cells. The voxels are presentation: the map still says
+where the party may go, and `tales play` never builds them. `detail` splits
+every authored voxel for finer cubes; heights and radii stay in authored
+voxels.
 
 With `breakable` the voxels are the walls. They stand in the area's own
 collision session, so bodies, shots, sight and navigation go through a hole
@@ -199,8 +201,43 @@ lands at an angle stays a body. Floors, ceilings and the outer cells never
 break. `inside` is what solid parts are made of behind their faces. `props`
 are boxes of voxels too, and one tells the game when less than half of it
 stands: its `on_break` event runs once (`VoxelDomain`, step `voxels.props`).
+A prop is one box or one of the area's `prop_shapes`, built from several, with
+parts cut out of it.
 The features section saves the cuts, what fell and the props that broke, the
 cuts and falls as runs (`VoxelRuns`).
+
+A `voxel_kit` dresses such an area in relief: panels, ribs, vents, lamps,
+door frames and doors, floors and ceilings, all made of the area's own
+voxels. Its *pieces* are small drawings in depth (rows of characters, and a
+legend of layers cut into the face or set out of it), and its *styles* are
+rules that lay them: bands along a wall, ribs between bays, panels
+everywhere, inserts `every` so many cells, and what frames a doorway and
+hangs in it as its leaf (`VoxelLeaves`, which swings or lifts). An area names
+`kit` and `style`, a profile may name another style, and `voxels.pieces` puts
+single pieces on walls by hand: the rules leave them free. A generator puts
+pieces beside its features (`emit.voxels.feature_pieces`), so hand-made and
+generated areas are dressed alike.
+`VoxelKit` reads the kit, `VoxelDressing` (both Core, from the map alone)
+finds the straight walls and decides which piece goes where, and
+`VoxelRelief` lays them into the field before it is meshed: relief is cut
+and stacked, not drawn on. Where a piece has no room, or a found secret or a
+script changed the wall, the wall stays plain there. A piece may give light
+(`light`), which joins the area's stationary lights and goes out when the
+voxel it shines from is shot away; what still stands of the lamp then turns
+into what `light.spent` says, a tube into dark glass. `set_voxel_piece` swaps
+a piece by its `id`, and the `voxel_pieces` query finds them. `VoxelKitDomain`
+checks that an area has the surfaces, the depth and the headroom its styles
+need.
+
+A surface with `tones` gives every voxel a shade of its own (`VoxelTones`,
+drawn by `modules/voxel_tones.wgsl`): by voxel, by patches of a few and by
+whole stretches, with grime in the corners. The shade goes with the voxel, so
+a piece that breaks off keeps it and faces of one surface still merge.
+
+Bodies don't meet relief. A dressed breakable area holds two collision
+sessions: the shown one takes shots, sight and falling pieces, and a plain
+one (`VoxelWalked`: the walls without their dressing, with the same holes)
+takes steps, sweeps and navigation, so nobody catches on a rivet.
 
 The game owns this field, not Core. Falling pieces need the Engine's
 physics, which `tales play` doesn't have, so there a breakable area's map
@@ -348,16 +385,35 @@ sprite whose paused playback holds the views, with the view chosen from where
 
 Tales owns every world light: the Game sets
 `RustyEngineProductDefaultWorldLights` to `disabled`, and
-`Scene/SceneLights.cs` keeps the scene's four (a hemisphere fill, a key
-light, a sun and the light the party carries) from what
+`Scene/SceneLights.cs` keeps the scene's own four (a fill, a key light, a
+sun and the light the party carries) from what
 `CampaignRunner.EvaluateLighting` and `EvaluateSky` read out of an area's
-`lighting` and `sky`:
+`lighting` and `sky`, and the area's stationary lights from
+`PlaceMeshDomain.ActiveLights` and `MeshKitDomain.ActiveLights`:
 
 - the fill and exposure from `ambient` and `tint`, over a copy of the
   Engine's neutral rig (its hemisphere and its key from above), so an area
   that authors no lighting looks as it did under the Engine's default lights;
   where an area authors lighting the rig follows its ambient, and under a sun
   the fill keeps the sky's share and the sun replaces the key;
+- the bounced light (`AreaBouncedLight`) from `lighting.bounced`: the
+  Engine's probe volume over the box the area fills (its map and the heights
+  of its cells for `voxels` and `edge_walls`, a place_mesh's geometry, else
+  `continuous.bounds`), checked at load against the probes the Engine keeps in
+  one. It would drown in the rig, so with it the key is out and the fill an
+  even `Ambient` light, and it goes with the scene;
+- `lighting.exposure` and `lighting.tone_mapping` in place of the exposure
+  that follows the ambient, and no curve;
+- the stationary lights: an area's `lights` and `place_mesh.lights`, a
+  generator's `emit.lights` (which can hang them under their own cell's
+  ceiling), a mesh kit piece's, and those `set_light` changes or adds. How one
+  shines is its `LightBeam`: to every side or, as a spot, one way in a cone,
+  its falloff and its shadow. Each keeps its Engine light, under its own ID,
+  for as long as it is shown, and is sent only when it changes: a light that
+  took over another's handle would have the Engine draw its shadow and bake
+  the bounced light again. All of an area's lights are shown, except where the
+  renderer reports that it draws without clustered lighting and so goes
+  through every light at every pixel: then the nearest 40;
 - the sun (`AreaSun`) from `lighting.sun`, placed by `time` (the hour, an
   expression, so day and night follow whatever the campaign counts) or by a
   fixed `direction`;
@@ -369,13 +425,14 @@ light, a sun and the light the party carries) from what
   (`SetSkyLight`).
 
 Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
-`atmosphere`; `VoxelFlows` hands the `rain` in it to the rooms), and placed
-lights are FX and prefab light layers. Any of
+`atmosphere`; `VoxelFlows` hands the `rain` in it to the rooms), and FX and
+prefabs have light layers of their own. Any of
 these lights casts shadows when it says `shadows`, and only while the
 renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
-`rendering` (shadows, their budget, ambient occlusion) through
-`RendererSettings.Set` when a campaign opens, and turns them off without
-one. The player's choices in the Engine video options panel, mounted in the
+`rendering` (shadows, GPU culling, ambient occlusion, antialiasing) through
+`RendererSettings.Set` when a campaign opens, over what the game itself asked
+for before, which is what holds again without a campaign and where one says
+nothing. The player's choices in the Engine video options panel, mounted in the
 UI's settings, apply over these; the UI sets the campaign's `cursor` with
 `context.ui.setCursorMode`.
 
@@ -569,7 +626,9 @@ over creatures, objects, items, actors and tiles, the derived cross-area
 `EquipmentDomain`, `HotbarDomain` (persistent per-member and shared interactive
 hotbar bindings + generalized `ui-drop` drag-and-drop dispatch and `ui.drop`
 script hooks), `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
-`surface_set` type and the checks on an area's `voxels` block), `FlowsDomain`
+`surface_set` type and the checks on an area's `voxels` block),
+`VoxelKitDomain` (the `voxel_kit` type, the checks on the areas that wear one,
+and the lights its pieces give), `FlowsDomain`
 (an area's `flows`: its smoke, water, fire, charges and shocks, and what they do
 to sight, walking and whoever they come to),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
@@ -579,8 +638,8 @@ block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
 `PlaceMeshDomain` (the `place_mesh` area renderer kind, binary `PRMESH02` / inline
 multi-part 3D geometry composable onto `terrain` heightfields via `PlaceMeshOverlay`,
 animated sliding doors, which wait rather than move onto the party or a tactical body and carry whoever stands on them up and down, synced with Engine `ApplyCollisionResidency` and
-`CharacterMeshInstance`, event-addressable switchable face groups, distance-budgeted
-stationary point lights in `SceneLights`, and 3D world trigger volumes with costed
+`CharacterMeshInstance`, event-addressable switchable face groups, an area's stationary
+lights (point lights and spots, `LightBeam`), and 3D world trigger volumes with costed
 `travel`),
 `ContinuousWorldDomain` (continuous 3D spatial areas over `ISpatialBackend`,
 `continuous_position` save section, `continuous` area renderer kind, free-look

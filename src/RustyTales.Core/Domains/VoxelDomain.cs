@@ -31,6 +31,26 @@ public sealed class VoxelDomain : ITalesDomain
         new("face", new EnumKind(["north", "east", "south", "west"]), true, "Wall side of cell `at` the entity is mounted against (\"north\", \"east\", \"south\", or \"west\")."),
     ]);
 
+    /// <summary>How the voxels of a surface differ from each other.</summary>
+    private static readonly ObjectKind TonesKind = new(
+    [
+        new("cube", new NumberKind(), false, "How far tone varies from voxel to voxel, 0 to 1. Defaults to 0.12."),
+        new("patch", new NumberKind(), false, "How far it varies between patches of a few voxels. Defaults to 0.1."),
+        new("patch_size", new ListKind(new IntegerKind(), 2), false, "[width, height] of a patch in voxels. Defaults to [3, 1]."),
+        new("stretch", new NumberKind(), false, "How far it varies over whole stretches. Defaults to 0.2."),
+        new("stretch_size", new NumberKind(), false, "How long a stretch is in voxels. Defaults to 40."),
+        new("grain", new NumberKind(), false, "How far it varies inside a voxel, seen from close by. Defaults to 0.1."),
+        new("dark", new TextKind(), false, "What dark voxels lean to. Defaults to a cool white, #e6e8f4."),
+        new("light", new TextKind(), false, "What light voxels lean to. Defaults to a warm white, #fff6e4."),
+        new("grime", new TextKind(), false, "What gathers in corners. Defaults to #1c1712."),
+        new("grime_amount", new NumberKind(), false, "How much of it, 0 to 1. Defaults to 0.55. Corners are dark only in an area with \"vertex_occlusion\"."),
+        new("odd", new TextKind(), false, "The colour of single odd voxels: rust, moss, ore."),
+        new("odd_share", new NumberKind(), false, "The share of the voxels that are odd, 0 to 1. Defaults to 0."),
+        new("odd_clump", new NumberKind(), false, "How far they keep together, 0 (scattered) to 1 (in patches). Defaults to 1."),
+        new("flicker", new NumberKind(), false, "How far a glow wavers from voxel to voxel, 0 to 1. Defaults to 0."),
+        new("flicker_speed", new NumberKind(), false, "How fast it wavers. Defaults to 1."),
+    ]);
+
     public static DefinitionType SurfaceSet { get; } = new(
         "surface_set",
         "Named surfaces a voxel area's faces or a terrain's grounds are textured with: each a picture repeated across the faces it covers, at a size in metres, with a tint, roughness and glow. "
@@ -52,6 +72,11 @@ public sealed class VoxelDomain : ITalesDomain
                 new("color", new TextKind(), false, "#rgb or #rrggbb the texture is multiplied by. Defaults to white."),
                 new("roughness", new NumberKind(), false, "From 0 (polished) to 1 (matte). Defaults to 0.9."),
                 new("glow", new TextKind(), false, "#rgb or #rrggbb light the surface gives off itself, unlit by anything. Defaults to none."),
+                new("glow_strength", new NumberKind(), false, "How bright \"glow\" is, 1 as the screen shows the colour and more for what lights up. Defaults to 1. Only with \"tones\"."),
+                new("glow_picture", new BooleanKind(), false, "Whether the texture glows in its own colours, times \"glow\": a screen, a lamp's glass. Defaults to false. Only with \"tones\"."),
+                new("metalness", new NumberKind(), false, "From 0 (paint, stone, wood) to 1 (bare metal). Defaults to 0. Only with \"tones\"."),
+                new("tones", TonesKind, false, "Gives every voxel of the surface a tone of its own, so that a wall reads as cubes though its texture is quiet, and gathers grime in its corners. Colours here and the surface's own are as a screen shows them. {} takes every default."),
+                new("worn", new TextKind(), false, "Another surface of this set that outer edges of this one wear to here and there, where a voxel is open on two sides."),
                 new("surface_mode", new EnumKind(AreaVoxels.SurfaceModeNames), false, "Optional per-surface voxel surfacing mode override: \"greedy_cubes\", \"dual_contouring\", or \"marching_cubes\". Lets one area mix crisp cube masonry with organic dual-contoured rock."),
                 new("placement", new EnumKind(AreaVoxels.VertexPlacementNames), false, "For reconstructed voxel surfaces (dual_contouring / marching_cubes): how each surface cell places its vertex — \"sharp\" (default: keeps corners and edges), \"smooth\" (rounded/organic), or \"blocky\" (snapped to voxel faces)."),
                 new("crease_angle", new NumberKind(), false, "For reconstructed voxel surfaces: dihedral angle in degrees (0..180, default 180) beyond which faces shade flat; 0 shades every facet flat, 180 everything smooth."),
@@ -63,6 +88,9 @@ public sealed class VoxelDomain : ITalesDomain
     public string Id => "voxels";
 
     public string Description => "Voxel areas: the voxels area renderer kind and the surface sets its faces are textured with.";
+
+    /// <summary>How often one box of a prop may stand: more would be a mistake in the data.</summary>
+    private const int MostRepeats = 64;
 
     public void Register(DomainRegistration domain)
     {
@@ -80,7 +108,7 @@ public sealed class VoxelDomain : ITalesDomain
             + "No ceiling under a \"sky\". The camera and figures stand on each cell's floor."));
     }
 
-    /// <summary>Runs the events of the props the host saw break since the last step, each once.</summary>
+    /// <summary>Runs the events of the props and wall pieces the host saw break since the last step, each once.</summary>
     private static void BreakProps(CampaignContext context)
     {
         FeatureState features = context.Campaign.Features;
@@ -89,13 +117,16 @@ public sealed class VoxelDomain : ITalesDomain
             return;
         }
 
-        (Definition Area, int Prop)[] broken = [.. features.PropsToBreak];
+        (Definition Area, string List, int Index)[] broken = [.. features.PropsToBreak];
         features.PropsToBreak.Clear();
-        foreach ((Definition area, int prop) in broken)
+        foreach ((Definition area, string list, int index) in broken)
         {
-            JsonElement at = area.Json.GetProperty("voxels").GetProperty("props")[prop].GetProperty("at");
-            if (features.BrokenProps.Add(context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32()))
-                && context.Rules.TryReference(area, $"$.voxels.props[{prop}].on_break") is Definition onBreak)
+            JsonElement entry = area.Json.GetProperty("voxels").GetProperty(list)[index];
+            JsonElement at = entry.GetProperty("at");
+            string key = entry.TryGetProperty("id", out JsonElement id)
+                ? BoardObjects.KeyOf(area.QualifiedId, id.GetString()!)
+                : context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32());
+            if (features.BrokenProps.Add(key) && context.Rules.TryReference(area, $"$.voxels.{list}[{index}].on_break") is Definition onBreak)
             {
                 context.RunChain(onBreak);
             }
@@ -146,6 +177,36 @@ public sealed class VoxelDomain : ITalesDomain
                 report($"{path}.triplanar_sharpness", "triplanar_sharpness must be 1 or more.");
             }
 
+            if (surface.Value.TryGetProperty("metalness", out JsonElement metalness) && metalness.GetDouble() is < 0 or > 1)
+            {
+                report($"{path}.metalness", "metalness runs from 0 (paint, stone, wood) to 1 (bare metal).");
+            }
+
+            if (surface.Value.TryGetProperty("glow_strength", out JsonElement strength) && strength.GetDouble() < 0)
+            {
+                report($"{path}.glow_strength", "glow_strength must be 0 or more.");
+            }
+
+            if (surface.Value.TryGetProperty("worn", out JsonElement worn) && !surfaces.TryGetProperty(worn.GetString()!, out _))
+            {
+                report($"{path}.worn", $"'{worn.GetString()}' is not a surface of this set, which has {string.Join(", ", surfaces.EnumerateObject().Select(other => other.Name).Order(StringComparer.Ordinal))}.");
+            }
+
+            if (surface.Value.TryGetProperty("tones", out JsonElement tones))
+            {
+                CheckTones(tones, $"{path}.tones", report);
+            }
+            else
+            {
+                foreach (string field in new[] { "metalness", "glow_strength", "glow_picture" })
+                {
+                    if (surface.Value.TryGetProperty(field, out _))
+                    {
+                        report($"{path}.{field}", $"Only a surface with \"tones\" reads \"{field}\". Add \"tones\": {{}}, or remove it.");
+                    }
+                }
+            }
+
             if (surface.Value.TryGetProperty("crease_angle", out JsonElement crease) && crease.GetDouble() is < 0 or > 180)
             {
                 report($"{path}.crease_angle", "crease_angle runs from 0 (every facet flat) to 180 (everything smooth).");
@@ -154,6 +215,38 @@ public sealed class VoxelDomain : ITalesDomain
             if (surface.Value.TryGetProperty("vertex_roughness", out JsonElement vr) && vr.GetDouble() is < 0 or > 0.5)
             {
                 report($"{path}.vertex_roughness", "vertex_roughness runs from 0 (none) to 0.5 (half a voxel).");
+            }
+        }
+    }
+
+    private static void CheckTones(JsonElement tones, string path, Action<string, string> report)
+    {
+        foreach (string field in new[] { "cube", "patch", "stretch", "grain", "grime_amount", "odd_share", "odd_clump", "flicker" })
+        {
+            if (tones.TryGetProperty(field, out JsonElement amount) && amount.GetDouble() is < 0 or > 1)
+            {
+                report($"{path}.{field}", $"{field} runs from 0 to 1.");
+            }
+        }
+
+        foreach (string field in new[] { "dark", "light", "grime", "odd" })
+        {
+            if (tones.TryGetProperty(field, out JsonElement color) && !IsColor(color.GetString()!))
+            {
+                report($"{path}.{field}", $"'{color.GetString()}' is not a colour; write #rgb or #rrggbb.");
+            }
+        }
+
+        if (tones.TryGetProperty("patch_size", out JsonElement patch) && patch.EnumerateArray().Any(side => side.GetInt32() < 1))
+        {
+            report($"{path}.patch_size", "A patch's size is [width, height] in voxels, both at least 1.");
+        }
+
+        foreach (string field in new[] { "stretch_size", "flicker_speed" })
+        {
+            if (tones.TryGetProperty(field, out JsonElement size) && size.GetDouble() <= 0)
+            {
+                report($"{path}.{field}", $"{field} is above 0.");
             }
         }
     }
@@ -212,7 +305,17 @@ public sealed class VoxelDomain : ITalesDomain
             }
 
             Definition surfaceSet = (Definition)definitions.Reference(area, "$.voxels.surfaces");
-            CheckVoxels(area, voxels, map, surfaceSet, Problem);
+            bool sound = true;
+            CheckVoxels(area, voxels, map, surfaceSet, (path, message) =>
+            {
+                sound = false;
+                Problem(path, message);
+            });
+            if (sound)
+            {
+                Definition? kit = voxels.TryGetProperty("kit", out _) ? (Definition)definitions.Reference(area, "$.voxels.kit") : null;
+                VoxelKitDomain.CheckArea(area, voxels, map, surfaceSet, kit, Problem);
+            }
         }
     }
 
@@ -244,6 +347,25 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
+        HashSet<string> shapes = new(StringComparer.Ordinal);
+        if (voxels.TryGetProperty("prop_shapes", out JsonElement propShapes))
+        {
+            foreach (JsonProperty shape in propShapes.EnumerateObject())
+            {
+                shapes.Add(shape.Name);
+                int boxIndex = 0;
+                foreach (JsonElement box in shape.Value.EnumerateArray())
+                {
+                    string boxPath = $"$.voxels.prop_shapes.{shape.Name}[{boxIndex++}]";
+                    Surface(box, "surface", boxPath);
+                    if (box.TryGetProperty("repeat", out JsonElement repeat) && repeat.GetProperty("times").GetInt32() is < 1 or > MostRepeats)
+                    {
+                        problem($"{boxPath}.repeat.times", $"times is how many boxes there are, with the first: 1 to {MostRepeats}.");
+                    }
+                }
+            }
+        }
+
         if (voxels.TryGetProperty("props", out JsonElement props))
         {
             HashSet<(int X, int Y)> telling = [];
@@ -251,6 +373,21 @@ public sealed class VoxelDomain : ITalesDomain
             foreach (JsonElement prop in props.EnumerateArray())
             {
                 JsonElement at = prop.GetProperty("at");
+                if (!shapes.Contains(prop.GetProperty("shape").GetString()!))
+                {
+                    problem($"$.voxels.props[{propIndex}].shape", $"'{prop.GetProperty("shape").GetString()}' is not one of this area's prop_shapes{(shapes.Count == 0 ? "" : $", which are {string.Join(", ", shapes.Order(StringComparer.Ordinal))}")}.");
+                }
+
+                if (!map.Contains(at[0].GetInt32(), at[1].GetInt32()))
+                {
+                    problem($"$.voxels.props[{propIndex}].at", $"[{at[0].GetInt32()}, {at[1].GetInt32()}] is outside the map, which is {map.Width} by {map.Height}.");
+                }
+
+                if (prop.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
+                {
+                    problem($"$.voxels.props[{propIndex}].anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
+                }
+
                 if (prop.TryGetProperty("on_break", out _) && !telling.Add((at[0].GetInt32(), at[1].GetInt32())))
                 {
                     problem($"$.voxels.props[{propIndex}].on_break", $"Another prop in cell [{at[0].GetInt32()}, {at[1].GetInt32()}] has an on_break event, and a save knows a broken prop by its cell, so only one of them would run. Move one of the props to another cell, or run both effects from one event.");

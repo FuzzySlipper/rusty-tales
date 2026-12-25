@@ -145,8 +145,11 @@ public static class AreaBuildKey
                 .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => $"{entry.Key}={entry.Value.JambSurface}"))
             : "";
+        string piecesKey = state.Features.VoxelPieces.TryGetValue(area.QualifiedId, out Dictionary<string, string?>? pieces)
+            ? string.Join(',', pieces.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => $"{entry.Key}={entry.Value}"))
+            : "";
         string presKey = AreaPresentation.CacheKey(state, area);
-        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{jambOverridesKey}@{presKey}";
+        return $"{AreaIdentity(set, runner, area)}@{piecesKey}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{edgeOverridesKey}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{jambOverridesKey}@{presKey}";
     }
 }
 
@@ -164,6 +167,9 @@ public static class SceneArtExtensions
 
     public static RenderResource? LinearRepeatingTextureFor(this SceneArt art, ModuleSet set, Definition asset) =>
         art.LinearRepeatingTextureFor(new ModuleSetResources(set), asset);
+
+    public static RenderResource? PixelTextureFor(this SceneArt art, ModuleSet set, Definition asset) =>
+        art.PixelTextureFor(new ModuleSetResources(set), asset);
 
     public static string? ContentHashOf(this SceneArt art, ModuleSet set, Definition asset) =>
         art.ContentHashOf(new ModuleSetResources(set), asset);

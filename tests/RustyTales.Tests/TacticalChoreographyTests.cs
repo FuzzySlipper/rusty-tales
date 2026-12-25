@@ -144,6 +144,8 @@ public sealed class TacticalChoreographyTests
             Content = new Dictionary<string, ReadOnlyMemory<byte>>
             {
                 ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(ModulesRoot, "vdtm.wgsl")),
+                // The ossuary, where the way down begins, has walls whose voxels differ in tone.
+                ["voxel_tones.wgsl"] = File.ReadAllBytes(Path.Combine(ModulesRoot, "voxel_tones.wgsl")),
             },
         });
         host.Call(engine =>

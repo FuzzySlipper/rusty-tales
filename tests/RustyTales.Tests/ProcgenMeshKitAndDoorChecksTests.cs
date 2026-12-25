@@ -48,7 +48,7 @@ public sealed class ProcgenMeshKitAndDoorChecksTests
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
 
-        IReadOnlyList<AreaPointLight> lights = MeshKitDomain.ActiveLights(runner, bakedArea);
+        IReadOnlyList<AreaLight> lights = MeshKitDomain.ActiveLights(runner, bakedArea);
         Assert.Contains(lights, l => l.Color == "#ffdd88");
     }
 

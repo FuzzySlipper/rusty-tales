@@ -342,7 +342,7 @@ public sealed class GeneratedPlayTests
         Definition start = set.Rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignRunner runner = new(set.Rules, CampaignRunner.NewState(set.Rules, start, CampaignRunner.StartingParty(set.Rules, start)!, 2));
         runner.Begin(DeterministicRandom.Shared);
-        AreaPointLight lamp = Assert.Single(PlaceMeshDomain.ActiveLights(runner, hub));
+        AreaLight lamp = Assert.Single(PlaceMeshDomain.ActiveLights(runner, hub));
         Assert.Equal((6.5f, 1.5f), (lamp.Position.X, lamp.Position.Z));
 
         // The rules see by the same lamp, until it is put out.

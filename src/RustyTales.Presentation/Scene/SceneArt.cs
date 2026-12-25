@@ -21,6 +21,7 @@ public sealed class SceneArt : IDisposable
     private readonly Dictionary<string, IDisposable?> _models = [];
     private readonly Dictionary<string, RenderResource> _repeating = [];
     private VdtmShader? _vdtmShader;
+    private RenderResource? _voxelTonesShader;
 
     public SceneArt(IEngineContext engine, IModuleReader library)
     {
@@ -34,6 +35,9 @@ public sealed class SceneArt : IDisposable
 
     /// <summary>The product's <c>vdtm.wgsl</c> shader, opened on first use.</summary>
     public VdtmShader VdtmShader => _vdtmShader ??= VdtmShader.Load(_engine.Graphics);
+
+    /// <summary>The product's <c>voxel_tones.wgsl</c> shader, which gives every voxel of a surface its own tone, opened on first use.</summary>
+    public RenderResource VoxelTonesShader => _voxelTonesShader ??= _engine.Graphics.OpenResource(new RenderResourceRequest("voxel_tones.wgsl")).Handle;
 
     /// <summary>The image asset's texture and plain material, or null when its module is no longer there.</summary>
     public Art? ArtFor(ISceneResources resources, IDefinition asset)
@@ -109,10 +113,14 @@ public sealed class SceneArt : IDisposable
     public RenderResource? LinearRepeatingTextureFor(ISceneResources resources, IDefinition asset) =>
         RepeatingTextureFor(resources, asset, TextureColorSpace.Linear);
 
-    private RenderResource? RepeatingTextureFor(ISceneResources resources, IDefinition asset, TextureColorSpace colorSpace)
+    /// <summary>The image asset's texture opened to repeat, each of its pixels a crisp square near by and melted into its neighbours far away.</summary>
+    public RenderResource? PixelTextureFor(ISceneResources resources, IDefinition asset) =>
+        RepeatingTextureFor(resources, asset, TextureColorSpace.Srgb, TextureFilter.NearestMipmapped);
+
+    private RenderResource? RepeatingTextureFor(ISceneResources resources, IDefinition asset, TextureColorSpace colorSpace, TextureFilter? filter = null)
     {
         ModuleSource source = resources.SourceOf(asset);
-        string key = $"{asset.QualifiedId}@{source.CacheKey}@{colorSpace}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}@{colorSpace}@{filter}";
         if (_repeating.TryGetValue(key, out RenderResource? cached))
         {
             return cached;
@@ -122,7 +130,7 @@ public sealed class SceneArt : IDisposable
         RenderResource? texture = _library.ReadModule(source.Location, bundle =>
         {
             using ContentReference reference = bundle.OpenReference(file);
-            return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureSampling.Filter(asset), TextureWrap.Repeat, colorSpace)).Handle;
+            return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, filter ?? TextureSampling.Filter(asset), TextureWrap.Repeat, colorSpace)).Handle;
         });
         if (texture is not null)
         {
@@ -266,6 +274,8 @@ public sealed class SceneArt : IDisposable
         _art.Clear();
         _vdtmShader?.Dispose();
         _vdtmShader = null;
+        _voxelTonesShader?.Dispose();
+        _voxelTonesShader = null;
     }
 
     /// <summary>An opened image asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>

@@ -122,3 +122,14 @@ regenerate it.
 `crop.py` cuts the textures `surfaces.json` repeats across voxel areas' walls,
 floors, ceilings and doors out of the catacomb wall set; see
 `surfaces/README.md`.
+
+## `relief/`: the crypt's voxel kit
+
+`make_kit.py` writes `crypt_relief.json`, the pieces and the style that dress
+the ossuary's walls, and the pictures of its timber and iron. A piece is drawn
+from the front in boxes of cubes (`draw.py`); `tales schema voxel_kit`
+describes what comes out.
+
+```bash
+python3 modules/wizardry-art/source/relief/make_kit.py
+```

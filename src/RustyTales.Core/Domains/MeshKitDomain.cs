@@ -44,13 +44,14 @@ public sealed class MeshKitDomain : ITalesDomain
     public static ObjectKind PieceLightFieldKind { get; } = new(
     [
         new("offset", new ListKind(new NumberKind(), 3), true, "Light offset [x, y, z] in piece-local kit metres before scaling by 1 / cell_size and rotating by the piece's placement yaw."),
-        new("color", new TextKind(), false, "Point light colour as #rgb or #rrggbb. Defaults to #ffbb77."),
-        new("intensity", new NumberKind(), false, "Point light intensity (>= 0; defaults to 1.5)."),
-        new("range", new NumberKind(), false, "Point light attenuation radius in world cells (> 0; defaults to 3.5)."),
+        new("color", new TextKind(), false, "Light colour as #rgb or #rrggbb. Defaults to #ffbb77."),
+        new("intensity", new NumberKind(), false, "Light intensity (>= 0; defaults to 1.5)."),
+        new("range", new NumberKind(), false, "Light attenuation radius in world cells (> 0; defaults to 3.5)."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression; the light emits only while true."),
         new("mode", new EnumKind(PlaceMeshDomain.LightModes), false, "Optional client-side animation mode: \"steady\" (default), \"flicker\", \"pulse\", or \"strobe\"."),
         new("speed", new NumberKind(), false, "Optional animation speed multiplier (> 0; default 1.0)."),
         new("min_intensity", new NumberKind(), false, "Optional minimum intensity fraction during animation (0..1; default 0.35)."),
+        .. LightBeam.Fields("[x, y, z] in the piece's own axes (+X east, +Y up, +Z south), turned with it, [0, -1, 0] (straight down)"),
     ]);
 
     public static ObjectKind AreaMeshKitFieldKind { get; } = new(
@@ -94,8 +95,8 @@ public sealed class MeshKitDomain : ITalesDomain
                 new("offset", new ListKind(new NumberKind(), 3), false, "Optional [x, y, z] local offset in kit metres before scaling by 1 / cell_size. Defaults to [0, 0, 0]."),
                 new("yaw", new NumberKind(), false, "Optional base clockwise yaw in degrees around +Y. Defaults to 0."),
                 new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; defaults to 1)."),
-                new("light", PieceLightFieldKind, false, "Optional single stationary point light attached to this piece in piece-local kit metres."),
-                new("lights", new ListKind(PieceLightFieldKind), false, "Optional list of stationary point lights attached to this piece in piece-local kit metres (for example double-sided wall lantern sconces)."),
+                new("light", PieceLightFieldKind, false, "Optional single stationary light attached to this piece in piece-local kit metres."),
+                new("lights", new ListKind(PieceLightFieldKind), false, "Optional list of stationary lights attached to this piece in piece-local kit metres (for example double-sided wall lantern sconces)."),
             ])), true, "Named kit pieces, each backed by one or more static .glb files."),
             new("roles", new MapKind(new TextKind(), new TextKind()), false, "Default architectural roles for edge-wall \"map\" areas (keys: floor, ceiling, wall, door, arch, secret, post, inner_corner, outer_corner, pit; values: piece IDs)."),
             new("tiles", new MapKind(new TextKind(), new ObjectKind(
@@ -283,7 +284,8 @@ public sealed class MeshKitDomain : ITalesDomain
         }
     }
 
-    private static void CheckPieceLight(JsonElement light, string path, Action<string, string> report)
+    /// <summary>Reports what is wrong with the light of a kit's piece, a mesh's or a voxel one's.</summary>
+    internal static void CheckPieceLight(JsonElement light, string path, Action<string, string> report)
     {
         if (light.TryGetProperty("color", out JsonElement color) && !IsColor(color.GetString()!))
         {
@@ -309,13 +311,15 @@ public sealed class MeshKitDomain : ITalesDomain
         {
             report($"{path}.min_intensity", "light min_intensity must be between 0 and 1.");
         }
+
+        LightBeam.Check(light, LightBeam.Read(light).IsSpot, (field, message) => report($"{path}.{field}", message));
     }
 
     /// <summary>
-    /// Computes active stationary point lights attached to placed <c>mesh_kit</c> pieces in <paramref name="area"/>,
-    /// transformed into Engine world cell coordinates for <c>SceneLights</c> distance budgeting.
+    /// Computes active stationary lights attached to placed <c>mesh_kit</c> pieces in <paramref name="area"/>,
+    /// transformed into Engine world cell coordinates for <c>SceneLights</c>.
     /// </summary>
-    public static IReadOnlyList<AreaPointLight> ActiveLights(
+    public static IReadOnlyList<AreaLight> ActiveLights(
         CampaignRunner runner,
         Definition area,
         IReadOnlySet<(int X, int Y)>? pitCells = null)

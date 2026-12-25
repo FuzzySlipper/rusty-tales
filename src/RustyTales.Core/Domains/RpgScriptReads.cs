@@ -100,9 +100,21 @@ internal static class RpgScriptReads
             new("jamb_surface", ExprType.Text, "Effective voxel doorway jamb/lintel surface override, or null for wall default.", Nullable: true),
         ]);
 
+    public static ScriptRecord VoxelPieceInfo { get; } = new(
+        "VoxelPieceInfo",
+        "One piece of a voxel kit that an area places on a wall by hand, with what it shows now.",
+        [
+            new("id", ExprType.Text, "The piece's id (from area.voxels.pieces[].id)."),
+            new("x", ExprType.Number, "Cell X coordinate."),
+            new("y", ExprType.Number, "Cell Y coordinate."),
+            new("wall", ExprType.Text, "The side of the cell its wall is on (north, east, south, west)."),
+            new("piece", ExprType.Text, "The piece of the kit it shows, or null where set_voxel_piece took it away.", Nullable: true),
+            new("broken", ExprType.Boolean, "True when more than half of it is gone. Only a piece with an on_break event is watched for that."),
+        ]);
+
     public static ScriptRecord AreaLightInfo { get; } = new(
         "AreaLightInfo",
-        "One authored or runtime-spawned point light in an area, with position, color, intensity, range, animation mode, and enabled state.",
+        "One authored or runtime-spawned light in an area, with position, color, intensity, range, animation mode, enabled state, and how it shines.",
         [
             new("id", ExprType.Text, "Light ID."),
             new("x", ExprType.Number, "Tales world X coordinate (east)."),
@@ -114,6 +126,13 @@ internal static class RpgScriptReads
             new("mode", ExprType.Text, "Animation mode (steady, flicker, pulse, strobe)."),
             new("speed", ExprType.Number, "Animation speed multiplier."),
             new("min_intensity", ExprType.Number, "Minimum intensity fraction during animation (0..1)."),
+            new("kind", ExprType.Text, "\"point\" (shines to every side) or \"spot\" (one way, in a cone)."),
+            new("aim", ExprType.Number, "The way a spot shines, [x, y, z] in Tales axes; null for a point light.", List: true, Nullable: true),
+            new("angle", ExprType.Number, "Degrees across a spot's whole cone; null for a point light.", Nullable: true),
+            new("softness", ExprType.Number, "The part of a spot's cone that fades out, from its edge inward (0..1); null for a point light.", Nullable: true),
+            new("decay", ExprType.Number, "How the light weakens with distance (0 is even up to its range, 2 is physical)."),
+            new("shadows", ExprType.Boolean, "True when the light casts shadows while the campaign's rendering asks for shadows."),
+            new("shadow_size", ExprType.Number, "Texels a side of its shadow map as given, or null for the default.", Nullable: true),
             new("on", ExprType.Boolean, "True when the light is currently active."),
             new("dynamic", ExprType.Boolean, "True when spawned dynamically at runtime via set_light."),
         ]);
@@ -264,10 +283,18 @@ internal static class RpgScriptReads
             OptionalCount: 1));
 
         domain.ScriptQuery(new ScriptQuery(
-            "lights",
-            "Returns authored and runtime-spawned point lights in the current (or named) area with position, color, intensity, range, animation mode, and on/off state.",
+            "voxel_pieces",
+            "Returns the wall pieces that the current (or named) area places by hand, with what each shows now and whether it is broken.",
             [("area", ExprType.Text)],
-            ScriptField.RecordOf("lights", AreaLightInfo, "Point lights in the area.", list: true),
+            ScriptField.RecordOf("pieces", VoxelPieceInfo, "The pieces, in the order the area lists them.", list: true),
+            (context, args) => QueryVoxelPieces(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "lights",
+            "Returns authored and runtime-spawned lights in the current (or named) area with position, color, intensity, range, animation mode, how they shine, and on/off state.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("lights", AreaLightInfo, "Lights in the area.", list: true),
             (context, args) => QueryLights(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
@@ -530,6 +557,36 @@ internal static class RpgScriptReads
         return ScriptArg.Records(records);
     }
 
+    private static ScriptArg QueryVoxelPieces(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        if (!area.Json.TryGetProperty("voxels", out System.Text.Json.JsonElement voxels) || !voxels.TryGetProperty("pieces", out System.Text.Json.JsonElement pieces))
+        {
+            return ScriptArg.Records(records);
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        Dictionary<string, string?>? shown = features.VoxelPieces.GetValueOrDefault(area.QualifiedId);
+        foreach (System.Text.Json.JsonElement entry in pieces.EnumerateArray())
+        {
+            string id = entry.GetProperty("id").GetString()!;
+            System.Text.Json.JsonElement at = entry.GetProperty("at");
+            string? piece = shown is not null && shown.TryGetValue(id, out string? now) ? now : entry.GetProperty("piece").GetString();
+            records.Add(
+            [
+                ("id", ScriptArg.Of(id)),
+                ("x", ScriptArg.Of((decimal)at[0].GetInt32())),
+                ("y", ScriptArg.Of((decimal)at[1].GetInt32())),
+                ("wall", ScriptArg.Of(entry.GetProperty("wall").GetString()!)),
+                ("piece", piece is null ? ScriptArg.Null : ScriptArg.Of(piece)),
+                ("broken", ScriptArg.Of(features.BrokenProps.Contains(BoardObjects.KeyOf(area.QualifiedId, id)))),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
+
     private static ScriptArg QueryLights(CampaignContext campaign, IReadOnlyList<Value> args)
     {
         Definition area = ResolveQueryArea(campaign, args);
@@ -537,6 +594,8 @@ internal static class RpgScriptReads
         List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
         foreach (AreaLightSnapshot l in lights)
         {
+            LightBeam beam = l.Beam;
+            SpatialVec3 aim = beam.TalesAim;
             records.Add(
             [
                 ("id", ScriptArg.Of(l.Id)),
@@ -549,6 +608,13 @@ internal static class RpgScriptReads
                 ("mode", ScriptArg.Of(l.Mode)),
                 ("speed", ScriptArg.Of((decimal)l.Speed)),
                 ("min_intensity", ScriptArg.Of((decimal)l.MinIntensity)),
+                ("kind", ScriptArg.Of(beam.KindName)),
+                ("aim", beam.IsSpot ? ScriptArg.List([(decimal)aim.X, (decimal)aim.Y, (decimal)aim.Z]) : ScriptArg.Null),
+                ("angle", beam.IsSpot ? ScriptArg.Of((decimal)beam.ConeAngle) : ScriptArg.Null),
+                ("softness", beam.IsSpot ? ScriptArg.Of((decimal)beam.ConeSoftness) : ScriptArg.Null),
+                ("decay", ScriptArg.Of((decimal)beam.Falloff)),
+                ("shadows", ScriptArg.Of(beam.CastsShadows)),
+                ("shadow_size", beam.ShadowSize is int size ? ScriptArg.Of(size) : ScriptArg.Null),
                 ("on", ScriptArg.Of(l.On)),
                 ("dynamic", ScriptArg.Of(l.Dynamic)),
             ]);

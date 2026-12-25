@@ -32,7 +32,7 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
     /// <summary>
     /// The materials of <paramref name="surfaceSet"/> for voxels
     /// <paramref name="voxelMetres"/> metres across, or null when a texture's
-    /// module can't be read.
+    /// module can't be read. With <paramref name="withTones"/> a surface's <c>tones</c> are drawn.
     /// </summary>
     public static VoxelSurfaceMaterials? Create(
         IEngineContext engine,
@@ -42,13 +42,15 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         Definition surfaceSet,
         double voxelMetres,
         IReadOnlyDictionary<string, float>? triplanarOverrides = null,
-        IReadOnlyDictionary<string, float>? bumpOverrides = null)
+        IReadOnlyDictionary<string, float>? bumpOverrides = null,
+        bool withTones = false)
     {
         List<Surface> surfaces = [];
         foreach (JsonProperty entry in surfaceSet.Json.GetProperty("surfaces").EnumerateObject())
         {
             Definition texture = rules.Reference(surfaceSet, $"$.surfaces.{entry.Name}.texture");
-            RenderResource? resource = art.RepeatingTextureFor(set, texture);
+            VoxelTones? tones = withTones && entry.Value.TryGetProperty("tones", out _) ? VoxelTones.Read(entry.Value, surfaces.Count) : null;
+            RenderResource? resource = tones is null ? art.RepeatingTextureFor(set, texture) : art.PixelTextureFor(set, texture);
             string? hash = art.ContentHashOf(set, texture);
             if (resource is null || hash is null)
             {
@@ -99,7 +101,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
                 json.TryGetProperty("roughness", out JsonElement roughness) ? roughness.GetSingle() : 0.9f,
                 Color(json, "glow", Vector3.Zero),
                 (float)(size[0] / voxelMetres),
-                (float)(size[1] / voxelMetres)));
+                (float)(size[1] / voxelMetres),
+                tones));
         }
 
         List<Surface> textures = surfaces.DistinctBy(surface => surface.TextureId).ToList();
@@ -131,6 +134,12 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         {
             foreach (Surface surface in surfaces)
             {
+                if (surface.Tones is VoxelTones tones)
+                {
+                    materials[surface.Name] = engine.Graphics.CreateMaterial(tones.Material(art.VoxelTonesShader, surface.Resource, new Vector2(1 / surface.RepeatX, 1 / surface.RepeatY)));
+                    continue;
+                }
+
                 RenderResourceReference texRef = new(surface.Resource);
                 RenderResourceReference normRef = surface.NormalResource is RenderResource nr ? new(nr) : default;
                 materials[surface.Name] = engine.Graphics.CreateAuthoredMaterial(
@@ -251,7 +260,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         float Roughness,
         Vector3 Glow,
         float RepeatX,
-        float RepeatY)
+        float RepeatY,
+        VoxelTones? Tones)
     {
         public string TextureId => CatalogId("texture", Texture.Module, Texture.Id);
 
