@@ -41,6 +41,12 @@ public sealed class TacticalFigures : IDisposable
     /// <summary>The shortest life an action phase's FX gets, so a burst on a 0 ms phase still plays out.</summary>
     private const float PhaseFxSeconds = 0.6f;
 
+    /// <summary>How far before the party's eyes a hit on it is shown, in cells: nearer, its chips fly past right before them, each as large as a box.</summary>
+    private const float StruckAhead = 1.2f;
+
+    /// <summary>How far before a wall that is nearer than that.</summary>
+    private const float StruckOffWall = 0.15f;
+
     private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
 
     private readonly IEngineContext _engine;
@@ -545,7 +551,7 @@ public sealed class TacticalFigures : IDisposable
                         }
                     }
 
-                    PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? eye + (look * 0.45f) : null);
+                    PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? StruckAt(runner, ctx.Area, eye, look) : null);
                     break;
                 case ProjectileStoppedFact stopped when stopped.Area == areaId && stopped.Reason == "wall":
                     PlayWorldHit(scene, stopped.Source, stopped.HitX, stopped.HitY, stopped.HitZ, stopped.X, stopped.Y, groundAt);
@@ -1507,6 +1513,22 @@ public sealed class TacticalFigures : IDisposable
         }
 
         return (flashMs, recoil, shake, kick, hitStopMs);
+    }
+
+    /// <summary>Where a hit on the party is shown: <see cref="StruckAhead"/> along its look, or just before a wall that is nearer.</summary>
+    internal static Vector3 StruckAt(CampaignRunner runner, Definition area, Vector3 eye, Vector3 look)
+    {
+        const float toCellEdge = 0.5f;
+        bool cells = !ContinuousAreaConfig.IsContinuous(area);
+        SightLine line = runner.World.Trace(Place(eye), Place(eye + (look * (StruckAhead + StruckOffWall))));
+        float free = !line.Blocked ? StruckAhead + StruckOffWall
+            : cells || line.Points.Count == 0 ? toCellEdge
+            : Vector3.Distance(eye, line.Points[^1].InEngine());
+        return eye + (look * MathF.Max(0f, free - StruckOffWall));
+
+        WorldPoint Place(Vector3 at) => cells
+            ? new WorldPoint(area.QualifiedId, MathF.Floor(at.X), MathF.Floor(at.Z), 0)
+            : new WorldPoint(area.QualifiedId, at.X, at.Z, at.Y);
     }
 
     private void PlayHit(AreaScene scene, BodyHitFact hit, Vector3 cell, Vector3? party)
