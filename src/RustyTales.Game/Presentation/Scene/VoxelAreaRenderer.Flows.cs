@@ -41,7 +41,8 @@ public sealed partial class VoxelAreaRenderer
                 ((uint)_field.Width, (uint)(_field.Top - VoxelField.Bottom), (uint)_field.Depth),
                 _voxels!.Resolution,
                 SlotMatters,
-                _eye);
+                _eye,
+                _ownsSession);
         }
 
         _flows.Follow(_breaks);

@@ -184,6 +184,9 @@ public sealed class FlowsDomain : ITalesDomain
     public static IAreaFlows? In(CampaignRunner runner, Definition area) =>
         runner.Flows is IAreaFlows flows && flows.Area == area.QualifiedId ? flows : null;
 
+    /// <summary>A throw of the campaign's dice, for a host to lay something out by that play goes on from.</summary>
+    internal static ulong SeedOf(CampaignContext campaign) => (ulong)campaign.Dice.Roll(1, int.MaxValue);
+
     /// <summary>Everyone in <paramref name="area"/>, by the ID the world knows them by, and where their feet are.</summary>
     public static IEnumerable<(string Id, WorldPoint Feet)> Everyone(CampaignRunner runner, Definition area)
     {

@@ -3,6 +3,7 @@ using Rusty.Engine;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Flows;
+using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
 namespace RustyTales.Presentation.Scene;
@@ -13,6 +14,10 @@ namespace RustyTales.Presentation.Scene;
 /// </summary>
 internal sealed class VoxelFire : IDisposable
 {
+    /// <summary>Fuel that lies in a patch.</summary>
+    /// <param name="Rows">What it covers, a row for each voxel of its depth.</param>
+    internal sealed record FuelPatch(Vector3 Middle, Vector3 Half, FireCover[] Rows);
+
     private const float WattsPerKilowatt = 1000f;
     private const float JoulesPerKilojoule = 1000f;
 
@@ -47,6 +52,9 @@ internal sealed class VoxelFire : IDisposable
     private const int Splashes = 9;
     private static readonly (float Least, float Most) SplashAt = (0.4f, 0.9f), SplashSize = (0.1f, 0.28f);
 
+    /// <summary>How finely chance places fuel.</summary>
+    private const uint ChanceSteps = 1 << 20;
+
     /// <summary>How long fuel burns on what a save says burned: long enough to light boards again.</summary>
     private const float RelightSeconds = 5f;
 
@@ -54,17 +62,17 @@ internal sealed class VoxelFire : IDisposable
     private readonly CampaignRunner _runner;
     private readonly string _area;
     private readonly int _resolution;
+    private readonly float _voxel;
     private readonly Fire _fire;
     private readonly FirePresentation _flames;
     private readonly EngineSources<FireEmitter> _torches = new();
     private readonly List<(Vector3 At, float Watts)> _hearths = [];
     private float _sinceChange;
-    private readonly List<(Vector3 At, float Reach, float Wait)> _thrown = [];
-    private readonly Random _chance = new(1);
+    private readonly List<(Vector3 At, float Reach, ulong Seed, float Wait)> _thrown = [];
 
     public VoxelFire(IEngineContext engine, CampaignRunner runner, string area, SpatialSession session, VoxelPlace place, int resolution)
     {
-        (_engine, _runner, _area, _resolution) = (engine, runner, area, resolution);
+        (_engine, _runner, _area, _resolution, _voxel) = (engine, runner, area, resolution, 1f / resolution);
         _fire = engine.Fire.Create(new FireCreateRequest(session));
         engine.Fire.SetPlaces(_fire, place);
         engine.Fire.SetMatters(_fire, FuelMatter);
@@ -103,7 +111,7 @@ internal sealed class VoxelFire : IDisposable
             _engine.Fire.Flare(_fire, flare.Box.EngineMiddle(), flare.Box.EngineHalf(), (float)flare.Heat * JoulesPerKilojoule);
             if (flare.Seconds > 0)
             {
-                Spill([(flare.Box.EngineMiddle(), flare.Box.EngineHalf(), (float)flare.Seconds)]);
+                Spill([Pool(flare, _voxel)]);
             }
         }
 
@@ -117,12 +125,12 @@ internal sealed class VoxelFire : IDisposable
         kept.Douses.Clear();
         for (int i = _thrown.Count - 1; i >= 0; i--)
         {
-            (Vector3 at, float reach, float wait) = _thrown[i];
-            _thrown[i] = (at, reach, wait - seconds);
+            (Vector3 at, float reach, ulong seed, float wait) = _thrown[i];
+            _thrown[i] = (at, reach, seed, wait - seconds);
             if (wait <= seconds)
             {
                 _thrown.RemoveAt(i);
-                Splash(at, reach);
+                Spill(Splash(at, reach, _voxel, seed));
             }
         }
 
@@ -134,41 +142,56 @@ internal sealed class VoxelFire : IDisposable
     }
 
     /// <summary>Lets a charge throw fire as far as <paramref name="reach"/> once its front has gone by.</summary>
-    public void Throw(Vector3 at, float reach) => _thrown.Add((at, reach, AfterFront));
+    /// <param name="seed">Of the campaign's dice: what lies where of the fuel decides what burns.</param>
+    public void Throw(Vector3 at, float reach, ulong seed) => _thrown.Add((at, reach, seed, AfterFront));
 
-    private void Splash(Vector3 at, float reach)
+    private static ITalesRandomStream ChanceOf(ulong seed) => DeterministicRandom.Shared.CreateScoped(seed, "flows.fuel");
+
+    private static float Next(ITalesRandomStream chance) => chance.NextBounded(ChanceSteps) / (float)ChanceSteps;
+
+    /// <summary>The patches of fuel a charge throws as far as <paramref name="reach"/>.</summary>
+    internal static FuelPatch[] Splash(Vector3 at, float reach, float voxel, ulong seed)
     {
-        List<(Vector3 Middle, Vector3 Half, float Seconds)> spills = [(at, new Vector3(reach * SplashAt.Least, reach, reach * SplashAt.Least), SplashSeconds)];
+        using ITalesRandomStream chance = ChanceOf(seed);
+        List<FuelPatch> patches = [Patch(at, new Vector3(reach * SplashAt.Least, reach, reach * SplashAt.Least), SplashSeconds, voxel, chance)];
         for (int i = 0; i < Splashes; i++)
         {
-            float round = (i + _chance.NextSingle()) * MathF.Tau / Splashes, away = reach * Between(SplashAt), size = reach * Between(SplashSize);
-            spills.Add((at + new Vector3(MathF.Cos(round) * away, 0, MathF.Sin(round) * away), new Vector3(size, reach, size), SplashSeconds * (0.5f + _chance.NextSingle())));
+            float round = (i + Next(chance)) * MathF.Tau / Splashes, away = reach * Between(SplashAt), size = reach * Between(SplashSize);
+            patches.Add(Patch(at + new Vector3(MathF.Cos(round) * away, 0, MathF.Sin(round) * away), new Vector3(size, reach, size), SplashSeconds * (0.5f + Next(chance)), voxel, chance));
         }
 
-        Spill(spills);
+        return [.. patches];
 
-        float Between((float Least, float Most) range) => float.Lerp(range.Least, range.Most, _chance.NextSingle());
+        float Between((float Least, float Most) range) => float.Lerp(range.Least, range.Most, Next(chance));
     }
 
-    /// <summary>Lays burning fuel on all that is solid under the open air in round patches with ragged edges.</summary>
-    private void Spill(IReadOnlyList<(Vector3 Middle, Vector3 Half, float Seconds)> patches)
+    /// <summary>The patch of fuel that a flare leaves in its box.</summary>
+    internal static FuelPatch Pool(FireBurst flare, float voxel)
+    {
+        using ITalesRandomStream chance = ChanceOf(flare.Seed);
+        return Patch(flare.Box.EngineMiddle(), flare.Box.EngineHalf(), (float)flare.Seconds, voxel, chance);
+    }
+
+    /// <summary>A round patch with ragged edges.</summary>
+    private static FuelPatch Patch(Vector3 middle, Vector3 reach, float seconds, float voxel, ITalesRandomStream chance)
     {
         const float ragged = 0.25f;
         List<FireCover> rows = [];
-        List<FireFlare> flames = [];
-        float half = 0.5f / _resolution;
-        foreach ((Vector3 middle, Vector3 reach, float seconds) in patches)
+        float half = voxel / 2;
+        for (float z = half - reach.Z; z < reach.Z; z += voxel)
         {
-            flames.Add(Light(middle, reach));
-            for (float z = half - reach.Z; z < reach.Z; z += 2 * half)
-            {
-                float across = reach.X * MathF.Sqrt(1 - (z * z / (reach.Z * reach.Z))) * (1 - (ragged * _chance.NextSingle()));
-                rows.Add(new FireCover(middle + new Vector3(0, 0, z), new Vector3(across, reach.Y, half * 0.5f), Fuel, seconds));
-            }
+            float across = reach.X * MathF.Sqrt(1 - (z * z / (reach.Z * reach.Z))) * (1 - (ragged * Next(chance)));
+            rows.Add(new FireCover(middle + new Vector3(0, 0, z), new Vector3(across, reach.Y, half * 0.5f), Fuel, seconds));
         }
 
-        _engine.Fire.Cover(new FireCoversRequest(_fire, rows.ToArray()));
-        _engine.Fire.Flare(new FireFlaresRequest(_fire, flames.ToArray()));
+        return new FuelPatch(middle, reach, [.. rows]);
+    }
+
+    /// <summary>Lays burning fuel on all that is solid under the open air of some patches.</summary>
+    private void Spill(FuelPatch[] patches)
+    {
+        _engine.Fire.Cover(new FireCoversRequest(_fire, patches.SelectMany(patch => patch.Rows).ToArray()));
+        _engine.Fire.Flare(new FireFlaresRequest(_fire, patches.Select(patch => Light(patch.Middle, patch.Half)).ToArray()));
     }
 
     /// <summary>What it made of the voxels and of what fell since the last time, a few times a second.</summary>
