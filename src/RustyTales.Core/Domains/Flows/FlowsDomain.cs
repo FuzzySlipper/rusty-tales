@@ -134,7 +134,7 @@ public sealed class FlowsDomain : ITalesDomain
 
     public static DefinitionType PuffSmokeOp { get; } = new(
         "puff_smoke",
-        "Lets smoke and heat into the air at once: a grenade, a burst pipe. Smoke in the air is not saved, so in an area where the party is not it does nothing.",
+        "Lets smoke and heat into the air at once: a grenade, a burst pipe. In an area where the party is not it does nothing.",
         [.. PuffKind.Fields, AreaField],
         """{ "op": "puff_smoke", "pos": [6.5, 4.5, 0.5], "smoke": 30 }""");
 
