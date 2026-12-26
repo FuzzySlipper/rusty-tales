@@ -37,6 +37,9 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
         private readonly Dictionary<ulong, string> _partSurfaces = [];
         private readonly SpatialSession _walked = walked ?? session;
         private readonly SpatialSession[] _all = walked is null ? [session] : [session, walked];
+        private ulong _navGridId;
+        private bool _navDeferredPending;
+        private bool _navInstalled;
         private bool _disposed;
 
         internal SpatialSession? NativeSession => _disposed ? null : session;
@@ -495,15 +498,59 @@ public sealed class EngineSpatialBackend(ISpatialService spatial) : ISpatialBack
             Vector3 min = new((float)config.Min.X, (float)(config.Min.Y - cellSize), (float)config.Min.Z);
             Vector3 max = new((float)config.Max.X, (float)(config.Max.Y + bodyOptions.Height), (float)config.Max.Z);
 
+            _navGridId = navConfig.GridId;
             try
             {
                 CollisionNavigationReplaceReceipt receipt = spatial.ReplaceCollisionNavigation(
-                    new CollisionNavigationReplaceRequest(_walked, min, max, navConfig));
-                return receipt.WalkableCellCount > 0;
+                    new CollisionNavigationReplaceRequest(_walked, min, max, navConfig, config.Deferred));
+                if (receipt.Pending)
+                {
+                    _navDeferredPending = true;
+                    return _navInstalled;
+                }
+
+                _navDeferredPending = false;
+                _navInstalled = receipt.WalkableCellCount > 0;
+                return _navInstalled;
             }
             catch (EngineCallException error) when (error.Diagnostics.Span.ToArray().Any(d => d.Code == "CSHARP_COLLISION_NAVIGATION_BUDGET"))
             {
+                _navDeferredPending = false;
+                return _navInstalled;
+            }
+        }
+
+        public bool IsNavigationPending
+        {
+            get
+            {
+                if (_disposed || !_navDeferredPending)
+                {
+                    return false;
+                }
+
+                CollisionNavigationReadout readout = spatial.ReadCollisionNavigation(new CollisionNavigationReadRequest(_walked, _navGridId));
+                if (readout.Pending)
+                {
+                    return true;
+                }
+
+                _navDeferredPending = false;
+                if (!readout.Refused)
+                {
+                    _navInstalled = readout.Installed.WalkableCellCount > 0;
+                }
+
                 return false;
+            }
+        }
+
+        public bool HasInstalledNavigation
+        {
+            get
+            {
+                _ = IsNavigationPending;
+                return _navInstalled;
             }
         }
 

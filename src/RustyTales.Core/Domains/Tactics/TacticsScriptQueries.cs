@@ -201,6 +201,24 @@ internal static class TacticsScriptQueries
         SpatialVec3 partyPos = world.WorldPosOf(partyBody);
         double partyYaw = world.YawOf(partyBody);
 
+        // Compute area lighting and active lamps once for the whole snapshot instead of once per body (#12774).
+        Definition area = campaign.Campaign.Area;
+        AreaLighting areaLighting = campaign.Runner.Lighting.EvaluateLighting(area);
+        double ambientLevel = Math.Clamp((double)areaLighting.Ambient, 0.0, 1.0);
+        bool hasTorch = areaLighting.HasTorch || campaign.Runner.PartyStatus.HasPartyTag("torch");
+        double torchX = continuous ? partyPos.X : campaign.Campaign.X + 0.5;
+        double torchY = continuous ? partyPos.Y : campaign.Campaign.Y + 0.5;
+        double torchRadius = areaLighting.EffectiveRadius > 0 ? areaLighting.EffectiveRadius : 8.0;
+        List<AreaLightSnapshot> activeLights = [];
+        foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(campaign.Runner, area))
+        {
+            if (light.On)
+            {
+                activeLights.Add(light);
+            }
+        }
+
+        CharacterCollection allCharacters = campaign.Campaign.Characters.AllCharacters;
         List<IReadOnlyList<(string Name, ScriptArg Value)>> bodies = [];
         foreach (TacticalBody body in world.Bodies)
         {
@@ -213,12 +231,54 @@ internal static class TacticsScriptQueries
                     + ((bodyPos.Y - partyPos.Y) * (bodyPos.Y - partyPos.Y))
                     + ((bodyPos.Z - partyPos.Z) * (bodyPos.Z - partyPos.Z))), 3)
                 : Math.Abs(body.X - partyBody.X) + Math.Abs(body.Y - partyBody.Y);
-            bool visible = body == partyBody || world.Sight(partyBody, body).Seen;
-            double lightLevel = ComputeLightAt(campaign, continuous ? bodyPos.X : body.X + 0.5, continuous ? bodyPos.Y : body.Y + 0.5);
+            bool visible = body == partyBody || world.CanSeePartyTargetCached(partyBody, body);
+            double lightLevel = ComputeLightAtPrepared(
+                campaign,
+                area,
+                ambientLevel,
+                hasTorch,
+                torchX,
+                torchY,
+                torchRadius,
+                activeLights,
+                continuous ? bodyPos.X : body.X + 0.5,
+                continuous ? bodyPos.Y : body.Y + 0.5);
 
-            IReadOnlyList<Character> people = placement.Party
-                ? campaign.Campaign.Party
-                : [.. body.Members.Values.Select(campaign.Campaign.Characters.AllCharacters.Find).OfType<Character>()];
+            int standingCount = 0;
+            int totalCount = 0;
+            List<string> memberIds;
+            if (placement.Party)
+            {
+                IReadOnlyList<Character> partyMembers = campaign.Campaign.Party;
+                totalCount = partyMembers.Count;
+                memberIds = new List<string>(totalCount);
+                for (int i = 0; i < totalCount; i++)
+                {
+                    Character member = partyMembers[i];
+                    memberIds.Add(member.Id);
+                    if (!RpgScriptReads.IsMemberDown(campaign, member))
+                    {
+                        standingCount++;
+                    }
+                }
+            }
+            else
+            {
+                memberIds = new List<string>(body.Members.Count);
+                foreach (string memberId in body.Members.Values)
+                {
+                    if (allCharacters.Find(memberId) is Character member)
+                    {
+                        totalCount++;
+                        memberIds.Add(member.Id);
+                        if (!RpgScriptReads.IsMemberDown(campaign, member))
+                        {
+                            standingCount++;
+                        }
+                    }
+                }
+            }
+
             bodies.Add(
             [
                 ("id", ScriptArg.Of(body.Id)),
@@ -232,10 +292,10 @@ internal static class TacticsScriptQueries
                 ("distance", ScriptArg.Of(distance)),
                 ("visible", ScriptArg.Of(visible)),
                 ("light_level", ScriptArg.Of((decimal)Math.Round(lightLevel, 4))),
-                ("standing", ScriptArg.Of(people.Count(member => !RpgScriptReads.IsMemberDown(campaign, member)))),
-                ("total", ScriptArg.Of(people.Count)),
+                ("standing", ScriptArg.Of(standingCount)),
+                ("total", ScriptArg.Of(totalCount)),
                 ("moving", ScriptArg.Of(body.Motion is not null)),
-                ("members", ScriptArg.List(people.Select(member => member.Id).ToList())),
+                ("members", ScriptArg.List(memberIds)),
             ]);
         }
 
@@ -440,15 +500,43 @@ internal static class TacticsScriptQueries
     {
         Definition area = campaign.Campaign.Area;
         AreaLighting areaLighting = campaign.Runner.Lighting.EvaluateLighting(area);
-        double level = Math.Clamp((double)areaLighting.Ambient, 0.0, 1.0);
+        double ambientLevel = Math.Clamp((double)areaLighting.Ambient, 0.0, 1.0);
+        bool hasTorch = areaLighting.HasTorch || campaign.Runner.PartyStatus.HasPartyTag("torch");
+        double torchX = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose ? pose.Point.X : campaign.Campaign.X + 0.5;
+        double torchY = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose2 ? pose2.Point.Y : campaign.Campaign.Y + 0.5;
+        double torchRadius = areaLighting.EffectiveRadius > 0 ? areaLighting.EffectiveRadius : 8.0;
+        List<AreaLightSnapshot> activeLights = [];
+        foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(campaign.Runner, area))
+        {
+            if (light.On)
+            {
+                activeLights.Add(light);
+            }
+        }
+
+        return ComputeLightAtPrepared(campaign, area, ambientLevel, hasTorch, torchX, torchY, torchRadius, activeLights, x, y);
+    }
+
+    private static double ComputeLightAtPrepared(
+        CampaignContext campaign,
+        Definition area,
+        double ambientLevel,
+        bool hasTorch,
+        double torchX,
+        double torchY,
+        double torchRadius,
+        List<AreaLightSnapshot> activeLights,
+        double x,
+        double y)
+    {
+        double level = ambientLevel;
 
         // Party torch/lantern radius contribution when any member carries an item/condition tagged "light" or "torch".
-        if (areaLighting.HasTorch || campaign.Runner.PartyStatus.HasPartyTag("torch"))
+        if (hasTorch)
         {
-            double px = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose ? pose.Point.X : campaign.Campaign.X + 0.5;
-            double py = ContinuousWorldDomain.ActivePose(campaign.Campaign) is WorldPose pose2 ? pose2.Point.Y : campaign.Campaign.Y + 0.5;
-            double dist = Math.Sqrt(((x - px) * (x - px)) + ((y - py) * (y - py)));
-            double torchRadius = areaLighting.EffectiveRadius > 0 ? areaLighting.EffectiveRadius : 8.0;
+            double dx = x - torchX;
+            double dy = y - torchY;
+            double dist = Math.Sqrt((dx * dx) + (dy * dy));
             if (dist < torchRadius)
             {
                 level += (1.0 - (dist / torchRadius)) * 0.7;
@@ -456,14 +544,16 @@ internal static class TacticsScriptQueries
         }
 
         // The area's lamps that are on, wherever they come from (weaker with distance; of a spot, what falls on the ground there).
-        foreach (AreaLightSnapshot light in PlaceMeshDomain.InspectLights(campaign.Runner, area).Where(light => light.On))
+        for (int i = 0; i < activeLights.Count; i++)
         {
+            AreaLightSnapshot light = activeLights[i];
             double range = Math.Max(0.5, light.Range);
             double dx = x - light.X;
             double dy = y - light.Y;
-            double dist = Math.Sqrt((dx * dx) + (dy * dy));
-            if (dist < range)
+            double distSq = (dx * dx) + (dy * dy);
+            if (distSq < range * range)
             {
+                double dist = Math.Sqrt(distSq);
                 double atten = 1.0 - (dist / range);
                 level += atten * atten * Math.Clamp(light.Intensity * 0.45, 0.1, 1.0) * ShareOnGround(campaign, area, light, x, y);
             }

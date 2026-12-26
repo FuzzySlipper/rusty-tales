@@ -2251,6 +2251,7 @@ internal sealed class GameSession(ModuleLibrary library)
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
                 HostFillsVoxels = true,
+                DeferNavigation = true,
                 VerboseFeedbackOverride = VerboseJournalPicked,
             };
             KeepStableLinks(Party, Runner.State.Party);
@@ -2833,6 +2834,7 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
             HostFillsVoxels = true,
+            DeferNavigation = true,
             VerboseFeedbackOverride = VerboseJournalPicked,
         };
         Runner.DefaultCombatControl = CombatControlMode.Manual;

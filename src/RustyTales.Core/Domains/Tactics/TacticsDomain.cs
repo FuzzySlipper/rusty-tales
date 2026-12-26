@@ -835,7 +835,7 @@ public sealed class TacticsDomain : ITalesDomain
 
             if (!placement.Party && partyBody is not null && readOnlyWorld is not null)
             {
-                bool inSight = readOnlyWorld.Sees(partyBody, body).Seen;
+                bool inSight = readOnlyWorld.CanSeePartyTargetCached(partyBody, body);
                 entry["inSight"] = inSight;
                 double dx = partyWorldPos is SpatialVec3 pwp && body.HasWorldPose
                     ? body.WorldX!.Value - pwp.X

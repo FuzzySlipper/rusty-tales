@@ -133,7 +133,8 @@ public sealed record SpatialNavConfig(
     SpatialVec3 Min,
     SpatialVec3 Max,
     double CellSize = 1.0,
-    uint MaxCells = 65536);
+    uint MaxCells = 65536,
+    bool Deferred = false);
 
 /// <summary>One evaluated ground navigation steering waypoint returned by <see cref="ISpatialSession.EvaluateNavigationStep"/>.</summary>
 public readonly record struct SpatialNavStep(
@@ -166,8 +167,14 @@ public interface ISpatialSession : IDisposable
     /// </summary>
     IReadOnlyList<SpatialPartContact> SweepCapsule(SpatialVec3 from, SpatialVec3 to, double radius, double height);
 
-    /// <summary>Derives walkable ground navigation from this session's admitted collision mesh. Returns true if walkable cells were built.</summary>
+    /// <summary>Derives walkable ground navigation from this session's admitted collision mesh. Returns true if walkable cells were built or already installed.</summary>
     bool BuildNavigation(SpatialNavConfig config, SpatialSessionOptions bodyOptions);
+
+    /// <summary>Whether a deferred navigation derivation is currently running on a worker.</summary>
+    bool IsNavigationPending => false;
+
+    /// <summary>Refreshes any finished deferred derivation and reports whether an installed walkable grid is available.</summary>
+    bool HasInstalledNavigation => false;
 
     /// <summary>Evaluates one ground navigation steering waypoint from <paramref name="fromGround"/> toward <paramref name="toGround"/>.</summary>
     SpatialNavStep EvaluateNavigationStep(SpatialVec3 fromGround, SpatialVec3 toGround, double steeringStep = 1.0, uint steeringBudget = 256);

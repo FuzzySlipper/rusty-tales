@@ -112,24 +112,7 @@ internal sealed class SessionProjectionCache
     private bool _hasMap;
 
     private (long GameplayEpoch, bool VerboseJournal, string DateText, object? ImgTarget, object? ImgMethod) _worldUiKey;
-    private JsonArray? _floorItemsValue;
-    private JsonArray? _pitsValue;
-    private JsonArray? _platesValue;
-    private JsonArray? _menuValue;
-    private JsonObject? _askValue;
-    private JsonObject? _promptValue;
-    private JsonArray? _interactionsValue;
-    private JsonArray? _objectsValue;
-    private JsonArray? _recipesValue;
-    private JsonArray? _hudValue;
-    private JsonArray? _campaignActionsValue;
-    private JsonArray? _codexValue;
-    private JsonObject? _journalValue;
-    private JsonObject? _pictureValue;
-    private JsonObject? _view2dValue;
-    private JsonObject? _vignetteValue;
-    private JsonArray? _viewOptionsValue;
-    private JsonObject? _viewValue;
+    private WorldUiBundle? _worldUiValue;
     private bool _hasWorldUi;
 
     private (RuleSet Rules, object? ImgTarget, object? ImgMethod) _panelsSliceKey;
@@ -181,6 +164,10 @@ internal sealed class SessionProjectionCache
 
     internal long LibraryVersion { get; set; }
 
+    internal int LastUiNodes { get; set; }
+    internal int LastUiEdges { get; set; }
+    internal int LastUiText { get; set; }
+
     internal void NoteQuietClockStep(long clockStep, long presentMs)
     {
         _lastQuietClockStep = clockStep;
@@ -206,6 +193,7 @@ internal sealed class SessionProjectionCache
         _hasInventory = false;
         _hasMap = false;
         _hasWorldUi = false;
+        _worldUiValue = null;
         _hasPanelsSlice = false;
         _hasStaticSlices = false;
         _staticSlices.Clear();
@@ -221,7 +209,8 @@ internal sealed class SessionProjectionCache
         (ModuleSet Set, Definition Skin)? activeSkin,
         Func<ModuleSet, Definition, string?> imageUrls,
         Func<ModuleSet, Definition, string?> fontUrls,
-        Func<ModuleSet, Definition, JsonNode?> build)
+        Func<ModuleSet, Definition, JsonNode?> build,
+        bool clone = true)
     {
         var key = (activeSkin?.Set, activeSkin?.Skin, imageUrls.Target, (object?)imageUrls.Method, fontUrls.Target, (object?)fontUrls.Method);
         if (!_hasSkin || !Equals(_skinKey, key))
@@ -232,10 +221,10 @@ internal sealed class SessionProjectionCache
             SkinRebuilds++;
         }
 
-        return _skinValue?.DeepClone();
+        return clone ? _skinValue?.DeepClone() : _skinValue;
     }
 
-    internal JsonArray GetOrBuildCampaigns(IReadOnlyList<CampaignChoice> campaigns, Func<JsonArray> build)
+    internal JsonArray GetOrBuildCampaigns(IReadOnlyList<CampaignChoice> campaigns, Func<JsonArray> build, bool clone = true)
     {
         ulong sig = HashCampaigns(campaigns);
         if (_campaignsValue is null || _campaignsSig != sig)
@@ -244,10 +233,10 @@ internal sealed class SessionProjectionCache
             _campaignsValue = build();
         }
 
-        return _campaignsValue.DeepClone().AsArray();
+        return clone ? _campaignsValue.DeepClone().AsArray() : _campaignsValue;
     }
 
-    internal JsonObject GetOrBuildModules(ModuleInstaller installer, Func<JsonObject> build)
+    internal JsonObject GetOrBuildModules(ModuleInstaller installer, Func<JsonObject> build, bool clone = true)
     {
         var key = (installer.Activity, installer.Received, installer.Expected, installer.PreviewSource, installer.Preview.Count, installer.Updates.Count, installer.Messages.Count, LibraryVersion);
         if (!_hasModules || !Equals(_modulesKey, key))
@@ -258,10 +247,10 @@ internal sealed class SessionProjectionCache
             ModulesRebuilds++;
         }
 
-        return _modulesValue!.DeepClone().AsObject();
+        return clone ? _modulesValue!.DeepClone().AsObject() : _modulesValue!;
     }
 
-    internal JsonArray GetOrBuildStable(GameSession session, Func<ModuleSet, Definition, string?> imageUrls, Func<JsonArray> build)
+    internal JsonArray GetOrBuildStable(GameSession session, Func<ModuleSet, Definition, string?> imageUrls, Func<JsonArray> build, bool clone = true)
     {
         var key = (session.Screen, session.Set, HashStable(session.Stable), imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasStable || !Equals(_stableKey, key))
@@ -271,7 +260,7 @@ internal sealed class SessionProjectionCache
             _hasStable = true;
         }
 
-        return _stableValue!.DeepClone().AsArray();
+        return clone ? _stableValue!.DeepClone().AsArray() : _stableValue!;
     }
 
     internal string GetOrBuildCommands(RuleSet rules, Func<string> build)
@@ -348,7 +337,8 @@ internal sealed class SessionProjectionCache
         CampaignRunner runner,
         ulong partySig,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<JsonArray> build)
+        Func<JsonArray> build,
+        bool clone = true)
     {
         CampaignState state = runner.State;
         var key = (
@@ -371,7 +361,7 @@ internal sealed class SessionProjectionCache
             PartyRebuilds++;
         }
 
-        return _partyValue!.DeepClone().AsArray();
+        return clone ? _partyValue!.DeepClone().AsArray() : _partyValue!;
     }
 
     internal (JsonArray Inventory, JsonObject Packs) GetOrBuildInventoryAndPacks(
@@ -380,7 +370,8 @@ internal sealed class SessionProjectionCache
         int? openMember,
         bool sharedPacks,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<(JsonArray Inventory, JsonObject Packs)> build)
+        Func<(JsonArray Inventory, JsonObject Packs)> build,
+        bool clone = true)
     {
         var key = (rules, inventorySig, openMember, sharedPacks, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasInventory || !Equals(_inventoryKey, key))
@@ -391,7 +382,9 @@ internal sealed class SessionProjectionCache
             InventoryRebuilds++;
         }
 
-        return (_inventoryValue!.DeepClone().AsArray(), _packsValue!.DeepClone().AsObject());
+        return clone
+            ? (_inventoryValue!.DeepClone().AsArray(), _packsValue!.DeepClone().AsObject())
+            : (_inventoryValue!, _packsValue!);
     }
 
     internal (JsonObject Lighting, string? Map, JsonObject? MapFog, JsonObject? TerrainMap, JsonObject? LocalNav, JsonObject? Sky) GetOrBuildMapAndLighting(
@@ -399,7 +392,8 @@ internal sealed class SessionProjectionCache
         CampaignRunner runner,
         bool isDark,
         ProjectionOptions options,
-        Func<(JsonObject Lighting, string? Map, JsonObject? MapFog, JsonObject? TerrainMap, JsonObject? LocalNav, JsonObject? Sky)> build)
+        Func<(JsonObject Lighting, string? Map, JsonObject? MapFog, JsonObject? TerrainMap, JsonObject? LocalNav, JsonObject? Sky)> build,
+        bool clone = true)
     {
         CampaignState state = runner.State;
         var key = (gameplayEpoch, state.Area, state.X, state.Y, state.Facing, isDark, options);
@@ -411,13 +405,15 @@ internal sealed class SessionProjectionCache
             MapRebuilds++;
         }
 
-        return (
-            _lightingValue!.DeepClone().AsObject(),
-            _mapValue,
-            _mapFogValue?.DeepClone().AsObject(),
-            _terrainMapValue?.DeepClone().AsObject(),
-            _localNavValue?.DeepClone().AsObject(),
-            _skyValue?.DeepClone().AsObject());
+        return clone
+            ? (
+                _lightingValue!.DeepClone().AsObject(),
+                _mapValue,
+                _mapFogValue?.DeepClone().AsObject(),
+                _terrainMapValue?.DeepClone().AsObject(),
+                _localNavValue?.DeepClone().AsObject(),
+                _skyValue?.DeepClone().AsObject())
+            : (_lightingValue!, _mapValue, _mapFogValue, _terrainMapValue, _localNavValue, _skyValue);
     }
 
     internal WorldUiBundle GetOrBuildWorldUi(
@@ -425,60 +421,47 @@ internal sealed class SessionProjectionCache
         bool verboseJournal,
         string formattedDate,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<WorldUiBundle> build)
+        Func<WorldUiBundle> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, verboseJournal, formattedDate, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasWorldUi || !Equals(_worldUiKey, key))
         {
             _worldUiKey = key;
-            WorldUiBundle built = build();
-            _floorItemsValue = built.FloorItems;
-            _pitsValue = built.Pits;
-            _platesValue = built.Plates;
-            _menuValue = built.Menu;
-            _askValue = built.Ask;
-            _promptValue = built.Prompt;
-            _interactionsValue = built.Interactions;
-            _objectsValue = built.Objects;
-            _recipesValue = built.Recipes;
-            _hudValue = built.Hud;
-            _campaignActionsValue = built.CampaignActions;
-            _codexValue = built.Codex;
-            _journalValue = built.Journal;
-            _pictureValue = built.Picture;
-            _view2dValue = built.View2d;
-            _vignetteValue = built.Vignette;
-            _viewOptionsValue = built.ViewOptions;
-            _viewValue = built.View;
+            _worldUiValue = build();
             _hasWorldUi = true;
             WorldUiRebuilds++;
         }
 
-        return new WorldUiBundle(
-            _floorItemsValue!.DeepClone().AsArray(),
-            _pitsValue!.DeepClone().AsArray(),
-            _platesValue!.DeepClone().AsArray(),
-            _menuValue!.DeepClone().AsArray(),
-            _askValue?.DeepClone().AsObject(),
-            _promptValue?.DeepClone().AsObject(),
-            _interactionsValue!.DeepClone().AsArray(),
-            _objectsValue!.DeepClone().AsArray(),
-            _recipesValue?.DeepClone().AsArray(),
-            _hudValue!.DeepClone().AsArray(),
-            _campaignActionsValue!.DeepClone().AsArray(),
-            _codexValue!.DeepClone().AsArray(),
-            _journalValue!.DeepClone().AsObject(),
-            _pictureValue?.DeepClone().AsObject(),
-            _view2dValue?.DeepClone().AsObject(),
-            _vignetteValue?.DeepClone().AsObject(),
-            _viewOptionsValue!.DeepClone().AsArray(),
-            _viewValue?.DeepClone().AsObject());
+        WorldUiBundle w = _worldUiValue!;
+        return clone
+            ? new WorldUiBundle(
+                w.FloorItems.DeepClone().AsArray(),
+                w.Pits.DeepClone().AsArray(),
+                w.Plates.DeepClone().AsArray(),
+                w.Menu.DeepClone().AsArray(),
+                w.Ask?.DeepClone().AsObject(),
+                w.Prompt?.DeepClone().AsObject(),
+                w.Interactions.DeepClone().AsArray(),
+                w.Objects.DeepClone().AsArray(),
+                w.Recipes?.DeepClone().AsArray(),
+                w.Hud.DeepClone().AsArray(),
+                w.CampaignActions.DeepClone().AsArray(),
+                w.Codex.DeepClone().AsArray(),
+                w.Journal.DeepClone().AsObject(),
+                w.Picture?.DeepClone().AsObject(),
+                w.View2d?.DeepClone().AsObject(),
+                w.Vignette?.DeepClone().AsObject(),
+                w.ViewOptions.DeepClone().AsArray(),
+                w.View?.DeepClone().AsObject())
+            : w;
     }
 
     internal JsonNode? GetOrBuildPanelsSlice(
         RuleSet rules,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<JsonNode?> build)
+        Func<JsonNode?> build,
+        bool clone = true)
     {
         var key = (rules, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasPanelsSlice || !Equals(_panelsSliceKey, key))
@@ -488,13 +471,14 @@ internal sealed class SessionProjectionCache
             _hasPanelsSlice = true;
         }
 
-        return _panelsSliceValue?.DeepClone();
+        return clone ? _panelsSliceValue?.DeepClone() : _panelsSliceValue;
     }
 
     internal (Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons, bool PanelsHaveDynamicIcon) GetOrBuildStaticDomainSlices(
         long gameplayEpoch,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<(Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons, bool PanelsHaveDynamicIcon)> build)
+        Func<(Dictionary<string, JsonNode?> Slices, JsonObject? PanelIcons, bool PanelsHaveDynamicIcon)> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasStaticSlices || !Equals(_staticSlicesKey, key))
@@ -513,6 +497,11 @@ internal sealed class SessionProjectionCache
             StaticSlicesRebuilds++;
         }
 
+        if (!clone)
+        {
+            return (_staticSlices, _panelIconsValue, _panelsHaveDynamicIcon);
+        }
+
         Dictionary<string, JsonNode?> copy = new(_staticSlices.Count, StringComparer.Ordinal);
         foreach (KeyValuePair<string, JsonNode?> kv in _staticSlices)
         {
@@ -527,7 +516,8 @@ internal sealed class SessionProjectionCache
         Definition area,
         long tacticsVisualVersion,
         long activeTimerMs,
-        Func<JsonNode?> build)
+        Func<JsonNode?> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, area, tacticsVisualVersion, activeTimerMs);
         if (!_hasTacticsSlice || !Equals(_tacticsSliceKey, key))
@@ -538,7 +528,7 @@ internal sealed class SessionProjectionCache
             TacticsRebuilds++;
         }
 
-        return _tacticsSliceValue?.DeepClone();
+        return clone ? _tacticsSliceValue?.DeepClone() : _tacticsSliceValue;
     }
 
     internal JsonNode? GetOrBuildWorldInteractionSlice(
@@ -546,7 +536,8 @@ internal sealed class SessionProjectionCache
         Definition area,
         long contPoseHash,
         long tacticsVisualVersion,
-        Func<JsonNode?> build)
+        Func<JsonNode?> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, area, contPoseHash, tacticsVisualVersion);
         if (!_hasWorldInteractionSlice || !Equals(_worldInteractionSliceKey, key))
@@ -556,13 +547,14 @@ internal sealed class SessionProjectionCache
             _hasWorldInteractionSlice = true;
         }
 
-        return _worldInteractionSliceValue?.DeepClone();
+        return clone ? _worldInteractionSliceValue?.DeepClone() : _worldInteractionSliceValue;
     }
 
     internal JsonNode? GetOrBuildContinuousSlice(
         Definition area,
         long contPoseHash,
-        Func<JsonNode?> build)
+        Func<JsonNode?> build,
+        bool clone = true)
     {
         var key = (area, contPoseHash);
         if (!_hasContinuousSlice || !Equals(_continuousSliceKey, key))
@@ -572,7 +564,7 @@ internal sealed class SessionProjectionCache
             _hasContinuousSlice = true;
         }
 
-        return _continuousSliceValue?.DeepClone();
+        return clone ? _continuousSliceValue?.DeepClone() : _continuousSliceValue;
     }
 
     internal JsonNode? GetOrBuildAutomapSlice(
@@ -580,7 +572,8 @@ internal sealed class SessionProjectionCache
         Definition area,
         int cellX,
         int cellY,
-        Func<JsonNode?> build)
+        Func<JsonNode?> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, area, cellX, cellY);
         if (!_hasAutomapSlice || !Equals(_automapSliceKey, key))
@@ -590,7 +583,7 @@ internal sealed class SessionProjectionCache
             _hasAutomapSlice = true;
         }
 
-        return _automapSliceValue?.DeepClone();
+        return clone ? _automapSliceValue?.DeepClone() : _automapSliceValue;
     }
 
     internal (JsonArray Actors, JsonObject? ContinuousMap) GetOrBuildActorsAndContinuousMap(
@@ -600,7 +593,8 @@ internal sealed class SessionProjectionCache
         long tacticsVisualVersion,
         bool isDark,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<(JsonArray Actors, JsonObject? ContinuousMap)> build)
+        Func<(JsonArray Actors, JsonObject? ContinuousMap)> build,
+        bool clone = true)
     {
         var key = (gameplayEpoch, area, contPoseHash, tacticsVisualVersion, isDark, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasActors || !Equals(_actorsKey, key))
@@ -611,7 +605,9 @@ internal sealed class SessionProjectionCache
             ActorsRebuilds++;
         }
 
-        return (_actorsValue!.DeepClone().AsArray(), _continuousMapValue?.DeepClone().AsObject());
+        return clone
+            ? (_actorsValue!.DeepClone().AsArray(), _continuousMapValue?.DeepClone().AsObject())
+            : (_actorsValue!, _continuousMapValue);
     }
 
     internal (JsonObject Camera, JsonObject? Viewmodel) GetOrBuildCameraAndViewmodel(
@@ -623,7 +619,9 @@ internal sealed class SessionProjectionCache
         double fov,
         long activeActionMs,
         Func<ModuleSet, Definition, string?> imageUrls,
-        Func<(JsonObject Camera, JsonObject? Viewmodel)> build)
+        Func<(JsonObject Camera, JsonObject? Viewmodel)> build,
+        bool cloneCamera = true,
+        bool cloneViewmodel = true)
     {
         var key = (gameplayEpoch, area, contPoseHash, tacticsVisualVersion, HashStrings(heldInputs), fov, activeActionMs, imageUrls.Target, (object?)imageUrls.Method);
         if (!_hasCameraViewmodel || !Equals(_cameraViewmodelKey, key))
@@ -633,7 +631,9 @@ internal sealed class SessionProjectionCache
             _hasCameraViewmodel = true;
         }
 
-        return (_cameraValue!.DeepClone().AsObject(), _viewmodelValue?.DeepClone().AsObject());
+        return (
+            cloneCamera ? _cameraValue!.DeepClone().AsObject() : _cameraValue!,
+            cloneViewmodel ? _viewmodelValue?.DeepClone().AsObject() : _viewmodelValue);
     }
 
     internal static long HashContinuousPose(ContinuousPoseState? pose)
@@ -825,7 +825,8 @@ internal sealed class SessionProjectionCache
 
     private static ulong MixDec(ulong h, decimal d)
     {
-        int[] bits = decimal.GetBits(d);
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(d, bits);
         h = Mix(h, (ulong)(uint)bits[0]);
         h = Mix(h, (ulong)(uint)bits[1]);
         h = Mix(h, (ulong)(uint)bits[2]);

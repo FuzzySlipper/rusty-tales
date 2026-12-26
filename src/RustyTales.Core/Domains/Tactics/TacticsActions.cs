@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
@@ -92,7 +94,16 @@ public sealed record TimedAction(
 
     public string Id => Definition.QualifiedId;
 
+    private static readonly ConditionalWeakTable<IDefinitionLookup, ConcurrentDictionary<IDefinition, TimedAction>> ActionCache = [];
+    private static readonly ConditionalWeakTable<IDefinitionLookup, ConcurrentDictionary<IDefinition, IReadOnlyList<TimedAction>>> BodyActionsCache = [];
+
     public static TimedAction Read(IDefinitionLookup definitions, IDefinition definition)
+    {
+        ConcurrentDictionary<IDefinition, TimedAction> byDef = ActionCache.GetValue(definitions, static _ => new());
+        return byDef.GetOrAdd(definition, static (def, lookup) => Parse(lookup, def), definitions);
+    }
+
+    private static TimedAction Parse(IDefinitionLookup definitions, IDefinition definition)
     {
         JsonElement json = definition.Json;
         List<string> interruptible = json.TryGetProperty("interruptible", out JsonElement phases)
@@ -130,18 +141,22 @@ public sealed record TimedAction(
             json.TryGetProperty("hold_windup", out JsonElement holdEl) && holdEl.GetBoolean());
     }
 
-    /// <summary>The actions <paramref name="body"/> lists, read.</summary>
+    /// <summary>The actions <paramref name="body"/> lists, read once per rule set.</summary>
     public static IReadOnlyList<TimedAction> Of(IDefinitionLookup definitions, IDefinition body)
     {
-        List<TimedAction> actions = [];
-        if (body.Json.TryGetProperty("actions", out JsonElement list))
+        ConcurrentDictionary<IDefinition, IReadOnlyList<TimedAction>> byBody = BodyActionsCache.GetValue(definitions, static _ => new());
+        return byBody.GetOrAdd(body, static (def, lookup) =>
         {
-            for (int index = 0; index < list.GetArrayLength(); index++)
+            List<TimedAction> actions = [];
+            if (def.Json.TryGetProperty("actions", out JsonElement list))
             {
-                actions.Add(Read(definitions, definitions.Reference(body, $"$.actions[{index}]")));
+                for (int index = 0; index < list.GetArrayLength(); index++)
+                {
+                    actions.Add(Read(lookup, lookup.Reference(def, $"$.actions[{index}]")));
+                }
             }
-        }
 
-        return actions;
+            return actions;
+        }, definitions);
     }
 }

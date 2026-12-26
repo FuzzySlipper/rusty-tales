@@ -361,7 +361,8 @@ internal sealed partial class TacticalWorld
             StateOf(hitActor).LastHitMs = NowMs;
         }
 
-        _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, InParty(hitActor), MadeFrom(hitActor), by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs));
+        SpatialVec3 struckPos = WorldPosOf(struck);
+        _context.Raise(TacticsHooks.MemberDamaged, new MemberDamagedRaised(Area.QualifiedId, struck.Id, hitActor.Id, InParty(hitActor), MadeFrom(hitActor), by?.Body.Id ?? "", by?.Id ?? "", damageDealt, NowMs, struckPos.X, struckPos.Y, struckPos.Z));
 
         if (placement.Pain is BodyPainRule pain && pain.Chance > 0)
         {
@@ -456,8 +457,9 @@ internal sealed partial class TacticalWorld
             CutShort(actor, state, ActionNamed(running.Action), "down", null);
         }
 
+        SpatialVec3 bodyPos = WorldPosOf(body);
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
-        _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, InParty(actor), MadeFrom(actor), by?.Body.Id ?? "", by?.Id ?? "", NowMs));
+        _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, InParty(actor), MadeFrom(actor), by?.Body.Id ?? "", by?.Id ?? "", NowMs, bodyPos.X, bodyPos.Y, bodyPos.Z));
         if (body.IsPerson)
         {
             _context.Emit(FaultAt("kill", body, by?.Id, actor.Id));

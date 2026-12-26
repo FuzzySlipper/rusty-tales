@@ -198,7 +198,7 @@ internal sealed partial class TacticalWorld
 
         foreach (TacticalBody listener in _bodies.Values)
         {
-            if (listener == source || PlacementOf(listener).Faction == sourcePlacement.Faction || BehaviorOf(listener) is not TacticalBehavior behavior)
+            if (listener == source || IsBodyDown(listener) || PlacementOf(listener).Faction == sourcePlacement.Faction || BehaviorOf(listener) is not TacticalBehavior behavior)
             {
                 continue;
             }
@@ -212,10 +212,111 @@ internal sealed partial class TacticalWorld
             BehaviorMind mind = listener.Mind ??= new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
             mind.Heard = true;
             mind.HeardMs = NowMs;
-            if (Look(listener, behavior).Count == 0)
+            if (!SeesAnyFoe(listener, behavior))
             {
                 (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (source.Id, (source.X, source.Y), NowMs, false);
             }
+        }
+    }
+
+    /// <summary>Short-circuiting check matching <see cref="Look"/> without allocating or sorting a full foe list.</summary>
+    private bool SeesAnyFoe(TacticalBody body, TacticalBehavior behavior)
+    {
+        if (body.Mind is BehaviorMind mind
+            && (mind.ReturningHome || (behavior.States.TryGetValue(mind.State, out BehaviorState? curState) && curState.Do == "return_home")))
+        {
+            return false;
+        }
+
+        if (IsAwayFighting(body) || IsBodyDown(body))
+        {
+            return false;
+        }
+
+        BodyPlacement self = PlacementOf(body);
+        bool own = HasOwnFeelings(body, self);
+        List<Character?>? standing = null;
+        TacticalBody? currentTarget = body.Mind?.Target is string tid ? Body(tid) : null;
+
+        if (IsContinuous)
+        {
+            SpatialVec3 selfPos = WorldPosOf(body);
+            double yawRad = YawOf(body) * (Math.PI / 180.0);
+            double fwdX = Math.Sin(yawRad);
+            double fwdY = -Math.Cos(yawRad);
+
+            bool MatchesContinuous(TacticalBody other)
+            {
+                if (other == body)
+                {
+                    return false;
+                }
+
+                SpatialVec3 otherPos = WorldPosOf(other);
+                double dx = otherPos.X - selfPos.X;
+                double dy = otherPos.Y - selfPos.Y;
+                double dz = otherPos.Z - selfPos.Z;
+                double dist = Math.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+                double ahead = (dx * fwdX) + (dy * fwdY);
+                bool heard = Hears(body, behavior, dist);
+                bool inView = dist <= behavior.Sight && (behavior.Around || ahead >= 0);
+                return (heard || inView) && IsOpposing(other) && (heard || SeesContinuous(body, other).Seen);
+            }
+
+            if (currentTarget is not null && MatchesContinuous(currentTarget))
+            {
+                return true;
+            }
+
+            foreach (TacticalBody other in _bodies.Values)
+            {
+                if (other != currentTarget && MatchesContinuous(other))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        (int aheadX, int aheadY) = Facings.Step(body.Facing);
+        bool MatchesGrid(TacticalBody other)
+        {
+            if (other == body)
+            {
+                return false;
+            }
+
+            int distance = Steps(body, (other.X, other.Y));
+            bool heard = Hears(body, behavior, distance);
+            bool inView = distance <= behavior.Sight
+                && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0);
+            return (heard || inView) && IsOpposing(other) && (heard || Sees(body, other).Seen);
+        }
+
+        if (currentTarget is not null && MatchesGrid(currentTarget))
+        {
+            return true;
+        }
+
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            if (other != currentTarget && MatchesGrid(other))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        bool IsOpposing(TacticalBody other)
+        {
+            BodyPlacement placement = PlacementOf(other);
+            (bool foe, bool threat) = own || HasOwnFeelings(other, placement)
+                ? OpposeOfTheirOwn(body, self, standing ??= [.. Within(body, self).Where(member => !DownAmongOthers(member, body, self))], other, placement)
+                : placement.Faction == self.Faction ? (false, false)
+                : (Setup.FactionAttitude(self.Faction, placement.Faction) == Attitude.Hostile, Setup.FactionAttitude(placement.Faction, self.Faction) == Attitude.Hostile);
+            return (foe || threat) && !IsAwayFighting(other) && !IsBodyDown(other);
         }
     }
 

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -229,7 +231,15 @@ internal static class TacticsBehaviors
 /// <summary>A tactical_behavior, read.</summary>
 internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int Sight, int Hearing, bool Around, string Start, IReadOnlyDictionary<string, BehaviorState> States, IReadOnlyDictionary<string, decimal> Parameters, double? Leash = null)
 {
+    private static readonly ConditionalWeakTable<IDefinitionLookup, ConcurrentDictionary<IDefinition, TacticalBehavior>> Cache = [];
+
     public static TacticalBehavior Of(IDefinitionLookup definitions, IDefinition behavior)
+    {
+        ConcurrentDictionary<IDefinition, TacticalBehavior> byDef = Cache.GetValue(definitions, static _ => new());
+        return byDef.GetOrAdd(behavior, static (def, lookup) => Read(lookup, def), definitions);
+    }
+
+    private static TacticalBehavior Read(IDefinitionLookup definitions, IDefinition behavior)
     {
         JsonElement json = behavior.Json;
         Dictionary<string, BehaviorState> states = new(StringComparer.Ordinal);

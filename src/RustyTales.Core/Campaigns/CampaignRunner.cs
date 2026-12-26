@@ -2593,6 +2593,13 @@ public sealed partial class CampaignRunner
         }
     }
 
+    /// <summary>
+    /// Whether collision-derived ground navigation rebuilds run off the update on an Engine worker
+    /// (<c>ReplaceCollisionNavigation(Deferred: true)</c>). Enabled by the live Game host so entering
+    /// an area or breaking walls never stalls the update; headless single-step callers stay synchronous.
+    /// </summary>
+    public bool DeferNavigation { get; set; }
+
     /// <summary>The collision session a breakable area's voxels stand in, for the host to fill and draw; null when the area draws its own.</summary>
     public ISpatialSession? VoxelSession(Definition area) =>
         SpatialBackend is not null && ContinuousAreaConfig.IsContinuous(area) && Continuous.ConfigOf(area).VoxelWalls > 0

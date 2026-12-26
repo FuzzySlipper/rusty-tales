@@ -10,60 +10,6 @@ namespace RustyTales.Sdk;
 /// </summary>
 public static class TacticsHooks
 {
-    /// <summary>Raised when a member of a tactical body takes damage and survives.</summary>
-    public static EventPoint<MemberDamagedRaised> MemberDamaged { get; } = new(
-        "tactics.member_damaged",
-        "A member of a tactical body took damage from a hit and survived: raised before pain-stagger/on_damaged.",
-        [
-            new("area", ExprType.Text, "The area (module:id).", "area"),
-            new("body", ExprType.Text, "The member's body."),
-            new("member", ExprType.Text, "The member's character ID."),
-            new("party", ExprType.Boolean, "Whether it is a party member."),
-            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
-            new("by", ExprType.Text, "The body whose blow struck it; empty when no body struck."),
-            new("by_actor", ExprType.Text, "Who in that body struck; empty with by."),
-            new("damage", ExprType.Number, "Primary-track damage dealt by the hit."),
-            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
-        ],
-        raised =>
-        [
-            ("area", ScriptArg.Of(raised.Area)),
-            ("body", ScriptArg.Of(raised.Body)),
-            ("member", ScriptArg.Of(raised.Member)),
-            ("party", ScriptArg.Of(raised.Party)),
-            ("definition", ScriptArg.Of(raised.Definition)),
-            ("by", ScriptArg.Of(raised.By)),
-            ("by_actor", ScriptArg.Of(raised.ByActor)),
-            ("damage", ScriptArg.Of(raised.Damage)),
-            ("now_ms", ScriptArg.Of(raised.NowMs)),
-        ]);
-
-    /// <summary>Raised when a member of a tactical body is down.</summary>
-    public static EventPoint<MemberDownRaised> MemberDown { get; } = new(
-        "tactics.member_down",
-        "A member of a tactical body is down (the combat's defeated rule holds for it after a hit): raised after it falls, before its body or the party is defeated.",
-        [
-            new("area", ExprType.Text, "The area (module:id).", "area"),
-            new("body", ExprType.Text, "The member's body (for a party member, the party body)."),
-            new("member", ExprType.Text, "The member's character ID."),
-            new("party", ExprType.Boolean, "Whether it is a party member."),
-            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
-            new("by", ExprType.Text, "The body whose blow downed it; empty when no body struck (an event's projectile)."),
-            new("by_actor", ExprType.Text, "Who in that body struck: a character ID, or the body's ID when it acts as itself; empty with by."),
-            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
-        ],
-        raised =>
-        [
-            ("area", ScriptArg.Of(raised.Area)),
-            ("body", ScriptArg.Of(raised.Body)),
-            ("member", ScriptArg.Of(raised.Member)),
-            ("party", ScriptArg.Of(raised.Party)),
-            ("definition", ScriptArg.Of(raised.Definition)),
-            ("by", ScriptArg.Of(raised.By)),
-            ("by_actor", ScriptArg.Of(raised.ByActor)),
-            ("now_ms", ScriptArg.Of(raised.NowMs)),
-        ]);
-
     /// <summary>Continuous 3D world position { x, y, z } in Tales coordinates (X east, Y south, Z up).</summary>
     public static ScriptRecord Point3D { get; } = new(
         "Point3D",
@@ -79,6 +25,64 @@ public static class TacticsHooks
         ("x", ScriptArg.Of((decimal)Math.Round(x, 4))),
         ("y", ScriptArg.Of((decimal)Math.Round(y, 4))),
         ("z", ScriptArg.Of((decimal)Math.Round(z, 4))));
+
+    /// <summary>Raised when a member of a tactical body takes damage and survives.</summary>
+    public static EventPoint<MemberDamagedRaised> MemberDamaged { get; } = new(
+        "tactics.member_damaged",
+        "A member of a tactical body took damage from a hit and survived: raised before pain-stagger/on_damaged.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The member's body."),
+            new("member", ExprType.Text, "The member's character ID."),
+            new("party", ExprType.Boolean, "Whether it is a party member."),
+            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
+            new("by", ExprType.Text, "The body whose blow struck it; empty when no body struck."),
+            new("by_actor", ExprType.Text, "Who in that body struck; empty with by."),
+            new("damage", ExprType.Number, "Primary-track damage dealt by the hit."),
+            ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } of the struck body (cell center in grid areas)."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("member", ScriptArg.Of(raised.Member)),
+            ("party", ScriptArg.Of(raised.Party)),
+            ("definition", ScriptArg.Of(raised.Definition)),
+            ("by", ScriptArg.Of(raised.By)),
+            ("by_actor", ScriptArg.Of(raised.ByActor)),
+            ("damage", ScriptArg.Of(raised.Damage)),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    /// <summary>Raised when a member of a tactical body is down.</summary>
+    public static EventPoint<MemberDownRaised> MemberDown { get; } = new(
+        "tactics.member_down",
+        "A member of a tactical body is down (the combat's defeated rule holds for it after a hit): raised after it falls, before its body or the party is defeated.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The member's body (for a party member, the party body)."),
+            new("member", ExprType.Text, "The member's character ID."),
+            new("party", ExprType.Boolean, "Whether it is a party member."),
+            new("definition", ExprType.Text, "The character definition the member was made from (module:id); empty for a party member.", "character"),
+            new("by", ExprType.Text, "The body whose blow downed it; empty when no body struck (an event's projectile)."),
+            new("by_actor", ExprType.Text, "Who in that body struck: a character ID, or the body's ID when it acts as itself; empty with by."),
+            ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } of the downed member's body (cell center in grid areas)."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("member", ScriptArg.Of(raised.Member)),
+            ("party", ScriptArg.Of(raised.Party)),
+            ("definition", ScriptArg.Of(raised.Definition)),
+            ("by", ScriptArg.Of(raised.By)),
+            ("by_actor", ScriptArg.Of(raised.ByActor)),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
 
     /// <summary>Raised when a tactical body's last member is down and the body is defeated.</summary>
     public static EventPoint<BodyDefeatedRaised> BodyDefeated { get; } = new(
@@ -423,10 +427,10 @@ public sealed record BehaviorScoreAnswer(decimal Score);
 /// <paramref name="NowMs"/>: a party member, or one of <paramref name="Character"/>; struck by
 /// <paramref name="ByActor"/> of body <paramref name="By"/> (both empty when no body struck).
 /// </summary>
-public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, long NowMs);
+public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, long NowMs, double X = 0, double Y = 0, double Z = 0);
 
 /// <summary>Member <paramref name="Member"/> of <paramref name="Body"/> took <paramref name="Damage"/> damage and survived at <paramref name="NowMs"/>.</summary>
-public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, decimal Damage, long NowMs);
+public sealed record MemberDamagedRaised(string Area, string Body, string Member, bool Party, string Definition, string By, string ByActor, decimal Damage, long NowMs, double X = 0, double Y = 0, double Z = 0);
 
 /// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one character per member and its last cell/world position.</summary>
 public sealed record BodyDefeatedRaised(

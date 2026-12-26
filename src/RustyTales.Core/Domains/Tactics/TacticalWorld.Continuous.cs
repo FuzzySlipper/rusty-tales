@@ -83,7 +83,7 @@ internal sealed partial class TacticalWorld
         mind.HeardMs = NowMs;
     }
 
-    /// <summary>3D line-of-sight check using Engine <c>ISpatialSession.CastSegment</c> via <see cref="ISpatialWorld.InSight"/>.</summary>
+    /// <summary>3D line-of-sight check using Engine <c>ISpatialSession.CastSegment</c> via a single spatial query.</summary>
     internal (bool Seen, string? BlockedBy) SeesContinuous(TacticalBody from, TacticalBody to)
     {
         if (from == to)
@@ -97,15 +97,33 @@ internal sealed partial class TacticalWorld
         }
 
         (WorldPoint eye, WorldPoint center) = (EyePointOf(from), CenterPointOf(to));
-        (bool, string?) sight = _context.Runner.World.InSight(eye, center)
-            ? (true, null)
-            : (false, _context.Runner.World.Trace(eye, center).Blocked ? Wall : Smoke);
+        (bool, string?) sight = ReferenceEquals(_context.Runner.World, _context.Runner.Continuous)
+            ? _context.Runner.Continuous.CheckSight(eye, center)
+            : (_context.Runner.World.InSight(eye, center)
+                ? (true, null)
+                : (false, _context.Runner.World.Trace(eye, center).Blocked ? Wall : Smoke));
         if (_readOnly)
         {
             _sights[(from, to)] = sight;
         }
 
         return sight;
+    }
+
+    /// <summary>Party-to-body visibility check sharing the per-step sight cache across repeated <c>tactics()</c> queries and projection slices.</summary>
+    internal bool CanSeePartyTargetCached(TacticalBody partyBody, TacticalBody target)
+    {
+        if (partyBody == target)
+        {
+            return true;
+        }
+
+        if (!IsContinuous || !ReferenceEquals(_context.Runner.World, _context.Runner.Continuous))
+        {
+            return Sees(partyBody, target).Seen;
+        }
+
+        return _context.Runner.Continuous.CheckPartySightCached(Area, NowMs, EyePointOf(partyBody), target.Id, CenterPointOf(target));
     }
 
     /// <summary>Whether nothing solid stands between two points. Smoke does not matter to it.</summary>

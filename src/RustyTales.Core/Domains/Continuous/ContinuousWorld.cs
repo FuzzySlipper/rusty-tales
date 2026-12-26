@@ -31,6 +31,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     public int VoxelChanges => _voxelChanges;
     private bool _navBuilt;
     private bool _navAvailable;
+    private (Definition? Area, (ISpatialSession? Session, int Rebuilds, int Doors, long Place, int Voxels) Collision, long NowMs, WorldPoint Eye) _partySightKey;
+    private readonly Dictionary<string, (WorldPoint Center, bool Seen)> _partySights = new(StringComparer.Ordinal);
 
     /// <summary>Diagnostics counter: number of full-area <c>ReplaceCollision</c> uploads for the current session.</summary>
     public int FullCollisionRebuildCount { get; private set; }
@@ -243,10 +245,28 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     }
 
     /// <summary>Lazily builds Engine collision-derived ground navigation for <paramref name="area"/> once per session.</summary>
-    public bool EnsureNavigation(Definition area)
+    public bool EnsureNavigation(Definition area, bool wait = false)
     {
         ISpatialSession session = SyncPlaceCollision(area, out _);
+        bool defer = !wait && runner.DeferNavigation;
         if (_navBuilt)
+        {
+            if (wait && session.IsNavigationPending)
+            {
+                _navBuilt = false;
+            }
+            else
+            {
+                if (!_navAvailable && defer && session.HasInstalledNavigation)
+                {
+                    _navAvailable = true;
+                }
+
+                return _navAvailable;
+            }
+        }
+
+        if (defer && session.IsNavigationPending)
         {
             return _navAvailable;
         }
@@ -258,7 +278,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             Min: new SpatialVec3(cfg.BoundsMin.X, cfg.BoundsMin.Z, cfg.BoundsMin.Y),
             Max: new SpatialVec3(cfg.BoundsMax.X, cfg.BoundsMax.Z, cfg.BoundsMax.Y),
             CellSize: NavigationCell(cfg),
-            MaxCells: 65536);
+            MaxCells: 65536,
+            Deferred: defer);
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         _navAvailable = session.BuildNavigation(navCfg, cfg.ToSessionOptions());
         NavigationBuildMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -272,7 +293,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         const int MostSteps = 400;
         const double Near = 0.75;
         List<WorldPoint> way = [from];
-        if (!EnsureNavigation(area))
+        if (!EnsureNavigation(area, wait: true))
         {
             return (way, "no navigation", 0);
         }
@@ -340,6 +361,56 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         ISpatialSession session = SyncPlaceCollision(area, out _);
         SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
         return !hit.Hit && !Flows.FlowsDomain.Hidden(runner, area, from, to);
+    }
+
+    /// <summary>Checks line of sight and blocking reason ("wall" or "smoke") in a single spatial segment cast.</summary>
+    internal (bool Seen, string? BlockedBy) CheckSight(WorldPoint from, WorldPoint to)
+    {
+        if (from.Space != to.Space || Area(from.Space) is not Definition area)
+        {
+            return (false, "wall");
+        }
+
+        if (!ContinuousAreaConfig.IsContinuous(area))
+        {
+            return gridFallback.InSight(from, to)
+                ? (true, null)
+                : (false, gridFallback.Trace(from, to).Blocked ? "wall" : "smoke");
+        }
+
+        ISpatialSession session = SyncPlaceCollision(area, out _);
+        SpatialSegmentHit hit = session.CastSegment(ToEnginePoint(from), ToEnginePoint(to));
+        if (hit.Hit)
+        {
+            return (false, "wall");
+        }
+
+        return Flows.FlowsDomain.Hidden(runner, area, from, to)
+            ? (false, "smoke")
+            : (true, null);
+    }
+
+    /// <summary>
+    /// Cached line-of-sight check from the party eye to a body's center for one simulation moment and collision version,
+    /// shared across repeated <c>tactics()</c> script queries and UI projection slices within the same clock step.
+    /// </summary>
+    internal bool CheckPartySightCached(Definition area, long nowMs, WorldPoint eye, string bodyId, WorldPoint center)
+    {
+        SyncPlaceCollision(area, out _);
+        var key = (area, CollisionVersion, nowMs, eye);
+        if (_partySightKey != key)
+        {
+            _partySightKey = key;
+            _partySights.Clear();
+        }
+        else if (_partySights.TryGetValue(bodyId, out (WorldPoint Center, bool Seen) cached) && cached.Center == center)
+        {
+            return cached.Seen;
+        }
+
+        bool seen = CheckSight(eye, center).Seen;
+        _partySights[bodyId] = (center, seen);
+        return seen;
     }
 
     public SightLine Trace(WorldPoint from, WorldPoint to)
@@ -601,6 +672,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session.Dispose();
         _session = null;
         _sessionArea = null;
+        _partySights.Clear();
     }
 
     private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;

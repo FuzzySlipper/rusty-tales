@@ -26,6 +26,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private readonly GameAudio _audio;
     private readonly GameVideo _video;
     private readonly TalesDebugModule _debug;
+    private readonly Func<Core.Modules.ModuleSet, Core.Definitions.Definition, string?> _imageUrl;
+    private readonly Func<Core.Modules.ModuleSet, Core.Definitions.Definition, string?> _fontUrl;
 
     public RustyTalesProduct(ProductCreateContext context)
     {
@@ -46,6 +48,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _view = new SceneView(_engine, library, GameComposition.Renderers());
         _images = new UiImages(_engine, library);
         _fonts = new UiFonts(_engine, library);
+        _imageUrl = _images.Url;
+        _fontUrl = _fonts.Url;
         _audio = new GameAudio(_engine, library);
         _video = new GameVideo(_engine, library);
         _debug = new TalesDebugModule(_session, _engine, Publish, _view, workspaces);
@@ -369,14 +373,20 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     {
         _uiOwed = _uiDue = _uiPutOff = false;
         _uiSeconds = 0;
-        JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset), ProjectionOptions.ForUi);
-        _view.EnrichCameraProjection(projection["camera"] as JsonObject);
-        projection["hosting"] = _session.Hosting.Readout(_engine);
-        projection["video"] = _video.Readout();
-        projection["fxPreview"] = _view.FxPreview.Readout();
-        projection["decals"] = _view.Decals.Readout();
-        projection["sceneCover"] = _view.SceneCoverReadout();
-        UiValue value = SessionProjection.ToUiValue(projection);
+        UiValue value = SessionProjection.BuildUiValue(
+            _session,
+            _imageUrl,
+            _fontUrl,
+            ProjectionOptions.ForUi,
+            enrichCamera: _view.EnrichCameraProjection,
+            extraFields:
+            [
+                ("hosting", _session.Hosting.Readout(_engine)),
+                ("video", _video.Readout()),
+                ("fxPreview", _view.FxPreview.Readout()),
+                ("decals", _view.Decals.Readout()),
+                ("sceneCover", _view.SceneCoverReadout()),
+            ]);
         _engine.Ui.PublishProjection(new UiProjection(_uiStream, value));
     }
 }

@@ -34,84 +34,170 @@ internal static partial class SessionProjection
         Func<ModuleSet, Definition, string?>? fontUrls = null,
         ProjectionOptions? options = null)
     {
-        ProjectionOptions opts = options ?? ProjectionOptions.Full;
-        imageUrls ??= NoAssetUrl;
-        fontUrls ??= NoAssetUrl;
+        List<(string Key, JsonNode? Value)> fields = new(64);
+        BuildFields(
+            session,
+            imageUrls ?? NoAssetUrl,
+            fontUrls ?? NoAssetUrl,
+            options ?? ProjectionOptions.Full,
+            clone: true,
+            enrichCamera: null,
+            fields,
+            out List<(string Key, JsonNode? Value)>? sliceFields);
+
+        JsonObject projection = new();
+        foreach ((string key, JsonNode? value) in fields)
+        {
+            if (key == "slices" && sliceFields is not null)
+            {
+                JsonObject slices = new();
+                foreach ((string sliceKey, JsonNode? sliceValue) in sliceFields)
+                {
+                    slices[sliceKey] = sliceValue;
+                }
+
+                projection[key] = slices;
+            }
+            else
+            {
+                projection[key] = value;
+            }
+        }
+
+        return projection;
+    }
+
+    /// <summary>
+    /// Builds the Engine <see cref="UiValue"/> projection directly from cached JSON slices without deep-cloning
+    /// unchanged slices or allocating temporary JSON trees for the root object (#12774).
+    /// </summary>
+    public static UiValue BuildUiValue(
+        GameSession session,
+        Func<ModuleSet, Definition, string?>? imageUrls = null,
+        Func<ModuleSet, Definition, string?>? fontUrls = null,
+        ProjectionOptions? options = null,
+        Action<JsonObject>? enrichCamera = null,
+        IReadOnlyList<(string Key, JsonNode? Value)>? extraFields = null)
+    {
+        SessionProjectionCache cache = session.ProjectionCache;
+        List<(string Key, JsonNode? Value)> fields = new(64);
+        BuildFields(
+            session,
+            imageUrls ?? NoAssetUrl,
+            fontUrls ?? NoAssetUrl,
+            options ?? ProjectionOptions.ForUi,
+            clone: false,
+            enrichCamera: enrichCamera,
+            fields,
+            out List<(string Key, JsonNode? Value)>? sliceFields);
+
+        if (extraFields is not null)
+        {
+            for (int i = 0; i < extraFields.Count; i++)
+            {
+                fields.Add(extraFields[i]);
+            }
+        }
+
+        UiValueBuilder builder = new(
+            Math.Max(256, cache.LastUiNodes),
+            Math.Max(256, cache.LastUiEdges),
+            Math.Max(4096, cache.LastUiText));
+        UiValue result = builder.BuildRoot(fields, sliceFields);
+        cache.LastUiNodes = builder.NodeCount;
+        cache.LastUiEdges = builder.EdgeCount;
+        cache.LastUiText = builder.TextLength;
+        return result;
+    }
+
+    private static void BuildFields(
+        GameSession session,
+        Func<ModuleSet, Definition, string?> imageUrls,
+        Func<ModuleSet, Definition, string?> fontUrls,
+        ProjectionOptions opts,
+        bool clone,
+        Action<JsonObject>? enrichCamera,
+        List<(string Key, JsonNode? Value)> fields,
+        out List<(string Key, JsonNode? Value)>? sliceFields)
+    {
+        sliceFields = null;
         SessionProjectionCache cache = session.ProjectionCache;
         Func<Definition, string?> imageUrl = asset => session.Set is ModuleSet set ? imageUrls(set, asset) : null;
-        JsonObject projection = new()
-        {
-            ["screen"] = session.Screen.ToString().ToLowerInvariant(),
-            ["status"] = Status(session),
-            ["notes"] = Strings(session.Notes),
-            ["skin"] = cache.GetOrBuildSkin(
-                session.ActiveSkin,
-                imageUrls,
-                fontUrls,
-                (skinSet, skin) => Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset))),
-            // The panels' proportions in force, the player's own over the skin's.
-            ["layout"] = new JsonObject(session.Layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))),
-            ["verboseJournal"] = session.VerboseJournal,
-            ["helpers"] = HelpersProjection(session),
-            ["movementMode"] = session.EffectiveMovementMode,
-            ["stepStride"] = session.EffectiveStepStride,
-            ["turnStepDegrees"] = session.EffectiveTurnStepDegrees,
-            ["controls"] = ControlsProjection(session),
-            ["modules"] = cache.GetOrBuildModules(session.Installer, () => Modules(session.Installer)),
-            ["stable"] = cache.GetOrBuildStable(session, imageUrls, () => StableProjection(session, imageUrl)),
-            ["workbench"] = Workbench(session),
-            // Hosted / companion play: seats, who plays what and the leader, local table chat, and which member this player is.
-            ["table"] = session.Table?.ToJson(),
-            ["tableChat"] = session.Table is null
-                ? null
-                : new JsonArray(session.TableChat.Select(line => (JsonNode)new JsonObject
+
+        void Set(string key, JsonNode? value) => fields.Add((key, value));
+
+        Set("screen", session.Screen.ToString().ToLowerInvariant());
+        Set("status", Status(session));
+        Set("notes", Strings(session.Notes));
+        Set("skin", cache.GetOrBuildSkin(
+            session.ActiveSkin,
+            imageUrls,
+            fontUrls,
+            (skinSet, skin) => Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset)),
+            clone));
+        // The panels' proportions in force, the player's own over the skin's.
+        Set("layout", new JsonObject(session.Layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))));
+        Set("verboseJournal", session.VerboseJournal);
+        Set("helpers", HelpersProjection(session));
+        Set("movementMode", session.EffectiveMovementMode);
+        Set("stepStride", session.EffectiveStepStride);
+        Set("turnStepDegrees", session.EffectiveTurnStepDegrees);
+        Set("controls", ControlsProjection(session));
+        Set("modules", cache.GetOrBuildModules(session.Installer, () => Modules(session.Installer), clone));
+        Set("stable", cache.GetOrBuildStable(session, imageUrls, () => StableProjection(session, imageUrl), clone));
+        Set("workbench", Workbench(session));
+        // Hosted / companion play: seats, who plays what and the leader, local table chat, and which member this player is.
+        Set("table", session.Table?.ToJson());
+        Set("tableChat", session.Table is null
+            ? null
+            : new JsonArray(session.TableChat.Select(line => (JsonNode)new JsonObject
+            {
+                ["seq"] = line.Sequence,
+                ["member"] = line.Member,
+                ["from"] = line.From,
+                ["text"] = line.Text,
+                ["state"] = "sent",
+            }).ToArray()));
+        Set("you", session.Table is null ? null : session.LocalMember);
+        Set("waiting", session.Table?.Waiting(session));
+        Set("pendingTurn", session.Wake.Observe(session).ToJson());
+        Set("campaigns", cache.GetOrBuildCampaigns(
+            session.Campaigns,
+            () => new JsonArray(session.Campaigns.Select(campaign => (JsonNode)new JsonObject
+            {
+                ["bundle"] = campaign.Bundle,
+                ["id"] = campaign.Id,
+                ["title"] = campaign.Title,
+                ["version"] = campaign.Version.ToString(),
+                ["ruleset"] = campaign.Ruleset,
+                ["provenance"] = campaign.Provenance,
+                ["extensions"] = new JsonArray(campaign.Extensions.Select(extension => (JsonNode)new JsonObject
                 {
-                    ["seq"] = line.Sequence,
-                    ["member"] = line.Member,
-                    ["from"] = line.From,
-                    ["text"] = line.Text,
-                    ["state"] = "sent",
+                    ["id"] = extension.Id,
+                    ["title"] = extension.Title,
+                    ["version"] = extension.Version.ToString(),
                 }).ToArray()),
-            ["you"] = session.Table is null ? null : session.LocalMember,
-            ["waiting"] = session.Table?.Waiting(session),
-            ["pendingTurn"] = session.Wake.Observe(session).ToJson(),
-            ["campaigns"] = cache.GetOrBuildCampaigns(
-                session.Campaigns,
-                () => new JsonArray(session.Campaigns.Select(campaign => (JsonNode)new JsonObject
-                {
-                    ["bundle"] = campaign.Bundle,
-                    ["id"] = campaign.Id,
-                    ["title"] = campaign.Title,
-                    ["version"] = campaign.Version.ToString(),
-                    ["ruleset"] = campaign.Ruleset,
-                    ["provenance"] = campaign.Provenance,
-                    ["extensions"] = new JsonArray(campaign.Extensions.Select(extension => (JsonNode)new JsonObject
-                    {
-                        ["id"] = extension.Id,
-                        ["title"] = extension.Title,
-                        ["version"] = extension.Version.ToString(),
-                    }).ToArray()),
-                }).ToArray())),
-        };
+            }).ToArray()),
+            clone));
 
         if (session.Screen != Screen.Title)
         {
             // Only active gameplay (play/combat) locks or confines the cursor; Title, CampaignTitle and Party creation keep it free.
-            projection["cursorMode"] = session.Screen is Screen.Play or Screen.Combat
+            Set("cursorMode", session.Screen is Screen.Play or Screen.Combat
                 && session.Campaign is { } campaign
                 && campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
                 && rendering.TryGetProperty("cursor", out JsonElement cursor)
                 ? cursor.GetString()
-                : "unlocked";
-            projection["seed"] = session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            projection["extensions"] = new JsonArray(session.Set!.Extensions.Select(id => (JsonNode)id).ToArray());
-            projection["hasTitleScreen"] = session.HasTitleScreen;
+                : "unlocked");
+            Set("seed", session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Set("extensions", new JsonArray(session.Set!.Extensions.Select(id => (JsonNode)id).ToArray()));
+            Set("hasTitleScreen", session.HasTitleScreen);
         }
 
         if (session.Screen == Screen.CampaignTitle && session.Rules is RuleSet titleRules && session.Campaign is Definition titleCampaign)
         {
-            projection["campaignName"] = titleCampaign.Name;
-            projection["titleScreen"] = BuildTitleScreen(session, titleRules, titleCampaign, imageUrl);
+            Set("campaignName", titleCampaign.Name);
+            Set("titleScreen", BuildTitleScreen(session, titleRules, titleCampaign, imageUrl));
         }
 
         if (session.Screen == Screen.Party)
@@ -122,27 +208,27 @@ internal static partial class SessionProjection
             (int Min, int Max) size = PartyDomain.SizeOf(campaign);
             CharacterImportPolicy importPolicy = CharacterImportPolicy.FromCampaign(campaign);
             LoadedModule? rulesetModule = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset);
-            projection["campaignName"] = campaign.Name;
-            projection["rulesetId"] = rulesetModule?.Manifest.Id;
-            projection["rulesetTitle"] = rulesetModule?.Manifest.Title;
-            projection["importPolicy"] = new JsonObject
+            Set("campaignName", campaign.Name);
+            Set("rulesetId", rulesetModule?.Manifest.Id);
+            Set("rulesetTitle", rulesetModule?.Manifest.Title);
+            Set("importPolicy", new JsonObject
             {
                 ["allowHigherLevel"] = importPolicy.AllowHigherLevel,
                 ["maxLevel"] = importPolicy.MaxLevel,
-            };
-            projection["partySize"] = new JsonObject { ["min"] = size.Min, ["max"] = size.Max };
-            projection["races"] = RaceChoices(rules);
-            projection["classes"] = ClassChoices(rules);
-            Creation(rules, projection);
-            projection["draftScores"] = session.DraftScores is IReadOnlyDictionary<string, decimal> draft
+            });
+            Set("partySize", new JsonObject { ["min"] = size.Min, ["max"] = size.Max });
+            Set("races", RaceChoices(rules));
+            Set("classes", ClassChoices(rules));
+            Creation(rules, Set);
+            Set("draftScores", session.DraftScores is IReadOnlyDictionary<string, decimal> draft
                 ? new JsonObject
                 {
                     ["creationId"] = session.DraftCreationId,
                     ["roll"] = session.DraftRollNumber,
                     ["scores"] = new JsonObject(draft.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
                 }
-                : null;
-            projection["creationMetadata"] = session.LastCreationMetadata is CreationStageMetadata meta
+                : null);
+            Set("creationMetadata", session.LastCreationMetadata is CreationStageMetadata meta
                 && (meta.BonusBudget is not null || meta.PoolBudgets.Count > 0 || meta.StageChoices.Count > 0)
                 ? new JsonObject
                 {
@@ -151,20 +237,20 @@ internal static partial class SessionProjection
                     ["poolBudgets"] = new JsonObject(meta.PoolBudgets.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
                     ["choices"] = new JsonObject(meta.StageChoices.Select(entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone()))),
                 }
-                : null;
-            projection["items"] = ItemChoices(rules);
-            projection["portraits"] = new JsonArray(rules.OfType(DefinitionTypes.Asset)
+                : null);
+            Set("items", ItemChoices(rules));
+            Set("portraits", new JsonArray(rules.OfType(DefinitionTypes.Asset)
                 .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags) && tags.EnumerateArray().Any(tag => tag.GetString() == "portrait"))
-                .Select(asset => (JsonNode)new JsonObject { ["id"] = asset.QualifiedId, ["name"] = asset.Id, ["picture"] = Picture(rules, asset, imageUrl) }).ToArray());
-            projection["party"] = new JsonArray(session.Party.Select(character => (JsonNode)Member(rules, character, imageUrl)).ToArray());
+                .Select(asset => (JsonNode)new JsonObject { ["id"] = asset.QualifiedId, ["name"] = asset.Id, ["picture"] = Picture(rules, asset, imageUrl) }).ToArray()));
+            Set("party", new JsonArray(session.Party.Select(character => (JsonNode)Member(rules, character, imageUrl)).ToArray()));
         }
 
         if (session.Screen == Screen.Combat)
         {
-            projection["fight"] = LiveFight(session, session.Combat!, imageUrl);
+            Set("fight", LiveFight(session, session.Combat!, imageUrl));
             if (session.Runner is CampaignRunner combatRunner)
             {
-                projection["journal"] = BuildJournal(combatRunner);
+                Set("journal", BuildJournal(combatRunner));
             }
         }
 
@@ -219,8 +305,8 @@ internal static partial class SessionProjection
                 positionObj["stepStride"] = ContinuousAreaConfig.ResolveStepStride(state.Area, state.Campaign);
             }
 
-            projection["position"] = positionObj;
-            projection["vision"] = new JsonObject
+            Set("position", positionObj);
+            Set("vision", new JsonObject
             {
                 ["infravision"] = state.Features.HasVision("infravision", out _),
                 ["xray"] = state.Features.HasVision("xray", out _),
@@ -235,7 +321,7 @@ internal static partial class SessionProjection
                         ["movesLeft"] = rv.MovesLeft,
                     }
                     : null,
-            };
+            });
 
             (JsonObject lightingJson, string? mapStr, JsonObject? mapFogJson, JsonObject? terrainMapJson, JsonObject? localNavJson, JsonObject? skyJson) =
                 cache.GetOrBuildMapAndLighting(gameplayEpoch, runner, isDark, opts, () =>
@@ -353,15 +439,16 @@ internal static partial class SessionProjection
                         }
                         : null;
                     return (lJson, renderedMap, renderedFog, renderedTerrain, renderedLocalNav, sJson);
-                });
+                },
+                clone);
 
-            projection["map"] = mapStr;
-            projection["mapFog"] = mapFogJson;
-            projection["terrainMap"] = terrainMapJson;
-            projection["localNav"] = localNavJson;
+            Set("map", mapStr);
+            Set("mapFog", mapFogJson);
+            Set("terrainMap", terrainMapJson);
+            Set("localNav", localNavJson);
 
             ClockStatus clockStatus = runner.GetClockStatus(externalHold: session.OverlayOpen || session.InventoryMember is not null || session.ScenePreparing);
-            projection["clock"] = new JsonObject
+            Set("clock", new JsonObject
             {
                 ["mode"] = clockStatus.Mode,
                 ["stepMs"] = state.Clock.StepMs,
@@ -374,7 +461,7 @@ internal static partial class SessionProjection
                 ["holding"] = clockStatus.Holding,
                 ["advancing"] = clockStatus.Advancing,
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
-            };
+            });
 
             double cameraFov = session.FieldOfViewOverride is double fovOverride
                 ? Math.Clamp(fovOverride, 30.0, 130.0)
@@ -423,24 +510,27 @@ internal static partial class SessionProjection
                         ["selectedCell"] = worldCam.SelectedCell is { } sc ? new JsonArray(sc.X, sc.Y) : null,
                     };
                     return (cam, Viewmodel(runner, state, imageUrl));
-                });
+                },
+                cloneCamera: clone || enrichCamera is not null,
+                cloneViewmodel: clone);
 
-            projection["camera"] = cameraJson;
-            projection["viewmodel"] = viewmodelJson;
-            projection["combatFeedback"] = new JsonObject
+            enrichCamera?.Invoke(cameraJson);
+            Set("camera", cameraJson);
+            Set("viewmodel", viewmodelJson);
+            Set("combatFeedback", new JsonObject
             {
                 ["hitSeq"] = session.RealtimeHitSeq,
                 ["hitStopMs"] = session.RealtimeHitStopMs,
                 ["hitMarker"] = session.RealtimeHitMarker,
-            };
+            });
             TacticsArea? squadTacticsSetup = TacticsArea.Find(runner.Rules, state.Area.QualifiedId);
-            projection["squad"] = new JsonObject
+            Set("squad", new JsonObject
             {
                 ["activeLeader"] = TacticsDomain.ActiveLeaderIndex(state),
                 ["stance"] = tacticsStateForCache?.SquadStance ?? "follow",
                 ["focusTarget"] = tacticsStateForCache?.SquadFocusTarget,
                 ["companionsEnabled"] = squadTacticsSetup?.Companions?.Enabled == true,
-            };
+            });
 
             string formattedDate = runner.CurrentDate.Formatted;
             SessionProjectionCache.WorldUiBundle worldUi = cache.GetOrBuildWorldUi(
@@ -620,15 +710,16 @@ internal static partial class SessionProjection
                         : null;
                     return new SessionProjectionCache.WorldUiBundle(
                         floorItems, pits, plates, menu, ask, prompt, interactions, objects, recipes, hud, campaignActions, codex, journal, picture, view2d, vignette, viewOptions, view);
-                });
+                },
+                clone);
 
-            projection["floorItems"] = worldUi.FloorItems;
-            projection["pits"] = worldUi.Pits;
-            projection["plates"] = worldUi.Plates;
-            projection["menu"] = worldUi.Menu;
-            projection["ask"] = worldUi.Ask;
-            projection["prompt"] = worldUi.Prompt;
-            projection["lighting"] = lightingJson;
+            Set("floorItems", worldUi.FloorItems);
+            Set("pits", worldUi.Pits);
+            Set("plates", worldUi.Plates);
+            Set("menu", worldUi.Menu);
+            Set("ask", worldUi.Ask);
+            Set("prompt", worldUi.Prompt);
+            Set("lighting", lightingJson);
 
             (JsonArray actorsJson, JsonObject? continuousMapJson) = cache.GetOrBuildActorsAndContinuousMap(
                 gameplayEpoch,
@@ -797,27 +888,32 @@ internal static partial class SessionProjection
 
                     JsonObject? contMap = BuildContinuousMap(runner, playRules, state, mapActors);
                     return (new JsonArray(mapActors.ToArray()), contMap);
-                });
+                },
+                clone);
 
-            projection["actors"] = actorsJson;
-            projection["continuousMap"] = continuousMapJson;
-            projection["sky"] = skyJson;
-            projection["interactions"] = worldUi.Interactions;
-            projection["objects"] = worldUi.Objects;
-            projection["recipes"] = worldUi.Recipes;
-            projection["hud"] = worldUi.Hud;
-            projection["campaignActions"] = worldUi.CampaignActions;
-            projection["codex"] = worldUi.Codex;
+            Set("actors", actorsJson);
+            Set("continuousMap", continuousMapJson);
+            Set("sky", skyJson);
+            Set("interactions", worldUi.Interactions);
+            Set("objects", worldUi.Objects);
+            Set("recipes", worldUi.Recipes);
+            Set("hud", worldUi.Hud);
+            Set("campaignActions", worldUi.CampaignActions);
+            Set("codex", worldUi.Codex);
             JsonObject journalJson = worldUi.Journal;
-            if (journalJson["location"] is JsonObject journalLoc)
+            if (journalJson["location"] is JsonObject journalLoc
+                && (!journalLoc.TryGetPropertyValue("elapsedDays", out JsonNode? prevDays)
+                    || prevDays is not JsonValue pv
+                    || !pv.TryGetValue(out decimal prevDec)
+                    || prevDec != state.ElapsedDays))
             {
                 journalLoc["elapsedDays"] = state.ElapsedDays;
             }
 
-            projection["journal"] = journalJson;
-            projection["commands"] = cache.GetOrBuildCommands(playRules, () => CampaignRunner.CommandListFor(playRules.Domains, playRules.Scripts));
-            projection["elapsedDays"] = state.ElapsedDays;
-            projection["elapsedSteps"] = state.ElapsedSteps;
+            Set("journal", journalJson);
+            Set("commands", cache.GetOrBuildCommands(playRules, () => CampaignRunner.CommandListFor(playRules.Domains, playRules.Scripts)));
+            Set("elapsedDays", state.ElapsedDays);
+            Set("elapsedSteps", state.ElapsedSteps);
 
             // Domain projection slices: separate static/gameplay slices from real-time motion slices so a body-motion clock step reuses unchanged slices (#12128).
             CampaignContext? lazyDomainContext = null;
@@ -857,28 +953,36 @@ internal static partial class SessionProjection
                     }
 
                     return (map, icons, hasDynamicIcon);
-                });
+                },
+                clone);
 
-            JsonObject slices = [];
+            List<(string Key, JsonNode? Value)> slicesList = new(playRules.Domains.Slices.Count);
+            JsonNode? liveViewsNode = null;
             int automapCellX = activeContPose is not null ? (int)Math.Floor(activeContPose.X) : state.X;
             int automapCellY = activeContPose is not null ? (int)Math.Floor(activeContPose.Y) : state.Y;
             foreach (ProjectionSlice slice in playRules.Domains.Slices)
             {
-                slices[slice.Key] = slice.Key switch
+                JsonNode? sliceVal = slice.Key switch
                 {
-                    "tactics" => cache.GetOrBuildTacticsSlice(gameplayEpoch, state.Area, tacticsVisualVersion, activeTacticalTimerMs, () => slice.Project(GetDomainContext())),
-                    "world_interaction" => cache.GetOrBuildWorldInteractionSlice(gameplayEpoch, state.Area, contPoseHash, tacticsVisualVersion, () => slice.Project(GetDomainContext())),
-                    "continuous" => cache.GetOrBuildContinuousSlice(state.Area, contPoseHash, () => slice.Project(GetDomainContext())),
-                    "automap" => cache.GetOrBuildAutomapSlice(gameplayEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext())),
+                    "tactics" => cache.GetOrBuildTacticsSlice(gameplayEpoch, state.Area, tacticsVisualVersion, activeTacticalTimerMs, () => slice.Project(GetDomainContext()), clone),
+                    "world_interaction" => cache.GetOrBuildWorldInteractionSlice(gameplayEpoch, state.Area, contPoseHash, tacticsVisualVersion, () => slice.Project(GetDomainContext()), clone),
+                    "continuous" => cache.GetOrBuildContinuousSlice(state.Area, contPoseHash, () => slice.Project(GetDomainContext()), clone),
+                    "automap" => cache.GetOrBuildAutomapSlice(gameplayEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext()), clone),
                     "calendar" => slice.Project(GetDomainContext()),
                     "views" => slice.Project(GetDomainContext()),
                     _ => staticSlices.TryGetValue(slice.Key, out JsonNode? cachedSlice) ? cachedSlice : null,
                 };
+                if (slice.Key == "views")
+                {
+                    liveViewsNode = sliceVal;
+                }
+
+                slicesList.Add((slice.Key, sliceVal));
             }
 
-            if (panelsHaveDynamicIcon && slices["views"] is JsonNode liveViewsNode)
+            if (panelsHaveDynamicIcon && liveViewsNode is not null)
             {
-                panelIcons ??= [];
+                panelIcons = clone ? (panelIcons ?? []) : (panelIcons?.DeepClone().AsObject() ?? []);
                 CollectScriptIconPictures(playRules, liveViewsNode, panelIcons, imageUrl);
                 if (panelIcons.Count == 0)
                 {
@@ -886,13 +990,14 @@ internal static partial class SessionProjection
                 }
             }
 
-            projection["panelIcons"] = panelIcons;
-            projection["slices"] = slices;
+            sliceFields = slicesList;
+            Set("panelIcons", panelIcons);
+            Set("slices", null);
             // Whether something waits for an answer before the party can explore on (a fight has its own screen), and the place it is at
             // (a shop, a travel service), if one is open.
-            projection["busy"] = session.Screen == Screen.Play && runner.IsAwaitingInput();
-            projection["openPlace"] = runner.Rules.Domains.OpenGate(state.Domains)?.Gate.Kind;
-            projection["party"] = cache.GetOrBuildParty(
+            Set("busy", session.Screen == Screen.Play && runner.IsAwaitingInput());
+            Set("openPlace", runner.Rules.Domains.OpenGate(state.Domains)?.Gate.Kind);
+            Set("party", cache.GetOrBuildParty(
                 playRules,
                 runner,
                 partySig,
@@ -907,7 +1012,8 @@ internal static partial class SessionProjection
                     }
 
                     return (JsonNode)m;
-                }).ToArray()));
+                }).ToArray()),
+                clone));
             (JsonArray inventoryJson, JsonObject packsJson) = cache.GetOrBuildInventoryAndPacks(
                 playRules,
                 inventorySig,
@@ -941,34 +1047,33 @@ internal static partial class SessionProjection
                         ["open"] = session.InventoryMember,
                     };
                     return (inv, pks);
-                });
-            projection["inventory"] = inventoryJson;
-            projection["packs"] = packsJson;
-            projection["ended"] = state.Ended;
-            projection["endedText"] = state.EndedText;
+                },
+                clone);
+            Set("inventory", inventoryJson);
+            Set("packs", packsJson);
+            Set("ended", state.Ended);
+            Set("endedText", state.EndedText);
             if (state.Ended)
             {
-                projection["saves"] = CampaignSaves(session, state.Campaign);
+                Set("saves", CampaignSaves(session, state.Campaign));
             }
 
-            projection["log"] = Strings(session.Log);
-            projection["picture"] = worldUi.Picture;
-            projection["view2d"] = worldUi.View2d;
+            Set("log", Strings(session.Log));
+            Set("picture", worldUi.Picture);
+            Set("view2d", worldUi.View2d);
             Definition? shownVisual = state.Picture
                 ?? RustyTales.Game.Presentation.SceneView.Backdrop(playRules, state)
                 ?? (!WorldCameraDomain.ResolveFor(runner).IsOrthographic
                     ? AreaView2D.ResolveForParty(runner)?.Asset
                     : null);
-            projection["vignette"] = shownVisual is Definition { Type.Name: "vignette" } activeVignette
+            Set("vignette", shownVisual is Definition { Type.Name: "vignette" } activeVignette
                 ? VignetteMetadata(session, playRules, activeVignette)
-                : null;
-            projection["music"] = state.Music?.QualifiedId;
-            projection["viewEvent"] = state.ViewEvent?.QualifiedId;
-            projection["viewOptions"] = worldUi.ViewOptions;
-            projection["view"] = worldUi.View;
+                : null);
+            Set("music", state.Music?.QualifiedId);
+            Set("viewEvent", state.ViewEvent?.QualifiedId);
+            Set("viewOptions", worldUi.ViewOptions);
+            Set("view", worldUi.View);
         }
-
-        return projection;
     }
 
     private static readonly Func<ModuleSet, Definition, string?> NoAssetUrl = (_, _) => null;
@@ -976,60 +1081,201 @@ internal static partial class SessionProjection
     /// <summary>Copies a JSON value into the Engine's node, edge and UTF-8 arrays.</summary>
     public static UiValue ToUiValue(JsonNode root)
     {
-        List<StructuredValueNode> nodes = [];
-        List<uint> edges = [];
-        List<byte> text = [];
-        uint index = Add(root, null, nodes, edges, text);
-        return new UiValue(nodes.ToArray(), edges.ToArray(), index, text.ToArray());
+        UiValueBuilder builder = new(256, 256, 4096);
+        return builder.BuildNode(root);
     }
 
-    private static uint Add(JsonNode? node, string? key, List<StructuredValueNode> nodes, List<uint> edges, List<byte> text)
+    /// <summary>Allocation-minimal encoder from <see cref="JsonNode"/> trees or flat field lists into Engine <see cref="UiValue"/>.</summary>
+    private sealed class UiValueBuilder
     {
-        (uint keyOffset, uint keyLength) = key is null ? (0u, 0u) : Text(key, text);
-        StructuredValueNode value;
-        switch (node)
+        private readonly List<StructuredValueNode> _nodes;
+        private readonly List<uint> _edges;
+        private readonly List<uint> _scratch = new(64);
+        private byte[] _text;
+        private int _textLength;
+
+        public UiValueBuilder(int nodeCapacity, int edgeCapacity, int textCapacity)
         {
-            case null:
-                value = new(StructuredValueKind.Null, 0, 0, keyOffset, keyLength, 0, 0, 0, 0);
-                break;
-            case JsonObject members:
-                List<uint> fields = members.Select(member => Add(member.Value, member.Key, nodes, edges, text)).ToList();
-                value = new(StructuredValueKind.Object, 0, 0, keyOffset, keyLength, 0, 0, (uint)edges.Count, (uint)fields.Count);
-                edges.AddRange(fields);
-                break;
-            case JsonArray elements:
-                List<uint> items = elements.Select(element => Add(element, null, nodes, edges, text)).ToList();
-                value = new(StructuredValueKind.Array, 0, 0, keyOffset, keyLength, 0, 0, (uint)edges.Count, (uint)items.Count);
-                edges.AddRange(items);
-                break;
-            default:
-                value = node.GetValueKind() switch
-                {
-                    JsonValueKind.String => StringNode(node.GetValue<string>(), keyOffset, keyLength, text),
-                    JsonValueKind.Number => new(StructuredValueKind.Number, 0, double.Parse(node.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture), keyOffset, keyLength, 0, 0, 0, 0),
-                    JsonValueKind.True => new(StructuredValueKind.Bool, 1, 0, keyOffset, keyLength, 0, 0, 0, 0),
-                    JsonValueKind.False => new(StructuredValueKind.Bool, 0, 0, keyOffset, keyLength, 0, 0, 0, 0),
-                    _ => new(StructuredValueKind.Null, 0, 0, keyOffset, keyLength, 0, 0, 0, 0),
-                };
-                break;
+            _nodes = new List<StructuredValueNode>(nodeCapacity);
+            _edges = new List<uint>(edgeCapacity);
+            _text = new byte[textCapacity];
         }
 
-        nodes.Add(value);
-        return (uint)nodes.Count - 1;
-    }
+        public int NodeCount => _nodes.Count;
+        public int EdgeCount => _edges.Count;
+        public int TextLength => _textLength;
 
-    private static StructuredValueNode StringNode(string value, uint keyOffset, uint keyLength, List<byte> text)
-    {
-        (uint offset, uint length) = Text(value, text);
-        return new(StructuredValueKind.String, 0, 0, keyOffset, keyLength, offset, length, 0, 0);
-    }
+        public UiValue BuildNode(JsonNode root)
+        {
+            uint index = Add(root, null);
+            return Finish(index);
+        }
 
-    private static (uint Offset, uint Length) Text(string value, List<byte> text)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(value);
-        uint offset = (uint)text.Count;
-        text.AddRange(bytes);
-        return (offset, (uint)bytes.Length);
+        public UiValue BuildRoot(
+            List<(string Key, JsonNode? Value)> fields,
+            List<(string Key, JsonNode? Value)>? sliceFields)
+        {
+            int start = _scratch.Count;
+            for (int i = 0; i < fields.Count; i++)
+            {
+                (string key, JsonNode? value) = fields[i];
+                uint child = key == "slices" && sliceFields is not null
+                    ? AddFlatObject(sliceFields, key)
+                    : Add(value, key);
+                _scratch.Add(child);
+            }
+
+            uint edgeStart = (uint)_edges.Count;
+            int count = _scratch.Count - start;
+            for (int i = start; i < _scratch.Count; i++)
+            {
+                _edges.Add(_scratch[i]);
+            }
+
+            _scratch.RemoveRange(start, count);
+            _nodes.Add(new(StructuredValueKind.Object, 0, 0, 0, 0, 0, 0, edgeStart, (uint)count));
+            return Finish((uint)_nodes.Count - 1);
+        }
+
+        private UiValue Finish(uint rootIndex)
+        {
+            byte[] text = new byte[_textLength];
+            Buffer.BlockCopy(_text, 0, text, 0, _textLength);
+            return new UiValue(_nodes.ToArray(), _edges.ToArray(), rootIndex, text);
+        }
+
+        private uint AddFlatObject(List<(string Key, JsonNode? Value)> fields, string? key)
+        {
+            (uint keyOffset, uint keyLength) = key is null ? (0u, 0u) : AddText(key);
+            int start = _scratch.Count;
+            for (int i = 0; i < fields.Count; i++)
+            {
+                (string fieldKey, JsonNode? fieldValue) = fields[i];
+                uint child = Add(fieldValue, fieldKey);
+                _scratch.Add(child);
+            }
+
+            uint edgeStart = (uint)_edges.Count;
+            int count = _scratch.Count - start;
+            for (int i = start; i < _scratch.Count; i++)
+            {
+                _edges.Add(_scratch[i]);
+            }
+
+            _scratch.RemoveRange(start, count);
+            _nodes.Add(new(StructuredValueKind.Object, 0, 0, keyOffset, keyLength, 0, 0, edgeStart, (uint)count));
+            return (uint)_nodes.Count - 1;
+        }
+
+        private uint Add(JsonNode? node, string? key)
+        {
+            (uint keyOffset, uint keyLength) = key is null ? (0u, 0u) : AddText(key);
+            StructuredValueNode value;
+            switch (node)
+            {
+                case null:
+                    value = new(StructuredValueKind.Null, 0, 0, keyOffset, keyLength, 0, 0, 0, 0);
+                    break;
+                case JsonObject members:
+                {
+                    int start = _scratch.Count;
+                    foreach (KeyValuePair<string, JsonNode?> member in members)
+                    {
+                        uint child = Add(member.Value, member.Key);
+                        _scratch.Add(child);
+                    }
+
+                    uint edgeStart = (uint)_edges.Count;
+                    int count = _scratch.Count - start;
+                    for (int i = start; i < _scratch.Count; i++)
+                    {
+                        _edges.Add(_scratch[i]);
+                    }
+
+                    _scratch.RemoveRange(start, count);
+                    value = new(StructuredValueKind.Object, 0, 0, keyOffset, keyLength, 0, 0, edgeStart, (uint)count);
+                    break;
+                }
+                case JsonArray elements:
+                {
+                    int start = _scratch.Count;
+                    for (int i = 0; i < elements.Count; i++)
+                    {
+                        uint child = Add(elements[i], null);
+                        _scratch.Add(child);
+                    }
+
+                    uint edgeStart = (uint)_edges.Count;
+                    int count = _scratch.Count - start;
+                    for (int i = start; i < _scratch.Count; i++)
+                    {
+                        _edges.Add(_scratch[i]);
+                    }
+
+                    _scratch.RemoveRange(start, count);
+                    value = new(StructuredValueKind.Array, 0, 0, keyOffset, keyLength, 0, 0, edgeStart, (uint)count);
+                    break;
+                }
+                default:
+                    value = node.GetValueKind() switch
+                    {
+                        JsonValueKind.String => StringNode(node.GetValue<string>(), keyOffset, keyLength),
+                        JsonValueKind.Number => new(StructuredValueKind.Number, 0, ReadDouble(node), keyOffset, keyLength, 0, 0, 0, 0),
+                        JsonValueKind.True => new(StructuredValueKind.Bool, 1, 0, keyOffset, keyLength, 0, 0, 0, 0),
+                        JsonValueKind.False => new(StructuredValueKind.Bool, 0, 0, keyOffset, keyLength, 0, 0, 0, 0),
+                        _ => new(StructuredValueKind.Null, 0, 0, keyOffset, keyLength, 0, 0, 0, 0),
+                    };
+                    break;
+            }
+
+            _nodes.Add(value);
+            return (uint)_nodes.Count - 1;
+        }
+
+        private StructuredValueNode StringNode(string value, uint keyOffset, uint keyLength)
+        {
+            (uint offset, uint length) = AddText(value);
+            return new(StructuredValueKind.String, 0, 0, keyOffset, keyLength, offset, length, 0, 0);
+        }
+
+        private (uint Offset, uint Length) AddText(string value)
+        {
+            if (value.Length == 0)
+            {
+                return ((uint)_textLength, 0u);
+            }
+
+            int maxBytes = Encoding.UTF8.GetMaxByteCount(value.Length);
+            if (_textLength + maxBytes > _text.Length)
+            {
+                int next = Math.Max(_text.Length * 2, _textLength + maxBytes);
+                Array.Resize(ref _text, next);
+            }
+
+            int written = Encoding.UTF8.GetBytes(value.AsSpan(), _text.AsSpan(_textLength));
+            uint offset = (uint)_textLength;
+            _textLength += written;
+            return (offset, (uint)written);
+        }
+
+        private static double ReadDouble(JsonNode node)
+        {
+            if (node is JsonValue v)
+            {
+                if (v.TryGetValue(out double d)) return d;
+                if (v.TryGetValue(out int i)) return i;
+                if (v.TryGetValue(out long l)) return l;
+                if (v.TryGetValue(out decimal m)) return (double)m;
+                if (v.TryGetValue(out float f)) return f;
+                if (v.TryGetValue(out uint ui)) return ui;
+                if (v.TryGetValue(out ulong ul)) return ul;
+                if (v.TryGetValue(out short s)) return s;
+                if (v.TryGetValue(out byte b)) return b;
+                if (v.TryGetValue(out JsonElement el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double parsed)) return parsed;
+            }
+
+            return double.Parse(node.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture);
+        }
     }
 
     /// <summary>This campaign's recent saves, newest first, for the title screen and the end of the game.</summary>
@@ -1787,21 +2033,21 @@ internal static partial class SessionProjection
     /// method, attributes, grants and boosts, each class's first-level grants,
     /// and every feature with its kind and boosts. Core checks the roll itself.
     /// </summary>
-    private static void Creation(RuleSet rules, JsonObject projection)
+    private static void Creation(RuleSet rules, Action<string, JsonNode?> set)
     {
         if (CharacterRules.DefaultCreation(rules) is not Definition creation)
         {
             return;
         }
 
-        projection["creation"] = CreationChoice(rules, creation);
-        projection["creations"] = new JsonArray(rules.OfType(DefinitionTypes.CharacterCreation).Select(definition => (JsonNode)CreationChoice(rules, definition)).ToArray());
+        set("creation", CreationChoice(rules, creation));
+        set("creations", new JsonArray(rules.OfType(DefinitionTypes.CharacterCreation).Select(definition => (JsonNode)CreationChoice(rules, definition)).ToArray()));
         if (LifepathSummary(rules, creation) is JsonObject lifepath)
         {
-            projection["lifepath"] = lifepath;
+            set("lifepath", lifepath);
         }
 
-        projection["features"] = new JsonArray(rules.OfType(DefinitionTypes.Feature).Select(feature =>
+        set("features", new JsonArray(rules.OfType(DefinitionTypes.Feature).Select(feature =>
         {
             JsonObject entry = new()
             {
@@ -1821,7 +2067,7 @@ internal static partial class SessionProjection
             }
 
             return (JsonNode)entry;
-        }).ToArray());
+        }).ToArray()));
     }
 
     private static JsonObject? LifepathSummary(RuleSet rules, Definition creation)
