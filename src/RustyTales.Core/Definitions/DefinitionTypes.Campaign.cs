@@ -598,16 +598,26 @@ public static partial class DefinitionTypes
         new("profiles", new MapKind(new TextKind(), AreaVoxelProfileFieldKind), false, "Cell profiles by the one character that marks them in \"cells\": raised or sunken floors, slopes, diagonals, solid rock and other surfaces."),
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
         new("breakable", new BooleanKind(), false, "Whether walls, pillars and props stop bodies and shots as the voxels they are, so a hole is a way through, and whatever loses its last hold on the floor falls as a body and lies where it lands. Floors, ceilings and the area's outer cells stay. Needs surface_mode \"greedy_cubes\". Defaults to false."),
+        new("prop_sets", new ListKind(new ReferenceKind("prop_set")), false, "Reusable tagged prop_set catalogs available to this area (later sets override earlier prop IDs). Entries in \"props\" can reference them by \"prop\" ID without duplicating prop_shapes."),
         new("prop_shapes", new MapKind(new TextKind(), new ListKind(AreaVoxelBoxFieldKind)), false, "Props made of voxels, by name: boxes laid over each other in order. Sizes are in cells' widths, so they hold at any resolution."),
         new("prop_lights", new MapKind(new TextKind(), Domains.VoxelKitDomain.PropLightKind), false, "The light each prop of a shape gives, by the shape's name in prop_shapes. It goes out for good once more than half of the prop is shot away or has fallen. set_light reaches it by its name in lights(): \"lantern:3,4\" is the lantern in the cell [3, 4]."),
         new("props", new ListKind(new ObjectKind(
         [
-            new("shape", new TextKind(), true, "The prop's name in prop_shapes."),
+            new("id", new TextKind(), false, "Optional unique identifier within this area (for scripts, saves, and on_break when placing a prop_set entry)."),
+            new("shape", new TextKind(), false, "The prop's name in this area's inline prop_shapes. Give either \"shape\" or \"prop\"."),
+            new("prop", new TextKind(), false, "Prop ID from area.voxels.prop_sets (or from \"set\"). Resolves shapes, breakable cube_object furniture, or static .glb mesh props cleanly. Give either \"shape\" or \"prop\"."),
+            new("set", new ReferenceKind("prop_set"), false, "Optional explicit prop_set definition for \"prop\" (overrides searching area.voxels.prop_sets)."),
             new("at", new ListKind(new IntegerKind(), 2), true, "The cell it stands in, on its floor."),
             new("turn", new IntegerKind(), false, "Quarter turns clockwise. Defaults to 0."),
+            new("yaw", new NumberKind(), false, "Optional clockwise yaw in degrees (for cube_object and mesh prop_set entries; snapped to quarter turns for shapes when turn is omitted)."),
+            new("scale", new NumberKind(), false, "Optional uniform scale override (> 0) for cube_object or mesh prop_set entries."),
+            new("offset", new ListKind(new NumberKind(), 3), false, "Optional local [east, south, up] offset override in world units for cube_object or mesh prop_set entries."),
+            new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional material remap override for cube_object prop_set entries."),
+            new("loose", new BooleanKind(), false, "Optional loose override for cube_object prop_set entries."),
+            new("breakable", new BooleanKind(), false, "Optional breakable override for shapes or cube_object prop_set entries (ignored on static mesh props)."),
             new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (the default) stands the prop on its cell's floor; \"ceiling\" hangs it from the cell's ceiling, and its boxes' heights count down from there."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
-        ])), false, "Where the area's voxel props stand."),
+        ])), false, "Where the area's voxel props stand (referencing either inline prop_shapes via \"shape\" or reusable prop_set entries via \"prop\")."),
         new("objects", new ListKind(new ObjectKind(
         [
             new("id", new TextKind(), false, "Optional unique identifier within this area (for scripts, saves, and on_break; defaults to \"<object>@<index>\")."),
@@ -622,6 +632,17 @@ public static partial class DefinitionTypes
             new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional per-placement remap from the .cubeobject's surface names to surface names in the area's surface_set (for example { \"oak\": \"dark_oak\" })."),
             new("on_break", new ReferenceKind("event"), false, "Optional event run once when more than half of the object's cubes are gone (destroyed or broken off)."),
         ])), false, "Small-cube 3D furniture and breakable objects (.cubeobject assets) placed in this voxel area, alongside prop_shapes."),
+        new("meshes", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), false, "Optional identifier within this area."),
+            new("mesh", new ReferenceKind("asset", "mesh"), true, "Static binary glTF .glb mesh asset (media: \"mesh\"). Non-breakable static prop, distinct from interactable pickups."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Map cell [x, y] to stand on its floor (or hang from ceiling with anchor: \"ceiling\"). Give either \"at\" or \"pos\"."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "Exact 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up). Give either \"at\" or \"pos\"."),
+            new("offset", new ListKind(new NumberKind(), 3), false, "Optional local [east, south, up] offset in world units (default [0, 0, 0])."),
+            new("yaw", new NumberKind(), false, "Optional clockwise yaw around up in degrees (default 0)."),
+            new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; default 1)."),
+            new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (default) or \"ceiling\" when placed with \"at\"."),
+        ])), false, "Static non-breakable .glb mesh props placed in this voxel area."),
     ]);
 
     internal static readonly ObjectKind TerrainPageGridFieldKind = new(

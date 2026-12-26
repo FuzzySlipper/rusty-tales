@@ -483,6 +483,54 @@ public sealed partial class RuleSetBuilder
                 }
 
                 break;
+            case "place_props":
+                CheckPlaceProps(generator, layer, at);
+                break;
+        }
+    }
+
+    private void CheckPlaceProps(Definition generator, JsonElement layer, string at)
+    {
+        if (!layer.TryGetProperty("prop_sets", out JsonElement setsEl) || setsEl.GetArrayLength() == 0)
+        {
+            Error(generator, "generator.layer", $"{at}.prop_sets", "place_props requires at least one prop_set.");
+        }
+
+        if (layer.TryGetProperty("spacing", out JsonElement spEl) && spEl.GetInt32() < 0)
+        {
+            Error(generator, "generator.layer", $"{at}.spacing", "spacing is 0 or more.");
+        }
+
+        if (layer.TryGetProperty("tags", out JsonElement tagsEl))
+        {
+            for (int i = 0; i < tagsEl.GetArrayLength(); i++)
+            {
+                string tag = tagsEl[i].GetString()!;
+                if (!DefinitionIds.IsValid(tag))
+                {
+                    Error(generator, "generator.layer", $"{at}.tags[{i}]", $"'{tag}' is not a valid tag ID. Use {DefinitionIds.FormatDescription}.");
+                }
+            }
+        }
+
+        if (layer.TryGetProperty("avoid_features", out JsonElement afEl))
+        {
+            for (int i = 0; i < afEl.GetArrayLength(); i++)
+            {
+                CheckFeatureName(generator, $"{at}.avoid_features[{i}]", afEl[i].GetString()!);
+            }
+        }
+
+        if (layer.TryGetProperty("avoid_channels", out JsonElement acEl))
+        {
+            for (int i = 0; i < acEl.GetArrayLength(); i++)
+            {
+                string ch = acEl[i].GetString()!;
+                if (!DefinitionIds.IsValid(ch))
+                {
+                    Error(generator, "generator.layer", $"{at}.avoid_channels[{i}]", $"'{ch}' is not a valid channel name. Use {DefinitionIds.FormatDescription}.");
+                }
+            }
         }
     }
 

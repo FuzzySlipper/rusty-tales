@@ -7,6 +7,8 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Flows;
+using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -28,7 +30,10 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private readonly IEngineContext _engine;
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
+    private readonly IdBlock _meshPropIds;
     private readonly IdBlock _cubeLampIds;
+    private readonly Dictionary<string, Appearance?> _meshPropAppearances = new(StringComparer.Ordinal);
+    private readonly List<IDisposable> _meshPropHandles = [];
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
     private VoxelMatters? _matters;
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
@@ -161,6 +166,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _engine = services.Engine;
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
+        _meshPropIds = services.Ids.Objects.Reserve(2048);
         _cubeLampIds = services.Ids.Lights.Reserve(1024);
         _sounds = services.Sounds;
         _eye = services.Eye;
@@ -224,6 +230,9 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Active lit lamps belonging to placed/spawned cube objects (diagnostics &amp; tests, #12802).</summary>
     public int ActiveCubeObjectLitLampCount => _cubeObjects?.LitLampCount ?? 0;
 
+    /// <summary>Active static unbreakable <c>.glb</c> mesh props emitted in the current voxel area (diagnostics &amp; tests, #12816).</summary>
+    public int ActiveMeshPropCount { get; private set; }
+
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         GameAreaContext ctx = scene.Game();
@@ -267,6 +276,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         RunFlows(ctx);
         ShowDoors(ctx, facts);
+        ShowMeshes(ctx, facts);
 
         AreaVoxels voxels = _voxels!;
         return new AreaLayout(1f, voxels.EyeHeightInCells, voxels.Width, voxels.Height, null);
@@ -327,6 +337,14 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _doorAppearances.Clear();
+        foreach (IDisposable handle in _meshPropHandles)
+        {
+            handle.Dispose();
+        }
+
+        _meshPropHandles.Clear();
+        _meshPropAppearances.Clear();
+        ActiveMeshPropCount = 0;
         KeepPieces();
         if (_features is not null)
         {
@@ -659,7 +677,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             VoxelProp prop = _voxels.Props[i];
             if (prop.TellsBreak && !features.BrokenProps.Contains(ctx.Runner.State.CellKey(ctx.Area, prop.X, prop.Y)))
             {
-                AddWhole("props", i, VoxelProps.PlacesOf(_voxels, prop).Keys);
+                AddWhole("props", prop.SourceIndex >= 0 ? prop.SourceIndex : i, VoxelProps.PlacesOf(_voxels, prop).Keys);
             }
         }
 
@@ -1879,6 +1897,84 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             new Vector3(spec.HingeX, spec.HingeY, spec.HingeZ),
             swingRot,
             new Vector3(spec.Width, spec.Height, spec.Thickness));
+    }
+
+    private void ShowMeshes(GameAreaContext ctx, SceneFacts facts)
+    {
+        AreaVoxels? voxels = _voxels;
+        if (voxels is null || voxels.Meshes.Count == 0)
+        {
+            ActiveMeshPropCount = 0;
+            return;
+        }
+
+        int emitted = 0;
+        ulong offset = 0;
+        foreach (VoxelPlacedMesh placed in voxels.Meshes)
+        {
+            if (offset >= 2048)
+            {
+                break;
+            }
+
+            if (ctx.Rules.Find(DefinitionTypes.Asset, placed.AssetId, out _) is not Definition asset)
+            {
+                continue;
+            }
+
+            Appearance? appearance = ResolveMeshPropAppearance(ctx.Set, asset);
+            if (appearance is null)
+            {
+                continue;
+            }
+
+            float x;
+            float y;
+            float z;
+            if (placed.Pos is { } p)
+            {
+                x = (float)(p.X + placed.Offset.X);
+                y = (float)(p.Y + placed.Offset.Y);
+                z = (float)(p.Z + placed.Offset.Z);
+            }
+            else
+            {
+                int cx = placed.CellX!.Value;
+                int cy = placed.CellY!.Value;
+                x = (float)(cx + 0.5 + placed.Offset.X);
+                y = (float)(cy + 0.5 + placed.Offset.Y);
+                float baseZ = placed.Hangs
+                    ? (float)voxels.At(cx, cy).Ceiling / Math.Max(1, voxels.Resolution)
+                    : voxels.GroundAt(x, y);
+                z = baseZ + (float)placed.Offset.Z;
+            }
+
+            Quaternion rot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(-placed.YawDegrees * Math.PI / 180.0));
+            float scale = (float)Math.Max(0.01, placed.Scale);
+            Transform transform = new(new Vector3(x, z, y), rot, new Vector3(scale, scale, scale));
+            facts.Appearances.Add(new AppearanceFact(_meshPropIds[offset++], false, 0, transform, appearance, true, RenderLayer.Scene));
+            emitted++;
+        }
+
+        ActiveMeshPropCount = emitted;
+    }
+
+    private Appearance? ResolveMeshPropAppearance(ModuleSet set, Definition meshAsset)
+    {
+        ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == meshAsset.Module).Manifest.Source;
+        string cacheKey = $"{meshAsset.QualifiedId}@{source.CacheKey}";
+        if (_meshPropAppearances.TryGetValue(cacheKey, out Appearance? cached))
+        {
+            return cached;
+        }
+
+        string file = meshAsset.Json.GetProperty("file").GetString()!;
+        byte[]? bytes = _art.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
+        Appearance? loaded = bytes is not null
+            ? SocketAttachments.LoadGlbStaticMesh(_engine, bytes, new Color(1f, 1f, 1f, 1f), _meshPropHandles)
+            : null;
+        _meshPropAppearances[cacheKey] = loaded;
+        return loaded;
     }
 
     private IEnumerable<VoxelSceneFaceMaterialBinding> FaceBindings(VoxelBlock block)

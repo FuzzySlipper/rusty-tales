@@ -148,6 +148,52 @@ public static partial class GenEmitter
         voxels["props"] = props;
     }
 
+    /// <summary>Emits props chosen by <c>place_props</c> steps into <c>area.voxels.prop_sets</c> and <c>area.voxels.props</c>.</summary>
+    private static void AddPlacedProps(GenCanvas canvas, JsonObject voxels)
+    {
+        if (canvas.PlacedProps.Count == 0)
+        {
+            return;
+        }
+
+        JsonArray propSets = voxels["prop_sets"] as JsonArray ?? [];
+        HashSet<string> existingSets = new(StringComparer.Ordinal);
+        foreach (JsonNode? node in propSets)
+        {
+            if (node?.GetValue<string>() is string existing)
+            {
+                existingSets.Add(existing);
+            }
+        }
+
+        JsonArray props = voxels["props"] as JsonArray ?? [];
+        foreach (GenPlacedProp placed in canvas.PlacedProps)
+        {
+            if (existingSets.Add(placed.PropSetId))
+            {
+                propSets.Add((JsonNode?)placed.PropSetId);
+            }
+
+            JsonObject entry = new()
+            {
+                ["prop"] = placed.PropId,
+                ["set"] = placed.PropSetId,
+                ["at"] = new JsonArray(placed.X, placed.Y),
+                ["turn"] = placed.Turn,
+                ["yaw"] = placed.YawDegrees,
+            };
+            if (placed.Anchor == "ceiling")
+            {
+                entry["anchor"] = "ceiling";
+            }
+
+            props.Add((JsonNode?)entry);
+        }
+
+        voxels["prop_sets"] = propSets;
+        voxels["props"] = props;
+    }
+
     /// <summary>Puts a piece of the area's voxel kit on the wall beside every feature that <c>feature_pieces</c> names.</summary>
     private static void AddPieces(JsonElement emitVoxels, GenCanvas canvas, JsonObject voxels)
     {
@@ -210,6 +256,11 @@ public static partial class GenEmitter
 
         bool hasEmitVoxels = emit.TryGetProperty("voxels", out JsonElement emitVoxels) && emitVoxels.ValueKind == JsonValueKind.Object;
         bool isVoxelRenderer = string.Equals(area["renderer"]?.GetValue<string>(), "voxels", StringComparison.Ordinal);
+        if (canvas.PlacedProps.Count > 0)
+        {
+            AddPlacedProps(canvas, voxelsObj);
+        }
+
         if (!hasEmitVoxels && (!isVoxelRenderer || voxelsObj["cells"] is not null))
         {
             return;

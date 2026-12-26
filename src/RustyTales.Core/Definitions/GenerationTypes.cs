@@ -309,8 +309,28 @@ public static class GenerationTypes
         ],
         """{ "id": "bunker", "step": "assemble_blocks", "mode": "snap", "count": "7", "rotate": true, "doors": 0.5, "fragments": [{ "fragment": "entry_bay", "role": "start" }, { "fragment": "hall_block", "weight": 3 }, { "fragment": "reactor_core", "role": "exit", "min": 1, "max": 1, "min_depth": 2 }] }""");
 
+    public static DefinitionType PlaceProps { get; } = new(
+        "place_props",
+        "Scatters reusable props from one or more tagged prop_set catalogs across passable cells, matching each prop's tags against room tag_<name> channels (and optional layer tags / universal fallback) while respecting anchor (floor, wall, corner, alcove, ceiling), footprint, clearance, spacing, door thresholds, and density budgets.",
+        [
+            new("prop_sets", new ListKind(new ReferenceKind("prop_set")), true, "Ordered list of prop_set definitions to draw props from (later sets override earlier entries by prop ID)."),
+            new("tags", new ListKind(new TextKind()), false, "Optional explicit tags active across this layer (combined with room tag_<name> channels when auto_tags is true, or used alone when auto_tags is false)."),
+            new("auto_tags", new BooleanKind(), false, "If true (default), reads active room tags at each cell from canvas channels tag_<name> > 0 (as written by fragment.tags) and emit.voxels.terrain_themes."),
+            new("include_universal", new BooleanKind(), false, "Whether props tagged \"universal\" match any room even when the room has specific tags (default true)."),
+            new("terrain", new TextKind(), false, "Optional passable terrain restriction (defaults to any passable cell)."),
+            new("count", LayerNumber, false, "Optional target total prop count across eligible cells."),
+            new("density", LayerNumber, false, "Optional target share of eligible passable cells (0 to 1, default 0.10 when neither count nor density is given)."),
+            new("max_per_region", LayerNumber, false, "Optional maximum number of props placed inside any single region/room."),
+            new("spacing", new IntegerKind(), false, "Optional layer-wide minimum spacing in cells between placed props (>= 0; combined with each prop's own spacing)."),
+            new("avoid_features", new ListKind(new TextKind()), false, "Feature kinds whose cells are excluded (defaults to [\"entry\", \"exit\"])."),
+            new("avoid_doors", new BooleanKind(), false, "If true (default), avoids placing non-ceiling props on cells directly touching a Door or Secret edge."),
+            new("avoid_channels", new ListKind(new TextKind()), false, "Optional numeric canvas channel names to avoid wherever channel > 0 (for example [\"main_path\"])."),
+            Where,
+        ],
+        """{ "id": "furnish", "step": "place_props", "prop_sets": ["dungeon_props"], "density": 0.08, "max_per_region": 4, "avoid_channels": ["main_path"] }""");
+
     /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
-    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid, MarkPath, AssembleBlocks];
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Shortcut, Stamp, Scatter, Place, Wfc, Populate, RoomGrid, MarkPath, AssembleBlocks, PlaceProps];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

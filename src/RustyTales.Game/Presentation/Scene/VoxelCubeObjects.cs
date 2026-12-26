@@ -90,6 +90,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         string id,
         string assetId,
         int? authoredIndex,
+        string sourceList,
         bool tellsBreak,
         bool breakable,
         bool dynamic,
@@ -103,6 +104,8 @@ internal sealed class VoxelCubeObjects : IDisposable
         public string AssetId { get; } = assetId;
 
         public int? AuthoredIndex { get; } = authoredIndex;
+
+        public string SourceList { get; } = sourceList;
 
         public bool TellsBreak { get; } = tellsBreak;
 
@@ -210,6 +213,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                 obj.Id,
                 obj.AssetId,
                 obj.Index,
+                obj.SourceList,
                 obj.TellsBreak,
                 pos,
                 obj.YawDegrees,
@@ -238,6 +242,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                     obj.Id,
                     obj.AssetId,
                     authoredIndex: null,
+                    sourceList: "objects",
                     tellsBreak: false,
                     obj.Pos,
                     obj.YawDegrees,
@@ -496,6 +501,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         string id,
         string assetId,
         int? authoredIndex,
+        string sourceList,
         bool tellsBreak,
         (double X, double Y, double Z) talesPos,
         double yawDegrees,
@@ -657,7 +663,7 @@ internal sealed class VoxelCubeObjects : IDisposable
             lamps.Add(new LiveLamp(lampDef, lightId, light, descriptor, host, scaleFactor));
         }
 
-        LiveObject live = new(id, assetId, authoredIndex, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), parts, lamps)
+        LiveObject live = new(id, assetId, authoredIndex, sourceList, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), parts, lamps)
         {
             BrokenReported = alreadyBroken || (saved?.Broken == true),
         };
@@ -764,7 +770,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                 obj.BrokenReported = true;
                 if (obj.TellsBreak && obj.AuthoredIndex is int idx)
                 {
-                    runner.State.Features.PropsToBreak.Add((area, "objects", idx));
+                    runner.State.Features.PropsToBreak.Add((area, obj.SourceList, idx));
                 }
                 else
                 {

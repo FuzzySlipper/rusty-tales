@@ -263,10 +263,10 @@ public sealed class InteractableMeshTests
     [Theory]
     [InlineData(
         """[{ "id": "dup", "name": "Dup", "pos": [1, 1, 0], "sprite": "mesh-art:icon_img", "mesh": "mesh-art:medkit_mesh" }]""",
-        "at most one of sprite, mesh, or model")]
+        "at most one of sprite, mesh, model, or cube_object")]
     [InlineData(
         """[{ "id": "dup2", "name": "Dup2", "pos": [1, 1, 0], "mesh": "mesh-art:medkit_mesh", "model": "mesh-art:sentinel_model" }]""",
-        "at most one of sprite, mesh, or model")]
+        "at most one of sprite, mesh, model, or cube_object")]
     [InlineData(
         """[{ "id": "negbob", "name": "BadBob", "pos": [1, 1, 0], "mesh": "mesh-art:medkit_mesh", "bob": -0.2 }]""",
         "bob must be >= 0")]

@@ -12,6 +12,18 @@ public sealed record GenFeature(string Kind, int X, int Y, JsonElement? Fields =
 /// <summary>Axis-aligned room rectangle (in canvas cells, inclusive of perimeter walls) emitted by multi-room generator steps such as <c>room_grid</c>.</summary>
 public sealed record GenRoomBounds(int X, int Y, int Width, int Height);
 
+/// <summary>A prop entry chosen and placed on the canvas by a <c>place_props</c> generator step.</summary>
+public sealed record GenPlacedProp(
+    string PropSetId,
+    string PropId,
+    int X,
+    int Y,
+    int Turn,
+    double YawDegrees,
+    string Anchor,
+    int FootprintWidth = 1,
+    int FootprintDepth = 1);
+
 /// <summary>What a layer left on the edge between two cells.</summary>
 public enum GenEdge
 {
@@ -42,6 +54,7 @@ public sealed class GenCanvas : IGridTopology
     private readonly Dictionary<(int Cell, bool East), JsonElement> _edgeFields;
     private readonly List<GenFeature> _features;
     private readonly List<GenRoomBounds> _rooms;
+    private readonly List<GenPlacedProp> _placedProps;
     private readonly bool[] _locked;
     private readonly Dictionary<string, decimal> _layerBudgets;
     private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
@@ -60,6 +73,7 @@ public sealed class GenCanvas : IGridTopology
         _edgeFields = [];
         _features = [];
         _rooms = [];
+        _placedProps = [];
         _locked = new bool[width * height];
         _layerBudgets = new Dictionary<string, decimal>(StringComparer.Ordinal);
     }
@@ -76,6 +90,7 @@ public sealed class GenCanvas : IGridTopology
         _edgeFields = new Dictionary<(int Cell, bool East), JsonElement>(other._edgeFields);
         _features = [.. other._features];
         _rooms = [.. other._rooms];
+        _placedProps = [.. other._placedProps];
         _locked = (bool[])other._locked.Clone();
         _layerBudgets = new Dictionary<string, decimal>(other._layerBudgets, StringComparer.Ordinal);
         NextRegion = other.NextRegion;
@@ -97,6 +112,11 @@ public sealed class GenCanvas : IGridTopology
     public IReadOnlyList<GenRoomBounds> Rooms => _rooms;
 
     public void AddRoom(int x, int y, int width, int height) => _rooms.Add(new GenRoomBounds(x, y, width, height));
+
+    /// <summary>Props placed on the canvas by <c>place_props</c> steps.</summary>
+    public IReadOnlyList<GenPlacedProp> PlacedProps => _placedProps;
+
+    public void AddPlacedProp(GenPlacedProp prop) => _placedProps.Add(prop);
 
     public IEnumerable<string> Channels => _channels.Keys.Order(StringComparer.Ordinal);
 

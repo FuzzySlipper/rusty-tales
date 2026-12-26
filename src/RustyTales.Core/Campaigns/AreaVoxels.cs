@@ -128,9 +128,20 @@ public sealed record VoxelPlacedPiece(string Id, string Piece, int X, int Y, Fac
 public sealed record VoxelPropLight(double East, double South, double Up, VoxelPieceLight Light);
 
 /// <summary>A voxel prop standing in a cell, or hanging from its ceiling. <paramref name="TellsBreak"/>: it names an event that runs when it breaks.</summary>
-public sealed record VoxelProp(string Shape, int X, int Y, int Turn, IReadOnlyList<VoxelPropBox> Boxes, bool TellsBreak, bool Hangs = false, VoxelPropLight? Light = null);
+public sealed record VoxelProp(
+    string Shape,
+    int X,
+    int Y,
+    int Turn,
+    IReadOnlyList<VoxelPropBox> Boxes,
+    bool TellsBreak,
+    bool Hangs = false,
+    VoxelPropLight? Light = null,
+    int SourceIndex = -1,
+    bool Breakable = true,
+    string? OnBreakEventId = null);
 
-/// <summary>A placed <c>.cubeobject</c> furniture or breakable prop in <c>area.voxels.objects</c>.</summary>
+/// <summary>A placed <c>.cubeobject</c> furniture or breakable prop in <c>area.voxels.objects</c> or resolved from <c>area.voxels.props</c>.</summary>
 public sealed record VoxelPlacedObject(
     string Id,
     string AssetId,
@@ -144,7 +155,22 @@ public sealed record VoxelPlacedObject(
     bool Loose,
     bool Breakable,
     IReadOnlyDictionary<string, string>? Materials,
-    bool TellsBreak);
+    bool TellsBreak,
+    string SourceList = "objects",
+    string? OnBreakEventId = null);
+
+/// <summary>A static unbreakable <c>.glb</c> mesh prop placed in <c>area.voxels.meshes</c> or resolved from <c>area.voxels.props</c>.</summary>
+public sealed record VoxelPlacedMesh(
+    string Id,
+    string AssetId,
+    int Index,
+    int? CellX,
+    int? CellY,
+    (double X, double Y, double Z)? Pos,
+    (double X, double Y, double Z) Offset,
+    double YawDegrees,
+    double Scale,
+    bool Hangs = false);
 
 /// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
@@ -255,8 +281,14 @@ public sealed class AreaVoxels
     /// <summary>The kit's pieces the area puts on its walls itself.</summary>
     public IReadOnlyList<VoxelPlacedPiece> Pieces { get; private init; } = [];
 
-    /// <summary>The small-cube <c>.cubeobject</c> furniture and breakable props placed in <c>area.voxels.objects</c>.</summary>
+    /// <summary>The small-cube <c>.cubeobject</c> furniture and breakable props placed in <c>area.voxels.objects</c> or resolved from <c>prop_set</c> entries.</summary>
     public IReadOnlyList<VoxelPlacedObject> Objects { get; private init; } = [];
+
+    /// <summary>Static unbreakable <c>.glb</c> mesh props placed in <c>area.voxels.meshes</c> or resolved from <c>prop_set</c> entries.</summary>
+    public IReadOnlyList<VoxelPlacedMesh> Meshes { get; private init; } = [];
+
+    private HashSet<(int X, int Y, int Z)>? _unbreakablePropVoxels;
+    private bool _unbreakablePropVoxelsBuilt;
 
     public int Width => _cells.GetLength(0);
 
@@ -325,7 +357,31 @@ public sealed class AreaVoxels
         }
 
         (int[,] floor, int[,] cap) = BreakableHolds();
-        return y < floor[cx, cz] || y >= cap[cx, cz];
+        if (y < floor[cx, cz] || y >= cap[cx, cz])
+        {
+            return true;
+        }
+
+        if (!_unbreakablePropVoxelsBuilt)
+        {
+            HashSet<(int X, int Y, int Z)>? unbreakable = null;
+            foreach (VoxelProp prop in Props)
+            {
+                if (!prop.Breakable)
+                {
+                    unbreakable ??= [];
+                    foreach ((int X, int Y, int Z) place in VoxelProps.PlacesOf(this, prop).Keys)
+                    {
+                        unbreakable.Add(place);
+                    }
+                }
+            }
+
+            _unbreakablePropVoxels = unbreakable;
+            _unbreakablePropVoxelsBuilt = true;
+        }
+
+        return _unbreakablePropVoxels is not null && _unbreakablePropVoxels.Contains((x, y, z));
     }
 
     /// <summary>The floor under the point (x, y) in cells (a cell's centre is x + 0.5), in cells above the area's base.</summary>
@@ -512,6 +568,8 @@ public sealed class AreaVoxels
             || (voxels.TryGetProperty("kits", out JsonElement kitsArr) && kitsArr.ValueKind == JsonValueKind.Array && kitsArr.GetArrayLength() > 0)
             || kit is not null;
 
+        (List<VoxelProp> props, List<VoxelPlacedObject> objects, List<VoxelPlacedMesh> meshes) = ReadPropsObjectsAndMeshes(area, voxels, definitions);
+
         return new AreaVoxels(
             surfacesId,
             resolution,
@@ -526,7 +584,7 @@ public sealed class AreaVoxels
             vertexOcclusion,
             brushes,
             voxels.TryGetProperty("breakable", out JsonElement breakable) && breakable.GetBoolean(),
-            ReadProps(voxels),
+            props,
             cells)
         {
             InsideSurface = Text(voxels, "inside") ?? defaultTileset?.InsideSurface,
@@ -534,7 +592,8 @@ public sealed class AreaVoxels
             Kit = kitText,
             HasKit = hasKit,
             Pieces = ReadPieces(voxels),
-            Objects = ReadObjects(area, voxels, definitions),
+            Objects = objects,
+            Meshes = meshes,
         };
     }
 
@@ -551,60 +610,254 @@ public sealed class AreaVoxels
 
     public static IReadOnlyList<string> DensityBrushOperations { get; } = ["add", "subtract", "smooth", "paint"];
 
-    private static List<VoxelProp> ReadProps(JsonElement voxels)
+    private static (List<VoxelProp> Props, List<VoxelPlacedObject> Objects, List<VoxelPlacedMesh> Meshes) ReadPropsObjectsAndMeshes(
+        Definition area,
+        JsonElement voxels,
+        IDefinitionLookup? definitions)
     {
         List<VoxelProp> props = [];
-        if (!voxels.TryGetProperty("props", out JsonElement placed))
+        List<VoxelPlacedObject> objects = ReadObjects(area, voxels, definitions);
+        List<VoxelPlacedMesh> meshes = ReadMeshes(area, voxels, definitions);
+
+        if (!voxels.TryGetProperty("props", out JsonElement placed) || placed.ValueKind != JsonValueKind.Array)
         {
-            return props;
+            return (props, objects, meshes);
         }
 
-        JsonElement shapes = voxels.GetProperty("prop_shapes");
+        Dictionary<string, PropSetEntry>? areaPropCatalog = null;
+        if (definitions is not null && voxels.TryGetProperty("prop_sets", out JsonElement propSetsEl) && propSetsEl.ValueKind == JsonValueKind.Array)
+        {
+            List<Definition> sets = [];
+            for (int i = 0; i < propSetsEl.GetArrayLength(); i++)
+            {
+                if (definitions.TryReferenceValue(area, $"$.voxels.prop_sets[{i}]") is Definition setDef)
+                {
+                    sets.Add(setDef);
+                }
+            }
+
+            if (sets.Count > 0)
+            {
+                areaPropCatalog = PropSet.Compose(definitions, sets);
+            }
+        }
+
+        bool hasInlineShapes = voxels.TryGetProperty("prop_shapes", out JsonElement shapes);
         bool shine = voxels.TryGetProperty("prop_lights", out JsonElement lights);
-        Dictionary<string, List<VoxelPropBox>> read = new(StringComparer.Ordinal);
+        Dictionary<string, List<VoxelPropBox>> readShapes = new(StringComparer.Ordinal);
+        int propIndex = 0;
         foreach (JsonElement prop in placed.EnumerateArray())
         {
-            string name = prop.GetProperty("shape").GetString()!;
-            if (!read.TryGetValue(name, out List<VoxelPropBox>? boxes))
+            JsonElement at = prop.GetProperty("at");
+            int cellX = at[0].GetInt32();
+            int cellY = at[1].GetInt32();
+            string? explicitAnchor = Text(prop, "anchor");
+            bool hasExplicitOnBreak = prop.TryGetProperty("on_break", out _);
+            string? explicitOnBreakId = hasExplicitOnBreak
+                ? definitions?.TryReferenceValue(area, $"$.voxels.props[{propIndex}].on_break")?.QualifiedId ?? Text(prop, "on_break")
+                : null;
+
+            if (prop.TryGetProperty("shape", out JsonElement shapeEl) && shapeEl.ValueKind == JsonValueKind.String)
             {
-                boxes = [];
-                foreach (JsonElement box in shapes.GetProperty(name).EnumerateArray())
+                string name = shapeEl.GetString()!;
+                if (hasInlineShapes && shapes.TryGetProperty(name, out JsonElement shapeBoxes))
                 {
-                    JsonElement min = box.GetProperty("min");
-                    JsonElement max = box.GetProperty("max");
-                    (double X, double Y, double Z) by = default;
-                    int times = 1;
-                    if (box.TryGetProperty("repeat", out JsonElement repeat))
+                    if (!readShapes.TryGetValue(name, out List<VoxelPropBox>? boxes))
                     {
-                        JsonElement step = repeat.GetProperty("by");
-                        by = (step[0].GetDouble(), step[1].GetDouble(), step[2].GetDouble());
-                        times = repeat.GetProperty("times").GetInt32();
+                        boxes = PropSet.ReadBoxes(shapeBoxes);
+                        readShapes[name] = boxes;
                     }
 
-                    for (int i = 0; i < times; i++)
+                    VoxelPropLight? shines = null;
+                    if (shine && lights.TryGetProperty(name, out JsonElement light))
                     {
-                        boxes.Add(new VoxelPropBox(
-                            min[0].GetDouble() + (i * by.X), min[1].GetDouble() + (i * by.Y), min[2].GetDouble() + (i * by.Z),
-                            max[0].GetDouble() + (i * by.X), max[1].GetDouble() + (i * by.Y), max[2].GetDouble() + (i * by.Z),
-                            Text(box, "surface")));
+                        JsonElement from = light.GetProperty("at");
+                        shines = new VoxelPropLight(from[0].GetDouble(), from[1].GetDouble(), from[2].GetDouble(), VoxelKit.ReadLight(light, $"$.voxels.prop_lights.{name}"));
                     }
+
+                    bool breakable = !prop.TryGetProperty("breakable", out JsonElement brkEl) || brkEl.GetBoolean();
+                    int turn = prop.TryGetProperty("turn", out JsonElement turnEl)
+                        ? turnEl.GetInt32() & 3
+                        : prop.TryGetProperty("yaw", out JsonElement yawEl)
+                            ? ((int)Math.Round(yawEl.GetDouble() / 90.0)) & 3
+                            : 0;
+                    props.Add(new VoxelProp(
+                        name,
+                        cellX,
+                        cellY,
+                        turn,
+                        boxes,
+                        hasExplicitOnBreak,
+                        explicitAnchor == "ceiling",
+                        shines,
+                        propIndex,
+                        breakable,
+                        explicitOnBreakId));
+                }
+            }
+            else if (prop.TryGetProperty("prop", out JsonElement propNameEl) && propNameEl.ValueKind == JsonValueKind.String)
+            {
+                string propId = propNameEl.GetString()!;
+                PropSetEntry? entry = null;
+                if (definitions is not null && prop.TryGetProperty("set", out _) && definitions.TryReferenceValue(area, $"$.voxels.props[{propIndex}].set") is Definition explicitSet)
+                {
+                    PropSet.Read(definitions, explicitSet).Props.TryGetValue(propId, out entry);
+                }
+                else if (areaPropCatalog is not null)
+                {
+                    areaPropCatalog.TryGetValue(propId, out entry);
                 }
 
-                read[name] = boxes;
+                if (entry is not null)
+                {
+                    bool hangs = (explicitAnchor ?? (entry.Anchor == "ceiling" ? "ceiling" : "floor")) == "ceiling";
+                    bool hasYaw = prop.TryGetProperty("yaw", out JsonElement yawEl);
+                    bool hasTurn = prop.TryGetProperty("turn", out JsonElement turnEl);
+                    int turn = hasTurn ? turnEl.GetInt32() & 3 : hasYaw ? ((int)Math.Round(yawEl.GetDouble() / 90.0)) & 3 : 0;
+                    double yaw = hasYaw ? yawEl.GetDouble() : turn * 90.0;
+                    string? onBreakEventId = explicitOnBreakId ?? entry.OnBreakEventId;
+                    bool tellsBreak = onBreakEventId is not null;
+                    string explicitId = Text(prop, "id") is string idText && !string.IsNullOrWhiteSpace(idText)
+                        ? idText
+                        : $"{entry.Id}@{propIndex}";
+
+                    switch (entry.Backing)
+                    {
+                        case PropBackingKind.Shapes:
+                            bool shapeBreakable = prop.TryGetProperty("breakable", out JsonElement sbEl) ? sbEl.GetBoolean() : entry.Breakable;
+                            props.Add(new VoxelProp(
+                                entry.Id,
+                                cellX,
+                                cellY,
+                                turn,
+                                entry.Boxes ?? [],
+                                tellsBreak,
+                                hangs,
+                                entry.Light,
+                                propIndex,
+                                shapeBreakable,
+                                onBreakEventId));
+                            break;
+
+                        case PropBackingKind.CubeObject:
+                            (double X, double Y, double Z) objOffset = entry.Offset;
+                            if (prop.TryGetProperty("offset", out JsonElement objOffEl) && objOffEl.ValueKind == JsonValueKind.Array && objOffEl.GetArrayLength() == 3)
+                            {
+                                objOffset = (objOffEl[0].GetDouble(), objOffEl[1].GetDouble(), objOffEl[2].GetDouble());
+                            }
+
+                            double objScale = prop.TryGetProperty("scale", out JsonElement objScaleEl) ? objScaleEl.GetDouble() : entry.Scale;
+                            bool objLoose = prop.TryGetProperty("loose", out JsonElement objLooseEl) ? objLooseEl.GetBoolean() : entry.Loose;
+                            bool objBreakable = prop.TryGetProperty("breakable", out JsonElement objBreakEl) ? objBreakEl.GetBoolean() : entry.Breakable;
+                            Dictionary<string, string>? mergedMats = null;
+                            if (entry.Materials is not null || (prop.TryGetProperty("materials", out JsonElement propMatsEl) && propMatsEl.ValueKind == JsonValueKind.Object))
+                            {
+                                mergedMats = entry.Materials is not null
+                                    ? new Dictionary<string, string>(entry.Materials, StringComparer.Ordinal)
+                                    : new Dictionary<string, string>(StringComparer.Ordinal);
+                                if (prop.TryGetProperty("materials", out JsonElement overrideMats) && overrideMats.ValueKind == JsonValueKind.Object)
+                                {
+                                    foreach (JsonProperty mat in overrideMats.EnumerateObject())
+                                    {
+                                        mergedMats[mat.Name] = mat.Value.GetString()!;
+                                    }
+                                }
+                            }
+
+                            objects.Add(new VoxelPlacedObject(
+                                explicitId,
+                                entry.ObjectAssetId!,
+                                propIndex,
+                                cellX,
+                                cellY,
+                                null,
+                                objOffset,
+                                yaw,
+                                objScale,
+                                objLoose,
+                                objBreakable,
+                                mergedMats,
+                                tellsBreak,
+                                SourceList: "props",
+                                OnBreakEventId: onBreakEventId));
+                            break;
+
+                        case PropBackingKind.Mesh:
+                            (double X, double Y, double Z) meshOffset = entry.Offset;
+                            if (prop.TryGetProperty("offset", out JsonElement meshOffEl) && meshOffEl.ValueKind == JsonValueKind.Array && meshOffEl.GetArrayLength() == 3)
+                            {
+                                meshOffset = (meshOffEl[0].GetDouble(), meshOffEl[1].GetDouble(), meshOffEl[2].GetDouble());
+                            }
+
+                            double meshScale = prop.TryGetProperty("scale", out JsonElement meshScaleEl) ? meshScaleEl.GetDouble() : entry.Scale;
+                            meshes.Add(new VoxelPlacedMesh(
+                                explicitId,
+                                entry.MeshAssetId!,
+                                propIndex,
+                                cellX,
+                                cellY,
+                                null,
+                                meshOffset,
+                                yaw,
+                                meshScale,
+                                hangs));
+                            break;
+                    }
+                }
             }
 
-            VoxelPropLight? shines = null;
-            if (shine && lights.TryGetProperty(name, out JsonElement light))
-            {
-                JsonElement from = light.GetProperty("at");
-                shines = new VoxelPropLight(from[0].GetDouble(), from[1].GetDouble(), from[2].GetDouble(), VoxelKit.ReadLight(light, $"$.voxels.prop_lights.{name}"));
-            }
-
-            JsonElement at = prop.GetProperty("at");
-            props.Add(new VoxelProp(name, at[0].GetInt32(), at[1].GetInt32(), Integer(prop, "turn", 0) & 3, boxes, prop.TryGetProperty("on_break", out _), Text(prop, "anchor") == "ceiling", shines));
+            propIndex++;
         }
 
-        return props;
+        return (props, objects, meshes);
+    }
+
+    private static List<VoxelPlacedMesh> ReadMeshes(Definition area, JsonElement voxels, IDefinitionLookup? definitions)
+    {
+        List<VoxelPlacedMesh> meshes = [];
+        if (!voxels.TryGetProperty("meshes", out JsonElement placed) || placed.ValueKind != JsonValueKind.Array)
+        {
+            return meshes;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in placed.EnumerateArray())
+        {
+            string rawAsset = entry.GetProperty("mesh").GetString()!;
+            string assetId = definitions?.TryReferenceValue(area, $"$.voxels.meshes[{index}].mesh") is Definition resolved
+                ? resolved.QualifiedId
+                : rawAsset;
+            string id = Text(entry, "id") is string explicitId && !string.IsNullOrWhiteSpace(explicitId)
+                ? explicitId
+                : $"{assetId}@{index}";
+            int? cellX = null;
+            int? cellY = null;
+            if (entry.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2)
+            {
+                cellX = atEl[0].GetInt32();
+                cellY = atEl[1].GetInt32();
+            }
+
+            (double X, double Y, double Z)? pos = null;
+            if (entry.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+            {
+                pos = (posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
+            }
+
+            (double X, double Y, double Z) offset = default;
+            if (entry.TryGetProperty("offset", out JsonElement offEl) && offEl.ValueKind == JsonValueKind.Array && offEl.GetArrayLength() == 3)
+            {
+                offset = (offEl[0].GetDouble(), offEl[1].GetDouble(), offEl[2].GetDouble());
+            }
+
+            double yaw = Number(entry, "yaw", 0);
+            double scale = Number(entry, "scale", 1);
+            bool hangs = Text(entry, "anchor") == "ceiling";
+            meshes.Add(new VoxelPlacedMesh(id, assetId, index, cellX, cellY, pos, offset, yaw, scale, hangs));
+            index++;
+        }
+
+        return meshes;
     }
 
     private static List<VoxelPlacedPiece> ReadPieces(JsonElement voxels)
