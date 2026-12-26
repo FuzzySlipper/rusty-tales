@@ -257,7 +257,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             }
             else
             {
-                if (!_navAvailable && defer && session.HasInstalledNavigation)
+                if (!_navAvailable && session.HasInstalledNavigation)
                 {
                     _navAvailable = true;
                 }

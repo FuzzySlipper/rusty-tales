@@ -112,7 +112,7 @@ public sealed partial class ScriptSet
             ModuleScriptsLoaded module = new(manifest.Id, program, declared, visibleModules);
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallHost(engine, HostInstallPolicy.LoadOnly, registry, owner: null, context: null, module: null, effects: null, postCommitEvents: null);
+            InstallHost(engine, new ScriptCallFrame(), registry, owner: null, module: null, pooled: false);
             try
             {
                 program.Run(engine);

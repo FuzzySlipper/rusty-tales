@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -755,12 +756,18 @@ public sealed partial class ScriptSet
             DomainContext queryContext = context.WithoutDice();
             List<Func<DomainContext, bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
-            Engine engine = ScriptProgram.Open();
-            Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, HostInstallPolicy.ReadOnly($"exported query {qualifiedName} is read-only"), queryContext, targetModule, noEffects, noEvents, onExternalRead);
-            targetModule.Program.Run(engine);
-            JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, queryContext, targetModule)]);
-            return ScriptSchema.FromScript(result, decl.Returns, $"query {qualifiedName}'s return value");
+            return WithRuntime(
+                targetModule,
+                HostInstallPolicy.ReadOnly($"exported query {qualifiedName} is read-only"),
+                queryContext,
+                noEffects,
+                noEvents,
+                (engine, handlers) =>
+                {
+                    JsValue result = engine.Call(handlers.ExportedQueries[decl.Name], JsValue.Undefined, [ScriptSchema.ToScript(engine, args), State(engine, queryContext, targetModule)]);
+                    return ScriptSchema.FromScript(result, decl.Returns, $"query {qualifiedName}'s return value");
+                },
+                onExternalRead: onExternalRead);
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
@@ -862,15 +869,28 @@ public sealed partial class ScriptSet
         {
             List<Func<DomainContext, bool>> noEffects = [];
             List<(string EventKey, JsonElement Payload)> noEvents = [];
-            Engine engine = ScriptProgram.Open();
-            Handlers handlers = Handlers.Install(engine);
-            InstallCall(
-                engine,
+            JsonElement? result = WithRuntime(
+                module,
                 HostInstallPolicy.ProjectView(viewName),
                 viewContext,
-                module,
                 noEffects,
                 noEvents,
+                (engine, handlers) =>
+                {
+                    JsObject readsObj = new(engine);
+                    foreach ((string sliceKey, JsonNode? node) in snapshots)
+                    {
+                        readsObj.DefineOwnProperty(sliceKey, new PropertyDescriptor(JsonNodeToScript(engine, node), writable: true, enumerable: true, configurable: true));
+                    }
+
+                    readsObj.PreventExtensions();
+                    Freeze(engine, readsObj);
+
+                    JsValue rawResult = engine.Call(handlers.Views[viewName], JsValue.Undefined, [State(engine, viewContext, module), readsObj]);
+                    return rawResult.IsUndefined() || rawResult.IsNull()
+                        ? (JsonElement?)null
+                        : ScriptSchema.FromScriptUntyped(rawResult, $"project(\"{viewName}\") result");
+                },
                 onExternalRead: () => bypassCache = true,
                 onQuery: target =>
                 {
@@ -879,21 +899,6 @@ public sealed partial class ScriptSet
                         queried.Add(target);
                     }
                 });
-            module.Program.Run(engine);
-
-            JsObject readsObj = new(engine);
-            foreach ((string sliceKey, JsonNode? node) in snapshots)
-            {
-                readsObj.DefineOwnProperty(sliceKey, new PropertyDescriptor(JsonNodeToScript(engine, node), writable: true, enumerable: true, configurable: true));
-            }
-
-            readsObj.PreventExtensions();
-            Freeze(engine, readsObj);
-
-            JsValue rawResult = engine.Call(handlers.Views[viewName], JsValue.Undefined, [State(engine, viewContext, module), readsObj]);
-            JsonElement? result = rawResult.IsUndefined() || rawResult.IsNull()
-                ? null
-                : ScriptSchema.FromScriptUntyped(rawResult, $"project(\"{viewName}\") result");
             _viewCache[cacheKey] = new CachedView(inputKey, result, bypassCache, queried, QueryKey(viewContext, queried));
             return result;
         }
@@ -1141,8 +1146,6 @@ public sealed partial class ScriptSet
         bool commit;
         try
         {
-            Engine engine = ScriptProgram.Open();
-            Handlers handlers = Handlers.Install(engine);
             HostInstallPolicy policy = readOnly is not null
                 ? HostInstallPolicy.ReadOnly(readOnly)
                 : zeroCostReason is not null
@@ -1150,10 +1153,19 @@ public sealed partial class ScriptSet
                     : noDiceReason is not null
                         ? HostInstallPolicy.NoDice(noDiceReason)
                         : HostInstallPolicy.Full;
-            InstallCall(engine, policy, callContext, module, effects, postCommitEvents, readContext: readContext, commitContext: commitContext);
-            module.Program.Run(engine);
-            prepare?.Invoke(engine, effects, callContext, commitContext);
-            commit = invoke(engine, handlerOf(handlers), State(engine, callContext, module));
+            commit = WithRuntime(
+                module,
+                policy,
+                callContext,
+                effects,
+                postCommitEvents,
+                (engine, handlers) =>
+                {
+                    prepare?.Invoke(engine, effects, callContext, commitContext);
+                    return invoke(engine, handlerOf(handlers), State(engine, callContext, module));
+                },
+                readContext: readContext,
+                commitContext: commitContext);
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
@@ -1227,41 +1239,86 @@ public sealed partial class ScriptSet
         return mutated;
     }
 
-    private void InstallCall(
-        Engine engine,
+    /// <summary>Total pooled Jint runtime creations vs reuses across calls (diagnostics for tests).</summary>
+    public int PooledRuntimeCreates { get; private set; }
+
+    public int PooledRuntimeReuses { get; private set; }
+
+    private T WithRuntime<T>(
+        ModuleScriptsLoaded module,
         HostInstallPolicy policy,
         DomainContext context,
-        ModuleScriptsLoaded module,
         List<Func<DomainContext, bool>> effects,
         List<(string EventKey, JsonElement Payload)> postCommitEvents,
+        Func<Engine, Handlers, T> body,
         Action? onExternalRead = null,
         DomainContext? readContext = null,
         DomainContext? commitContext = null,
         Action<ModuleScriptsLoaded>? onQuery = null)
     {
-        InstallHost(engine, policy, _registry, this, context, module, effects, postCommitEvents, onExternalRead, readContext, commitContext, onQuery);
+        if (!module.Program.IsPureTopLevel)
+        {
+            Engine fresh = ScriptProgram.Open();
+            Handlers freshHandlers = Handlers.Install(fresh);
+            ScriptCallFrame freshFrame = new();
+            freshFrame.Bind(policy, context, module, effects, postCommitEvents, onExternalRead, readContext, commitContext, onQuery);
+            InstallHost(fresh, freshFrame, _registry, this, module, pooled: false);
+            module.Program.Run(fresh);
+            return body(fresh, freshHandlers);
+        }
+
+        if (module.RuntimePool.TryPop(out PooledScriptRuntime? pooled))
+        {
+            PooledRuntimeReuses++;
+        }
+        else
+        {
+            PooledRuntimeCreates++;
+            Engine engine = ScriptProgram.Open();
+            Handlers handlers = Handlers.Install(engine);
+            ScriptCallFrame frame = new();
+            InstallHost(engine, frame, _registry, this, module, pooled: true);
+            module.Program.Run(engine);
+            handlers.Seal(engine);
+            ScriptProgram.FreezeForReuse(engine, module.Program.PureConstNames);
+            pooled = new PooledScriptRuntime(engine, handlers, frame);
+        }
+
+        bool reusable = true;
+        try
+        {
+            pooled.Frame.Bind(policy, context, module, effects, postCommitEvents, onExternalRead, readContext, commitContext, onQuery);
+            pooled.Engine.Constraints.Reset();
+            return body(pooled.Engine, pooled.Handlers);
+        }
+        catch (Exception error)
+        {
+            if (ScriptProgram.Describe(error) is null)
+            {
+                reusable = false;
+            }
+
+            throw;
+        }
+        finally
+        {
+            pooled.Frame.Clear();
+            if (reusable)
+            {
+                module.RuntimePool.Push(pooled);
+            }
+        }
     }
 
     private static void InstallHost(
         Engine engine,
-        HostInstallPolicy policy,
+        ScriptCallFrame frame,
         DomainRegistry registry,
         ScriptSet? owner,
-        DomainContext? context,
         ModuleScriptsLoaded? module,
-        List<Func<DomainContext, bool>>? effects,
-        List<(string EventKey, JsonElement Payload)>? postCommitEvents,
-        Action? onExternalRead = null,
-        DomainContext? readContext = null,
-        DomainContext? commitContext = null,
-        Action<ModuleScriptsLoaded>? onQuery = null)
+        bool pooled)
     {
-        ScriptHostInstaller host = new(engine, policy);
-        DomainContext? projectionContext = readContext ?? context;
-        DomainContext? effectContext = commitContext ?? context;
-        ModuleScriptState? state = context is not null && module is not null
-            ? context.State.Get(ScriptsSection.Instance).Of(module.Id)
-            : null;
+        ScriptHostInstaller host = new(engine, () => frame.Policy);
         host.Install("set", 2, ScriptFuncKind.StateWrite, args =>
         {
             string field = Text(args, 0, "set's field");
@@ -1272,9 +1329,10 @@ public sealed partial class ScriptSet
             }
 
             JsonElement normalized = ScriptSchema.FromScript(Arg(args, 1), declared.Type, $"state field {field}");
-            effects!.Add(active =>
+            ModuleScriptState activeState = frame.ModuleState!;
+            frame.Effects!.Add(active =>
             {
-                state!.Fields[field] = normalized;
+                activeState.Fields[field] = normalized;
                 active.Emit(new ScriptStateFact(module.Id, field, normalized));
                 return true;
             });
@@ -1296,15 +1354,16 @@ public sealed partial class ScriptSet
 
             (string? tag, JsonElement? payload) = TimerOptions(Arg(args, 2), "after", name);
 
-            long at = context!.NowMs + (long)ms;
-            effects!.Add(active =>
+            long at = frame.Context!.NowMs + (long)ms;
+            ModuleScriptState activeState = frame.ModuleState!;
+            frame.Effects!.Add(active =>
             {
                 if (tag is not null)
                 {
-                    state!.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                    activeState.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 }
 
-                state!.Timers.Add(new ScriptTimer(at, name, tag, payload));
+                activeState.Timers.Add(new ScriptTimer(at, name, tag, payload));
                 active.Emit(new ScriptTimerSetFact(module.Id, name, at, tag));
                 return true;
             });
@@ -1318,9 +1377,10 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException("cancel_timer(tag) requires a non-empty string tag");
             }
 
-            effects!.Add(active =>
+            ModuleScriptState activeState = frame.ModuleState!;
+            frame.Effects!.Add(active =>
             {
-                int removed = state!.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
+                int removed = activeState.Timers.RemoveAll(existing => string.Equals(existing.Tag, tag, StringComparison.Ordinal));
                 if (removed > 0)
                 {
                     active.Emit(new ScriptTimerCancelledFact(module!.Id, tag, removed));
@@ -1334,7 +1394,7 @@ public sealed partial class ScriptSet
         host.Install("say", 1, ScriptFuncKind.Output, args =>
         {
             string text = Text(args, 0, "say's text");
-            effects!.Add(active =>
+            frame.Effects!.Add(active =>
             {
                 active.Emit(new ScriptSaidFact(module!.Id, text));
                 return false;
@@ -1344,7 +1404,7 @@ public sealed partial class ScriptSet
         host.Install("op", 1, ScriptFuncKind.WorldEffect, args =>
         {
             (ScriptOperation registered, JsonElement fields) = owner!.Operation(Arg(args, 0));
-            effects!.Add(active => active.TryDeferScriptOperation?.Invoke(module!.Id, registered.Shape.Name, fields) == true
+            frame.Effects!.Add(active => active.TryDeferScriptOperation?.Invoke(module!.Id, registered.Shape.Name, fields) == true
                 || ApplyOperation(active, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
         }, allowInWake: false);
@@ -1359,7 +1419,7 @@ public sealed partial class ScriptSet
 
             JsValue rawPayload = Arg(args, 1);
             JsonElement normalized = NormalizeOptionalSchemaArg(engine, rawPayload, decl.Payload, $"emitEvent(\"{name}\") payload");
-            postCommitEvents!.Add(($"{module.Id}:{name}", normalized));
+            frame.PostCommitEvents!.Add(($"{module.Id}:{name}", normalized));
             return JsValue.Undefined;
         });
         host.Install("query", 1, ScriptFuncKind.Read, args =>
@@ -1369,13 +1429,13 @@ public sealed partial class ScriptSet
 
             // A view (onQuery) keys its cache on the queried module's state; anywhere else that reads
             // for a view, such as a query inside a query, makes the view uncacheable.
-            if (onQuery is not null)
+            if (frame.OnQuery is not null)
             {
-                onQuery(targetModule);
+                frame.OnQuery(targetModule);
             }
             else
             {
-                onExternalRead?.Invoke();
+                frame.OnExternalRead?.Invoke();
             }
 
             ScriptExportQuery? decl = targetModule.Declared.ExportsOrEmpty.Queries.FirstOrDefault(q => q.Name == queryName);
@@ -1385,23 +1445,23 @@ public sealed partial class ScriptSet
             }
 
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"query(\"{qualified}\") args");
-            JsonElement result = owner.RunExportedQuery(projectionContext!, targetModule, decl, qualified, normalizedArgs, onExternalRead);
+            JsonElement result = owner.RunExportedQuery(frame.ProjectionContext!, targetModule, decl, qualified, normalizedArgs, frame.OnExternalRead);
             return ScriptSchema.ToScript(engine, result);
         });
         host.Install("action", 1, ScriptFuncKind.WorldEffect, args =>
         {
             (ModuleScriptsLoaded targetModule, ScriptExportAction decl, string qualified) = owner!.ExportedAction(module!, Arg(args, 0));
             JsonElement normalizedArgs = NormalizeOptionalSchemaArg(engine, Arg(args, 1), decl.Params, $"action(\"{qualified}\") args");
-            effects!.Add(active => owner.RunExportedAction(active, module!.Id, targetModule, decl, qualified, normalizedArgs));
+            frame.Effects!.Add(active => owner.RunExportedAction(active, module!.Id, targetModule, decl, qualified, normalizedArgs));
             return JsValue.Undefined;
         }, allowInWake: false);
-        InstallGroups(host, owner, context, module, effects, effectContext, onExternalRead);
+        InstallGroups(host, owner, frame, module);
         host.Install("def", 2, ScriptFuncKind.Read, args =>
         {
             string type = Text(args, 0, "def's type");
             if (string.Equals(type, "area", StringComparison.Ordinal))
             {
-                onExternalRead?.Invoke();
+                frame.OnExternalRead?.Invoke();
             }
 
             string id = Text(args, 1, "def's id");
@@ -1417,20 +1477,20 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException($"def(\"{type}\", \"{id}\") refers to module '{targetMod}', which '{module.Id}' does not directly require");
             }
 
-            IDefinition? found = context!.Definitions.Find(type, id);
-            return found is null ? JsValue.Null : DefinitionToScript(engine, context.Definitions, found);
+            IDefinition? found = frame.Context!.Definitions.Find(type, id);
+            return found is null ? JsValue.Null : DefinitionToScript(engine, frame.Context.Definitions, found);
         });
         host.Install("defs", 1, ScriptFuncKind.Read, args =>
         {
             string type = Text(args, 0, "defs's type");
             if (string.Equals(type, "area", StringComparison.Ordinal))
             {
-                onExternalRead?.Invoke();
+                frame.OnExternalRead?.Invoke();
             }
 
-            JsValue[] items = context!.Definitions.OfType(type)
+            JsValue[] items = frame.Context!.Definitions.OfType(type)
                 .Where(definition => module!.VisibleModules.Contains(definition.Module))
-                .Select(definition => DefinitionToScript(engine, context.Definitions, definition))
+                .Select(definition => DefinitionToScript(engine, frame.Context.Definitions, definition))
                 .ToArray();
             JsArray list = new(engine, items);
             Freeze(engine, list);
@@ -1444,27 +1504,27 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException($"roll(sides) takes a whole number of sides, 1 or more, but the script gave {Arg(args, 0)}");
             }
 
-            if (context!.DiceOrNull is null)
+            if (frame.Context!.DiceOrNull is null)
             {
                 throw new ScriptValueException("roll() can't run here: no dice are available in a read-only or zero-cost context");
             }
 
-            return JsNumber.Create(context.DiceOrNull.Roll(1, (int)sides));
+            return JsNumber.Create(frame.Context.DiceOrNull.Roll(1, (int)sides));
         });
         host.Install("read", 1, ScriptFuncKind.Read, args =>
         {
-            onExternalRead?.Invoke();
+            frame.OnExternalRead?.Invoke();
             string path = Text(args, 0, "read's path");
             int dot = path.IndexOf('.', StringComparison.Ordinal);
             ScriptRoot? root = dot > 0 ? registry.ScriptRoots.FirstOrDefault(candidate => candidate.Name == path[..dot]) : null;
-            Value? value = root?.Read(context!, path[(dot + 1)..]);
+            Value? value = root?.Read(frame.Context!, path[(dot + 1)..]);
             return value is Value found
                 ? ScriptValues.ToScript(found)
                 : throw new ScriptValueException($"read(\"{path}\") names nothing; roots: {Names(registry.ScriptRoots.Select(candidate => candidate.Name + ".*"))}");
         });
         host.Install("slice", 1, ScriptFuncKind.Read, args =>
         {
-            onExternalRead?.Invoke();
+            frame.OnExternalRead?.Invoke();
             string key = Text(args, 0, "slice's key");
             if (owner!._viewDepth > 0 && string.Equals(key, "views", StringComparison.Ordinal))
             {
@@ -1477,29 +1537,27 @@ public sealed partial class ScriptSet
                 throw new ScriptValueException($"slice(\"{key}\") names no registered projection slice; slices: {Names(registry.Slices.Select(candidate => candidate.Key))}");
             }
 
-            return JsonNodeToScript(engine, registered.Project(projectionContext!));
+            return JsonNodeToScript(engine, registered.Project(frame.ProjectionContext!));
         }, allowInView: false);
-        CharacterHandles? installedHandles = CharacterHandles.Install(host, context, effectContext, module, registry, effects, onExternalRead);
+        CharacterHandles? installedHandles = CharacterHandles.Install(host, frame.Context, frame.EffectContext, module, registry, frame.Effects, frame.OnExternalRead, pooled: pooled);
         if (installedHandles is not null)
         {
+            frame.Handles = installedHandles;
             EngineHandles.AddOrUpdate(engine, installedHandles);
         }
 
-        if (!policy.IsLoadOnly)
+        foreach (ScriptFunction function in registry.ScriptFunctions)
         {
-            foreach (ScriptFunction function in registry.ScriptFunctions)
+            host.Install(function.Name, function.Parameters.Count, ScriptFuncKind.Read, args =>
             {
-                Function(engine, function.Name, function.Parameters.Count, args =>
+                List<Value> values = [];
+                for (int index = 0; index < function.Parameters.Count; index++)
                 {
-                    List<Value> values = [];
-                    for (int index = 0; index < function.Parameters.Count; index++)
-                    {
-                        values.Add(ScriptValues.FromScript(Arg(args, index), function.Parameters[index], $"{function.Name}'s argument {index + 1}"));
-                    }
+                    values.Add(ScriptValues.FromScript(Arg(args, index), function.Parameters[index], $"{function.Name}'s argument {index + 1}"));
+                }
 
-                    return ScriptValues.ToScript(function.Call(values));
-                });
-            }
+                return ScriptValues.ToScript(function.Call(values));
+            });
         }
 
         foreach (ScriptQuery query in registry.ScriptQueries)
@@ -1507,7 +1565,7 @@ public sealed partial class ScriptSet
             int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
             host.Install(query.Name, requiredCount, ScriptFuncKind.Read, args =>
             {
-                onExternalRead?.Invoke();
+                frame.OnExternalRead?.Invoke();
                 List<Value> values = [];
                 for (int index = 0; index < query.Parameters.Count; index++)
                 {
@@ -1533,7 +1591,7 @@ public sealed partial class ScriptSet
                     }
                 }
 
-                return ToScript(engine, query.Call(context!, values));
+                return ToScript(engine, query.Call(frame.Context!, values));
             });
         }
 
@@ -1545,7 +1603,7 @@ public sealed partial class ScriptSet
                 int requiredCount = Math.Max(0, query.Parameters.Count - query.OptionalCount);
                 host.InstallNamespaceQuery(query, space, requiredCount, args =>
                 {
-                    onExternalRead?.Invoke();
+                    frame.OnExternalRead?.Invoke();
                     List<JsonElement> values = [];
                     for (int index = 0; index < query.Parameters.Count; index++)
                     {
@@ -1560,18 +1618,14 @@ public sealed partial class ScriptSet
                         values.Add(ScriptSchema.FromScript(raw, parameter.Type, $"{query.QualifiedName}'s argument {parameter.Name}"));
                     }
 
-                    return ToScript(engine, query.Call(context!, values));
+                    return ToScript(engine, query.Call(frame.Context!, values));
                 });
             }
 
             if (space is not null)
             {
-                if (!policy.IsLoadOnly)
-                {
-                    space.PreventExtensions();
-                    Freeze(engine, space);
-                }
-
+                space.PreventExtensions();
+                Freeze(engine, space);
                 engine.SetValue(group.Key, space);
             }
         }
@@ -2286,17 +2340,34 @@ public sealed partial class ScriptSet
         return list.Count == 0 ? "(none)" : string.Join(", ", list);
     }
 
-    private sealed record HookRegistration(JsValue? When, JsValue Run);
+    internal sealed record HookRegistration(JsValue? When, JsValue Run);
 
-    private sealed record CommandExtensionRegistration(JsValue Decide, JsValue Run);
+    internal sealed record CommandExtensionRegistration(JsValue Decide, JsValue Run);
 
-    private sealed record CommandFormRegistration(string Verb, string Syntax, string Description, string? Gate, JsValue Decide, JsValue Run);
+    internal sealed record CommandFormRegistration(string Verb, string Syntax, string Description, string? Gate, JsValue Decide, JsValue Run);
 
-    private sealed record BehaviorRegistration(JsValue? Start, CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
+    internal sealed record BehaviorRegistration(JsValue? Start, CommandExtensionRegistration? Verb, Dictionary<string, JsValue> Timers);
 
     /// <summary>The handlers a module's scripts registered in one engine.</summary>
-    private sealed class Handlers
+    internal sealed class Handlers
     {
+        private bool _sealed;
+
+        public void Seal(Engine engine)
+        {
+            if (_sealed)
+            {
+                return;
+            }
+
+            _sealed = true;
+            string[] names = ["hook", "extendCommand", "addCommandForm", "on", "timer", "behavior", "exportQuery", "exportAction", "simulation", "project", "command"];
+            foreach (string name in names)
+            {
+                string captured = name;
+                Function(engine, name, 0, _ => throw new ScriptValueException($"{captured}() runs only at a script's top level, not inside a handler"));
+            }
+        }
         public Dictionary<string, HookRegistration> Hooks { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<(string Verb, string? Owner), CommandExtensionRegistration> CommandExtensions { get; } = [];
@@ -2806,6 +2877,73 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
 
     /// <summary>Optional <c>usage</c> and <c>description</c> metadata registered via <c>command(verb, handler, options)</c> for <c>help &lt;verb&gt;</c>.</summary>
     public Dictionary<string, ScriptCommandInfo> CommandHelp { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Pool of frozen reusable Jint runtimes for pure-top-level scripts (#12774).</summary>
+    internal ConcurrentStack<PooledScriptRuntime> RuntimePool { get; } = new();
+}
+
+internal sealed class ScriptCallFrame
+{
+    public HostInstallPolicy Policy { get; private set; } = HostInstallPolicy.LoadOnly;
+    public DomainContext? Context { get; private set; }
+    public DomainContext? ReadContext { get; private set; }
+    public DomainContext? CommitContext { get; private set; }
+    public List<Func<DomainContext, bool>>? Effects { get; private set; }
+    public List<(string EventKey, JsonElement Payload)>? PostCommitEvents { get; private set; }
+    public Action? OnExternalRead { get; private set; }
+    public Action<ModuleScriptsLoaded>? OnQuery { get; private set; }
+    public ModuleScriptState? ModuleState { get; private set; }
+    public CharacterHandles? Handles { get; set; }
+
+    public DomainContext? ProjectionContext => ReadContext ?? Context;
+
+    public DomainContext? EffectContext => CommitContext ?? Context;
+
+    public void Bind(
+        HostInstallPolicy policy,
+        DomainContext context,
+        ModuleScriptsLoaded module,
+        List<Func<DomainContext, bool>> effects,
+        List<(string EventKey, JsonElement Payload)> postCommitEvents,
+        Action? onExternalRead,
+        DomainContext? readContext,
+        DomainContext? commitContext,
+        Action<ModuleScriptsLoaded>? onQuery)
+    {
+        Policy = policy;
+        Context = context;
+        ReadContext = readContext;
+        CommitContext = commitContext;
+        Effects = effects;
+        PostCommitEvents = postCommitEvents;
+        OnExternalRead = onExternalRead;
+        OnQuery = onQuery;
+        ModuleState = context.State.Get(ScriptsSection.Instance).Of(module.Id);
+        Handles?.Bind(context, commitContext ?? context, effects, onExternalRead);
+    }
+
+    public void Clear()
+    {
+        Policy = HostInstallPolicy.LoadOnly;
+        Context = null;
+        ReadContext = null;
+        CommitContext = null;
+        Effects = null;
+        PostCommitEvents = null;
+        OnExternalRead = null;
+        OnQuery = null;
+        ModuleState = null;
+        Handles?.Clear();
+    }
+}
+
+internal sealed class PooledScriptRuntime(Engine engine, ScriptSet.Handlers handlers, ScriptCallFrame frame)
+{
+    public Engine Engine => engine;
+
+    public ScriptSet.Handlers Handlers => handlers;
+
+    public ScriptCallFrame Frame => frame;
 }
 
 /// <summary>A behavior a module's scripts implement: its declaration and what its script registered.</summary>
@@ -2894,27 +3032,35 @@ internal sealed class HostInstallPolicy
     };
 }
 
-/// <summary>Installs host functions tagged with their <see cref="ScriptFuncKind"/> under a single <see cref="HostInstallPolicy"/>.</summary>
-internal sealed class ScriptHostInstaller(Engine engine, HostInstallPolicy policy)
+/// <summary>Installs host functions tagged with their <see cref="ScriptFuncKind"/> under a dynamic <see cref="HostInstallPolicy"/>.</summary>
+internal sealed class ScriptHostInstaller(Engine engine, Func<HostInstallPolicy> policyOf)
 {
     public Engine Engine { get; } = engine;
 
     public void Install(string name, int length, ScriptFuncKind kind, Func<JsValue[], JsValue> body, bool allowInView = true, bool allowInWake = true)
     {
-        if (policy.RefusalFor(name, kind, allowInView, allowInWake) is string refusal)
+        ScriptSet.Function(Engine, name, length, args =>
         {
-            ScriptSet.Function(Engine, name, 0, _ => throw new ScriptValueException(refusal));
-            return;
-        }
+            if (policyOf().RefusalFor(name, kind, allowInView, allowInWake) is string refusal)
+            {
+                throw new ScriptValueException(refusal);
+            }
 
-        ScriptSet.Function(Engine, name, length, body);
+            return body(args);
+        });
     }
 
     public void InstallNamespaceQuery(ScriptNamespaceQuery query, JsObject? space, int requiredCount, Func<JsValue[], JsValue> body)
     {
-        ClrFunction fn = policy.RefusalFor(query.QualifiedName, ScriptFuncKind.Read, allowInView: true, allowInWake: true) is string refusal
-            ? new ClrFunction(Engine, query.Name, (_, _) => throw new ScriptValueException(refusal), 0)
-            : new ClrFunction(Engine, query.Name, (_, args) => body(args), requiredCount);
+        ClrFunction fn = new(Engine, query.Name, (_, args) =>
+        {
+            if (policyOf().RefusalFor(query.QualifiedName, ScriptFuncKind.Read, allowInView: true, allowInWake: true) is string refusal)
+            {
+                throw new ScriptValueException(refusal);
+            }
+
+            return body(args);
+        }, requiredCount);
         if (space is null)
         {
             Engine.SetValue(query.Name, fn);

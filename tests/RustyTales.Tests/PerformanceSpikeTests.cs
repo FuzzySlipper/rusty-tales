@@ -456,4 +456,165 @@ public sealed class PerformanceSpikeTests
             runner.DisposeSpatial();
         });
     }
+
+    [Fact]
+    public void RouteSucceedsImmediatelyAfterFirstDeferredNavigationInstallsWithoutVoxelChange()
+    {
+        // Regression test for R12774-2: first deferred build sets _navBuilt=true, _navAvailable=false;
+        // once the worker installs with NO VoxelsChanged() in between, Route() (wait: true) must
+        // refresh availability from HasInstalledNavigation instead of returning stale "no navigation".
+        using TempModules scratch = new();
+        (_, _, string campDir) = WriteContinuousTacticsFixture(scratch, enemyCount: 2, enemyChases: true);
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+
+        using EngineTestHost host = EngineTestHost.Create();
+        CountingSpatialBackend? counter = null;
+        CampaignRunner? runner = null;
+
+        host.Call(engine =>
+        {
+            counter = new CountingSpatialBackend(new EngineSpatialBackend(engine.Spatial));
+            RuleSet rules = set.Rules!;
+            Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+            runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1))
+            {
+                SpatialBackend = counter,
+                DeferNavigation = true,
+            };
+            runner.Begin(DeterministicRandom.Shared);
+
+            // Trigger the first deferred build with NO VoxelsChanged() call afterward.
+            runner.Advance(100, DeterministicRandom.Shared);
+            Assert.Equal(1, counter.BuildNavigationCalls);
+            Assert.Equal(1, counter.DeferredNavigationCalls);
+        });
+
+        bool installed = false;
+        System.Diagnostics.Stopwatch waitWatch = System.Diagnostics.Stopwatch.StartNew();
+        while (!installed && waitWatch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            Thread.Sleep(25);
+            host.Call(_ =>
+            {
+                installed = counter!.LastSession?.HasInstalledNavigation == true;
+            });
+        }
+
+        Assert.True(installed, "Expected first deferred collision navigation grid to install.");
+
+        host.Call(engine =>
+        {
+            _ = engine;
+            (_, string outcome, _) = runner!.Route(1.5, 1.5, 3.5, 3.5, budget: 256);
+            Assert.Equal("arrived", outcome);
+            Assert.Equal(1, counter!.BuildNavigationCalls);
+            runner.DisposeSpatial();
+        });
+    }
+
+    [Fact]
+    public void PureTopLevelScriptsReuseFrozenEngineWhileImpureScriptsStayIsolated()
+    {
+        using TempModules scratch = new();
+        (_, _, string pureCampDir) = WriteContinuousTacticsFixture(
+            scratch,
+            enemyCount: 1,
+            extraScript: """
+                const TABLE = [{ id: "a", weight: 2 }, { id: "b", weight: 3 }];
+                function sumWeights() {
+                  var total = 0;
+                  for (var i = 0; i < TABLE.length; i++) total += TABLE[i].weight;
+                  return total;
+                }
+                command("ping", function (_words, state) {
+                  set("tactics_calls", state.tactics_calls + sumWeights());
+                });
+                """);
+
+        ModuleSet pureSet = ModuleLoader.Load(pureCampDir, [scratch.Root]);
+        Assert.True(pureSet.IsValid, string.Join("\n", pureSet.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+        RuleSet pureRules = pureSet.Rules!;
+        Assert.True(pureRules.Scripts.Modules.Single(m => m.Id == "perf-camp").Program.IsPureTopLevel);
+
+        Definition pureCampaign = pureRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner pureRunner = new(pureRules, CampaignRunner.NewState(pureRules, pureCampaign, CampaignRunner.StartingParty(pureRules, pureCampaign)!, seed: 1));
+        pureRunner.Begin(DeterministicRandom.Shared);
+
+        for (int i = 0; i < 4; i++)
+        {
+            IReadOnlyList<PlayFact> facts = pureRunner.Execute("ping", DeterministicRandom.Shared);
+            Assert.DoesNotContain(facts, f => f is RefusedFact);
+        }
+
+        Assert.Equal(1, pureRules.Scripts.PooledRuntimeCreates);
+        Assert.True(pureRules.Scripts.PooledRuntimeReuses >= 3);
+        var pureState = pureRunner.State.Domains.Find(RustyTales.Sdk.Scripts.ScriptsSection.Instance)!.Modules["perf-camp"].Fields;
+        Assert.Equal(20, pureState["tactics_calls"].GetInt32());
+
+        using TempModules impureScratch = new();
+        (_, _, string impureCampDir) = WriteContinuousTacticsFixture(
+            impureScratch,
+            enemyCount: 1,
+            extraScript: """
+                let leaked = 0;
+                command("ping", function (_words, state) {
+                  leaked += 1;
+                  set("tactics_calls", state.tactics_calls + leaked);
+                });
+                """);
+
+        ModuleSet impureSet = ModuleLoader.Load(impureCampDir, [impureScratch.Root]);
+        Assert.True(impureSet.IsValid, string.Join("\n", impureSet.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+        RuleSet impureRules = impureSet.Rules!;
+        Assert.False(impureRules.Scripts.Modules.Single(m => m.Id == "perf-camp").Program.IsPureTopLevel);
+
+        Definition impureCampaign = impureRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner impureRunner = new(impureRules, CampaignRunner.NewState(impureRules, impureCampaign, CampaignRunner.StartingParty(impureRules, impureCampaign)!, seed: 1));
+        impureRunner.Begin(DeterministicRandom.Shared);
+
+        impureRunner.Execute("ping", DeterministicRandom.Shared);
+        impureRunner.Execute("ping", DeterministicRandom.Shared);
+        Assert.Equal(0, impureRules.Scripts.PooledRuntimeCreates);
+        var impureState = impureRunner.State.Domains.Find(RustyTales.Sdk.Scripts.ScriptsSection.Instance)!.Modules["perf-camp"].Fields;
+        Assert.Equal(2, impureState["tactics_calls"].GetInt32());
+    }
+
+    [Fact]
+    public void MapProjectionCacheSurvivesPartyDamageAndLogAppends()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = WriteContinuousTacticsFixture(scratch, enemyCount: 2);
+
+        List<string> containers =
+        [
+            EngineContentTests.Pack(rulesDir, scratch),
+            EngineContentTests.Pack(artDir, scratch),
+            EngineContentTests.Pack(campDir, scratch),
+        ];
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            Assert.True(new TalesDebugModule(session, engine, () => { }).Start("perf-camp", "1").Succeeded);
+
+            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            int mapRebuildsBefore = session.ProjectionCache.MapRebuilds;
+            int worldUiRebuildsBefore = session.ProjectionCache.WorldUiRebuilds;
+
+            // Append log entries and advance the clock without changing party/map state: neither Map nor WorldUi rebuilds.
+            session.Log.Add("A blast echoes down the corridor.");
+            session.AdvanceClock(engine, 3, 1.0 / 60.0);
+            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            Assert.Equal(mapRebuildsBefore, session.ProjectionCache.MapRebuilds);
+            Assert.Equal(worldUiRebuildsBefore, session.ProjectionCache.WorldUiRebuilds);
+
+            // Party HP changes: Party/WorldUi update, while MapAndLighting still reuses mapEpoch.
+            session.Runner!.State.Party[0].Tracks["hit_points"].Current -= 5;
+            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            Assert.Equal(mapRebuildsBefore, session.ProjectionCache.MapRebuilds);
+        });
+    }
 }

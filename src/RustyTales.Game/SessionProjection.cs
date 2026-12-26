@@ -259,7 +259,7 @@ internal static partial class SessionProjection
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
             RuleSet playRules = session.Rules!;
-            long gameplayEpoch = cache.ResolveGameplayEpoch(session, runner, out ulong partySig, out ulong inventorySig);
+            long gameplayEpoch = cache.ResolveGameplayEpoch(session, runner, out ulong partySig, out ulong inventorySig, out long mapEpoch);
             bool isDark = runner.Grid.IsDarkAtParty();
             ContinuousPoseState? activeContPose = ContinuousWorldDomain.Find(state.Domains) is { Active: true } cp && cp.Area == state.Area
                 ? cp
@@ -270,10 +270,8 @@ internal static partial class SessionProjection
             long tacticsVisualVersion = SessionProjectionCache.HashTactics(tacticsStateForCache, state.Area, state.Clock.PresentMs);
             long activeTacticalTimerMs = SessionProjectionCache.ActiveTacticalTimerMs(tacticsStateForCache, state.Area, state.Clock.PresentMs);
 
-            AreaLighting? lazyLighting = null;
-            AreaMapVisibility? lazyMapVisibility = null;
-            AreaLighting GetLighting() => lazyLighting ??= runner.Lighting.EvaluateLighting();
-            AreaMapVisibility GetMapVisibility() => lazyMapVisibility ??= runner.Lighting.EvaluateMapVisibility(state.Area, GetLighting());
+            AreaLighting GetLighting() => cache.GetOrBuildLighting(mapEpoch, () => runner.Lighting.EvaluateLighting());
+            AreaMapVisibility GetMapVisibility() => cache.GetOrBuildMapVisibility(mapEpoch, state.Area, () => runner.Lighting.EvaluateMapVisibility(state.Area, GetLighting()));
 
             Definition? partySprite = runner.Grid.ActivePartySprite();
             JsonObject positionObj = new()
@@ -324,7 +322,7 @@ internal static partial class SessionProjection
             });
 
             (JsonObject lightingJson, string? mapStr, JsonObject? mapFogJson, JsonObject? terrainMapJson, JsonObject? localNavJson, JsonObject? skyJson) =
-                cache.GetOrBuildMapAndLighting(gameplayEpoch, runner, isDark, opts, () =>
+                cache.GetOrBuildMapAndLighting(mapEpoch, runner, isDark, opts, () =>
                 {
                     AreaLighting lighting = GetLighting();
                     JsonObject lJson = new()
@@ -540,37 +538,47 @@ internal static partial class SessionProjection
                 imageUrls,
                 () =>
                 {
-                    AreaLighting lighting = GetLighting();
-                    AreaMapVisibility mapVisibility = GetMapVisibility();
-                    JsonArray floorItems = new(runner.Puzzles.FloorItemsInArea(state.Area)
-                        .Where(stack => !isDark
-                            && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
-                            && mapVisibility.IsVisible(stack.X, stack.Y))
-                        .Select(stack => (JsonNode)new JsonObject
-                        {
-                            ["x"] = stack.X,
-                            ["y"] = stack.Y,
-                            ["itemId"] = stack.Copy.Item.Id,
-                            ["name"] = stack.Copy.DisplayName,
-                            ["count"] = stack.Count,
-                            ["atParty"] = stack.X == state.X && stack.Y == state.Y,
-                        }).ToArray());
-                    JsonArray pits = new(runner.Puzzles.ActivePitsInArea(state.Area)
-                        .Where(pit => !isDark && mapVisibility.IsExplored(pit.X, pit.Y))
-                        .Select(pit => (JsonNode)new JsonObject
-                        {
-                            ["x"] = pit.X,
-                            ["y"] = pit.Y,
-                            ["toArea"] = pit.TargetArea.Name,
-                        }).ToArray());
-                    JsonArray plates = new(runner.Puzzles.ActiveWeightedPlates(state.Area)
-                        .Where(plate => !isDark && mapVisibility.IsExplored(plate.X, plate.Y))
-                        .Select(plate => (JsonNode)new JsonObject
-                        {
-                            ["x"] = plate.X,
-                            ["y"] = plate.Y,
-                            ["pressed"] = plate.Pressed,
-                        }).ToArray());
+                    AreaLighting? worldLighting = null;
+                    AreaMapVisibility? worldVis = null;
+                    AreaLighting WorldLighting() => worldLighting ??= GetLighting();
+                    AreaMapVisibility WorldVis() => worldVis ??= GetMapVisibility();
+                    var rawFloorItems = runner.Puzzles.FloorItemsInArea(state.Area);
+                    JsonArray floorItems = rawFloorItems.Count == 0 || isDark
+                        ? []
+                        : new(rawFloorItems
+                            .Where(stack => runner.Lighting.IsCellVisible(stack.X, stack.Y, WorldLighting())
+                                && WorldVis().IsVisible(stack.X, stack.Y))
+                            .Select(stack => (JsonNode)new JsonObject
+                            {
+                                ["x"] = stack.X,
+                                ["y"] = stack.Y,
+                                ["itemId"] = stack.Copy.Item.Id,
+                                ["name"] = stack.Copy.DisplayName,
+                                ["count"] = stack.Count,
+                                ["atParty"] = stack.X == state.X && stack.Y == state.Y,
+                            }).ToArray());
+                    var rawPits = runner.Puzzles.ActivePitsInArea(state.Area);
+                    JsonArray pits = rawPits.Count == 0 || isDark
+                        ? []
+                        : new(rawPits
+                            .Where(pit => WorldVis().IsExplored(pit.X, pit.Y))
+                            .Select(pit => (JsonNode)new JsonObject
+                            {
+                                ["x"] = pit.X,
+                                ["y"] = pit.Y,
+                                ["toArea"] = pit.TargetArea.Name,
+                            }).ToArray());
+                    var rawPlates = runner.Puzzles.ActiveWeightedPlates(state.Area);
+                    JsonArray plates = rawPlates.Count == 0 || isDark
+                        ? []
+                        : new(rawPlates
+                            .Where(plate => WorldVis().IsExplored(plate.X, plate.Y))
+                            .Select(plate => (JsonNode)new JsonObject
+                            {
+                                ["x"] = plate.X,
+                                ["y"] = plate.Y,
+                                ["pressed"] = plate.Pressed,
+                            }).ToArray());
                     JsonArray menu = new(runner.Choices.Options().Select(option => (JsonNode)new JsonObject
                     {
                         ["number"] = option.Number,
@@ -598,11 +606,13 @@ internal static partial class SessionProjection
                         ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
                         ["command"] = i.Command,
                     }).ToArray());
-                    JsonArray objects = new(runner.AreaObjects.VisibleObjects()
-                        .Where(obj => !isDark
-                            && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
-                            && mapVisibility.IsVisible(obj.X, obj.Y))
-                        .Select(obj =>
+                    var rawObjects = runner.AreaObjects.VisibleObjects();
+                    JsonArray objects = rawObjects.Count == 0 || isDark
+                        ? []
+                        : new(rawObjects
+                            .Where(obj => runner.Lighting.IsCellVisible(obj.X, obj.Y, WorldLighting())
+                                && WorldVis().IsVisible(obj.X, obj.Y))
+                            .Select(obj =>
                         {
                             int distance = Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y);
                             string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y)) : null;
@@ -967,7 +977,7 @@ internal static partial class SessionProjection
                     "tactics" => cache.GetOrBuildTacticsSlice(gameplayEpoch, state.Area, tacticsVisualVersion, activeTacticalTimerMs, () => slice.Project(GetDomainContext()), clone),
                     "world_interaction" => cache.GetOrBuildWorldInteractionSlice(gameplayEpoch, state.Area, contPoseHash, tacticsVisualVersion, () => slice.Project(GetDomainContext()), clone),
                     "continuous" => cache.GetOrBuildContinuousSlice(state.Area, contPoseHash, () => slice.Project(GetDomainContext()), clone),
-                    "automap" => cache.GetOrBuildAutomapSlice(gameplayEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext()), clone),
+                    "automap" => cache.GetOrBuildAutomapSlice(mapEpoch, state.Area, automapCellX, automapCellY, () => slice.Project(GetDomainContext()), clone),
                     "calendar" => slice.Project(GetDomainContext()),
                     "views" => slice.Project(GetDomainContext()),
                     _ => staticSlices.TryGetValue(slice.Key, out JsonNode? cachedSlice) ? cachedSlice : null,

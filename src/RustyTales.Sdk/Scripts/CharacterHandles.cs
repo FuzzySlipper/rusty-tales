@@ -18,25 +18,25 @@ namespace RustyTales.Sdk.Scripts;
 internal sealed class CharacterHandles
 {
     private readonly Engine _engine;
-    private readonly DomainContext _context;
-    private readonly DomainContext _effectContext;
+    private DomainContext? _context;
+    private DomainContext? _effectContext;
     private readonly ModuleScriptsLoaded _module;
     private readonly DomainRegistry _registry;
     private readonly ICharacterDirectory _directory;
-    private readonly List<Func<DomainContext, bool>> _effects;
-    private readonly Action? _onExternalRead;
+    private List<Func<DomainContext, bool>>? _effects;
+    private Action? _onExternalRead;
     private readonly Dictionary<string, JsObject> _handles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, JsObject> _viewShapes = new(StringComparer.Ordinal);
     private JsObject? _handleShape;
 
     private CharacterHandles(
         Engine engine,
-        DomainContext context,
-        DomainContext effectContext,
+        DomainContext? context,
+        DomainContext? effectContext,
         ModuleScriptsLoaded module,
         DomainRegistry registry,
         ICharacterDirectory directory,
-        List<Func<DomainContext, bool>> effects,
+        List<Func<DomainContext, bool>>? effects,
         Action? onExternalRead)
     {
         _engine = engine;
@@ -49,9 +49,31 @@ internal sealed class CharacterHandles
         _onExternalRead = onExternalRead;
     }
 
+    internal void Bind(DomainContext context, DomainContext effectContext, List<Func<DomainContext, bool>> effects, Action? onExternalRead)
+    {
+        _context = context;
+        _effectContext = effectContext;
+        _effects = effects;
+        _onExternalRead = onExternalRead;
+        _handles.Clear();
+    }
+
+    internal void Clear()
+    {
+        _context = null;
+        _effectContext = null;
+        _effects = null;
+        _onExternalRead = null;
+        _handles.Clear();
+    }
+
+    private DomainContext ActiveContext => _context!;
+
+    private List<Func<DomainContext, bool>> ActiveEffects => _effects!;
+
     private IReadOnlyList<ScriptStateField> DeclaredData => _module.Declared.CharacterDataOrEmpty;
 
-    private ModuleScriptState ModuleState => _context.State.Get(ScriptsSection.Instance).Of(_module.Id);
+    private ModuleScriptState ModuleState => ActiveContext.State.Get(ScriptsSection.Instance).Of(_module.Id);
 
     public static CharacterHandles? Install(
         ScriptHostInstaller host,
@@ -60,14 +82,15 @@ internal sealed class CharacterHandles
         ModuleScriptsLoaded? module,
         DomainRegistry registry,
         List<Func<DomainContext, bool>>? effects,
-        Action? onExternalRead)
+        Action? onExternalRead,
+        bool pooled = false)
     {
         if (registry.Characters is not ICharacterDirectory directory)
         {
             return null;
         }
 
-        CharacterHandles? instance = context is not null && effectContext is not null && module is not null && effects is not null
+        CharacterHandles? instance = (pooled && module is not null) || (context is not null && effectContext is not null && module is not null && effects is not null)
             ? new CharacterHandles(host.Engine, context, effectContext, module, registry, directory, effects, onExternalRead)
             : null;
         InstallTagged(host, instance);
@@ -84,7 +107,7 @@ internal sealed class CharacterHandles
         host.Install("character_exists", 1, ScriptFuncKind.Read, args =>
         {
             self!._onExternalRead?.Invoke();
-            return self._directory.Exists(self._context, ScriptSet.Text(args, 0, "character_exists's ID")) ? JsBoolean.True : JsBoolean.False;
+            return self._directory.Exists(self.ActiveContext, ScriptSet.Text(args, 0, "character_exists's ID")) ? JsBoolean.True : JsBoolean.False;
         });
         host.Install("characters", 0, ScriptFuncKind.Read, args =>
         {
@@ -95,18 +118,18 @@ internal sealed class CharacterHandles
         {
             self!._onExternalRead?.Invoke();
             string? id = ScriptSet.Arg(args, 0).IsUndefined() ? null : ScriptSet.Text(args, 0, "party's ID");
-            return self.Party(self._directory.Party(self._context, id)
+            return self.Party(self._directory.Party(self.ActiveContext, id)
                 ?? throw new ScriptValueException($"party(\"{id}\"): no party has that ID; it was never made, or has ended. party_exists(id) checks first"));
         });
         host.Install("party_exists", 1, ScriptFuncKind.Read, args =>
         {
             self!._onExternalRead?.Invoke();
-            return self._directory.Party(self._context, ScriptSet.Text(args, 0, "party_exists's ID")) is null ? JsBoolean.False : JsBoolean.True;
+            return self._directory.Party(self.ActiveContext, ScriptSet.Text(args, 0, "party_exists's ID")) is null ? JsBoolean.False : JsBoolean.True;
         });
         host.Install("parties", 0, ScriptFuncKind.Read, _ =>
         {
             self!._onExternalRead?.Invoke();
-            JsArray list = new(self._engine, self._directory.PartyIds(self._context).Select(id => (JsValue)self.Party(self._directory.Party(self._context, id)!)).ToArray());
+            JsArray list = new(self._engine, self._directory.PartyIds(self.ActiveContext).Select(id => (JsValue)self.Party(self._directory.Party(self.ActiveContext, id)!)).ToArray());
             ScriptSet.Freeze(self._engine, list);
             return list;
         });
@@ -114,7 +137,7 @@ internal sealed class CharacterHandles
         {
             self!._onExternalRead?.Invoke();
             return new JsString(self._directory.KeyedPartyId(
-                self._context,
+                self.ActiveContext,
                 self._module.Id,
                 ScriptSet.Text(args, 0, "party_id's key"),
                 ScriptSet.Arg(args, 1).IsUndefined() ? null : ScriptSet.Text(args, 1, "party_id's definition")));
@@ -123,7 +146,7 @@ internal sealed class CharacterHandles
         {
             self!._onExternalRead?.Invoke();
             return new JsString(self._directory.KeyedId(
-                self._context,
+                self.ActiveContext,
                 self._module.Id,
                 ScriptSet.Text(args, 0, "character_id's definition"),
                 ScriptSet.Text(args, 1, "character_id's key")));
@@ -136,14 +159,14 @@ internal sealed class CharacterHandles
             JsonElement value = given.IsUndefined()
                 ? declared.Default
                 : ScriptSchema.FromScript(given, declared.Type, $"set_character_data(\"{id}\", \"{declared.Name}\") value");
-            self._effects.Add(active => self.SetData(active, id, declared.Name, value));
+            self.ActiveEffects.Add(active => self.SetData(active, id, declared.Name, value));
             return JsValue.Undefined;
         });
         host.Install("remove_character_data", 2, ScriptFuncKind.WorldEffect, args =>
         {
             string id = ScriptSet.Text(args, 0, "remove_character_data's character ID");
             ScriptStateField declared = self!.Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
-            self._effects.Add(active =>
+            self.ActiveEffects.Add(active =>
             {
                 if (!self.ModuleState.RemoveCharacterData(declared.Name, id))
                 {
@@ -167,7 +190,7 @@ internal sealed class CharacterHandles
         {
             foreach (CharacterField field in _directory.PartyFields)
             {
-                result.Set(field.Shape.Name, ScriptSet.ToScript(_engine, field.Read(_context, party.Id)));
+                result.Set(field.Shape.Name, ScriptSet.ToScript(_engine, field.Read(ActiveContext, party.Id)));
             }
         }
 
@@ -205,7 +228,7 @@ internal sealed class CharacterHandles
     {
         if (filter.IsUndefined())
         {
-            return _directory.Ids(_context);
+            return _directory.Ids(ActiveContext);
         }
 
         if (!filter.IsObject() || filter.IsArray() || filter.IsCallable())
@@ -228,7 +251,7 @@ internal sealed class CharacterHandles
             switch (key.AsString())
             {
                 case "area" when value.IsString():
-                    area = _directory.AreaNamed(_context, value.AsString());
+                    area = _directory.AreaNamed(ActiveContext, value.AsString());
                     break;
                 case "with" when value.IsArray():
                     foreach (JsValue entry in value.AsArray())
@@ -248,14 +271,14 @@ internal sealed class CharacterHandles
         }
 
         // An area and the data index each name who they have, so nobody else is looked at.
-        IEnumerable<string>? here = area is null ? null : _directory.IdsIn(_context, area);
+        IEnumerable<string>? here = area is null ? null : _directory.IdsIn(ActiveContext, area);
         if (data is not null)
         {
             HashSet<string>? local = here?.ToHashSet(StringComparer.Ordinal);
-            here = ModuleState.WithCharacterData(data).Where(id => local?.Contains(id) ?? _directory.Exists(_context, id));
+            here = ModuleState.WithCharacterData(data).Where(id => local?.Contains(id) ?? _directory.Exists(ActiveContext, id));
         }
 
-        return (here ?? _directory.Ids(_context)).Where(id => with.All(view => view.Has(_context, id)));
+        return (here ?? _directory.Ids(ActiveContext)).Where(id => with.All(view => view.Has(ActiveContext, id)));
     }
 
     private CharacterView ViewNamed(JsValue name, string call)
@@ -279,7 +302,7 @@ internal sealed class CharacterHandles
 
     /// <summary>The handle of <paramref name="id"/> when a character with that ID exists, or <c>null</c> otherwise.</summary>
     internal JsValue HandleOrNull(string? id) =>
-        !string.IsNullOrEmpty(id) && _directory.Exists(_context, id) ? Handle(id) : JsValue.Null;
+        !string.IsNullOrEmpty(id) && _directory.Exists(ActiveContext, id) ? Handle(id) : JsValue.Null;
 
     private JsObject WithId(string id, JsObject shape)
     {
@@ -294,7 +317,7 @@ internal sealed class CharacterHandles
         JsObject shape = new(_engine);
         foreach (CharacterField field in _directory.Fields)
         {
-            Getter(shape, field.Shape.Name, id => ScriptSet.ToScript(_engine, field.Read(_context, id)));
+            Getter(shape, field.Shape.Name, id => ScriptSet.ToScript(_engine, field.Read(ActiveContext, id)));
         }
 
         foreach (CharacterView view in _registry.CharacterViews)
@@ -302,7 +325,7 @@ internal sealed class CharacterHandles
             Getter(shape, view.Id, id => WithId(id, ViewShape(view)));
         }
 
-        Method(shape, "has", (id, args) => ViewNamed(ScriptSet.Arg(args, 0), "has()").Has(_context, id) ? JsBoolean.True : JsBoolean.False);
+        Method(shape, "has", (id, args) => ViewNamed(ScriptSet.Arg(args, 0), "has()").Has(ActiveContext, id) ? JsBoolean.True : JsBoolean.False);
         Method(shape, "data", (id, args) =>
         {
             ScriptStateField declared = Declared(ScriptSet.Text(args, 0, "data's name"), "data");
@@ -322,8 +345,8 @@ internal sealed class CharacterHandles
         shape = new JsObject(_engine);
         foreach (CharacterField field in view.Fields)
         {
-            Getter(shape, field.Shape.Name, id => view.Has(_context, id)
-                ? ScriptSet.ToScript(_engine, field.Read(_context, id))
+            Getter(shape, field.Shape.Name, id => view.Has(ActiveContext, id)
+                ? ScriptSet.ToScript(_engine, field.Read(ActiveContext, id))
                 : throw new ScriptValueException($"character(\"{id}\").{view.Id}.{field.Shape.Name}: this character has no {view.Id}; check has(\"{view.Id}\") first"));
         }
 
@@ -353,7 +376,7 @@ internal sealed class CharacterHandles
         }
 
         string id = held.AsString();
-        return _directory.Exists(_context, id)
+        return _directory.Exists(ActiveContext, id)
             ? id
             : throw new ScriptValueException($"character(\"{id}\").{member}: no character has the ID '{id}'; it was never created or has been removed. character_exists(id) checks first");
     }

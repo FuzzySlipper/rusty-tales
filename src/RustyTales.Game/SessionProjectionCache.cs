@@ -93,6 +93,14 @@ internal sealed class SessionProjectionCache
     private bool _hasGameplayStamp;
     private long _gameplayEpoch;
 
+    private (RuleSet Rules, Definition Area, int X, int Y, Facing Facing, ulong VarsAndFeaturesSig, decimal ElapsedDays) _lastMapStamp;
+    private bool _hasMapStamp;
+    private long _mapEpoch;
+    private long _cachedLightingEpoch = -1;
+    private AreaLighting? _cachedLighting;
+    private (long MapEpoch, Definition Area) _cachedVisibilityKey;
+    private AreaMapVisibility? _cachedVisibility;
+
     private (RuleSet Rules, Definition Area, bool AntiMagic, Definition? ViewEvent, string? AskSpeaker, ulong PartySig, ulong HotbarSig, ulong FormationSig, bool SharedPacks, object? ImgTarget, object? ImgMethod) _partyKey;
     private JsonArray? _partyValue;
     private bool _hasParty;
@@ -189,6 +197,11 @@ internal sealed class SessionProjectionCache
         _commandsRules = null;
         _hasGameplayStamp = false;
         _gameplayEpoch++;
+        _hasMapStamp = false;
+        _mapEpoch++;
+        _cachedLightingEpoch = -1;
+        _cachedLighting = null;
+        _cachedVisibility = null;
         _hasParty = false;
         _hasInventory = false;
         _hasMap = false;
@@ -274,7 +287,7 @@ internal sealed class SessionProjectionCache
         return _commandsValue;
     }
 
-    internal long ResolveGameplayEpoch(GameSession session, CampaignRunner runner, out ulong partySig, out ulong inventorySig)
+    internal long ResolveGameplayEpoch(GameSession session, CampaignRunner runner, out ulong partySig, out ulong inventorySig, out long mapEpoch)
     {
         CampaignState state = runner.State;
         bool isQuietClock = state.Clock.Step == _lastQuietClockStep && state.Clock.PresentMs == _lastQuietClockPresentMs;
@@ -289,6 +302,18 @@ internal sealed class SessionProjectionCache
         inventorySig = HashPack(state.Inventory);
         ulong varsAndFeaturesSig = HashVariablesAndFeatures(state);
         ulong scriptsSig = HashScriptState(state);
+        var mapStamp = (runner.Rules, state.Area, state.X, state.Y, state.Facing, varsAndFeaturesSig, _effectiveGameplayElapsedDays);
+        if (!_hasMapStamp || !Equals(_lastMapStamp, mapStamp))
+        {
+            _lastMapStamp = mapStamp;
+            _hasMapStamp = true;
+            _mapEpoch++;
+            _cachedLightingEpoch = -1;
+            _cachedLighting = null;
+            _cachedVisibility = null;
+        }
+
+        mapEpoch = _mapEpoch;
         RustyTales.Kernel.Definitions.IDefinition? openGate = runner.Rules.Domains.OpenGate(state.Domains)?.Opened;
         AskFact? ask = runner.Asking.AskPrompt();
         PlayGameplayStamp stamp = new(
@@ -298,7 +323,6 @@ internal sealed class SessionProjectionCache
             state.Y,
             state.Facing,
             state.Commands,
-            _effectiveGameplayClockStep,
             state.ElapsedSteps,
             _effectiveGameplayElapsedDays,
             state.Ended,
@@ -320,7 +344,7 @@ internal sealed class SessionProjectionCache
             inventorySig,
             varsAndFeaturesSig,
             scriptsSig,
-            _effectiveLogCount);
+            state.Time.History.Count);
 
         if (!_hasGameplayStamp || !Equals(_lastGameplayStamp, stamp))
         {
@@ -330,6 +354,29 @@ internal sealed class SessionProjectionCache
         }
 
         return _gameplayEpoch;
+    }
+
+    internal AreaLighting GetOrBuildLighting(long mapEpoch, Func<AreaLighting> build)
+    {
+        if (_cachedLighting is null || _cachedLightingEpoch != mapEpoch)
+        {
+            _cachedLighting = build();
+            _cachedLightingEpoch = mapEpoch;
+        }
+
+        return _cachedLighting;
+    }
+
+    internal AreaMapVisibility GetOrBuildMapVisibility(long mapEpoch, Definition area, Func<AreaMapVisibility> build)
+    {
+        var key = (mapEpoch, area);
+        if (_cachedVisibility is null || !Equals(_cachedVisibilityKey, key))
+        {
+            _cachedVisibility = build();
+            _cachedVisibilityKey = key;
+        }
+
+        return _cachedVisibility;
     }
 
     internal JsonArray GetOrBuildParty(
@@ -786,7 +833,6 @@ internal sealed class SessionProjectionCache
         int Y,
         Facing Facing,
         int Commands,
-        long EffectiveClockStep,
         long ElapsedSteps,
         decimal ElapsedDays,
         bool Ended,
@@ -808,7 +854,7 @@ internal sealed class SessionProjectionCache
         ulong InventorySig,
         ulong VarsAndFeaturesSig,
         ulong ScriptsSig,
-        int LogCount);
+        int JournalCount);
 
     private static ulong Mix(ulong h, ulong v)
     {

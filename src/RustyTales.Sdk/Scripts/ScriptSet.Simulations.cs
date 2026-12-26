@@ -127,13 +127,16 @@ public sealed partial class ScriptSet
         GroupResult result;
         try
         {
-            Engine engine = ScriptProgram.Open();
-            Handlers handlers = Handlers.Install(engine);
-            InstallCall(engine, HostInstallPolicy.Wake, context, module, effects, postCommitEvents, readContext: context.DetachedReadOnly(readFacts));
-            module.Program.Run(engine);
-            result = GroupResultOf(
-                declared,
-                engine.Call(handlers.Simulations[declared.Name], JsValue.Undefined, [GroupToScript(engine, module, wake, effects)]));
+            result = WithRuntime(
+                module,
+                HostInstallPolicy.Wake,
+                context,
+                effects,
+                postCommitEvents,
+                (engine, handlers) => GroupResultOf(
+                    declared,
+                    engine.Call(handlers.Simulations[declared.Name], JsValue.Undefined, [GroupToScript(engine, module, wake, effects)])),
+                readContext: context.DetachedReadOnly(readFacts));
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
@@ -343,11 +346,8 @@ public sealed partial class ScriptSet
     private static void InstallGroups(
         ScriptHostInstaller host,
         ScriptSet? owner,
-        DomainContext? context,
-        ModuleScriptsLoaded? module,
-        List<Func<DomainContext, bool>>? effects,
-        DomainContext? effectContext,
-        Action? onExternalRead)
+        ScriptCallFrame frame,
+        ModuleScriptsLoaded? module)
     {
         Engine engine = host.Engine;
         host.Install("send", 1, ScriptFuncKind.WorldEffect, args =>
@@ -366,7 +366,7 @@ public sealed partial class ScriptSet
 
             operation.Set("op", JsString.Create("send"));
             (ScriptOperation registered, JsonElement fields) = owner!.Operation(operation);
-            effects!.Add(active => ApplyOperation(active, module!.Id, registered, fields) is null);
+            frame.Effects!.Add(active => ApplyOperation(active, module!.Id, registered, fields) is null);
             return JsValue.Undefined;
         });
         host.Install("group_state", 2, ScriptFuncKind.Read, args =>
@@ -386,7 +386,7 @@ public sealed partial class ScriptSet
         host.Install("group_status", 2, ScriptFuncKind.Read, args =>
             Group(args, "group_status") is GroupState group
                 ? FrozenRecord(engine,
-                    ("now", JsNumber.Create(context!.CalendarMs)),
+                    ("now", JsNumber.Create(frame.Context!.CalendarMs)),
                     ("settled", JsNumber.Create(group.SettledMs)),
                     ("next", group.NextMs is long next ? JsNumber.Create(next) : JsValue.Null),
                     ("running", group.SetAside ? JsBoolean.False : JsBoolean.True))
@@ -400,9 +400,9 @@ public sealed partial class ScriptSet
 
         GroupState? Group(JsValue[] args, string call)
         {
-            onExternalRead?.Invoke();
+            frame.OnExternalRead?.Invoke();
             Simulation simulation = owner!.SimulationFor(module!.Id, Text(args, 0, $"{call}'s simulation"));
-            return context!.State.Get(SimulationsSection.Instance).Find(simulation.Id, Text(args, 1, $"{call}'s group"));
+            return frame.Context!.State.Get(SimulationsSection.Instance).Find(simulation.Id, Text(args, 1, $"{call}'s group"));
         }
     }
 }

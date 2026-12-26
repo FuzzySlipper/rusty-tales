@@ -16,9 +16,12 @@ namespace RustyTales.Kernel.Scripts;
 public sealed record ScriptFile(string Path, string JavaScript);
 
 /// <summary>
-/// A module's compiled scripts, parsed once when the module loads. Every call
-/// runs them in a fresh engine (<see cref="Open"/>), so a script keeps nothing
-/// between calls: what it remembers lives in its declared state section.
+/// A module's compiled scripts, parsed once when the module loads. Scripts with
+/// pure top-level declarations (only functions, unmutated literal constants, and
+/// handler registrations) can safely reuse a frozen engine with reset constraints
+/// across calls; any other script runs in a fresh engine (<see cref="Open"/>), so
+/// a script keeps nothing between calls and what it remembers lives in its
+/// declared state section.
 /// </summary>
 public sealed class ScriptProgram
 {
@@ -28,15 +31,43 @@ public sealed class ScriptProgram
     /// <summary>How deep script functions may call each other.</summary>
     public const int RecursionLimit = 64;
 
+    private static readonly HashSet<string> RegistrationCalls = new(StringComparer.Ordinal)
+    {
+        "hook", "on", "onEvent", "command", "extendCommand", "extendQuery",
+        "timer", "project", "behavior", "exportQuery", "exportAction", "simulation",
+    };
+
+    private static readonly HashSet<string> MutatingMethods = new(StringComparer.Ordinal)
+    {
+        "push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin",
+        "set", "delete", "clear", "add",
+    };
+
+    private static readonly HashSet<string> ObjectMutators = new(StringComparer.Ordinal)
+    {
+        "assign", "defineProperty", "defineProperties", "setPrototypeOf", "deleteProperty",
+    };
+
     private readonly List<(string Path, Prepared<Script> Script)> _scripts;
 
-    private ScriptProgram(string module, List<(string Path, Prepared<Script> Script)> scripts)
+    private ScriptProgram(string module, List<(string Path, Prepared<Script> Script)> scripts, bool isPureTopLevel, IReadOnlyList<string> pureConstNames)
     {
         Module = module;
         _scripts = scripts;
+        IsPureTopLevel = isPureTopLevel;
+        PureConstNames = pureConstNames;
     }
 
     public string Module { get; }
+
+    /// <summary>
+    /// Whether every top-level statement across this module's scripts is a pure function declaration,
+    /// an unmutated constant literal binding, or a handler registration, with no prototype or global mutations.
+    /// </summary>
+    public bool IsPureTopLevel { get; }
+
+    /// <summary>Names of non-primitive top-level <c>const</c> bindings to deep-freeze before reusing an engine.</summary>
+    public IReadOnlyList<string> PureConstNames { get; }
 
     public IEnumerable<string> Paths => _scripts.Select(script => script.Path);
 
@@ -67,7 +98,13 @@ public sealed class ScriptProgram
             }
         }
 
-        return problems.Count > before ? null : new ScriptProgram(module, scripts);
+        if (problems.Count > before)
+        {
+            return null;
+        }
+
+        bool isPure = AnalyzeTopLevelPurity(scripts, out List<string> pureConsts);
+        return new ScriptProgram(module, scripts, isPure, pureConsts);
     }
 
     /// <summary>
@@ -119,6 +156,268 @@ public sealed class ScriptProgram
             Prepared<Script> prepared = script;
             engine.Execute(in prepared);
         }
+    }
+
+    /// <summary>
+    /// Deep-freezes top-level constant bindings, built-in prototypes, and <c>globalThis</c>
+    /// so a pure-top-level module's engine cannot retain mutable state across pooled calls.
+    /// </summary>
+    public static void FreezeForReuse(Engine engine, IReadOnlyList<string> constNames)
+    {
+        JsValue freezeFn = engine.Global.Get("Object").AsObject().Get("freeze");
+        HashSet<ObjectInstance> visited = new(ReferenceEqualityComparer.Instance);
+
+        void DeepFreeze(JsValue value)
+        {
+            if (!value.IsObject())
+            {
+                return;
+            }
+
+            ObjectInstance obj = value.AsObject();
+            if (!visited.Add(obj))
+            {
+                return;
+            }
+
+            foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+            {
+                PropertyDescriptor desc = obj.GetOwnProperty(key);
+                if (desc != PropertyDescriptor.Undefined && desc.IsDataDescriptor())
+                {
+                    DeepFreeze(desc.Value);
+                }
+            }
+
+            engine.Call(freezeFn, JsValue.Undefined, [obj]);
+        }
+
+        foreach (string name in constNames)
+        {
+            try
+            {
+                JsValue val = engine.GetValue(name);
+                if (val.IsObject())
+                {
+                    DeepFreeze(val);
+                }
+            }
+            catch
+            {
+                // Lexical binding may be block/module scoped; ignore if not directly readable.
+            }
+        }
+
+        string[] builtins = ["Object", "Array", "String", "Number", "Boolean", "Function", "RegExp", "Math", "JSON", "Map", "Set", "Error", "TypeError", "RangeError"];
+        foreach (string name in builtins)
+        {
+            JsValue val = engine.Global.Get(name);
+            if (val.IsObject())
+            {
+                ObjectInstance obj = val.AsObject();
+                JsValue proto = obj.Get("prototype");
+                if (proto.IsObject())
+                {
+                    engine.Call(freezeFn, JsValue.Undefined, [proto]);
+                }
+
+                engine.Call(freezeFn, JsValue.Undefined, [obj]);
+            }
+        }
+
+        engine.Call(freezeFn, JsValue.Undefined, [engine.Global]);
+    }
+
+    private static bool AnalyzeTopLevelPurity(List<(string Path, Prepared<Script> Script)> scripts, out List<string> nonPrimitiveConsts)
+    {
+        nonPrimitiveConsts = [];
+        if (scripts.Count == 0)
+        {
+            return false;
+        }
+
+        HashSet<string> allConsts = new(StringComparer.Ordinal);
+        HashSet<string> mutableContainers = new(StringComparer.Ordinal);
+        foreach ((string _, Prepared<Script> prepared) in scripts)
+        {
+            if (prepared.Program is not Script program)
+            {
+                return false;
+            }
+
+            foreach (Statement stmt in program.Body)
+            {
+                if (stmt is FunctionDeclaration)
+                {
+                    continue;
+                }
+
+                if (stmt is VariableDeclaration varDecl)
+                {
+                    if (varDecl.Kind != VariableDeclarationKind.Const)
+                    {
+                        return false;
+                    }
+
+                    foreach (VariableDeclarator decl in varDecl.Declarations)
+                    {
+                        if (decl.Id is not Identifier id || decl.Init is null)
+                        {
+                            return false;
+                        }
+
+                        if (!IsPureConstantInit(decl.Init, allConsts, out bool isObjectLike))
+                        {
+                            return false;
+                        }
+
+                        allConsts.Add(id.Name);
+                        if (isObjectLike)
+                        {
+                            mutableContainers.Add(id.Name);
+                            nonPrimitiveConsts.Add(id.Name);
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (stmt is ExpressionStatement exprStmt)
+                {
+                    if (exprStmt.Expression is StringLiteral { Value: "use strict" })
+                    {
+                        continue;
+                    }
+
+                    if (exprStmt.Expression is CallExpression { Callee: Identifier callee } && RegistrationCalls.Contains(callee.Name))
+                    {
+                        continue;
+                    }
+
+                    return false;
+                }
+
+                return false;
+            }
+        }
+
+        // Second pass: walk the full AST of every script to ensure no global/prototype/top-level-const mutation occurs.
+        foreach ((string _, Prepared<Script> prepared) in scripts)
+        {
+            if (prepared.Program is not Script program || HasUnsafeMutation(program, mutableContainers))
+            {
+                nonPrimitiveConsts.Clear();
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsPureConstantInit(Expression expr, HashSet<string> knownConsts, out bool isObjectLike)
+    {
+        isObjectLike = false;
+        switch (expr)
+        {
+            case RegExpLiteral reg:
+                return reg.RegExp.Flags is not string flags || (!flags.Contains('g') && !flags.Contains('y'));
+            case Literal:
+                return true;
+            case TemplateLiteral tpl:
+                return tpl.Expressions.Count == 0;
+            case Identifier id:
+                isObjectLike = true;
+                return knownConsts.Contains(id.Name);
+            case UnaryExpression unary when unary.Operator is Operator.UnaryNegation or Operator.UnaryPlus or Operator.LogicalNot or Operator.BitwiseNot:
+                return IsPureConstantInit(unary.Argument, knownConsts, out _);
+            case FunctionExpression or ArrowFunctionExpression:
+                return true;
+            case ArrayExpression arr:
+                isObjectLike = true;
+                foreach (Expression? elem in arr.Elements)
+                {
+                    if (elem is not null && !IsPureConstantInit(elem, knownConsts, out _))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            case ObjectExpression obj:
+                isObjectLike = true;
+                foreach (Node propNode in obj.Properties)
+                {
+                    if (propNode is not ObjectProperty { Computed: false, Kind: PropertyKind.Init, Value: Expression val }
+                        || !IsPureConstantInit(val, knownConsts, out _))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool HasUnsafeMutation(Node node, HashSet<string> topConstContainers)
+    {
+        switch (node)
+        {
+            case Identifier { Name: "globalThis" or "eval" }:
+                return true;
+            case MemberExpression { Computed: false, Property: Identifier { Name: "prototype" or "__proto__" } }:
+                return true;
+            case AssignmentExpression assign when TouchesContainer(assign.Left, topConstContainers):
+                return true;
+            case UpdateExpression update when TouchesContainer(update.Argument, topConstContainers):
+                return true;
+            case UnaryExpression { Operator: Operator.Delete } del when TouchesContainer(del.Argument, topConstContainers):
+                return true;
+            case CallExpression call:
+                if (call.Callee is MemberExpression { Computed: false, Property: Identifier method })
+                {
+                    if (MutatingMethods.Contains(method.Name) && TouchesContainer(call.Callee is MemberExpression m ? m.Object : null, topConstContainers))
+                    {
+                        return true;
+                    }
+
+                    if (ObjectMutators.Contains(method.Name)
+                        && call.Arguments.Count > 0
+                        && TouchesContainer(call.Arguments[0], topConstContainers))
+                    {
+                        return true;
+                    }
+                }
+
+                break;
+        }
+
+        foreach (Node child in node.ChildNodes)
+        {
+            if (HasUnsafeMutation(child, topConstContainers))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TouchesContainer(Node? target, HashSet<string> topConstContainers)
+    {
+        if (topConstContainers.Count == 0 || target is null)
+        {
+            return false;
+        }
+
+        Node current = target;
+        while (current is MemberExpression member)
+        {
+            current = member.Object;
+        }
+
+        return current is Identifier id && topConstContainers.Contains(id.Name);
     }
 
     /// <summary>
