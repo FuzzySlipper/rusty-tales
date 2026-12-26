@@ -238,6 +238,23 @@ public sealed class ScriptProgram
 
         HashSet<string> allConsts = new(StringComparer.Ordinal);
         HashSet<string> mutableContainers = new(StringComparer.Ordinal);
+        // Pre-collect hoisted top-level function declarations so registration calls may reference them by name.
+        foreach ((string _, Prepared<Script> prepared) in scripts)
+        {
+            if (prepared.Program is not Script program)
+            {
+                return false;
+            }
+
+            foreach (Statement stmt in program.Body)
+            {
+                if (stmt is FunctionDeclaration { Id: Identifier fnId })
+                {
+                    allConsts.Add(fnId.Name);
+                }
+            }
+        }
+
         foreach ((string _, Prepared<Script> prepared) in scripts)
         {
             if (prepared.Program is not Script program)
@@ -289,8 +306,16 @@ public sealed class ScriptProgram
                         continue;
                     }
 
-                    if (exprStmt.Expression is CallExpression { Callee: Identifier callee } && RegistrationCalls.Contains(callee.Name))
+                    if (exprStmt.Expression is CallExpression { Callee: Identifier callee } regCall && RegistrationCalls.Contains(callee.Name))
                     {
+                        foreach (Node arg in regCall.Arguments)
+                        {
+                            if (arg is not Expression argExpr || !IsPureConstantInit(argExpr, allConsts, out _))
+                            {
+                                return false;
+                            }
+                        }
+
                         continue;
                     }
 

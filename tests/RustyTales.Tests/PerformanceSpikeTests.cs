@@ -578,6 +578,38 @@ public sealed class PerformanceSpikeTests
         Assert.Equal(0, impureRules.Scripts.PooledRuntimeCreates);
         var impureState = impureRunner.State.Domains.Find(RustyTales.Sdk.Scripts.ScriptsSection.Instance)!.Modules["perf-camp"].Fields;
         Assert.Equal(2, impureState["tactics_calls"].GetInt32());
+
+        // Regression test for R12774-3: factory-created closures passed to registration calls
+        // can capture mutable locals and must NOT reuse a pooled runtime.
+        using TempModules factoryScratch = new();
+        (_, _, string factoryCampDir) = WriteContinuousTacticsFixture(
+            factoryScratch,
+            enemyCount: 1,
+            extraScript: """
+                function makePing() {
+                  let leaked = 0;
+                  return function (_words, state) {
+                    leaked += 1;
+                    set("tactics_calls", state.tactics_calls + leaked);
+                  };
+                }
+                command("ping", makePing());
+                """);
+
+        ModuleSet factorySet = ModuleLoader.Load(factoryCampDir, [factoryScratch.Root]);
+        Assert.True(factorySet.IsValid, string.Join("\n", factorySet.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+        RuleSet factoryRules = factorySet.Rules!;
+        Assert.False(factoryRules.Scripts.Modules.Single(m => m.Id == "perf-camp").Program.IsPureTopLevel);
+
+        Definition factoryCampaign = factoryRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignRunner factoryRunner = new(factoryRules, CampaignRunner.NewState(factoryRules, factoryCampaign, CampaignRunner.StartingParty(factoryRules, factoryCampaign)!, seed: 1));
+        factoryRunner.Begin(DeterministicRandom.Shared);
+
+        factoryRunner.Execute("ping", DeterministicRandom.Shared);
+        factoryRunner.Execute("ping", DeterministicRandom.Shared);
+        Assert.Equal(0, factoryRules.Scripts.PooledRuntimeCreates);
+        var factoryState = factoryRunner.State.Domains.Find(RustyTales.Sdk.Scripts.ScriptsSection.Instance)!.Modules["perf-camp"].Fields;
+        Assert.Equal(2, factoryState["tactics_calls"].GetInt32());
     }
 
     [Fact]
@@ -585,6 +617,15 @@ public sealed class PerformanceSpikeTests
     {
         using TempModules scratch = new();
         (string rulesDir, string artDir, string campDir) = WriteContinuousTacticsFixture(scratch, enemyCount: 2);
+        scratch.Write("rules/torch.json", """
+            { "type": "item", "id": "pitch_torch", "name": "Pitch Torch", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["light"] }
+            """);
+        scratch.Write("rules/lantern_aura.json", """
+            { "type": "condition", "id": "lantern_aura", "name": "Lantern Aura", "modifiers": [], "tags": ["light"] }
+            """);
+        scratch.Write("perf-camp/campaign.json", File.ReadAllText(Path.Combine(campDir, "campaign.json")).Replace(
+            "\"view\": \"first_person\",",
+            "\"view\": \"first_person\", \"lighting\": { \"ambient\": 0.1, \"light_radius\": 2, \"torch_radius\": 5, \"los\": true },"));
 
         List<string> containers =
         [
@@ -600,21 +641,45 @@ public sealed class PerformanceSpikeTests
             GameSession session = new(library);
             Assert.True(new TalesDebugModule(session, engine, () => { }).Start("perf-camp", "1").Succeeded);
 
-            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            JsonObject initial = SessionProjection.Build(session, options: ProjectionOptions.Full);
+            Assert.False(initial["lighting"]!["hasTorch"]!.GetValue<bool>());
+            Assert.Equal(2, initial["lighting"]!["radius"]!.GetValue<int>());
             int mapRebuildsBefore = session.ProjectionCache.MapRebuilds;
             int worldUiRebuildsBefore = session.ProjectionCache.WorldUiRebuilds;
 
             // Append log entries and advance the clock without changing party/map state: neither Map nor WorldUi rebuilds.
             session.Log.Add("A blast echoes down the corridor.");
             session.AdvanceClock(engine, 3, 1.0 / 60.0);
-            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            _ = SessionProjection.Build(session, options: ProjectionOptions.Full);
             Assert.Equal(mapRebuildsBefore, session.ProjectionCache.MapRebuilds);
             Assert.Equal(worldUiRebuildsBefore, session.ProjectionCache.WorldUiRebuilds);
 
-            // Party HP changes: Party/WorldUi update, while MapAndLighting still reuses mapEpoch.
+            // Party HP changes alone: MapAndLighting still reuses mapEpoch.
             session.Runner!.State.Party[0].Tracks["hit_points"].Current -= 5;
-            _ = SessionProjection.BuildUiValue(session, options: ProjectionOptions.ForUi);
+            _ = SessionProjection.Build(session, options: ProjectionOptions.Full);
             Assert.Equal(mapRebuildsBefore, session.ProjectionCache.MapRebuilds);
+
+            // Regression test for R12774-4: equipping a torch in place without moving or advancing the date
+            // must immediately invalidate map/lighting caches and update hasTorch and radius.
+            Definition torch = session.Rules!.Find(DefinitionTypes.Item, "rules:pitch_torch", out _)!;
+            RustyTales.Core.Characters.ItemCopy torchCopy = new(torch);
+            session.Runner.State.Party[0].Equipment.Add(torchCopy);
+            JsonObject withTorch = SessionProjection.Build(session, options: ProjectionOptions.Full);
+            Assert.True(withTorch["lighting"]!["hasTorch"]!.GetValue<bool>());
+            Assert.Equal(5, withTorch["lighting"]!["radius"]!.GetValue<int>());
+            Assert.Equal(mapRebuildsBefore + 1, session.ProjectionCache.MapRebuilds);
+
+            // Removing torch and adding a light condition in place also invalidates lighting immediately.
+            session.Runner.State.Party[0].Equipment.Remove(torch);
+            JsonObject withoutTorch = SessionProjection.Build(session, options: ProjectionOptions.Full);
+            Assert.False(withoutTorch["lighting"]!["hasTorch"]!.GetValue<bool>());
+            Assert.Equal(2, withoutTorch["lighting"]!["radius"]!.GetValue<int>());
+
+            Definition aura = session.Rules.Find(DefinitionTypes.Condition, "rules:lantern_aura", out _)!;
+            session.Runner.State.Party[0].ActiveConditions.Apply(aura);
+            JsonObject withAura = SessionProjection.Build(session, options: ProjectionOptions.Full);
+            Assert.True(withAura["lighting"]!["hasTorch"]!.GetValue<bool>());
+            Assert.Equal(5, withAura["lighting"]!["radius"]!.GetValue<int>());
         });
     }
 }

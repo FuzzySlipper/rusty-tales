@@ -93,7 +93,7 @@ internal sealed class SessionProjectionCache
     private bool _hasGameplayStamp;
     private long _gameplayEpoch;
 
-    private (RuleSet Rules, Definition Area, int X, int Y, Facing Facing, ulong VarsAndFeaturesSig, decimal ElapsedDays) _lastMapStamp;
+    private (RuleSet Rules, Definition Area, int X, int Y, Facing Facing, ulong VarsAndFeaturesSig, ulong MapLightingSig, decimal ElapsedDays) _lastMapStamp;
     private bool _hasMapStamp;
     private long _mapEpoch;
     private long _cachedLightingEpoch = -1;
@@ -301,8 +301,9 @@ internal sealed class SessionProjectionCache
         partySig = HashParty(state);
         inventorySig = HashPack(state.Inventory);
         ulong varsAndFeaturesSig = HashVariablesAndFeatures(state);
+        ulong mapLightingSig = HashMapLightingAndVision(runner, state);
         ulong scriptsSig = HashScriptState(state);
-        var mapStamp = (runner.Rules, state.Area, state.X, state.Y, state.Facing, varsAndFeaturesSig, _effectiveGameplayElapsedDays);
+        var mapStamp = (runner.Rules, state.Area, state.X, state.Y, state.Facing, varsAndFeaturesSig, mapLightingSig, _effectiveGameplayElapsedDays);
         if (!_hasMapStamp || !Equals(_lastMapStamp, mapStamp))
         {
             _lastMapStamp = mapStamp;
@@ -1112,6 +1113,78 @@ internal sealed class SessionProjectionCache
         foreach (Character c in state.Party)
         {
             h = Mix(h, (ulong)(runner.FormationRow(c) ?? -1));
+        }
+
+        return h;
+    }
+
+    private static ulong HashMapLightingAndVision(CampaignRunner runner, CampaignState state)
+    {
+        ulong h = 14695981039346656037UL;
+        h = Mix(h, (ulong)RustyTales.Core.Domains.Systemic.StimulusEngine.MaxConditionLightRadius(runner));
+        h = Mix(h, state.Features.HasVision("infravision", out int? infraRadius) ? (ulong)(infraRadius ?? 0) + 1UL : 0UL);
+        h = Mix(h, state.Features.HasVision("xray", out int? xrayRadius) ? (ulong)(xrayRadius ?? 0) + 1UL : 0UL);
+        h = Mix(h, state.Features.HasVision("reveal_hidden", out _) ? 1UL : 0UL);
+        if (state.Features.RemoteView is RemoteViewState rv)
+        {
+            h = Mix(h, 1UL);
+            h = MixStr(h, rv.AreaId);
+            h = Mix(h, (ulong)rv.X);
+            h = Mix(h, (ulong)rv.Y);
+            h = Mix(h, (ulong)rv.Facing);
+        }
+        else
+        {
+            h = Mix(h, 0UL);
+        }
+
+        if (state.Features.LightingOverride is GlobalLightingOverride lo)
+        {
+            h = Mix(h, lo.Darkness ? 2UL : 1UL);
+            h = Mix(h, lo.Ambient is float a ? (ulong)BitConverter.SingleToInt32Bits(a) : 0UL);
+            h = MixStr(h, lo.Tint);
+        }
+        else
+        {
+            h = Mix(h, 0UL);
+        }
+
+        if (state.Features.AtmosphereOverrides.TryGetValue(state.Area.QualifiedId, out AtmosphereOverride? atmo))
+        {
+            h = Mix(h, atmo.Ambient is float aa ? (ulong)BitConverter.SingleToInt32Bits(aa) : 0UL);
+            h = MixStr(h, atmo.Tint);
+        }
+
+        if (state.Features.VoxelEdits.TryGetValue(state.Area.QualifiedId, out var voxelEdits))
+        {
+            h = Mix(h, (ulong)voxelEdits.Count);
+        }
+
+        h = Mix(h, (ulong)state.Party.Count);
+        foreach (Character c in state.Party)
+        {
+            h = Mix(h, (ulong)c.Equipment.Count);
+            foreach (ItemCopy eq in c.Equipment.Copies)
+            {
+                h = MixStr(h, eq.Item.QualifiedId);
+            }
+
+            h = Mix(h, (ulong)c.Conditions.Count);
+            foreach (Definition cond in c.Conditions)
+            {
+                h = MixStr(h, cond.QualifiedId);
+            }
+
+            foreach (Definition f in c.Features)
+            {
+                h = MixStr(h, f.QualifiedId);
+            }
+
+            h = Mix(h, (ulong)c.Tags.Count);
+            foreach (string tag in c.Tags)
+            {
+                h = MixStr(h, tag);
+            }
         }
 
         return h;
