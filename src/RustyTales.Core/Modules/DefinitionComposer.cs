@@ -374,11 +374,50 @@ internal static class DefinitionComposer
             return true;
         }
 
-        if (extendsElement.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(extendsElement.GetString()))
+        List<(string Text, string Path)> parentRefs = [];
+        if (extendsElement.ValueKind == JsonValueKind.String)
+        {
+            string? text = extendsElement.GetString();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                diagnostics.Add(new ModuleDiagnostic(
+                    "definition.field-type",
+                    "Expected \"extends\" to name another definition of the same type (\"id\" or \"module:id\"), or an array of them.",
+                    draft.Raw.Module,
+                    draft.Raw.File,
+                    Definition.CombinePath(draft.Raw.RootPath, "$.extends")));
+                draft.State = ResolveState.Failed;
+                return false;
+            }
+
+            parentRefs.Add((text, "$.extends"));
+        }
+        else if (extendsElement.ValueKind == JsonValueKind.Array && extendsElement.GetArrayLength() > 0)
+        {
+            int index = 0;
+            foreach (JsonElement item in extendsElement.EnumerateArray())
+            {
+                string itemPath = $"$.extends[{index++}]";
+                if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    diagnostics.Add(new ModuleDiagnostic(
+                        "definition.field-type",
+                        "Each entry in \"extends\" must name another definition of the same type (\"id\" or \"module:id\").",
+                        draft.Raw.Module,
+                        draft.Raw.File,
+                        Definition.CombinePath(draft.Raw.RootPath, itemPath)));
+                    draft.State = ResolveState.Failed;
+                    return false;
+                }
+
+                parentRefs.Add((item.GetString()!, itemPath));
+            }
+        }
+        else
         {
             diagnostics.Add(new ModuleDiagnostic(
                 "definition.field-type",
-                "Expected \"extends\" to name another definition of the same type (\"id\" or \"module:id\").",
+                "Expected \"extends\" to name another definition of the same type (\"id\" or \"module:id\"), or a non-empty array of them.",
                 draft.Raw.Module,
                 draft.Raw.File,
                 Definition.CombinePath(draft.Raw.RootPath, "$.extends")));
@@ -386,81 +425,123 @@ internal static class DefinitionComposer
             return false;
         }
 
-        string extendsText = extendsElement.GetString()!;
-        int colon = extendsText.IndexOf(':', StringComparison.Ordinal);
-        string parentModule = colon < 0 ? draft.Raw.Module : extendsText[..colon];
-        string parentId = colon < 0 ? extendsText : extendsText[(colon + 1)..];
-        if (!visibleModules[draft.Raw.Module].Contains(parentModule))
+        List<Draft> parents = [];
+        foreach ((string extendsText, string refPath) in parentRefs)
         {
-            diagnostics.Add(new ModuleDiagnostic(
-                "reference.module",
-                $"'{extendsText}' refers to module '{parentModule}', which '{draft.Raw.Module}' does not require. A module can refer only to itself and the modules in its own requires; add {{ \"id\": \"{parentModule}\", \"version\": \"...\" }} to requires.",
-                draft.Raw.Module,
-                draft.Raw.File,
-                Definition.CombinePath(draft.Raw.RootPath, "$.extends")));
-            draft.State = ResolveState.Failed;
-            return false;
-        }
+            int colon = extendsText.IndexOf(':', StringComparison.Ordinal);
+            string parentModule = colon < 0 ? draft.Raw.Module : extendsText[..colon];
+            string parentId = colon < 0 ? extendsText : extendsText[(colon + 1)..];
+            if (!visibleModules[draft.Raw.Module].Contains(parentModule))
+            {
+                diagnostics.Add(new ModuleDiagnostic(
+                    "reference.module",
+                    $"'{extendsText}' refers to module '{parentModule}', which '{draft.Raw.Module}' does not require. A module can refer only to itself and the modules in its own requires; add {{ \"id\": \"{parentModule}\", \"version\": \"...\" }} to requires.",
+                    draft.Raw.Module,
+                    draft.Raw.File,
+                    Definition.CombinePath(draft.Raw.RootPath, refPath)));
+                draft.State = ResolveState.Failed;
+                return false;
+            }
 
-        if (!byKey.TryGetValue((draft.Raw.Type.Name, parentModule, parentId), out Draft? parent))
-        {
-            List<string> known = byKey.Keys
-                .Where(key => key.Type == draft.Raw.Type.Name && key.Module == parentModule)
-                .Select(key => key.Id)
-                .Order(StringComparer.Ordinal)
-                .ToList();
-            string list = known.Count == 0
-                ? $"'{parentModule}' has no {draft.Raw.Type.Name} definitions."
-                : $"{draft.Raw.Type.Name} IDs in '{parentModule}': {string.Join(", ", known)}.";
-            string hint = colon < 0 ? " To inherit from another module's definition, write module:id." : "";
-            diagnostics.Add(new ModuleDiagnostic(
-                "reference.not-found",
-                $"There is no {draft.Raw.Type.Name} '{parentId}' in module '{parentModule}'. {list}{hint}",
-                draft.Raw.Module,
-                draft.Raw.File,
-                Definition.CombinePath(draft.Raw.RootPath, "$.extends")));
-            draft.State = ResolveState.Failed;
-            return false;
-        }
+            if (!byKey.TryGetValue((draft.Raw.Type.Name, parentModule, parentId), out Draft? parent))
+            {
+                List<string> known = byKey.Keys
+                    .Where(key => key.Type == draft.Raw.Type.Name && key.Module == parentModule)
+                    .Select(key => key.Id)
+                    .Order(StringComparer.Ordinal)
+                    .ToList();
+                string list = known.Count == 0
+                    ? $"'{parentModule}' has no {draft.Raw.Type.Name} definitions."
+                    : $"{draft.Raw.Type.Name} IDs in '{parentModule}': {string.Join(", ", known)}.";
+                string hint = colon < 0 ? " To inherit from another module's definition, write module:id." : "";
+                diagnostics.Add(new ModuleDiagnostic(
+                    "reference.not-found",
+                    $"There is no {draft.Raw.Type.Name} '{parentId}' in module '{parentModule}'. {list}{hint}",
+                    draft.Raw.Module,
+                    draft.Raw.File,
+                    Definition.CombinePath(draft.Raw.RootPath, refPath)));
+                draft.State = ResolveState.Failed;
+                return false;
+            }
 
-        if (parent == draft || parent.State == ResolveState.Visiting)
-        {
-            int start = chain.IndexOf(parent);
-            IEnumerable<string> cycle = start >= 0
-                ? chain.Skip(start).Append(draft).Append(parent).Select(Label)
-                : [Label(draft), Label(parent)];
-            diagnostics.Add(new ModuleDiagnostic(
-                "definition.extends-cycle",
-                $"\"extends\" forms a cycle ({string.Join(" -> ", cycle)}). Break the inheritance loop.",
-                draft.Raw.Module,
-                draft.Raw.File,
-                Definition.CombinePath(draft.Raw.RootPath, "$.extends")));
-            draft.State = ResolveState.Failed;
-            return false;
+            if (parent == draft || parent.State == ResolveState.Visiting)
+            {
+                int start = chain.IndexOf(parent);
+                IEnumerable<string> cycle = start >= 0
+                    ? chain.Skip(start).Append(draft).Append(parent).Select(Label)
+                    : [Label(draft), Label(parent)];
+                diagnostics.Add(new ModuleDiagnostic(
+                    "definition.extends-cycle",
+                    $"\"extends\" forms a cycle ({string.Join(" -> ", cycle)}). Break the inheritance loop.",
+                    draft.Raw.Module,
+                    draft.Raw.File,
+                    Definition.CombinePath(draft.Raw.RootPath, refPath)));
+                draft.State = ResolveState.Failed;
+                return false;
+            }
+
+            parents.Add(parent);
         }
 
         draft.State = ResolveState.Visiting;
         chain.Add(draft);
-        bool parentOk = ResolveExtends(parent, chain, visibleModules, byKey, diagnostics);
-        chain.RemoveAt(chain.Count - 1);
-        if (!parentOk)
+        foreach (Draft parent in parents)
         {
-            draft.State = ResolveState.Failed;
-            return false;
+            if (!ResolveExtends(parent, chain, visibleModules, byKey, diagnostics))
+            {
+                chain.RemoveAt(chain.Count - 1);
+                draft.State = ResolveState.Failed;
+                return false;
+            }
         }
 
-        Merge(draft, parent);
+        chain.RemoveAt(chain.Count - 1);
+        if (draft.Raw.Type.Name == "voxel_kit")
+        {
+            static int KitResolution(JsonObject json) => json["resolution"]?.GetValue<int>() ?? 16;
+            JsonObject firstParentJson = parents[0].Json ?? JsonNode.Parse(parents[0].Raw.Json.GetRawText())!.AsObject();
+            int expected = KitResolution(firstParentJson);
+            for (int i = 1; i < parents.Count; i++)
+            {
+                JsonObject parentJson = parents[i].Json ?? JsonNode.Parse(parents[i].Raw.Json.GetRawText())!.AsObject();
+                int actual = KitResolution(parentJson);
+                if (actual != expected)
+                {
+                    diagnostics.Add(new ModuleDiagnostic(
+                        "voxel_kit.resolution",
+                        $"Extended voxel kit '{Label(parents[i])}' has resolution {actual}, but '{Label(parents[0])}' has resolution {expected}. Kits composed with \"extends\" must share one resolution.",
+                        draft.Raw.Module,
+                        draft.Raw.File,
+                        Definition.CombinePath(draft.Raw.RootPath, parentRefs[i].Path)));
+                    draft.State = ResolveState.Failed;
+                    return false;
+                }
+            }
+
+            if (draft.Raw.Json.TryGetProperty("resolution", out JsonElement ownRes) && ownRes.ValueKind == JsonValueKind.Number && ownRes.TryGetInt32(out int childRes) && childRes != expected)
+            {
+                diagnostics.Add(new ModuleDiagnostic(
+                    "voxel_kit.resolution",
+                    $"voxel_kit resolution {childRes} does not match extended kit '{Label(parents[0])}' (resolution {expected}). Kits composed with \"extends\" must share one resolution.",
+                    draft.Raw.Module,
+                    draft.Raw.File,
+                    Definition.CombinePath(draft.Raw.RootPath, "$.resolution")));
+                draft.State = ResolveState.Failed;
+                return false;
+            }
+        }
+
+        Merge(draft, parents);
         draft.State = ResolveState.Done;
         return true;
     }
 
-    private static void Merge(Draft child, Draft parent)
+    private static void Merge(Draft child, IReadOnlyList<Draft> parents)
     {
         JsonObject merged = new();
         Dictionary<string, FieldOrigin> origins = [];
         Dictionary<string, FieldOrigin> removed = [];
         FieldOrigin childOrigin = new(child.Raw.Module, child.Raw.File, child.Raw.RootPath);
-        FieldOrigin parentDefaultOrigin = new(parent.Raw.Module, parent.Raw.File, parent.Raw.RootPath);
 
         if (child.Raw.Json.TryGetProperty("type", out JsonElement typeElement))
         {
@@ -474,19 +555,23 @@ internal static class DefinitionComposer
             origins["id"] = childOrigin;
         }
 
-        JsonObject parentObject = parent.Json ?? JsonNode.Parse(parent.Raw.Json.GetRawText())!.AsObject();
-        foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(parentObject, child.Blocks))
+        foreach (Draft parent in parents)
         {
-            if (property.Key is "type" or "id" or "extends")
+            FieldOrigin parentDefaultOrigin = new(parent.Raw.Module, parent.Raw.File, parent.Raw.RootPath);
+            JsonObject parentObject = parent.Json ?? JsonNode.Parse(parent.Raw.Json.GetRawText())!.AsObject();
+            foreach (KeyValuePair<string, JsonNode?> property in FieldsOf(parentObject, child.Blocks))
             {
-                continue;
-            }
+                if (property.Key is "type" or "id" or "extends")
+                {
+                    continue;
+                }
 
-            Set(merged, child.Blocks, property.Key, property.Value);
-            FieldOrigin inheritedOrigin = parent.Origins is not null && parent.Origins.TryGetValue(property.Key, out FieldOrigin? parentOrigin)
-                ? parentOrigin with { AttributeErrorsToOrigin = false }
-                : parentDefaultOrigin;
-            origins[property.Key] = inheritedOrigin;
+                Set(merged, child.Blocks, property.Key, property.Value);
+                FieldOrigin inheritedOrigin = parent.Origins is not null && parent.Origins.TryGetValue(property.Key, out FieldOrigin? parentOrigin)
+                    ? parentOrigin with { AttributeErrorsToOrigin = false }
+                    : parentDefaultOrigin;
+                origins[property.Key] = inheritedOrigin;
+            }
         }
 
         JsonObject childObject = child.Json ?? JsonNode.Parse(child.Raw.Json.GetRawText())!.AsObject();

@@ -74,8 +74,8 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         AreaMap? map = runner.Grid.Map(area);
         return map is not null
             && area.Json.TryGetProperty("voxels", out _)
-            && runner.Rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfaces)
-                ? AreaVoxels.Read(area, surfaces.QualifiedId, map.Width, map.Height)
+            && VoxelAreaResolver.SurfaceSetOf(runner.Rules, area) is not null
+                ? AreaVoxels.Read(runner.Rules, area, map.Width, map.Height)
                 : null;
     }
 
@@ -86,7 +86,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             config = ContinuousAreaConfig.Read(area);
             if (HostFillsVoxels && VoxelsOf(area) is { Breakable: true } voxels)
             {
-                config = config with { VoxelWalls = voxels.Resolution, DressedWalls = voxels.Kit is not null };
+                config = config with { VoxelWalls = voxels.Resolution, DressedWalls = voxels.HasKit };
             }
 
             _configs[area] = config;
@@ -581,10 +581,10 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         if (area.Json.TryGetProperty("voxels", out _)
             && area.Json.TryGetProperty("map", out JsonElement mapEl)
             && mapEl.ValueKind == JsonValueKind.Array
-            && runner.Rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+            && VoxelAreaResolver.SurfaceSetOf(runner.Rules, area) is not null)
         {
             AreaMap map = runner.Grid.Map(area);
-            return AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height).GroundAt((float)point.X, (float)point.Y);
+            return AreaVoxels.Read(runner.Rules, area, map.Width, map.Height).GroundAt((float)point.X, (float)point.Y);
         }
 
         ContinuousAreaConfig config = ConfigOf(area);

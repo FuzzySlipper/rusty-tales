@@ -158,7 +158,7 @@ public sealed record SurfaceSounds(string Like, double Pitch = 1, double Ring = 
         string? surface = json.OptionalText("surface");
         if (surface is not null)
         {
-            if (rules.TryReference(area, "$.voxels.surfaces") is not Definition set)
+            if (Campaigns.VoxelAreaResolver.SurfaceSetOf(rules, area) is not Definition set)
             {
                 return (null, $"strike names the surface '{surface}', but '{area.QualifiedId}' has no \"voxels\". Say what it sounds like with \"like\".");
             }

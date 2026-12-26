@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Generation;
 
 namespace RustyTales.Core.Generation;
@@ -90,9 +91,9 @@ public static class GenOnto
     /// written over the emitted ones (entries by name, cells by position).
     /// An overhead area keeps its own tilemap layers on locked cells.
     /// </summary>
-    public static JsonObject Emit(Definition generator, GenCanvas canvas, JsonObject authored)
+    public static JsonObject Emit(Definition generator, GenCanvas canvas, JsonObject authored, RuleSet? rules = null)
     {
-        JsonObject area = GenEmitter.Area(generator, canvas, authored["id"]!.GetValue<string>());
+        JsonObject area = GenEmitter.Area(generator, canvas, authored["id"]!.GetValue<string>(), rules);
         if (area["tilemap"] is JsonObject made && authored["tilemap"] is JsonObject own)
         {
             area["tilemap"] = Overlay(own, made, canvas);

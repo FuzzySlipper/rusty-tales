@@ -186,6 +186,19 @@ public sealed record TextOrObjectKind(IReadOnlyList<Field> Fields) : FieldKind
     }
 }
 
+/// <summary>A value that may be either text (a single name) or an array of <paramref name="Item"/>.</summary>
+public sealed record TextOrListKind(FieldKind Item) : FieldKind
+{
+    public override string? ShapeError(JsonElement value, string path) => value.ValueKind switch
+    {
+        JsonValueKind.String => null,
+        JsonValueKind.Array => new ListKind(Item).ShapeError(value, path),
+        _ => Unless(false, value, path),
+    };
+
+    public override string Describe() => $"text or array of {Item.Describe()}";
+}
+
 /// <summary>
 /// An object whose <paramref name="Tag"/> field names its shape among
 /// <paramref name="Shapes"/>, such as a generator layer (<c>"step"</c>) or a

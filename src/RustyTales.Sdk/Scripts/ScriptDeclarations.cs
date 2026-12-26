@@ -966,6 +966,7 @@ public static class ScriptDeclarations
             MapKind map => $"Record<string, {Kind(map.Value, types)}>",
             ObjectKind shape => "{ " + string.Concat(shape.Fields.Select(field => $"{PropName(field.Name)}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}",
             TextOrObjectKind shape => "string | { " + string.Concat(shape.Fields.Select(field => $"{PropName(field.Name)}{(field.Required ? "" : "?")}: {Kind(field.Kind, types)}; ")) + "}",
+            TextOrListKind list => $"string | Array<{Kind(list.Item, types)}>",
             _ => "unknown",
         };
     }
@@ -992,6 +993,7 @@ public static class ScriptDeclarations
             MapKind map => $"Readonly<Record<string, {ReadonlyKind(map.Value, types, depth + 1)}>>",
             ObjectKind shape => "{ " + string.Concat(shape.Fields.Select(field => $"readonly {PropName(field.Name)}{(field.Required ? "" : "?")}: {ReadonlyKind(field.Kind, types, depth + 1)}; ")) + "}",
             TextOrObjectKind shape => "string | { " + string.Concat(shape.Fields.Select(field => $"readonly {PropName(field.Name)}{(field.Required ? "" : "?")}: {ReadonlyKind(field.Kind, types, depth + 1)}; ")) + "}",
+            TextOrListKind list => $"string | readonly ({ReadonlyKind(list.Item, types, depth + 1)})[]",
             TaggedKind => "Readonly<Record<string, unknown>>",
             _ => kind.ScriptType(types.Contains) is string custom && custom is not ("InlineOp" or "InlineEvent" or "never")
                 ? custom

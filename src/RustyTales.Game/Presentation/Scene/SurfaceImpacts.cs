@@ -20,7 +20,7 @@ internal static class SurfaceImpacts
     public static void Play(this ImpactSounds sounds, RuleSet rules, ModuleSet set, Definition area, StrikeFact strike)
     {
         uint? material = strike.Surface is string surface
-            ? sounds.MaterialOf(rules, set, rules.Reference(area, "$.voxels.surfaces"), surface)
+            ? sounds.MaterialOf(rules, set, RustyTales.Core.Campaigns.VoxelAreaResolver.SurfaceSetOf(rules, area)!, surface)
             : sounds.MaterialOf(SceneResources.Of(rules, set), Sounding(new SurfaceSounds(strike.Like!)));
         if (material is uint sounding)
         {

@@ -638,6 +638,20 @@ public static partial class DefinitionReader
 
                     Error("definition.field-type", path, $"Expected {textOrObj.Describe()}, but this is {Show(value)}.");
                     break;
+                case TextOrListKind textOrList:
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.Array)
+                    {
+                        ReadList(value, new ListKind(textOrList.Item), path);
+                        break;
+                    }
+
+                    Error("definition.field-type", path, $"Expected {textOrList.Describe()}, but this is {Show(value)}.");
+                    break;
                 case ModifierKind modifier:
                     ReadModifier(value, modifier, path);
                     break;

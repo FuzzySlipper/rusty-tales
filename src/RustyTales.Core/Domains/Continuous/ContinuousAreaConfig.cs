@@ -900,9 +900,9 @@ public sealed record ContinuousAreaConfig(
 
         AreaVoxels? voxels = null;
         if (area.Json.TryGetProperty("voxels", out _)
-            && rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+            && VoxelAreaResolver.SurfaceSetOf(rules, area) is not null)
         {
-            voxels = AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height);
+            voxels = AreaVoxels.Read(rules, area, map.Width, map.Height);
         }
 
         double defaultCeil = voxels is not null ? 1.0 : 2.0;
@@ -1018,9 +1018,9 @@ public sealed record ContinuousAreaConfig(
 
         AreaVoxels? voxels = null;
         if (area.Json.TryGetProperty("voxels", out _)
-            && rules.References.TryGetValue((area, "$.voxels.surfaces"), out Definition? surfDef))
+            && VoxelAreaResolver.SurfaceSetOf(rules, area) is not null)
         {
-            voxels = AreaVoxels.Read(area, surfDef.QualifiedId, map.Width, map.Height);
+            voxels = AreaVoxels.Read(rules, area, map.Width, map.Height);
         }
 
         bool sky = area.Json.TryGetProperty("sky", out _)

@@ -28,7 +28,7 @@ public static partial class GenEmitter
     private static readonly (string Name, int Dx, int Dy)[] Facings = [("north", 0, -1), ("east", 1, 0), ("south", 0, 1), ("west", -1, 0)];
 
     /// <exception cref="RuleFailure">Two features give the same cell different values for a field.</exception>
-    public static JsonObject Area(Definition generator, GenCanvas canvas, string? areaId = null)
+    public static JsonObject Area(Definition generator, GenCanvas canvas, string? areaId = null, RuleSet? rules = null)
     {
         JsonElement emit = generator.Json.GetProperty("emit");
         string view = emit.GetProperty("view").GetString()!;
@@ -86,7 +86,7 @@ public static partial class GenEmitter
             }
         }
 
-        ApplyEmittedVoxels(emit, canvas, area);
+        ApplyEmittedVoxels(generator, emit, canvas, area, rules);
         ApplyEmittedObjects(emit, canvas, area);
         ApplyEmittedCharacters(emit, canvas, area);
         ApplyEmittedInteractables(emit, canvas, area);
@@ -201,7 +201,7 @@ public static partial class GenEmitter
 
     private const string VoxelGlyphAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#!@$%^&*-_+=~?";
 
-    private static void ApplyEmittedVoxels(JsonElement emit, GenCanvas canvas, JsonObject area)
+    private static void ApplyEmittedVoxels(Definition generator, JsonElement emit, GenCanvas canvas, JsonObject area, RuleSet? rules)
     {
         if (area["voxels"] is not JsonObject voxelsObj)
         {
@@ -243,6 +243,10 @@ public static partial class GenEmitter
 
         Dictionary<string, char> terrainProfiles = new(StringComparer.Ordinal);
         Dictionary<string, char> featureProfiles = new(StringComparer.Ordinal);
+        List<(string Channel, string Theme)> tagThemes = [];
+        Dictionary<string, string> terrainThemes = new(StringComparer.Ordinal);
+        Dictionary<string, string> terrainRoles = new(StringComparer.Ordinal);
+        Dictionary<string, string> featureRoles = new(StringComparer.Ordinal);
         char? explicitSolid = null;
         string? floorChannel = null;
         string? ceilingChannel = null;
@@ -274,6 +278,58 @@ public static partial class GenEmitter
                     {
                         featureProfiles[p.Name] = v[0];
                     }
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("tag_themes", out JsonElement ttEl))
+            {
+                foreach (JsonProperty p in ttEl.EnumerateObject())
+                {
+                    tagThemes.Add(($"tag_{p.Name}", p.Value.GetString()!));
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("auto_tag_themes", out JsonElement autoEl) && autoEl.GetBoolean() && rules is not null)
+            {
+                VoxelKit? kit = VoxelAreaResolver.EffectiveKitOf(rules, generator, "$.emit.area.voxels");
+                if (kit is not null)
+                {
+                    HashSet<string> seenChannels = tagThemes.Select(entry => entry.Channel).ToHashSet(StringComparer.Ordinal);
+                    foreach (VoxelTheme theme in kit.Themes.Values.OrderBy(t => t.Id, StringComparer.Ordinal))
+                    {
+                        foreach (string tag in theme.Tags)
+                        {
+                            string ch = $"tag_{tag}";
+                            if (seenChannels.Add(ch))
+                            {
+                                tagThemes.Add((ch, theme.Id));
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("terrain_themes", out JsonElement tthEl))
+            {
+                foreach (JsonProperty p in tthEl.EnumerateObject())
+                {
+                    terrainThemes[p.Name] = p.Value.GetString()!;
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("terrain_roles", out JsonElement trEl))
+            {
+                foreach (JsonProperty p in trEl.EnumerateObject())
+                {
+                    terrainRoles[p.Name] = p.Value.GetString()!;
+                }
+            }
+
+            if (emitVoxels.TryGetProperty("feature_roles", out JsonElement frEl))
+            {
+                foreach (JsonProperty p in frEl.EnumerateObject())
+                {
+                    featureRoles[p.Name] = p.Value.GetString()!;
                 }
             }
 
@@ -331,8 +387,22 @@ public static partial class GenEmitter
             }
         }
 
+        Dictionary<(int X, int Y), string> featureRoleAtCell = [];
+        if (featureRoles.Count > 0)
+        {
+            foreach (GenFeature f in canvas.Features)
+            {
+                if (featureRoles.TryGetValue(f.Kind, out string? role) && !featureRoleAtCell.ContainsKey((f.X, f.Y)))
+                {
+                    featureRoleAtCell[(f.X, f.Y)] = role;
+                }
+            }
+        }
+
+        string? areaDefaultTheme = voxelsObj["theme"]?.GetValue<string>();
+        bool hasThemeResolution = tagThemes.Count > 0 || terrainThemes.Count > 0 || terrainRoles.Count > 0 || featureRoleAtCell.Count > 0;
         char? synthesizedSolid = null;
-        Dictionary<(int Floor, int Ceil), char> dynamicHeightGlyphs = [];
+        Dictionary<(char BaseGlyph, int? Floor, int? Ceil, string? Theme, string? Role), char> dynamicGlyphs = [];
         JsonArray cellRows = [];
         bool anyNonDefault = false;
 
@@ -342,6 +412,8 @@ public static partial class GenEmitter
             for (int x = 0; x < canvas.Width; x++)
             {
                 char glyph = '.';
+                int? floorOverride = null;
+                int? ceilOverride = null;
                 GenTerrain terrain = canvas.TerrainAt(x, y);
                 if (featureAtCell.TryGetValue((x, y), out char fg))
                 {
@@ -391,19 +463,81 @@ public static partial class GenEmitter
 
                     if (floorVal != 0 || ceilVal != areaCeiling)
                     {
-                        if (!dynamicHeightGlyphs.TryGetValue((floorVal, ceilVal), out glyph))
-                        {
-                            glyph = AllocGlyph();
-                            JsonObject prof = new() { ["floor"] = floorVal };
-                            if (ceilVal != areaCeiling)
-                            {
-                                prof["ceiling"] = ceilVal;
-                            }
+                        floorOverride = floorVal;
+                        ceilOverride = ceilVal;
+                    }
+                }
 
-                            profiles[glyph.ToString()] = prof;
-                            dynamicHeightGlyphs[(floorVal, ceilVal)] = glyph;
+                string? resolvedTheme = null;
+                string? resolvedRole = null;
+                if (hasThemeResolution)
+                {
+                    if (terrainThemes.TryGetValue(terrain.Name, out string? tTheme))
+                    {
+                        resolvedTheme = tTheme;
+                    }
+                    else if (tagThemes.Count > 0)
+                    {
+                        foreach ((string ch, string themeName) in tagThemes)
+                        {
+                            if (canvas.ChannelAt(ch, x, y) > 0)
+                            {
+                                resolvedTheme = themeName;
+                                break;
+                            }
                         }
                     }
+
+                    if (featureRoleAtCell.TryGetValue((x, y), out string? fRole))
+                    {
+                        resolvedRole = fRole;
+                    }
+                    else if (terrainRoles.TryGetValue(terrain.Name, out string? tRole))
+                    {
+                        resolvedRole = tRole;
+                    }
+
+                    // A role without a theme only applies when the area has a default theme.
+                    if (resolvedTheme is null && resolvedRole is not null && areaDefaultTheme is null)
+                    {
+                        resolvedRole = null;
+                    }
+                }
+
+                if (floorOverride is not null || ceilOverride is not null || resolvedTheme is not null || resolvedRole is not null)
+                {
+                    var key = (glyph, floorOverride, ceilOverride, resolvedTheme, resolvedRole);
+                    if (!dynamicGlyphs.TryGetValue(key, out char synth))
+                    {
+                        synth = AllocGlyph();
+                        JsonObject prof = glyph != '.' && profiles[glyph.ToString()] is JsonObject existing
+                            ? existing.DeepClone().AsObject()
+                            : new JsonObject();
+                        if (floorOverride is int fv)
+                        {
+                            prof["floor"] = fv;
+                        }
+
+                        if (ceilOverride is int cv && cv != areaCeiling)
+                        {
+                            prof["ceiling"] = cv;
+                        }
+
+                        if (resolvedTheme is not null && prof["theme"] is null && prof["style"] is null)
+                        {
+                            prof["theme"] = resolvedTheme;
+                        }
+
+                        if (resolvedRole is not null && prof["role"] is null && prof["style"] is null)
+                        {
+                            prof["role"] = resolvedRole;
+                        }
+
+                        profiles[synth.ToString()] = prof;
+                        dynamicGlyphs[key] = synth;
+                    }
+
+                    glyph = synth;
                 }
 
                 if (glyph != '.')
@@ -988,7 +1122,7 @@ public static partial class GenEmitter
                 heightArea["voxels"] = JsonNode.Parse(vEl.GetRawText());
             }
 
-            ApplyEmittedVoxels(emit, canvas, heightArea);
+            ApplyEmittedVoxels(generator, emit, canvas, heightArea, null);
         }
 
         JsonArray bodies = [];

@@ -133,7 +133,7 @@ public sealed record VoxelLamp(
 public sealed class VoxelDressing
 {
     /// <summary>An area's dressing over the map of <paramref name="Map"/>, as written and as play last had it.</summary>
-    private sealed record Kept(Definition Kit, Definition Map, VoxelDressing Written, IReadOnlyDictionary<string, string?> Shown, VoxelDressing Now);
+    private sealed record Kept(string KitKey, Definition Map, VoxelDressing Written, IReadOnlyDictionary<string, string?> Shown, VoxelDressing Now);
 
     private static readonly ConditionalWeakTable<Definition, Kept> Dressings = [];
 
@@ -203,17 +203,22 @@ public sealed class VoxelDressing
 
     private static VoxelDressing? Read(RuleSet rules, Definition area, Definition mapOf, Dictionary<string, string?> shown)
     {
-        if (rules.TryReference(area, "$.voxels.kit") is not Definition kit)
+        VoxelKit? kit = VoxelAreaResolver.EffectiveKitOf(rules, area);
+        if (kit is null)
         {
             return null;
         }
 
-        if (!Dressings.TryGetValue(area, out Kept? kept) || kept.Kit != kit || kept.Map != mapOf)
+        string kitKey = string.Join(
+            '|',
+            VoxelAreaResolver.KitDefinitionsOf(rules, area).Select(k => k.Kit.QualifiedId)
+                .Concat(VoxelAreaResolver.TilesetsOf(rules, area).Select(t => t.Tileset.QualifiedId)));
+        if (!Dressings.TryGetValue(area, out Kept? kept) || kept.KitKey != kitKey || kept.Map != mapOf)
         {
             AreaMap map = AutoTiler.MapOf(rules, mapOf);
-            AreaVoxels voxels = AreaVoxels.Read(area, rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
-            VoxelDressing written = Of(voxels, map, VoxelKit.Read(kit), area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area));
-            kept = new Kept(kit, mapOf, written, AsWritten, written);
+            AreaVoxels voxels = AreaVoxels.Read(rules, area, map.Width, map.Height);
+            VoxelDressing written = Of(voxels, map, kit, area.Json.TryGetProperty("sky", out _), area.QualifiedId, Mounted(area));
+            kept = new Kept(kitKey, mapOf, written, AsWritten, written);
             Dressings.AddOrUpdate(area, kept);
         }
 

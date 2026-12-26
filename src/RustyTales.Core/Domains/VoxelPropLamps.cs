@@ -59,7 +59,7 @@ internal static class VoxelPropLamps
         area.Json.TryGetProperty("voxels", out JsonElement voxels)
         && voxels.TryGetProperty("prop_lights", out _)
         && runner.Grid.Map(area) is AreaMap map
-            ? AreaVoxels.Read(area, runner.Rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height)
+            ? AreaVoxels.Read(runner.Rules, area, map.Width, map.Height)
             : null;
 
     /// <summary>The lamps that are out, counted again only when voxels changed: the lights are asked for every frame.</summary>

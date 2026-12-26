@@ -376,7 +376,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
         if (kind == VoxelDomain.Kind && area.Json.TryGetProperty("voxels", out _))
         {
             AreaMap map = runner.Grid.PlayerMap(area);
-            AreaVoxels voxels = AreaVoxels.Read(area, runner.Rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
+            AreaVoxels voxels = AreaVoxels.Read(runner.Rules, area, map.Width, map.Height);
             return (x, y) => voxels.GroundAt((float)x, (float)y);
         }
 

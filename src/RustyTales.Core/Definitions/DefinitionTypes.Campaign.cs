@@ -527,6 +527,9 @@ public static partial class DefinitionTypes
         new("floors", new TextKind(), false, "The surface this cell's floor wears, instead of the area's."),
         new("ceilings", new TextKind(), false, "The surface this cell's ceiling wears, instead of the area's."),
         new("style", new TextKind(), false, "The style of the area's kit that dresses this cell's walls, floor and ceiling, instead of the area's. On a solid cell it dresses the walls the cell shows to the rooms about it, over their own style, and they wear this profile's \"walls\"."),
+        new("theme", new TextKind(), false, "Named theme from the area's voxel kit(s) whose role style and optional surfaces dress this cell."),
+        new("role", new TextKind(), false, "Role name within this cell's theme (or the area's default theme), such as \"hall\", \"atrium\", \"passage\", \"duct\", or \"pillar\". Defaults to \"pillar\" on solid cells when the theme defines one, else \"hall\"."),
+        new("tileset", new ReferenceKind("voxel_tileset"), false, "Optional voxel_tileset definition supplying this cell's surfaces, ceiling height, and compiled kit style."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelBrushFieldKind = new(
@@ -555,14 +558,19 @@ public static partial class DefinitionTypes
 
     internal static readonly ObjectKind AreaVoxelsFieldKind = new(
     [
-        new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the faces are textured from."),
-        new("walls", new TextKind(), true, "The surface walls wear on their sides."),
-        new("floors", new TextKind(), true, "The surface floors wear on top."),
+        new("surfaces", new ReferenceKind("surface_set"), false, "The surface set the faces are textured from. Required unless \"tileset\" supplies one."),
+        new("walls", new TextKind(), false, "The surface walls wear on their sides. Required unless \"tileset\" or \"theme\" supplies one."),
+        new("floors", new TextKind(), false, "The surface floors wear on top. Required unless \"tileset\" or \"theme\" supplies one."),
         new("ceilings", new TextKind(), false, "The surface ceilings wear underneath. Defaults to the walls'."),
         new("inside", new TextKind(), false, "The surface of what walls and other solid parts are made of behind their faces, seen where a breakable area is broken open. Defaults to each part's own surface."),
         new("doors", new TextKind(), false, "The surface a closed door wears. Defaults to the walls'."),
-        new("kit", new ReferenceKind("voxel_kit"), false, "The voxel kit whose styles dress the area in relief: panels, vents, pipes and frames made of voxels, laid by rules. Its pieces are drawn at the area's resolution times its detail, or at a whole fraction of it."),
+        new("kit", new ReferenceKind("voxel_kit"), false, "The voxel kit whose styles dress the area in relief: panels, vents, pipes and frames made of voxels, laid by rules. Its pieces are drawn at the area's resolution times its detail, or at a whole fraction of it. Mutually exclusive with \"kits\"."),
+        new("kits", new ListKind(new ReferenceKind("voxel_kit")), false, "Ordered list of voxel kits composed for this area (all must share one resolution; later kits override earlier pieces, materials, styles, and themes by name). Mutually exclusive with \"kit\"."),
         new("style", new TextKind(), false, "The style of the kit that dresses every cell whose profile names no other. Without one only those cells are dressed."),
+        new("theme", new TextKind(), false, "Named theme from the area's voxel kit(s) whose role style and optional surfaces dress cells by default."),
+        new("role", new TextKind(), false, "Default role within \"theme\" (for example \"hall\" or \"atrium\"). Defaults to \"hall\"."),
+        new("tileset", new ReferenceKind("voxel_tileset"), false, "Compact grid-built voxel tileset supplying default surface_set, wall/floor/ceiling/door surfaces, ceiling height, door motion, and compiled kit style so classic grid map dungeons auto-populate with minimal JSON."),
+        new("tilesets", new MapKind(new TextKind(), new ReferenceKind("voxel_tileset")), false, "Optional per-glyph voxel_tileset shorthand keyed by single characters used in \"cells\" (for example { \"C\": \"cave_tileset\" }) to mix biomes cleanly without writing full profile objects."),
         new("pieces", new ListKind(new ObjectKind(
         [
             new("id", new TextKind(), true, "The piece's name in this area, for scripts."),

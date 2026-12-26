@@ -119,12 +119,33 @@ public sealed class VoxelKitDomain : ITalesDomain
         new("ceiling", TilesKind, false, "The pattern on the ceiling, seen from above."),
     ]);
 
+    private static readonly ObjectKind ThemeKind = new(
+    [
+        new("name", new TextKind(), false, "Optional display name for this room theme."),
+        new("tags", new ListKind(new TextKind()), false, "Optional room/prop matching tags (valid IDs). The theme's own key is always included implicitly."),
+        new("surfaces", new ObjectKind(
+        [
+            new("walls", new TextKind(), false, "Default wall surface name for cells wearing this theme."),
+            new("floors", new TextKind(), false, "Default floor surface name for cells wearing this theme."),
+            new("ceilings", new TextKind(), false, "Default ceiling surface name for cells wearing this theme."),
+            new("doors", new TextKind(), false, "Default door surface name for cells wearing this theme."),
+        ]), false, "Optional default surface names from the kit's surface set for cells wearing this theme."),
+        new("roles", new MapKind(new TextKind(), new TextKind()), true, "Standard or custom role names (such as hall, atrium, passage, duct, pillar, doorway, floor, ceiling) mapped to style names of this kit."),
+    ]);
+
+    private static readonly ObjectKind TilesetPieceChoiceKind = new(
+    [
+        new("piece", new TextKind(), true, "Piece name in the referenced voxel_kit."),
+        new("weight", new NumberKind(), false, "Relative weight (> 0; defaults to 1)."),
+    ]);
+
     public static DefinitionType KitType { get; } = new(
         "voxel_kit",
-        "Relief for voxel areas: pieces drawn in voxels, and styles whose rules lay them over an area's walls, floors and ceilings. "
+        "Relief for voxel areas: pieces drawn in voxels, styles whose rules lay them over an area's walls, floors and ceilings, and optional named room themes mapping architectural roles to styles. "
         + "A piece is a small picture in depth: each character of its rows stands for layers cut into the wall or set out of it. "
         + "A style says which pieces a wall wears: bands along it, ribs between bays, panels everywhere, and inserts \"every\" so many cells. "
-        + "An area names the kit in \"voxels.kit\" and a style in \"voxels.style\" or in its profiles, so a hand-made area and a generated one are dressed by the same rules. "
+        + "Kits compose with \"extends\" (a single kit or an ordered list of kits of the same resolution), or directly on an area with \"voxels.kits\". "
+        + "An area names the kit in \"voxels.kit\" / \"voxels.kits\" and a style or theme in \"voxels.style\" / \"voxels.theme\" or in its profiles, so a hand-made area and a generated one are dressed by the same rules. "
         + "Bodies meet the wall as it is without its relief; shots meet what is seen.",
         [
             new("name", new TextKind(), true, "Display name."),
@@ -133,6 +154,7 @@ public sealed class VoxelKitDomain : ITalesDomain
             new("materials", new MapKind(new TextKind(), new TextKind()), false, "Names the pieces use to surfaces, for every style that doesn't name its own."),
             new("pieces", new MapKind(new TextKind(), PieceKind), true, "The pieces by name."),
             new("styles", new MapKind(new TextKind(), StyleKind), true, "The styles by name."),
+            new("themes", new MapKind(new TextKind(), ThemeKind), false, "Optional named room themes mapping standard architectural roles (hall, atrium, passage, duct, pillar, doorway, floor, ceiling) to styles of this kit."),
         ],
         """
         {
@@ -165,19 +187,97 @@ public sealed class VoxelKitDomain : ITalesDomain
               "panels": [{ "piece": "ashlar" }],
               "inserts": [{ "piece": "niche", "every": 4, "over": "plinth" }]
             }
+          },
+          "themes": {
+            "crypt": { "name": "Crypt", "tags": ["undead"], "roles": { "hall": "crypt", "passage": "crypt" } }
           }
         }
-        """);
+        """)
+    {
+        Blocks = ["materials", "pieces", "styles", "themes"],
+    };
+
+    public static DefinitionType TilesetType { get; } = new(
+        "voxel_tileset",
+        "Compact 3D voxel tileset preset for grid-built dungeon maps (Wizardry / blobber alternative to 2D sprite walls). "
+        + "Names a surface_set (or inherits it from a voxel_kit), default wall/floor/ceiling/door surfaces and heights, and optional kit pieces "
+        + "(wall panels, floor/ceiling tiles, doorway frame/leaf/lip, corner/edge/pillar, base/top bands, periodic ceiling lamp). "
+        + "Compiles directly into a VoxelStyle so areas with \"voxels.tileset\" (or per-glyph \"voxels.tilesets\") auto-populate a complete, lit 3D voxel dungeon with minimal JSON.",
+        [
+            new("name", new TextKind(), true, "Display name."),
+            new("kit", new ReferenceKind("voxel_kit"), false, "Optional voxel_kit providing piece drawings for wall, floor, ceiling, door, corner, edge, pillar, base, top, and lamp. Also supplies the default surface_set and resolution."),
+            new("surface_set", new ReferenceKind("surface_set"), false, "Optional surface_set for this tileset's surfaces and 3 cm reliefs. Required when \"kit\" is omitted; defaults to the kit's \"surfaces\"."),
+            new("tags", new ListKind(new TextKind()), false, "Optional room/prop matching tags for this tileset (its own ID is always included implicitly)."),
+            new("resolution", new IntegerKind(), false, "Default voxels across one cell (>= 1; defaults to kit.resolution or 16)."),
+            new("cell_size", new NumberKind(), false, "Default metres across one cell (> 0; defaults to 3)."),
+            new("height", new NumberKind(), false, "Default ceiling height in metres (> 0; defaults to cell_size)."),
+            new("wall_thickness", new IntegerKind(), false, "Default edge-wall thickness in voxels (>= 0; defaults to max(1, resolution / 8))."),
+            new("door_height", new NumberKind(), false, "Default door opening height in metres (> 0 and <= height; defaults to three quarters of height)."),
+            new("door_motion", new EnumKind(["swing", "slide", "lift", "none"]), false, "Default door opening animation: \"swing\" (default), \"slide\", \"lift\", or \"none\"."),
+            new("surfaces", new ObjectKind(
+            [
+                new("wall", new TextKind(), false, "Default wall surface name in surface_set."),
+                new("floor", new TextKind(), false, "Default floor surface name in surface_set."),
+                new("ceiling", new TextKind(), false, "Default ceiling surface name in surface_set."),
+                new("door", new TextKind(), false, "Default door surface name in surface_set."),
+                new("jamb", new TextKind(), false, "Optional default doorway jamb/lintel surface name in surface_set."),
+                new("inside", new TextKind(), false, "Optional interior surface name shown when breakable walls crack open."),
+            ]), false, "Default surface names from surface_set for walls, floors, ceilings, doors, jambs, and interior fill."),
+            new("wall", new TextOrListKind(TilesetPieceChoiceKind), false, "Wall panel piece name or weighted list [{ piece, weight? }] from \"kit\" (compiles to style.panels)."),
+            new("floor", new TextOrListKind(TilesetPieceChoiceKind), false, "Cell-sized floor tile piece name or weighted list [{ piece, weight? }] from \"kit\"."),
+            new("ceiling", new TextOrListKind(TilesetPieceChoiceKind), false, "Cell-sized ceiling tile piece name or weighted list [{ piece, weight? }] from \"kit\"."),
+            new("door", new ObjectKind(
+            [
+                new("frame", new TextKind(), false, "Doorway frame piece name in \"kit\"."),
+                new("leaf", new TextKind(), false, "Door leaf piece name in \"kit\"."),
+                new("lip", new TextKind(), false, "Doorway lintel lip piece name in \"kit\"."),
+                new("motion", new EnumKind(["swing", "slide", "lift", "none"]), false, "Optional door animation override (\"swing\", \"slide\", \"lift\", or \"none\")."),
+                new("surface", new TextKind(), false, "Optional door leaf surface override from surface_set."),
+                new("jamb_surface", new TextKind(), false, "Optional doorway jamb/lintel surface override from surface_set."),
+            ]), false, "Doorway pieces and door surface/motion overrides."),
+            new("corner", new TextKind(), false, "Inner-corner vertical post piece name in \"kit\" (compiles to style.post)."),
+            new("edge", new TextKind(), false, "Outer-corner quoin/trim piece name in \"kit\" (compiles to style.edge)."),
+            new("pillar", new TextKind(), false, "Bay rib/pillar piece name in \"kit\" (compiles to style.rib)."),
+            new("bay", new NumberKind(), false, "Approximate cells between pillars/ribs (>= 0; defaults to 0)."),
+            new("base", new TextKind(), false, "Floor-level plinth/kerb band piece name in \"kit\"."),
+            new("top", new TextKind(), false, "Ceiling-level cornice band piece name in \"kit\"."),
+            new("lamp", new ObjectKind(
+            [
+                new("piece", new TextKind(), true, "Cell-sized ceiling lamp piece name in \"kit\"."),
+                new("every", new IntegerKind(), false, "Tile spacing in cells between ceiling lamps (>= 1; defaults to 3)."),
+            ]), false, "Periodic ceiling lamp tile placed automatically across each room."),
+        ],
+        """
+        {
+          "type": "voxel_tileset",
+          "id": "crypt",
+          "name": "Crypt",
+          "kit": "crypt_relief",
+          "tags": ["crypt"],
+          "height": 2.5,
+          "surfaces": { "wall": "stone", "floor": "flags", "ceiling": "stone", "door": "oak" },
+          "wall": "ashlar",
+          "base": "plinth",
+          "pillar": "timber",
+          "bay": 2
+        }
+        """)
+    {
+        Blocks = ["surfaces", "door"],
+    };
 
     public string Id => "voxel_kit";
 
-    public string Description => "Voxel kits: pieces drawn in voxels, and the styles whose rules dress voxel areas with them.";
+    public string Description => "Voxel kits and voxel tilesets: pieces drawn in voxels, styles, named room themes, and grid-built tileset presets.";
 
     public void Register(DomainRegistration domain)
     {
         domain.DefinitionType(KitType);
+        domain.DefinitionType(TilesetType);
         domain.ReadCheck("voxel_kit", null, "voxel_kit.kit", CheckKit);
         domain.SetCheck("voxel_kit.surfaces", CheckSurfaces);
+        domain.ReadCheck("voxel_tileset", null, "voxel_tileset.tileset", CheckTilesetRead);
+        domain.SetCheck("voxel_tileset.refs", CheckTilesets);
     }
 
     /// <summary>Checks what a kit says by itself: its drawings, and the names its styles use.</summary>
@@ -201,9 +301,284 @@ public sealed class VoxelKitDomain : ITalesDomain
         }
 
         HashSet<string> named = json.GetProperty("pieces").EnumerateObject().Select(piece => piece.Name).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> styleNames = new(StringComparer.Ordinal);
         foreach (JsonProperty style in json.GetProperty("styles").EnumerateObject())
         {
+            styleNames.Add(style.Name);
             CheckStyle(style.Value, $"$.styles.{style.Name}", resolution, named, pieces, report);
+        }
+
+        if (json.TryGetProperty("themes", out JsonElement themes))
+        {
+            foreach (JsonProperty theme in themes.EnumerateObject())
+            {
+                string themePath = $"$.themes.{theme.Name}";
+                if (!DefinitionIds.IsValid(theme.Name))
+                {
+                    report(themePath, $"'{theme.Name}' is not a valid theme ID. Use {DefinitionIds.FormatDescription}.");
+                }
+
+                if (theme.Value.TryGetProperty("tags", out JsonElement tagsEl))
+                {
+                    int idx = 0;
+                    foreach (JsonElement tagEl in tagsEl.EnumerateArray())
+                    {
+                        string tag = tagEl.GetString()!;
+                        if (!DefinitionIds.IsValid(tag))
+                        {
+                            report($"{themePath}.tags[{idx}]", $"'{tag}' is not a valid tag ID. Use {DefinitionIds.FormatDescription}.");
+                        }
+
+                        idx++;
+                    }
+                }
+
+                JsonElement roles = theme.Value.GetProperty("roles");
+                if (!roles.EnumerateObject().Any())
+                {
+                    report($"{themePath}.roles", "A theme maps at least one role (such as \"hall\") to a style of this kit.");
+                }
+
+                foreach (JsonProperty role in roles.EnumerateObject())
+                {
+                    string styleName = role.Value.GetString()!;
+                    if (!styleNames.Contains(styleName))
+                    {
+                        report($"{themePath}.roles.{role.Name}", $"'{styleName}' is not a style of this kit, which has {Listed(styleNames)}.");
+                    }
+                }
+            }
+        }
+    }
+
+    private static void CheckTilesetRead(IDefinition definition, Action<string, string> report)
+    {
+        JsonElement json = ((Definition)definition).Json;
+        if (!json.TryGetProperty("kit", out _) && !json.TryGetProperty("surface_set", out _))
+        {
+            report("$", "A voxel_tileset requires \"kit\", \"surface_set\", or both.");
+        }
+
+        if (json.TryGetProperty("resolution", out JsonElement resEl) && resEl.GetInt32() < 1)
+        {
+            report("$.resolution", "resolution is how many voxels a cell is across, at least 1.");
+        }
+
+        double cellSize = json.TryGetProperty("cell_size", out JsonElement csEl) ? csEl.GetDouble() : 3.0;
+        if (cellSize <= 0)
+        {
+            report("$.cell_size", "cell_size is how many metres a cell is across, above 0.");
+        }
+
+        double height = json.TryGetProperty("height", out JsonElement hEl) ? hEl.GetDouble() : cellSize;
+        if (height <= 0)
+        {
+            report("$.height", "height is ceiling height in metres, above 0.");
+        }
+
+        if (json.TryGetProperty("wall_thickness", out JsonElement wtEl) && wtEl.GetInt32() < 0)
+        {
+            report("$.wall_thickness", "wall_thickness is in voxels, 0 or more.");
+        }
+
+        if (json.TryGetProperty("door_height", out JsonElement dhEl))
+        {
+            double dh = dhEl.GetDouble();
+            if (dh <= 0 || (height > 0 && dh > height))
+            {
+                report("$.door_height", $"door_height is metres above the floor, above 0 and at most height ({height:0.##} m).");
+            }
+        }
+
+        if (json.TryGetProperty("bay", out JsonElement bayEl) && bayEl.GetDouble() < 0)
+        {
+            report("$.bay", "bay is in cells, 0 or more.");
+        }
+
+        if (json.TryGetProperty("lamp", out JsonElement lampEl) && lampEl.TryGetProperty("every", out JsonElement everyEl) && everyEl.GetInt32() < 1)
+        {
+            report("$.lamp.every", "lamp.every is in cells, at least 1.");
+        }
+
+        if (json.TryGetProperty("tags", out JsonElement tagsEl))
+        {
+            int idx = 0;
+            foreach (JsonElement tagEl in tagsEl.EnumerateArray())
+            {
+                if (!DefinitionIds.IsValid(tagEl.GetString()!))
+                {
+                    report($"$.tags[{idx}]", $"'{tagEl.GetString()}' is not a valid tag ID. Use {DefinitionIds.FormatDescription}.");
+                }
+
+                idx++;
+            }
+        }
+
+        foreach (string listField in new[] { "wall", "floor", "ceiling" })
+        {
+            if (json.TryGetProperty(listField, out JsonElement val) && val.ValueKind == JsonValueKind.Array)
+            {
+                if (val.GetArrayLength() == 0)
+                {
+                    report($"$.{listField}", $"Give at least one piece in \"{listField}\", or omit it.");
+                }
+
+                int idx = 0;
+                foreach (JsonElement item in val.EnumerateArray())
+                {
+                    if (item.TryGetProperty("weight", out JsonElement w) && w.GetDouble() <= 0)
+                    {
+                        report($"$.{listField}[{idx}].weight", "A weight is above 0.");
+                    }
+
+                    idx++;
+                }
+            }
+        }
+    }
+
+    private static void CheckTilesets(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        foreach (Definition tileset in definitions.OfType(TilesetType.Name).Cast<Definition>())
+        {
+            JsonElement json = tileset.Json;
+            void Problem(string path, string message)
+            {
+                (string module, string file, string jsonPath) = tileset.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("voxel_tileset.refs", message, module, file, jsonPath));
+            }
+
+            Definition? surfaceSet = VoxelAreaResolver.TilesetSurfaceSetOf(definitions, tileset);
+            if (surfaceSet is null)
+            {
+                continue;
+            }
+
+            HashSet<string> surfaces = SurfacesOf(surfaceSet);
+            void CheckSurface(JsonElement from, string field, string path)
+            {
+                if (from.TryGetProperty(field, out JsonElement val) && !surfaces.Contains(val.GetString()!))
+                {
+                    Problem($"{path}.{field}", $"'{val.GetString()}' is not a surface of {surfaceSet.QualifiedId}, which has {Listed(surfaces)}.");
+                }
+            }
+
+            if (json.TryGetProperty("surfaces", out JsonElement surfEl))
+            {
+                foreach (string field in new[] { "wall", "floor", "ceiling", "door", "jamb", "inside" })
+                {
+                    CheckSurface(surfEl, field, "$.surfaces");
+                }
+            }
+
+            if (json.TryGetProperty("door", out JsonElement doorSurfEl))
+            {
+                CheckSurface(doorSurfEl, "surface", "$.door");
+                CheckSurface(doorSurfEl, "jamb_surface", "$.door");
+            }
+
+            Definition? kitDef = definitions.TryReferenceValue(tileset, "$.kit") as Definition;
+            if (kitDef is null)
+            {
+                if (VoxelTileset.HasAnyKitPieceField(json))
+                {
+                    Problem("$", "Piece fields (wall, floor, ceiling, door.frame/leaf/lip, corner, edge, pillar, base, top, lamp) require \"kit\" naming a voxel_kit.");
+                }
+
+                continue;
+            }
+
+            VoxelKit kit = VoxelKit.Read(kitDef);
+            if (json.TryGetProperty("resolution", out JsonElement resEl) && resEl.GetInt32() % kit.Resolution != 0)
+            {
+                Problem("$.resolution", $"The pieces of {kitDef.QualifiedId} are drawn at {kit.Resolution} voxels to a cell; tileset resolution {resEl.GetInt32()} must be {kit.Resolution} or a whole multiple of it.");
+            }
+
+            VoxelPiece? CheckPieceRef(string name, string path)
+            {
+                if (!kit.Pieces.TryGetValue(name, out VoxelPiece? found))
+                {
+                    Problem(path, $"'{name}' is not a piece of {kitDef.QualifiedId}, which has {Listed(kit.Pieces.Keys)}.");
+                    return null;
+                }
+
+                return found;
+            }
+
+            void CheckChoiceField(string field, bool isPanel, bool isTile)
+            {
+                if (!json.TryGetProperty(field, out JsonElement val))
+                {
+                    return;
+                }
+
+                IEnumerable<(string Name, string Path)> items = val.ValueKind == JsonValueKind.String
+                    ? [(val.GetString()!, $"$.{field}")]
+                    : val.EnumerateArray().Select((item, i) => (item.GetProperty("piece").GetString()!, $"$.{field}[{i}].piece"));
+                foreach ((string name, string path) in items)
+                {
+                    if (CheckPieceRef(name, path) is not VoxelPiece piece)
+                    {
+                        continue;
+                    }
+
+                    if (isPanel && (piece.Columns.Count == 0 || piece.Rows.Count == 0))
+                    {
+                        Problem(path, $"A wall panel fills walls of any size, so '{piece.Id}' needs \"repeat\" with both columns and rows.");
+                    }
+
+                    if (isTile && (piece.Width != kit.Resolution || piece.Height != kit.Resolution))
+                    {
+                        Problem(path, $"A {field} tile covers one cell, {kit.Resolution} by {kit.Resolution} voxels, and '{piece.Id}' is {piece.Width} by {piece.Height}.");
+                    }
+                }
+            }
+
+            CheckChoiceField("wall", isPanel: true, isTile: false);
+            CheckChoiceField("floor", isPanel: false, isTile: true);
+            CheckChoiceField("ceiling", isPanel: false, isTile: true);
+
+            foreach (string uprightField in new[] { "corner", "edge", "pillar" })
+            {
+                if (json.TryGetProperty(uprightField, out JsonElement upEl) && CheckPieceRef(upEl.GetString()!, $"$.{uprightField}") is { Rows.Count: 0 } upright)
+                {
+                    Problem($"$.{uprightField}", $"A {uprightField} stands from floor to ceiling, and '{upright.Id}' is {upright.Height} voxels high. Give it \"repeat\": {{ \"rows\": [first, last] }}.");
+                }
+            }
+
+            foreach (string bandField in new[] { "base", "top" })
+            {
+                if (json.TryGetProperty(bandField, out JsonElement bandEl))
+                {
+                    CheckPieceRef(bandEl.GetString()!, $"$.{bandField}");
+                }
+            }
+
+            if (json.TryGetProperty("door", out JsonElement doorEl))
+            {
+                if (doorEl.TryGetProperty("frame", out JsonElement frameEl) && CheckPieceRef(frameEl.GetString()!, "$.door.frame") is VoxelPiece frame)
+                {
+                    CheckFrame(frame, "$.door.frame", Problem);
+                }
+
+                if (doorEl.TryGetProperty("lip", out JsonElement lipEl))
+                {
+                    CheckPieceRef(lipEl.GetString()!, "$.door.lip");
+                }
+
+                if (doorEl.TryGetProperty("leaf", out JsonElement leafEl))
+                {
+                    CheckPieceRef(leafEl.GetString()!, "$.door.leaf");
+                }
+            }
+
+            if (json.TryGetProperty("lamp", out JsonElement lampEl) && CheckPieceRef(lampEl.GetProperty("piece").GetString()!, "$.lamp.piece") is VoxelPiece lampPiece)
+            {
+                if (lampPiece.Width != kit.Resolution || lampPiece.Height != kit.Resolution)
+                {
+                    Problem("$.lamp.piece", $"A ceiling lamp tile covers one cell, {kit.Resolution} by {kit.Resolution} voxels, and '{lampPiece.Id}' is {lampPiece.Width} by {lampPiece.Height}.");
+                }
+            }
         }
     }
 
@@ -532,6 +907,25 @@ public sealed class VoxelKitDomain : ITalesDomain
                 Named(style.Value, $"$.styles.{style.Name}");
             }
 
+            if (kit.Json.TryGetProperty("themes", out JsonElement themesEl))
+            {
+                foreach (JsonProperty theme in themesEl.EnumerateObject())
+                {
+                    if (!theme.Value.TryGetProperty("surfaces", out JsonElement themeSurf))
+                    {
+                        continue;
+                    }
+
+                    foreach (string field in new[] { "walls", "floors", "ceilings", "doors" })
+                    {
+                        if (themeSurf.TryGetProperty(field, out JsonElement sVal) && !surfaces.Contains(sVal.GetString()!))
+                        {
+                            Problem($"$.themes.{theme.Name}.surfaces.{field}", $"'{sVal.GetString()}' is not a surface of {set.QualifiedId}, which has {Listed(surfaces)}.");
+                        }
+                    }
+                }
+            }
+
             foreach (JsonProperty piece in kit.Json.GetProperty("pieces").EnumerateObject())
             {
                 foreach (JsonProperty mark in piece.Value.GetProperty("legend").EnumerateObject())
@@ -552,11 +946,58 @@ public sealed class VoxelKitDomain : ITalesDomain
     }
 
     /// <summary>
-    /// Checks that an area whose <c>voxels</c> block is otherwise sound can wear the kit it names: the styles exist, its
-    /// voxels are fine enough and its walls thick enough, and nothing stands in the way of who walks there.
+    /// Checks that an area whose <c>voxels</c> block is otherwise sound can wear the kit(s), themes, or tileset(s) it names:
+    /// the styles/themes exist, its voxels are fine enough and its walls thick enough, and nothing stands in the way of who walks there.
     /// </summary>
-    public static void CheckArea(Definition area, JsonElement voxels, AreaMap map, Definition surfaceSet, Definition? kitDefinition, Action<string, string> problem)
+    public static void CheckArea(IDefinitionLookup definitions, Definition area, JsonElement voxels, AreaMap map, Definition surfaceSet, Action<string, string> problem)
     {
+        bool sound = true;
+        void Problem(string path, string message)
+        {
+            sound = false;
+            problem(path, message);
+        }
+
+        if (voxels.TryGetProperty("kit", out _) && voxels.TryGetProperty("kits", out _))
+        {
+            Problem("$.voxels.kits", "Give either \"kit\" or \"kits\", not both.");
+            return;
+        }
+
+        if (voxels.TryGetProperty("kits", out JsonElement kitsArr) && kitsArr.GetArrayLength() == 0)
+        {
+            Problem("$.voxels.kits", "List at least one voxel_kit in \"kits\", or omit it.");
+            return;
+        }
+
+        // Verify all tileset surfaces exist in the area's surface_set.
+        HashSet<string> areaSurfaces = SurfacesOf(surfaceSet);
+        foreach ((string tsPath, Definition tsDef) in VoxelAreaResolver.TilesetsOf(definitions, area))
+        {
+            VoxelTileset ts = VoxelTileset.Read(definitions, tsDef);
+            foreach ((string role, string? surf) in new[] { ("wall", ts.WallSurface), ("floor", ts.FloorSurface), ("ceiling", ts.CeilingSurface), ("door", ts.DoorSurface), ("jamb", ts.JambSurface), ("inside", ts.InsideSurface) })
+            {
+                if (surf is not null && !areaSurfaces.Contains(surf))
+                {
+                    Problem(tsPath, $"Tileset {tsDef.QualifiedId} uses surface '{surf}' for {role}, which is not in {surfaceSet.QualifiedId} ({Listed(areaSurfaces)}).");
+                }
+            }
+        }
+
+        List<(string Path, Definition Kit)> kitDefs = VoxelAreaResolver.KitDefinitionsOf(definitions, area);
+        if (kitDefs.Count > 1)
+        {
+            int expectedRes = VoxelKit.Read(kitDefs[0].Kit).Resolution;
+            for (int i = 1; i < kitDefs.Count; i++)
+            {
+                int actualRes = VoxelKit.Read(kitDefs[i].Kit).Resolution;
+                if (actualRes != expectedRes)
+                {
+                    Problem(kitDefs[i].Path, $"Voxel kit {kitDefs[i].Kit.QualifiedId} has resolution {actualRes}, which does not match {kitDefs[0].Kit.QualifiedId} (resolution {expectedRes}). Kits composed in one area must share one resolution.");
+                }
+            }
+        }
+
         List<(string Path, string Style)> worn = [];
         if (voxels.TryGetProperty("style", out JsonElement areaStyle))
         {
@@ -574,50 +1015,116 @@ public sealed class VoxelKitDomain : ITalesDomain
             }
         }
 
-        if (kitDefinition is null)
+        List<(string Path, string? Theme, string? Role, bool IsSolid)> themed = [];
+        string? areaTheme = voxels.TryGetProperty("theme", out JsonElement areaThemeEl) ? areaThemeEl.GetString() : null;
+        string? areaRole = voxels.TryGetProperty("role", out JsonElement areaRoleEl) ? areaRoleEl.GetString() : null;
+        if (areaTheme is not null || areaRole is not null)
+        {
+            themed.Add((areaTheme is not null ? "$.voxels.theme" : "$.voxels.role", areaTheme, areaRole, false));
+        }
+
+        if (voxels.TryGetProperty("profiles", out JsonElement profThemes))
+        {
+            foreach (JsonProperty profile in profThemes.EnumerateObject())
+            {
+                string? pTheme = profile.Value.TryGetProperty("theme", out JsonElement ptEl) ? ptEl.GetString() : null;
+                string? pRole = profile.Value.TryGetProperty("role", out JsonElement prEl) ? prEl.GetString() : null;
+                if (pTheme is not null || pRole is not null)
+                {
+                    bool solid = profile.Value.TryGetProperty("shape", out JsonElement shEl) && shEl.GetString() == "solid";
+                    themed.Add(($"$.voxels.profiles['{profile.Name}'].{(pTheme is not null ? "theme" : "role")}", pTheme ?? areaTheme, pRole ?? (pTheme is not null ? null : areaRole), solid));
+                }
+            }
+        }
+
+        VoxelKit? kit = sound ? VoxelAreaResolver.EffectiveKitOf(definitions, area) : null;
+        if (kit is null)
         {
             foreach ((string path, string _) in worn)
             {
-                problem(path, "A style belongs to a voxel kit. Name the kit in \"voxels.kit\".");
+                Problem(path, "A style belongs to a voxel kit. Name the kit in \"voxels.kit\" or \"voxels.kits\".");
+            }
+
+            foreach ((string path, string? _, string? _, bool _) in themed)
+            {
+                Problem(path, "A theme belongs to a voxel kit. Name the kit in \"voxels.kit\" or \"voxels.kits\".");
             }
 
             if (voxels.TryGetProperty("pieces", out _))
             {
-                problem("$.voxels.pieces", "These are pieces of a voxel kit. Name the kit in \"voxels.kit\".");
+                Problem("$.voxels.pieces", "These are pieces of a voxel kit. Name the kit in \"voxels.kit\" or \"voxels.kits\".");
             }
 
             return;
         }
 
-        VoxelKit kit = VoxelKit.Read(kitDefinition);
-        bool sound = true;
-        void Problem(string path, string message)
-        {
-            sound = false;
-            problem(path, message);
-        }
-
+        string kitLabel = kitDefs.Count == 1 ? kitDefs[0].Kit.QualifiedId : string.Join(", ", kitDefs.Select(k => k.Kit.QualifiedId));
         foreach ((string path, string style) in worn.Where(entry => !kit.Styles.ContainsKey(entry.Style)))
         {
-            Problem(path, $"'{style}' is not a style of {kitDefinition.QualifiedId}, which has {Listed(kit.Styles.Keys)}.");
+            Problem(path, $"'{style}' is not a style of {kitLabel}, which has {Listed(kit.Styles.Keys)}.");
         }
 
-        int resolution = Integer(voxels, "resolution", 8) * Math.Max(1, Integer(voxels, "detail", 1));
+        foreach ((string path, string? themeName, string? roleName, bool isSolid) in themed)
+        {
+            if (themeName is null)
+            {
+                Problem(path, "\"role\" requires \"theme\" on this profile or on \"voxels\".");
+                continue;
+            }
+
+            if (!kit.Themes.TryGetValue(themeName, out VoxelTheme? theme))
+            {
+                Problem(path, $"'{themeName}' is not a theme of {kitLabel}{(kit.Themes.Count == 0 ? ", which defines no themes" : $", which has {Listed(kit.Themes.Keys)}")}.");
+                continue;
+            }
+
+            foreach ((string field, string? surf) in new[] { ("walls", theme.Surfaces.Walls), ("floors", theme.Surfaces.Floors), ("ceilings", theme.Surfaces.Ceilings), ("doors", theme.Surfaces.Doors) })
+            {
+                if (surf is not null && !areaSurfaces.Contains(surf))
+                {
+                    Problem(path, $"Theme '{themeName}' uses surface '{surf}' for {field}, which is not in {surfaceSet.QualifiedId} ({Listed(areaSurfaces)}).");
+                }
+            }
+
+            if (roleName is not null && !theme.Roles.ContainsKey(roleName))
+            {
+                Problem(path, $"Role '{roleName}' is not defined on theme '{themeName}', which has {Listed(theme.Roles.Keys)}.");
+                continue;
+            }
+
+            if (theme.StyleForRole(roleName, isSolid) is string resolvedStyle)
+            {
+                worn.Add((path, resolvedStyle));
+            }
+        }
+
+        foreach ((string tsPath, Definition tsDef) in VoxelAreaResolver.TilesetsOf(definitions, area))
+        {
+            VoxelTileset ts = VoxelTileset.Read(definitions, tsDef);
+            if (ts.HasKitStyle && kit.Styles.ContainsKey(ts.StyleId))
+            {
+                worn.Add((tsPath, ts.StyleId));
+            }
+        }
+
+        VoxelTileset? defaultTs = definitions.TryReferenceValue(area, "$.voxels.tileset") is Definition dts ? VoxelTileset.Read(definitions, dts) : null;
+        int resolution = Integer(voxels, "resolution", defaultTs?.Resolution ?? 8) * Math.Max(1, Integer(voxels, "detail", 1));
         if (resolution % kit.Resolution != 0)
         {
-            Problem("$.voxels.kit", $"The pieces of {kitDefinition.QualifiedId} are drawn at {kit.Resolution} voxels to a cell, and this area has {resolution} (resolution times detail). It needs {kit.Resolution} or a whole multiple of it.");
+            string resPath = kitDefs.Count > 0 ? kitDefs[0].Path : "$.voxels.tileset";
+            Problem(resPath, $"The pieces of {kitLabel} are drawn at {kit.Resolution} voxels to a cell, and this area has {resolution} (resolution times detail). It needs {kit.Resolution} or a whole multiple of it.");
         }
 
-        CheckPlaced(voxels, map, kit, kitDefinition, Problem);
+        CheckPlaced(voxels, map, kit, kitLabel, Problem);
         if (!sound)
         {
             return;
         }
 
-        AreaVoxels read = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
+        AreaVoxels read = AreaVoxels.Read(definitions, area, map.Width, map.Height);
         bool sky = area.Json.TryGetProperty("sky", out _);
         VoxelDressing dressing = VoxelDressing.Of(read, map, kit, sky, area.QualifiedId);
-        CheckHeadroom(area, read, dressing, style => worn.First(entry => entry.Style == style).Path, Problem);
+        CheckHeadroom(area, read, dressing, style => worn.FirstOrDefault(entry => entry.Style == style).Path ?? "$.voxels", Problem);
         foreach (((JsonElement _, string path), VoxelPlacedPiece placed) in Each(voxels, "pieces", "$.voxels").Zip(read.Pieces))
         {
             VoxelPiece piece = kit.Pieces[placed.Piece];
@@ -711,15 +1218,20 @@ public sealed class VoxelKitDomain : ITalesDomain
 
     private static IEnumerable<PlaceLightDef> PieceLightsOf(CampaignRunner runner, Definition area)
     {
-        if (!area.Json.TryGetProperty("voxels", out JsonElement voxels) || !voxels.TryGetProperty("kit", out _))
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            yield break;
+        }
+
+        VoxelDressing? dressing = VoxelDressing.Read(runner.Rules, runner.State, area);
+        if (dressing is null)
         {
             yield break;
         }
 
         AreaMap written = runner.Grid.Map(area);
         AreaMap map = runner.Grid.PlayerMap(area);
-        VoxelDressing dressing = VoxelDressing.Read(runner.Rules, runner.State, area)!;
-        Definition kit = runner.Rules.Reference(area, "$.voxels.kit");
+        Definition? fallbackKit = VoxelAreaResolver.KitDefinitionsOf(runner.Rules, area).FirstOrDefault().Kit;
         Dictionary<(int X, int Y, int Z), string?>? cuts = runner.State.Features.VoxelEdits.GetValueOrDefault(area.QualifiedId);
         Dictionary<(int X, int Y, int Z), string?>? falls = runner.State.Features.VoxelFalls.GetValueOrDefault(area.QualifiedId);
         double cell = dressing.Voxels.Resolution;
@@ -740,7 +1252,7 @@ public sealed class VoxelKitDomain : ITalesDomain
                 light.MinIntensity,
                 light.Beam with { Aim = new SpatialVec3(lamp.Aim.X, lamp.Aim.Z, lamp.Aim.Y) })
             {
-                WhenOf = kit,
+                WhenOf = light.Source ?? fallbackKit,
                 Gone = IsShotOut(lamp, cuts, falls)
                     || (lamp.Wall is (int x, int y, Facing side) && VoxelDressing.IsChanged(map, written, x, y, side)),
             };
@@ -813,20 +1325,26 @@ public sealed class VoxelKitDomain : ITalesDomain
             return null;
         }
 
-        Definition kitDefinition = rules.Reference(area, "$.voxels.kit");
-        VoxelKit kit = VoxelKit.Read(kitDefinition);
+        VoxelKit? kit = VoxelAreaResolver.EffectiveKitOf(rules, area);
+        if (kit is null)
+        {
+            return $"'{area.QualifiedId}' has no voxel kit.";
+        }
+
+        List<(string Path, Definition Kit)> kitDefs = VoxelAreaResolver.KitDefinitionsOf(rules, area);
+        string kitLabel = kitDefs.Count == 1 ? kitDefs[0].Kit.QualifiedId : string.Join(", ", kitDefs.Select(k => k.Kit.QualifiedId));
         if (!kit.Pieces.TryGetValue(piece, out VoxelPiece? drawn))
         {
-            return $"'{piece}' is not a piece of {kitDefinition.QualifiedId}, which has {Listed(kit.Pieces.Keys)}.";
+            return $"'{piece}' is not a piece of {kitLabel}, which has {Listed(kit.Pieces.Keys)}.";
         }
 
         VoxelDressing dressing = VoxelDressing.Read(rules, area)!;
         VoxelPlacedPiece placed = dressing.Voxels.Pieces.First(one => one.Id == id);
         return dressing.NoRoomFor(placed, drawn)?.Why
-            ?? Against(area, dressing.Voxels, dressing, rules.Reference(area, "$.voxels.surfaces"), [drawn], StyleAt(dressing, placed, kit)).FirstOrDefault();
+            ?? Against(area, dressing.Voxels, dressing, VoxelAreaResolver.SurfaceSetOf(rules, area)!, [drawn], StyleAt(dressing, placed, kit)).FirstOrDefault();
     }
 
-    private static void CheckPlaced(JsonElement voxels, AreaMap map, VoxelKit kit, Definition kitDefinition, Action<string, string> problem)
+    private static void CheckPlaced(JsonElement voxels, AreaMap map, VoxelKit kit, string kitLabel, Action<string, string> problem)
     {
         HashSet<string> ids = new(StringComparer.Ordinal);
         foreach ((JsonElement placed, string path) in Each(voxels, "pieces", "$.voxels"))
@@ -839,7 +1357,7 @@ public sealed class VoxelKitDomain : ITalesDomain
             string piece = placed.GetProperty("piece").GetString()!;
             if (!kit.Pieces.TryGetValue(piece, out VoxelPiece? drawn))
             {
-                problem($"{path}.piece", $"'{piece}' is not a piece of {kitDefinition.QualifiedId}, which has {Listed(kit.Pieces.Keys)}.");
+                problem($"{path}.piece", $"'{piece}' is not a piece of {kitLabel}, which has {Listed(kit.Pieces.Keys)}.");
             }
             else if (placed.TryGetProperty("on_break", out _) && !drawn.Materials.Any())
             {

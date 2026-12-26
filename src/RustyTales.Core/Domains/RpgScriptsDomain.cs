@@ -1079,7 +1079,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
 
         HashSet<string>? validSurfaces = null;
         if (area.Json.TryGetProperty("voxels", out _)
-            && campaign.Rules.TryReference(area, "$.voxels.surfaces") is Definition surfaceSet
+            && VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area) is Definition surfaceSet
             && surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfacesEl)
             && surfacesEl.ValueKind == JsonValueKind.Object)
         {

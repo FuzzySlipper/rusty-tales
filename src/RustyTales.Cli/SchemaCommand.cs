@@ -799,6 +799,7 @@ internal static class SchemaCommand
             {
                 ObjectKind obj => obj.Fields,
                 TextOrObjectKind obj => obj.Fields,
+                TextOrListKind { Item: ObjectKind obj } => obj.Fields,
                 ListKind { Item: ObjectKind obj } => obj.Fields,
                 MapKind { Value: ObjectKind obj } => obj.Fields,
                 _ => null,
@@ -816,6 +817,7 @@ internal static class SchemaCommand
         {
             ObjectKind obj => obj.Fields,
             TextOrObjectKind obj => obj.Fields,
+            TextOrListKind { Item: ObjectKind obj } => obj.Fields,
             ListKind { Item: ObjectKind obj } => obj.Fields,
             MapKind { Value: ObjectKind obj } => obj.Fields,
             _ => null,

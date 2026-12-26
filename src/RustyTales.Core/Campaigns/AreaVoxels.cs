@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -220,6 +221,12 @@ public sealed class AreaVoxels
     /// <summary>The kit whose styles dress the area, as it is written, or null for plain walls.</summary>
     public string? Kit { get; private init; }
 
+    /// <summary>Whether the area is dressed by any voxel kit, kit composition, or kit-backed voxel tileset.</summary>
+    public bool HasKit { get; private init; }
+
+    /// <summary>Optional default doorway jamb surface supplied by the area's <c>voxel_tileset</c>.</summary>
+    public string? DefaultJambSurface { get; private init; }
+
     /// <summary>The kit's pieces the area puts on its walls itself.</summary>
     public IReadOnlyList<VoxelPlacedPiece> Pieces { get; private init; } = [];
 
@@ -310,27 +317,56 @@ public sealed class AreaVoxels
     {
         // An area is asked for by one or two surface sets and its one size, so its readings stay with its definition.
         ConcurrentDictionary<(string, int, int), AreaVoxels> read = Readings.GetValue(area, static _ => new());
-        return read.GetOrAdd((surfacesId, width, height), static (key, from) => Parse(from, key.Item1, key.Item2, key.Item3), area);
+        return read.GetOrAdd((surfacesId, width, height), static (key, from) => Parse(from, key.Item1, key.Item2, key.Item3, null), area);
+    }
+
+    /// <summary>Reads <paramref name="area"/>'s checked <c>voxels</c> block using <paramref name="definitions"/> to resolve <c>tileset</c>, <c>tilesets</c>, <c>kits</c>, and named <c>themes</c>.</summary>
+    public static AreaVoxels Read(IDefinitionLookup definitions, Definition area, int width, int height)
+    {
+        Definition surfaceSet = VoxelAreaResolver.SurfaceSetOf(definitions, area)!;
+        ConcurrentDictionary<(string, int, int), AreaVoxels> read = ResolvedReadings.GetValue(area, static _ => new());
+        return read.GetOrAdd(
+            (surfaceSet.QualifiedId, width, height),
+            static (key, state) => Parse(state.Area, key.Item1, key.Item2, key.Item3, state.Definitions),
+            (Area: area, Definitions: definitions));
     }
 
     private static readonly ConditionalWeakTable<Definition, ConcurrentDictionary<(string, int, int), AreaVoxels>> Readings = [];
 
-    private static AreaVoxels Parse(Definition area, string surfacesId, int width, int height)
+    private static readonly ConditionalWeakTable<Definition, ConcurrentDictionary<(string, int, int), AreaVoxels>> ResolvedReadings = [];
+
+    private static AreaVoxels Parse(Definition area, string surfacesId, int width, int height, IDefinitionLookup? definitions)
     {
         JsonElement voxels = area.Json.GetProperty("voxels");
+        VoxelKit? kit = definitions is not null ? VoxelAreaResolver.EffectiveKitOf(definitions, area) : null;
+        VoxelTileset? defaultTileset = definitions is not null && definitions.TryReferenceValue(area, "$.voxels.tileset") is Definition tsDef
+            ? VoxelTileset.Read(definitions, tsDef)
+            : null;
+        Definition? surfaceSetDef = definitions is not null ? VoxelAreaResolver.SurfaceSetOf(definitions, area) : null;
+        string? firstSurface = surfaceSetDef is not null && surfaceSetDef.Json.TryGetProperty("surfaces", out JsonElement setSurfaces)
+            ? setSurfaces.EnumerateObject().Select(entry => entry.Name).FirstOrDefault()
+            : null;
+
         // Heights are authored in voxels of the authored resolution; detail only
         // splits those voxels, so everything below is counted in the finer ones.
-        int authoredResolution = Integer(voxels, "resolution", 8);
+        int authoredResolution = Integer(voxels, "resolution", defaultTileset?.Resolution ?? 8);
         int detail = Math.Max(1, Integer(voxels, "detail", 1));
         int resolution = authoredResolution * detail;
-        double cellSize = Number(voxels, "cell_size", 3);
-        int authoredCeiling = Integer(voxels, "ceiling", authoredResolution);
+        double cellSize = Number(voxels, "cell_size", defaultTileset?.CellSize ?? 3);
+        int authoredCeiling = Integer(voxels, "ceiling", defaultTileset is not null
+            ? Math.Max(1, (int)Math.Round(defaultTileset.Height * authoredResolution / cellSize))
+            : authoredResolution);
         int ceiling = authoredCeiling * detail;
-        string wall = voxels.GetProperty("walls").GetString()!;
-        string floor = voxels.GetProperty("floors").GetString()!;
-        string ceilingSurface = Text(voxels, "ceilings") ?? wall;
-        string door = Text(voxels, "doors") ?? wall;
-        string doorMotion = Text(voxels, "door_motion") ?? "swing";
+
+        string? areaThemeName = Text(voxels, "theme");
+        string? areaRole = Text(voxels, "role");
+        VoxelTheme? areaTheme = areaThemeName is not null && kit is not null ? kit.Themes.GetValueOrDefault(areaThemeName) : null;
+
+        string wall = Text(voxels, "walls") ?? areaTheme?.Surfaces.Walls ?? defaultTileset?.WallSurface ?? firstSurface ?? "";
+        string floor = Text(voxels, "floors") ?? areaTheme?.Surfaces.Floors ?? defaultTileset?.FloorSurface ?? wall;
+        string ceilingSurface = Text(voxels, "ceilings") ?? areaTheme?.Surfaces.Ceilings ?? defaultTileset?.CeilingSurface ?? wall;
+        string door = Text(voxels, "doors") ?? areaTheme?.Surfaces.Doors ?? defaultTileset?.DoorSurface ?? wall;
+        string doorMotion = Text(voxels, "door_motion") ?? defaultTileset?.DoorMotion ?? "swing";
         string surfaceMode = Text(voxels, "surface_mode") ?? "greedy_cubes";
         float vertexOcclusion = (float)Math.Clamp(Number(voxels, "vertex_occlusion", 0), 0, 1);
         List<VoxelDensityBrush> brushes = [];
@@ -342,14 +378,49 @@ public sealed class AreaVoxels
             }
         }
 
-        VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface) { Style = Text(voxels, "style") };
+        string? basicStyle = Text(voxels, "style")
+            ?? areaTheme?.StyleForRole(areaRole)
+            ?? (defaultTileset is { HasKitStyle: true } ? defaultTileset.StyleId : null);
+        VoxelProfile basic = new(VoxelShape.Open, 0, ceiling, Facing.North, 0, VoxelCorner.NorthEast, wall, floor, ceilingSurface) { Style = basicStyle };
 
         Dictionary<char, VoxelProfile> profiles = [];
+        if (definitions is not null && voxels.TryGetProperty("tilesets", out JsonElement tilesetsMap))
+        {
+            foreach (JsonProperty entry in tilesetsMap.EnumerateObject())
+            {
+                if (entry.Name.Length == 1 && definitions.TryReferenceValue(area, $"$.voxels.tilesets.{entry.Name}") is Definition glyphTsDef)
+                {
+                    VoxelTileset glyphTs = VoxelTileset.Read(definitions, glyphTsDef);
+                    int glyphCeil = glyphTs.HasExplicitHeight
+                        ? Math.Max(1, (int)Math.Round(glyphTs.Height * authoredResolution / cellSize)) * detail
+                        : basic.Ceiling;
+                    profiles[entry.Name[0]] = new VoxelProfile(
+                        VoxelShape.Open,
+                        basic.Floor,
+                        glyphCeil,
+                        Facing.North,
+                        0,
+                        VoxelCorner.NorthEast,
+                        glyphTs.WallSurface ?? basic.WallSurface,
+                        glyphTs.FloorSurface ?? basic.FloorSurface,
+                        glyphTs.CeilingSurface ?? basic.CeilingSurface)
+                    {
+                        Style = glyphTs.HasKitStyle ? glyphTs.StyleId : basic.Style,
+                    };
+                }
+            }
+        }
+
         if (voxels.TryGetProperty("profiles", out JsonElement authored))
         {
             foreach (JsonProperty profile in authored.EnumerateObject())
             {
-                profiles[profile.Name[0]] = Profile(profile.Value, basic, detail);
+                VoxelTileset? profileTileset = definitions is not null
+                    && profile.Value.TryGetProperty("tileset", out _)
+                    && definitions.TryReferenceValue(area, $"$.voxels.profiles.{profile.Name}.tileset") is Definition profTsDef
+                        ? VoxelTileset.Read(definitions, profTsDef)
+                        : null;
+                profiles[profile.Name[0]] = Profile(profile.Value, basic, detail, authoredResolution, cellSize, kit, areaTheme, areaRole, profileTileset);
             }
         }
 
@@ -366,14 +437,23 @@ public sealed class AreaVoxels
             }
         }
 
+        int defaultThickness = defaultTileset?.WallThickness ?? 1;
+        int defaultDoorHeight = defaultTileset is not null
+            ? Math.Clamp(defaultTileset.DoorHeightVoxels, 1, authoredCeiling)
+            : Math.Max(1, authoredCeiling * 3 / 4);
+        string? kitText = Text(voxels, "kit");
+        bool hasKit = kitText is not null
+            || (voxels.TryGetProperty("kits", out JsonElement kitsArr) && kitsArr.ValueKind == JsonValueKind.Array && kitsArr.GetArrayLength() > 0)
+            || kit is not null;
+
         return new AreaVoxels(
             surfacesId,
             resolution,
             detail,
             cellSize,
             Number(voxels, "eye_height", cellSize * 0.5),
-            Integer(voxels, "wall_thickness", 1) * detail,
-            Integer(voxels, "door_height", Math.Max(1, authoredCeiling * 3 / 4)) * detail,
+            Integer(voxels, "wall_thickness", defaultThickness) * detail,
+            Integer(voxels, "door_height", defaultDoorHeight) * detail,
             door,
             doorMotion,
             surfaceMode,
@@ -383,8 +463,10 @@ public sealed class AreaVoxels
             ReadProps(voxels),
             cells)
         {
-            InsideSurface = Text(voxels, "inside"),
-            Kit = Text(voxels, "kit"),
+            InsideSurface = Text(voxels, "inside") ?? defaultTileset?.InsideSurface,
+            DefaultJambSurface = defaultTileset?.JambSurface,
+            Kit = kitText,
+            HasKit = hasKit,
             Pieces = ReadPieces(voxels),
         };
     }
@@ -519,7 +601,16 @@ public sealed class AreaVoxels
             strength);
     }
 
-    private static VoxelProfile Profile(JsonElement json, VoxelProfile basic, int detail)
+    private static VoxelProfile Profile(
+        JsonElement json,
+        VoxelProfile basic,
+        int detail,
+        int authoredResolution,
+        double cellSize,
+        VoxelKit? kit,
+        VoxelTheme? areaTheme,
+        string? areaRole,
+        VoxelTileset? profileTileset)
     {
         VoxelShape shape = json.TryGetProperty("shape", out JsonElement shapeJson)
             ? (VoxelShape)ShapeNames.ToList().IndexOf(shapeJson.GetString()!)
@@ -533,19 +624,49 @@ public sealed class AreaVoxels
         VoxelCorner open = json.TryGetProperty("open", out JsonElement openJson)
             ? (VoxelCorner)CornerNames.ToList().IndexOf(openJson.GetString()!)
             : VoxelCorner.NorthEast;
+
+        string? profileThemeName = Text(json, "theme");
+        string? profileRole = Text(json, "role");
+        VoxelTheme? profileTheme = profileThemeName is not null && kit is not null
+            ? kit.Themes.GetValueOrDefault(profileThemeName)
+            : (profileRole is not null ? areaTheme : null);
+
+        string? style = Text(json, "style");
+        if (style is null)
+        {
+            if (profileTheme is not null)
+            {
+                style = profileTheme.StyleForRole(profileRole ?? (shape == VoxelShape.Solid ? null : areaRole), shape == VoxelShape.Solid);
+            }
+            else if (profileTileset is { HasKitStyle: true })
+            {
+                style = profileTileset.StyleId;
+            }
+            else if (shape != VoxelShape.Solid)
+            {
+                style = basic.Style;
+            }
+        }
+
+        int ceiling = json.TryGetProperty("ceiling", out JsonElement ceilingEl)
+            ? ceilingEl.GetInt32() * detail
+            : profileTileset is { HasExplicitHeight: true }
+                ? Math.Max(1, (int)Math.Round(profileTileset.Height * authoredResolution / cellSize)) * detail
+                : basic.Ceiling;
+
         return new VoxelProfile(
             shape,
             json.TryGetProperty("floor", out JsonElement floor) ? floor.GetInt32() * detail : basic.Floor,
-            json.TryGetProperty("ceiling", out JsonElement ceiling) ? ceiling.GetInt32() * detail : basic.Ceiling,
+            ceiling,
             rises,
             Integer(json, "rise", 0) * detail,
             open,
-            Text(json, "walls") ?? basic.WallSurface,
-            Text(json, "floors") ?? basic.FloorSurface,
-            Text(json, "ceilings") ?? basic.CeilingSurface)
+            Text(json, "walls") ?? profileTheme?.Surfaces.Walls ?? profileTileset?.WallSurface ?? basic.WallSurface,
+            Text(json, "floors") ?? profileTheme?.Surfaces.Floors ?? profileTileset?.FloorSurface ?? basic.FloorSurface,
+            Text(json, "ceilings") ?? profileTheme?.Surfaces.Ceilings ?? profileTileset?.CeilingSurface ?? basic.CeilingSurface)
         {
-            // Rock wears the rooms' style unless it names its own.
-            Style = Text(json, "style") ?? (shape == VoxelShape.Solid ? null : basic.Style),
+            // Rock wears the rooms' style unless it names its own (or its own theme/tileset).
+            Style = style,
         };
     }
 

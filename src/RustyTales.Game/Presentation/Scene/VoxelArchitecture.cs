@@ -279,7 +279,7 @@ public static class VoxelArchitecture
     /// Resolves per-doorway jamb surface overrides (from <c>area.doors[].jamb_surface</c> plus runtime
     /// <see cref="FeatureState.DoorSurfaceOverrides"/>) for visible doorways in <paramref name="area"/>.
     /// </summary>
-    public static Dictionary<AreaEdge, string> DoorJambSurfacesOf(AreaMap playerMap, AreaMap authored, Definition area, CampaignState state)
+    public static Dictionary<AreaEdge, string> DoorJambSurfacesOf(AreaMap playerMap, AreaMap authored, Definition area, CampaignState state, string? defaultJambSurface = null)
     {
         Dictionary<string, AuthoredDoorMeta> metaByEdge = ReadAuthoredDoorMeta(area, state);
         Dictionary<string, DoorSurfaceOverride> runtimeOverrides = state.Features.DoorSurfaceOverrides;
@@ -311,7 +311,7 @@ public static class VoxelArchitecture
             }
 
             metaByEdge.TryGetValue(edgeKey, out AuthoredDoorMeta? meta);
-            string? jamb = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, meta?.Id, edgeKey, meta?.JambSurface, isJamb: true);
+            string? jamb = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, meta?.Id, edgeKey, meta?.JambSurface ?? defaultJambSurface, isJamb: true);
             if (!string.IsNullOrWhiteSpace(jamb))
             {
                 result[canonical] = jamb;

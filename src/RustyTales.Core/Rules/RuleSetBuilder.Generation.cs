@@ -877,7 +877,7 @@ public sealed partial class RuleSetBuilder
                     CheckProfileKey("$.emit.voxels.solid_profile", spEl.GetString()!);
                 }
 
-                CheckEmittedVoxelThings(generator, emitVoxels, emitAreaEl.GetProperty("voxels"));
+                CheckEmittedVoxelThings(generator, emitVoxels, emitAreaEl.GetProperty("voxels"), terrains);
 
                 foreach (string chField in new[] { "floor_channel", "ceiling_channel" })
                 {
@@ -931,8 +931,8 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>Checks the props and wall pieces that features put into an emitted voxel area, whose own block is <paramref name="area"/>.</summary>
-    private void CheckEmittedVoxelThings(Definition generator, JsonElement emitted, JsonElement area)
+    /// <summary>Checks the props, wall pieces, and theme/role mappings that features or rooms put into an emitted voxel area, whose own block is <paramref name="area"/>.</summary>
+    private void CheckEmittedVoxelThings(Definition generator, JsonElement emitted, JsonElement area, Dictionary<string, bool> terrains)
     {
         const string At = "$.emit.voxels";
         HashSet<string> things = new(StringComparer.Ordinal);
@@ -958,23 +958,25 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        List<(string Path, Definition Kit)> kitDefs = Campaigns.VoxelAreaResolver.KitDefinitionsOf(_rules, generator, "$.emit.area.voxels");
+        Campaigns.VoxelKit? composedKit = Campaigns.VoxelAreaResolver.EffectiveKitOf(_rules, generator, "$.emit.area.voxels");
+        string kitLabel = kitDefs.Count == 1 ? kitDefs[0].Kit.QualifiedId : string.Join(", ", kitDefs.Select(k => k.Kit.QualifiedId));
+
         if (emitted.TryGetProperty("feature_pieces", out JsonElement pieces))
         {
-            Definition? kit = _rules.References.GetValueOrDefault((generator, "$.emit.area.voxels.kit"));
-            if (kit is null)
+            if (composedKit is null)
             {
                 Error(generator, "generator.emit", $"{At}.feature_pieces", "These are pieces of a voxel kit. Name the kit in emit.area.voxels.kit.");
             }
 
-            List<string> known = kit?.Json.GetProperty("pieces").EnumerateObject().Select(piece => piece.Name).ToList() ?? [];
             foreach (JsonProperty entry in pieces.EnumerateObject())
             {
                 things.Add(entry.Name);
                 CheckFeatureName(generator, $"{At}.feature_pieces.{entry.Name}", entry.Name);
                 string piece = entry.Value.GetProperty("piece").GetString()!;
-                if (kit is not null && !known.Contains(piece, StringComparer.Ordinal))
+                if (composedKit is not null && !composedKit.Pieces.ContainsKey(piece))
                 {
-                    Error(generator, "generator.emit", $"{At}.feature_pieces.{entry.Name}.piece", $"'{piece}' is not a piece of {kit.QualifiedId}, which has {string.Join(", ", known.Order(StringComparer.Ordinal))}.");
+                    Error(generator, "generator.emit", $"{At}.feature_pieces.{entry.Name}.piece", $"'{piece}' is not a piece of {kitLabel}, which has {string.Join(", ", composedKit.Pieces.Keys.Order(StringComparer.Ordinal))}.");
                 }
             }
         }
@@ -984,6 +986,63 @@ public sealed partial class RuleSetBuilder
             foreach (JsonProperty entry in breaks.EnumerateObject().Where(entry => !things.Contains(entry.Name)))
             {
                 Error(generator, "generator.emit", $"{At}.feature_breaks.{entry.Name}", $"Neither feature_props nor feature_pieces has anything for '{entry.Name}' that could break.");
+            }
+        }
+
+        void CheckThemeRef(string path, string themeName)
+        {
+            if (composedKit is null)
+            {
+                Error(generator, "generator.emit", path, "Named themes require emit.area.voxels.kit or emit.area.voxels.kits.");
+            }
+            else if (!composedKit.Themes.ContainsKey(themeName))
+            {
+                Error(generator, "generator.emit", path, $"'{themeName}' is not a theme of {kitLabel}{(composedKit.Themes.Count == 0 ? ", which defines no themes" : $" ({string.Join(", ", composedKit.Themes.Keys.Order(StringComparer.Ordinal))})")}.");
+            }
+        }
+
+        if (emitted.TryGetProperty("tag_themes", out JsonElement tagThemes))
+        {
+            foreach (JsonProperty entry in tagThemes.EnumerateObject())
+            {
+                if (!DefinitionIds.IsValid(entry.Name))
+                {
+                    Error(generator, "generator.emit", $"{At}.tag_themes.{entry.Name}", $"'{entry.Name}' is not a valid tag ID. Use {DefinitionIds.FormatDescription}.");
+                }
+
+                CheckThemeRef($"{At}.tag_themes.{entry.Name}", entry.Value.GetString()!);
+            }
+        }
+
+        if (emitted.TryGetProperty("terrain_themes", out JsonElement terrainThemes))
+        {
+            foreach (JsonProperty entry in terrainThemes.EnumerateObject())
+            {
+                if (!terrains.ContainsKey(entry.Name))
+                {
+                    Error(generator, "generator.emit", $"{At}.terrain_themes.{entry.Name}", $"'{entry.Name}' is not a terrain of this generator. Its terrains: {string.Join(", ", terrains.Keys)}.");
+                }
+
+                CheckThemeRef($"{At}.terrain_themes.{entry.Name}", entry.Value.GetString()!);
+            }
+        }
+
+        if (emitted.TryGetProperty("terrain_roles", out JsonElement terrainRoles))
+        {
+            foreach (JsonProperty entry in terrainRoles.EnumerateObject())
+            {
+                if (!terrains.ContainsKey(entry.Name))
+                {
+                    Error(generator, "generator.emit", $"{At}.terrain_roles.{entry.Name}", $"'{entry.Name}' is not a terrain of this generator. Its terrains: {string.Join(", ", terrains.Keys)}.");
+                }
+            }
+        }
+
+        if (emitted.TryGetProperty("feature_roles", out JsonElement featureRoles))
+        {
+            foreach (JsonProperty entry in featureRoles.EnumerateObject())
+            {
+                CheckFeatureName(generator, $"{At}.feature_roles.{entry.Name}", entry.Name);
             }
         }
     }

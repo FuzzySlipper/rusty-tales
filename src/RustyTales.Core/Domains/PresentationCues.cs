@@ -1048,7 +1048,7 @@ public static class PresentationCues
         bool preservePerimeter = json.OptionalBoolean("preserve_perimeter") != false;
         int? minZVoxel = json.TryGetProperty("min_z_voxel", out JsonElement mzEl) ? mzEl.GetInt32() : null;
 
-        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        Definition surfaceSet = VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area)!;
         string? scorchSurface = null;
         if (json.TryGetProperty("scorch_surface", out JsonElement ssEl))
         {
@@ -1067,7 +1067,7 @@ public static class PresentationCues
         }
 
         AreaMap map = campaign.Runner.Grid.Map(area);
-        AreaVoxels voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
+        AreaVoxels voxels = AreaVoxels.Read(campaign.Rules, area, map.Width, map.Height);
         int r = voxels.Resolution;
         radius *= voxels.Detail;
         minZVoxel *= voxels.Detail;
@@ -1263,7 +1263,7 @@ public static class PresentationCues
             throw new ScriptValueException($"sculpt_voxels $.strength must be > 0 and <= 1, not {strength}.");
         }
 
-        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        Definition surfaceSet = VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area)!;
         string? surface = null;
         if (json.TryGetProperty("surface", out JsonElement surfEl))
         {
@@ -1375,7 +1375,7 @@ public static class PresentationCues
             throw new ScriptValueException($"set_voxels: area '{area.QualifiedId}' does not declare \"voxels\".");
         }
 
-        Definition surfaceSet = campaign.Rules.Reference(area, "$.voxels.surfaces");
+        Definition surfaceSet = VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area)!;
         FeatureState features = campaign.Campaign.Features;
         bool reset = json.OptionalBoolean("reset") == true;
         bool changed = false;

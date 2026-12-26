@@ -167,6 +167,11 @@ public static partial class DefinitionTypes
             new("feature_breaks", new MapKind(new TextKind(), new ReferenceKind("event")), false, "Feature names to the event that runs when their prop or piece breaks (its on_break)."),
             new("feature_profiles", new MapKind(new TextKind(), new TextKind()), false, "Feature kinds to single-character profile keys declared in emit.area.voxels.profiles (or \".\")."),
             new("solid_profile", new TextKind(), false, "Optional single-character profile key for solid terrains (default: auto-synthesized { \"shape\": \"solid\" } profile)."),
+            new("tag_themes", new MapKind(new TextKind(), new TextKind()), false, "Optional room tag names (matching canvas channel tag_<name> > 0, as written by fragment.tags) mapped to kit theme names in emit.area.voxels.kit/kits."),
+            new("auto_tag_themes", new BooleanKind(), false, "If true, automatically matches every theme declared on emit.area.voxels.kit/kits against canvas channels tag_<theme_id> > 0 (and tag_<tag> > 0 for each theme's tags)."),
+            new("terrain_themes", new MapKind(new TextKind(), new TextKind()), false, "Optional terrain names mapped to kit theme names in emit.area.voxels.kit/kits."),
+            new("terrain_roles", new MapKind(new TextKind(), new TextKind()), false, "Optional terrain names mapped to theme role names (such as \"hall\", \"atrium\", \"passage\", \"duct\", \"pillar\")."),
+            new("feature_roles", new MapKind(new TextKind(), new TextKind()), false, "Optional feature kinds mapped to theme role names."),
         ]);
 
         return new DefinitionType(

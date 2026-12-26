@@ -125,7 +125,7 @@ internal static class LoadExpansion
         try
         {
             GenResult result = GeneratorRunner.Run(rules, new GenRequest(generator, seed, instance, parameters), DeterministicRandom.Shared);
-            emitted = GenEmitter.Area(generator, result.Canvas, id);
+            emitted = GenEmitter.Area(generator, result.Canvas, id, rules);
             emittedTactics = GenEmitter.Tactics(generator, result.Canvas, id, area.Module);
         }
         catch (Exception exception) when (exception is RuleFailure or ArgumentException or KeyNotFoundException)

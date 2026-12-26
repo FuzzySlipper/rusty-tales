@@ -60,7 +60,7 @@ public static class GeneratedAreas
         GenResult result = GeneratorRunner.Run(rules, new GenRequest(generator, seed, instance, parameters), DeterministicRandom.Shared);
         string areaId = AreaId(generator, instance);
         string madeBy = $"{generator.QualifiedId}, instance '{instance}'";
-        JsonObject json = GenEmitter.Area(generator, result.Canvas, areaId);
+        JsonObject json = GenEmitter.Area(generator, result.Canvas, areaId, rules);
         Definition area = Read(generator, json, madeBy, rules.Domains);
         Definition? tactics = GenEmitter.Tactics(generator, result.Canvas, areaId) is JsonObject tacticsJson
             ? Read(generator, tacticsJson, madeBy, rules.Domains)

@@ -331,13 +331,13 @@ internal static class GenCommand
         return (null, $"--onto {path} must hold one area definition: {{ \"type\": \"area\", \"id\": ..., \"map\" or \"tilemap\", ... }}.");
     }
 
-    private static JsonObject Emit(Definition generator, GenCanvas canvas, Onto? onto) =>
-        onto is null ? GenEmitter.Area(generator, canvas) : GenOnto.Emit(generator, canvas, onto.Area);
+    private static JsonObject Emit(Definition generator, GenCanvas canvas, Onto? onto, RuleSet rules) =>
+        onto is null ? GenEmitter.Area(generator, canvas, rules: rules) : GenOnto.Emit(generator, canvas, onto.Area, rules);
 
     private static int RunOnce(RuleSet rules, Definition generator, GenRequest request, Onto? onto, IReadOnlyList<GenEdit> edits, Output output)
     {
         GenResult result = GeneratorRunner.Run(rules, request, DeterministicRandom.Shared);
-        JsonObject? area = request.Through is null ? Emit(generator, result.Canvas, onto) : null;
+        JsonObject? area = request.Through is null ? Emit(generator, result.Canvas, onto, rules) : null;
         JsonObject? tactics = area is null ? null : GenEmitter.Tactics(generator, result.Canvas, area["id"]?.GetValue<string>());
         if (output.Json)
         {
@@ -422,7 +422,7 @@ internal static class GenCommand
     private static int Bake(ModuleSet set, Definition generator, GenRequest request, Onto? onto, string modulePath, Arguments parsed, List<string> searched, EngineContainerOpener containers, Output output, string workingDirectory)
     {
         GenResult result = GeneratorRunner.Run(set.Rules!, request, DeterministicRandom.Shared);
-        JsonObject area = Emit(generator, result.Canvas, onto);
+        JsonObject area = Emit(generator, result.Canvas, onto, set.Rules!);
         string areaId = area["id"]!.GetValue<string>();
         string relative = parsed.Single("--out") is string given
             ? Path.GetRelativePath(modulePath, Path.GetFullPath(given, workingDirectory)).Replace('\\', '/')
@@ -535,7 +535,7 @@ internal static class GenCommand
             try
             {
                 GenResult result = GeneratorRunner.Run(set.Rules!, request, DeterministicRandom.Shared);
-                JsonObject area = Emit(generator, result.Canvas, onto);
+                JsonObject area = Emit(generator, result.Canvas, onto, set.Rules!);
                 List<ModuleDiagnostic> problems = [];
                 if (check)
                 {

@@ -373,10 +373,10 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private void Open(GameAreaContext ctx)
     {
         Definition area = ctx.Area;
-        Definition surfaceSet = ctx.Rules.Reference(area, "$.voxels.surfaces");
+        Definition surfaceSet = VoxelAreaResolver.SurfaceSetOf(ctx.Rules, area)!;
         _surfaceSet = surfaceSet;
         AreaMap map = ctx.Runner.Grid.PlayerMap(area);
-        _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
+        _voxels = AreaVoxels.Read(ctx.Rules, area, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, ctx.Rules, ctx.Set, surfaceSet, voxelMetres, withTones: true);
         ReadSurfaceConfigs(surfaceSet);
@@ -498,7 +498,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             map,
             authored,
             _sky,
-            FilterValidJambSurfaces(VoxelArchitecture.DoorJambSurfacesOf(map, authored, ctx.Area, ctx.Runner.State)),
+            FilterValidJambSurfaces(VoxelArchitecture.DoorJambSurfacesOf(map, authored, ctx.Area, ctx.Runner.State, _voxels.DefaultJambSurface)),
             VoxelDressing.Read(ctx.Rules, ctx.Runner.State, ctx.Area),
             _worn);
         IReadOnlyList<AreaBlock>? parts = _field is null || _hasAppliedDensityEdits || !ReferenceEquals(_falls, FallsOf(ctx)) ? null : plan.ChangesSince(_plan!);

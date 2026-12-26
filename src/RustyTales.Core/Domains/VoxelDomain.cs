@@ -85,7 +85,10 @@ public sealed class VoxelDomain : ITalesDomain
                 new("vertex_roughness", new NumberKind(), false, "For reconstructed voxel surfaces: deterministic per-cell vertex displacement (0..0.5, default 0) for natural rocky/organic irregularity."),
             ])), true, "The surfaces by name."),
         ],
-        """{ "type": "surface_set", "id": "crypt_stone", "reliefs": { "plate": { "picture": ["######", "#....#", "#....#", "######"], "border": 2, "wear": 0.2 } }, "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5], "relief": "plate" }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""");
+        """{ "type": "surface_set", "id": "crypt_stone", "reliefs": { "plate": { "picture": ["######", "#....#", "#....#", "######"], "border": 2, "wear": 0.2 } }, "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5], "relief": "plate" }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""")
+    {
+        Blocks = ["reliefs", "surfaces"],
+    };
 
     public string Id => "voxels";
 
@@ -308,22 +311,27 @@ public sealed class VoxelDomain : ITalesDomain
                 continue;
             }
 
-            Definition surfaceSet = (Definition)definitions.Reference(area, "$.voxels.surfaces");
+            Definition? surfaceSet = VoxelAreaResolver.SurfaceSetOf(definitions, area);
+            if (surfaceSet is null)
+            {
+                Problem("$.voxels", "Missing required field \"surfaces\" (or a \"tileset\" that supplies a surface_set).");
+                continue;
+            }
+
             bool sound = true;
-            CheckVoxels(area, voxels, map, surfaceSet, (path, message) =>
+            CheckVoxels(definitions, area, voxels, map, surfaceSet, (path, message) =>
             {
                 sound = false;
                 Problem(path, message);
             });
             if (sound)
             {
-                Definition? kit = voxels.TryGetProperty("kit", out _) ? (Definition)definitions.Reference(area, "$.voxels.kit") : null;
-                VoxelKitDomain.CheckArea(area, voxels, map, surfaceSet, kit, Problem);
+                VoxelKitDomain.CheckArea(definitions, area, voxels, map, surfaceSet, Problem);
             }
         }
     }
 
-    private static void CheckVoxels(Definition area, JsonElement voxels, AreaMap map, Definition surfaceSet, Action<string, string> problem)
+    private static void CheckVoxels(IDefinitionLookup definitions, Definition area, JsonElement voxels, AreaMap map, Definition surfaceSet, Action<string, string> problem)
     {
         HashSet<string> surfaces = surfaceSet.Json.GetProperty("surfaces").EnumerateObject().Select(surface => surface.Name).ToHashSet(StringComparer.Ordinal);
         void Surface(JsonElement json, string field, string path)
@@ -332,6 +340,20 @@ public sealed class VoxelDomain : ITalesDomain
             {
                 problem($"{path}.{field}", $"'{name.GetString()}' is not a surface of {surfaceSet.QualifiedId}, which has {string.Join(", ", surfaces.Order(StringComparer.Ordinal))}.");
             }
+        }
+
+        VoxelTileset? defaultTileset = definitions.TryReferenceValue(area, "$.voxels.tileset") is Definition tsDef
+            ? VoxelTileset.Read(definitions, tsDef)
+            : null;
+        bool hasTheme = voxels.TryGetProperty("theme", out _);
+        if (!voxels.TryGetProperty("walls", out _) && defaultTileset?.WallSurface is null && !hasTheme)
+        {
+            problem("$.voxels", "Missing required field \"walls\" (or provide a \"tileset\" / \"theme\" with a default wall surface).");
+        }
+
+        if (!voxels.TryGetProperty("floors", out _) && defaultTileset?.FloorSurface is null && !hasTheme)
+        {
+            problem("$.voxels", "Missing required field \"floors\" (or provide a \"tileset\" / \"theme\" with a default floor surface).");
         }
 
         foreach (string field in new[] { "walls", "floors", "ceilings", "doors", "inside" })
@@ -431,10 +453,13 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
-        int resolution = Integer(voxels, "resolution", 8);
-        int ceiling = Integer(voxels, "ceiling", resolution);
-        int thickness = Integer(voxels, "wall_thickness", 1);
-        double cellSize = Number(voxels, "cell_size", 3);
+        int resolution = Integer(voxels, "resolution", defaultTileset?.Resolution ?? 8);
+        double cellSize = Number(voxels, "cell_size", defaultTileset?.CellSize ?? 3);
+        int defaultCeiling = defaultTileset is not null
+            ? Math.Max(1, (int)Math.Round(defaultTileset.Height * resolution / Math.Max(0.001, cellSize)))
+            : resolution;
+        int ceiling = Integer(voxels, "ceiling", defaultCeiling);
+        int thickness = Integer(voxels, "wall_thickness", defaultTileset?.WallThickness ?? 1);
         if (resolution < 1)
         {
             problem("$.voxels.resolution", "resolution is how many voxels a cell is across, at least 1.");
@@ -549,6 +574,22 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
+        HashSet<char> tilesetGlyphs = [];
+        if (voxels.TryGetProperty("tilesets", out JsonElement tilesetsJson))
+        {
+            foreach (JsonProperty entry in tilesetsJson.EnumerateObject())
+            {
+                string path = $"$.voxels.tilesets['{entry.Name}']";
+                if (entry.Name.Length != 1 || entry.Name == AreaVoxels.Default)
+                {
+                    problem(path, $"A tileset override is keyed by the one character that marks its cells in \"cells\", and '{AreaVoxels.Default}' is the plain cell.");
+                    continue;
+                }
+
+                tilesetGlyphs.Add(entry.Name[0]);
+            }
+        }
+
         Dictionary<char, JsonElement> profiles = [];
         if (voxels.TryGetProperty("profiles", out JsonElement profilesJson))
         {
@@ -559,6 +600,11 @@ public sealed class VoxelDomain : ITalesDomain
                 {
                     problem(path, $"A profile is named by the one character that marks its cells in \"cells\", and '{AreaVoxels.Default}' is the plain cell.");
                     continue;
+                }
+
+                if (tilesetGlyphs.Contains(profile.Name[0]))
+                {
+                    problem(path, $"'{profile.Name}' is declared in both \"voxels.tilesets\" and \"voxels.profiles\". Use one, or put \"tileset\" inside the profile.");
                 }
 
                 profiles[profile.Name[0]] = profile.Value;
@@ -593,9 +639,9 @@ public sealed class VoxelDomain : ITalesDomain
             for (int x = 0; x < map.Width; x++)
             {
                 char key = rows[y][x];
-                if (key != AreaVoxels.Default[0] && !profiles.ContainsKey(key))
+                if (key != AreaVoxels.Default[0] && !profiles.ContainsKey(key) && !tilesetGlyphs.Contains(key))
                 {
-                    problem($"$.voxels.cells[{y}]", $"'{key}' at column {x} is not a profile; add it to \"voxels.profiles\", or use '{AreaVoxels.Default}' for a plain cell.");
+                    problem($"$.voxels.cells[{y}]", $"'{key}' at column {x} is not a profile or tileset glyph; add it to \"voxels.profiles\" or \"voxels.tilesets\", or use '{AreaVoxels.Default}' for a plain cell.");
                 }
             }
         }
