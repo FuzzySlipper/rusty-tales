@@ -8,7 +8,7 @@ import { element, row, button, picture, selectBox, fill } from '../dom.js';
  */
 export function createCampaignTitle(send, openOptions) {
   const node = element('section', {
-    class: 'gb-campaign-title',
+    class: 'gb-campaign-title-screen',
     'data-rusty-ui-interactive': '',
     'aria-label': 'Campaign Title Screen',
   });

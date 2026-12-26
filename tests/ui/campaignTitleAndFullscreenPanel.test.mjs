@@ -45,10 +45,15 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
     },
   });
 
-  const screenNode = root.querySelector('.gb-campaign-title');
+  const screenNode = root.querySelector('.gb-campaign-title-screen');
   assert.ok(screenNode, 'Campaign title screen should mount');
   assert.equal(screenNode.dataset.layout, 'left');
   assert.match(screenNode.allText(), /The Crimson Spire/);
+
+  // Verify the full-viewport title screen CSS class does not collide with launcher card headings (.gb-campaign-title).
+  const styleText = root.querySelector('style')?.textContent ?? '';
+  assert.match(styleText, /\.gb-campaign-title-screen\s*\{[^}]*min-height:\s*100vh/);
+  assert.doesNotMatch(styleText, /(?:^|[}\s])\.gb-campaign-title\s*\{[^}]*min-height:\s*100vh/);
 
   // Continue loads the latest save for this campaign.
   const continueBtn = root.querySelector('[data-title-action="continue"]');
