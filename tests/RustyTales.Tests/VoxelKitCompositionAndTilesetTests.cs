@@ -623,4 +623,173 @@ public sealed class VoxelKitCompositionAndTilesetTests
         Assert.Contains(tsSet.Diagnostics, d => d.Message.Contains("require \"kit\"", StringComparison.Ordinal));
         Assert.Contains(tsSet.Diagnostics, d => d.Message.Contains("'nonexistent' is not a piece", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void ReviewRegressions_ThemeSwitchRole_ZoneDoorDefaults_DoorHeightScaling_AndFindOpenCells()
+    {
+        using TempModules scratch = new();
+        WriteBaseRules(scratch);
+        WriteThemeArtModules(scratch);
+
+        string camp = scratch.Manifest("rev-camp", """
+            {
+              "format": 1, "id": "rev-camp", "kind": "campaign", "version": "0.1.0", "title": "Review Checks", "provenance": "Test fixture.",
+              "requires": [
+                { "id": "theme-rules", "version": "^0.1.0" },
+                { "id": "foundry-art", "version": "^0.1.0" },
+                { "id": "lab-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/run.ts"] }
+            }
+            """);
+        string script = """
+            command("open-cells", () => {
+              const cells = find_open_cells(0, 0, 0, 10, false, false);
+              say("open=" + cells.length);
+            });
+            """;
+        scratch.Write("rev-camp/scripts/run.ts", script);
+        scratch.Write("rev-camp/scripts/out/run.js", script);
+        scratch.Write("rev-camp/all.json", """
+            [
+              {
+                "type": "surface_set",
+                "id": "rev_surfaces",
+                "extends": ["foundry-art:foundry_surfaces", "lab-art:lab_surfaces"]
+              },
+              {
+                "type": "voxel_kit",
+                "id": "rev_kit",
+                "name": "Review Kit",
+                "extends": ["foundry-art:foundry_kit", "lab-art:lab_kit"],
+                "surfaces": "rev_surfaces",
+                "themes": {
+                  "foundry_atrium_theme": {
+                    "surfaces": { "walls": "iron", "floors": "floor", "doors": "steel" },
+                    "roles": { "hall": "foundry_hall", "atrium": "lab_atrium" }
+                  },
+                  "lab_hall_only": {
+                    "surfaces": { "walls": "lab_wall", "floors": "floor", "doors": "lab_wall" },
+                    "roles": { "hall": "lab_hall" }
+                  }
+                }
+              },
+              {
+                "type": "voxel_tileset",
+                "id": "ts_base",
+                "name": "Base TS",
+                "surface_set": "rev_surfaces",
+                "resolution": 8,
+                "cell_size": 3,
+                "height": 3.0,
+                "door_height": 2.25,
+                "door_motion": "swing",
+                "surfaces": { "wall": "iron", "floor": "floor", "ceiling": "steel", "door": "iron", "jamb": "steel" }
+              },
+              {
+                "type": "voxel_tileset",
+                "id": "ts_lab",
+                "name": "Lab TS",
+                "surface_set": "rev_surfaces",
+                "door_motion": "lift",
+                "surfaces": { "wall": "lab_wall", "floor": "floor", "ceiling": "lab_wall", "door": "lab_wall", "jamb": "lab_wall" }
+              },
+              {
+                "type": "area",
+                "id": "theme_switch",
+                "name": "Theme Switch",
+                "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "rev_surfaces",
+                  "kit": "rev_kit",
+                  "theme": "foundry_atrium_theme",
+                  "role": "atrium",
+                  "resolution": 8,
+                  "ceiling": 10,
+                  "wall_thickness": 1,
+                  "profiles": {
+                    "L": { "theme": "lab_hall_only" }
+                  },
+                  "cells": ["..LL"]
+                },
+                "map": [
+                  "+--+--+--+--+",
+                  "|  D     D  |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "tileset_res",
+                "name": "Tileset Resolution",
+                "renderer": "voxels",
+                "voxels": {
+                  "tileset": "ts_base",
+                  "tilesets": { "L": "ts_lab" },
+                  "resolution": 16,
+                  "cells": ["..LL"]
+                },
+                "map": [
+                  "+--+--+--+--+",
+                  "|  D     D  |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
+                "progression": { "creation": "theme-rules:std", "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
+              },
+              {
+                "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"], "start": { "area": "tileset_res", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(camp, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
+
+        // R12815-1: Switching themes without specifying a role falls back to that theme's hall style (not area's atrium role).
+        Definition themeArea = set.Rules!.OfType(DefinitionTypes.Area).Single(a => a.Id == "theme_switch");
+        AreaMap themeMap = AutoTiler.MapOf(set.Rules, themeArea);
+        AreaVoxels themeVoxels = AreaVoxels.Read(set.Rules, themeArea, themeMap.Width, themeMap.Height);
+        Assert.Equal("lab_atrium", themeVoxels.At(0, 0).Style);
+        Assert.Equal("lab_hall", themeVoxels.At(2, 0).Style);
+
+        // R12815-2: Doors within each theme zone inherit that zone's door surface.
+        Definition campaign = set.Rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 1);
+        List<VoxelDoorSpec> themeDoors = VoxelArchitecture.DoorsOf(themeVoxels, themeMap, themeMap, themeArea, state).OrderBy(d => d.HingeX).ToList();
+        Assert.Equal(2, themeDoors.Count);
+        Assert.Equal("steel", themeDoors[0].Surface ?? themeVoxels.DoorSurface);
+        Assert.Equal("lab_wall", themeDoors[1].Surface);
+
+        // R12815-3: Door height in metres (2.25 m on 3 m cell) scales to effective area resolution 16 -> 12 voxels (not 6).
+        Definition tsArea = set.Rules.OfType(DefinitionTypes.Area).Single(a => a.Id == "tileset_res");
+        AreaMap tsMap = AutoTiler.MapOf(set.Rules, tsArea);
+        AreaVoxels tsVoxels = AreaVoxels.Read(set.Rules, tsArea, tsMap.Width, tsMap.Height);
+        Assert.Equal(16, tsVoxels.At(0, 0).Ceiling);
+        Assert.Equal(12, tsVoxels.DoorHeight);
+
+        // R12815-2 (glyph tileset doors): Each zone's door uses its own surface, jamb, and motion!
+        List<VoxelDoorSpec> tsDoors = VoxelArchitecture.DoorsOf(tsVoxels, tsMap, tsMap, tsArea, state).OrderBy(d => d.HingeX).ToList();
+        Assert.Equal(2, tsDoors.Count);
+        VoxelDoorSpec baseDoor = tsDoors[0];
+        VoxelDoorSpec labDoor = tsDoors[1];
+        Assert.Equal(("iron", "steel", "swing"), (baseDoor.Surface ?? tsVoxels.DoorSurface, baseDoor.JambSurface, baseDoor.Motion));
+        Assert.Equal(("lab_wall", "lab_wall", "lift"), (labDoor.Surface, labDoor.JambSurface, labDoor.Motion));
+
+        Dictionary<AreaEdge, string> jambs = VoxelArchitecture.DoorJambSurfacesOf(tsMap, tsMap, tsArea, state, tsVoxels);
+        Assert.Equal("steel", jambs[baseDoor.Edge]);
+        Assert.Equal("lab_wall", jambs[labDoor.Edge]);
+
+        // R12815-4: find_open_cells succeeds in a tileset-only dungeon with no voxels.surfaces field.
+        CampaignRunner runner = new(set.Rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<RustyTales.Kernel.Facts.PlayFact> facts = runner.Execute("open-cells", DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, fact => fact is RustyTales.Sdk.Scripts.ScriptFailedFact);
+        Assert.Contains(facts.OfType<RustyTales.Sdk.Scripts.ScriptSaidFact>(), f => f.Text.Contains("open=4", StringComparison.Ordinal));
+    }
 }

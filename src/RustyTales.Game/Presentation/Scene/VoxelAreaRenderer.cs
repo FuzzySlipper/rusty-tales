@@ -498,7 +498,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             map,
             authored,
             _sky,
-            FilterValidJambSurfaces(VoxelArchitecture.DoorJambSurfacesOf(map, authored, ctx.Area, ctx.Runner.State, _voxels.DefaultJambSurface)),
+            FilterValidJambSurfaces(VoxelArchitecture.DoorJambSurfacesOf(map, authored, ctx.Area, ctx.Runner.State, _voxels)),
             VoxelDressing.Read(ctx.Rules, ctx.Runner.State, ctx.Area),
             _worn);
         IReadOnlyList<AreaBlock>? parts = _field is null || _hasAppliedDensityEdits || !ReferenceEquals(_falls, FallsOf(ctx)) ? null : plan.ChangesSince(_plan!);
@@ -1597,7 +1597,6 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             area,
             state);
         HashSet<string> activeKeys = new(StringComparer.Ordinal);
-        string motion = _voxels.DoorMotion;
         Dictionary<string, WorldTransformOverride> overrides = state.Features.ObjectTransforms;
 
         foreach (VoxelDoorSpec spec in specs)
@@ -1606,6 +1605,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             {
                 continue;
             }
+
+            string motion = spec.Motion ?? _voxels.DoorMotion;
 
             activeKeys.Add(spec.EdgeKey);
             Transform restClosed = ClosedTransformOf(spec);

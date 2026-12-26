@@ -600,9 +600,19 @@ public sealed class VoxelTileset
 
     public int WallThickness { get; init; }
 
-    public int DoorHeightVoxels { get; init; }
+    public double? DoorHeightMetres { get; init; }
+
+    public int DoorHeightVoxels => DoorHeightVoxelsFor(Resolution, CellSize, CeilingVoxels);
+
+    /// <summary>Computes door height in voxels at the effective <paramref name="resolution"/> and <paramref name="cellSize"/>.</summary>
+    public int DoorHeightVoxelsFor(int resolution, double cellSize, int ceilingVoxels) =>
+        DoorHeightMetres is double metres
+            ? Math.Clamp((int)Math.Round(metres * resolution / Math.Max(0.001, cellSize)), 1, ceilingVoxels)
+            : Math.Max(1, ceilingVoxels * 3 / 4);
 
     public string DoorMotion { get; init; } = "swing";
+
+    public bool HasExplicitDoorMotion { get; init; }
 
     public string? WallSurface { get; init; }
 
@@ -632,14 +642,12 @@ public sealed class VoxelTileset
         double height = hasHeight ? hEl.GetDouble() : cellSize;
         int ceilingVoxels = Math.Max(1, (int)Math.Round(height * resolution / cellSize));
         int wallThickness = json.TryGetProperty("wall_thickness", out JsonElement wtEl) ? wtEl.GetInt32() : Math.Max(1, resolution / 8);
-        int doorHeightVoxels = json.TryGetProperty("door_height", out JsonElement dhEl)
-            ? Math.Clamp((int)Math.Round(dhEl.GetDouble() * resolution / cellSize), 1, ceilingVoxels)
-            : Math.Max(1, ceilingVoxels * 3 / 4);
+        double? doorHeightMetres = json.TryGetProperty("door_height", out JsonElement dhEl) ? dhEl.GetDouble() : null;
 
         JsonElement? doorEl = json.TryGetProperty("door", out JsonElement doorJson) ? doorJson : null;
-        string doorMotion = OptionalText(json, "door_motion")
-            ?? (doorEl is JsonElement d ? OptionalText(d, "motion") : null)
-            ?? "swing";
+        string? explicitDoorMotion = OptionalText(json, "door_motion")
+            ?? (doorEl is JsonElement d ? OptionalText(d, "motion") : null);
+        string doorMotion = explicitDoorMotion ?? "swing";
 
         JsonElement? surfEl = json.TryGetProperty("surfaces", out JsonElement surfJson) ? surfJson : null;
         string? wallSurf = surfEl is JsonElement s1 ? OptionalText(s1, "wall") : null;
@@ -683,8 +691,9 @@ public sealed class VoxelTileset
             HasExplicitHeight = hasHeight,
             Height = height,
             WallThickness = wallThickness,
-            DoorHeightVoxels = doorHeightVoxels,
+            DoorHeightMetres = doorHeightMetres,
             DoorMotion = doorMotion,
+            HasExplicitDoorMotion = explicitDoorMotion is not null,
             WallSurface = wallSurf,
             FloorSurface = floorSurf,
             CeilingSurface = ceilSurf,

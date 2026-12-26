@@ -34,7 +34,8 @@ public readonly record struct VoxelDoorSpec(
     bool RunsAlongX,
     bool IsOpen,
     string? Surface = null,
-    string? JambSurface = null);
+    string? JambSurface = null,
+    string? Motion = null);
 
 /// <summary>
 /// Builds an area's voxels from its map and its voxel profiles. Voxel
@@ -279,7 +280,7 @@ public static class VoxelArchitecture
     /// Resolves per-doorway jamb surface overrides (from <c>area.doors[].jamb_surface</c> plus runtime
     /// <see cref="FeatureState.DoorSurfaceOverrides"/>) for visible doorways in <paramref name="area"/>.
     /// </summary>
-    public static Dictionary<AreaEdge, string> DoorJambSurfacesOf(AreaMap playerMap, AreaMap authored, Definition area, CampaignState state, string? defaultJambSurface = null)
+    public static Dictionary<AreaEdge, string> DoorJambSurfacesOf(AreaMap playerMap, AreaMap authored, Definition area, CampaignState state, AreaVoxels? voxels = null)
     {
         Dictionary<string, AuthoredDoorMeta> metaByEdge = ReadAuthoredDoorMeta(area, state);
         Dictionary<string, DoorSurfaceOverride> runtimeOverrides = state.Features.DoorSurfaceOverrides;
@@ -311,7 +312,8 @@ public static class VoxelArchitecture
             }
 
             metaByEdge.TryGetValue(edgeKey, out AuthoredDoorMeta? meta);
-            string? jamb = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, meta?.Id, edgeKey, meta?.JambSurface ?? defaultJambSurface, isJamb: true);
+            string? fallbackJamb = voxels?.DoorJambSurfaceAt(authored, canonical);
+            string? jamb = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, meta?.Id, edgeKey, meta?.JambSurface ?? fallbackJamb, isJamb: true);
             if (!string.IsNullOrWhiteSpace(jamb))
             {
                 result[canonical] = jamb;
@@ -495,9 +497,10 @@ public static class VoxelArchitecture
 
             metaByEdge.TryGetValue(edgeKey, out AuthoredDoorMeta? meta);
             string? doorId = meta?.Id;
-            string? surface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.Surface, isJamb: false);
-            string? jambSurface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.JambSurface, isJamb: true);
-            doors.Add(new VoxelDoorSpec(canonical, edgeKey, doorId, hingeX, floorH, hingeZ, clearW, doorH, slabThick, runsAlongX, isOpen, surface, jambSurface));
+            string? surface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.Surface ?? voxels.ZoneDoorSurfaceAt(authored, canonical), isJamb: false);
+            string? jambSurface = ResolveDoorSurface(runtimeOverrides, area.QualifiedId, doorId, edgeKey, meta?.JambSurface ?? voxels.DoorJambSurfaceAt(authored, canonical), isJamb: true);
+            string motion = voxels.DoorMotionAt(authored, canonical);
+            doors.Add(new VoxelDoorSpec(canonical, edgeKey, doorId, hingeX, floorH, hingeZ, clearW, doorH, slabThick, runsAlongX, isOpen, surface, jambSurface, motion));
         }
 
         for (int cy = 0; cy < playerMap.Height; cy++)

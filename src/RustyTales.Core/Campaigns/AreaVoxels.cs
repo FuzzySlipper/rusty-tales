@@ -45,6 +45,15 @@ public sealed record VoxelProfile(
     /// <summary>The style of the area's kit that dresses the cell; on a solid cell, the walls it shows to rooms.</summary>
     public string? Style { get; init; }
 
+    /// <summary>Optional zone/theme/tileset default door leaf surface for doors touching this cell.</summary>
+    public string? DoorSurface { get; init; }
+
+    /// <summary>Optional zone/tileset default doorway jamb/lintel surface for doors touching this cell.</summary>
+    public string? DoorJambSurface { get; init; }
+
+    /// <summary>Optional zone/tileset default door opening animation for doors touching this cell.</summary>
+    public string? DoorMotion { get; init; }
+
     /// <summary>The floor's height in voxels at (u, v) inside the cell, each from 0 (west, north) to 1 (east, south).</summary>
     public double FloorAt(double u, double v)
     {
@@ -312,6 +321,41 @@ public sealed class AreaVoxels
     /// <summary>The eye height in cells.</summary>
     public float EyeHeightInCells => (float)(EyeHeight / CellSize);
 
+    /// <summary>Resolves an optional zone/theme/tileset door leaf surface override for <paramref name="edge"/> from its flanking cells, or null to use the area default.</summary>
+    public string? ZoneDoorSurfaceAt(AreaMap map, AreaEdge edge) =>
+        CellDoorSetting(map, edge, static cell => cell.DoorSurface);
+
+    /// <summary>Resolves the default door leaf surface for <paramref name="edge"/> from its flanking cells' theme/tileset overrides, falling back to <see cref="DoorSurface"/>.</summary>
+    public string DoorSurfaceAt(AreaMap map, AreaEdge edge) =>
+        ZoneDoorSurfaceAt(map, edge) ?? DoorSurface;
+
+    /// <summary>Resolves the default doorway jamb/lintel surface for <paramref name="edge"/> from its flanking cells' tileset overrides, falling back to <see cref="DefaultJambSurface"/>.</summary>
+    public string? DoorJambSurfaceAt(AreaMap map, AreaEdge edge) =>
+        CellDoorSetting(map, edge, static cell => cell.DoorJambSurface) ?? DefaultJambSurface;
+
+    /// <summary>Resolves the default door motion for <paramref name="edge"/> from its flanking cells' tileset overrides, falling back to <see cref="DoorMotion"/>.</summary>
+    public string DoorMotionAt(AreaMap map, AreaEdge edge) =>
+        CellDoorSetting(map, edge, static cell => cell.DoorMotion) ?? DoorMotion;
+
+    private string? CellDoorSetting(AreaMap map, AreaEdge edge, Func<VoxelProfile, string?> select)
+    {
+        AreaEdge canonical = edge.Canonical;
+        (int X, int Y)[] sides = [(canonical.X, canonical.Y), map.StepFrom(canonical.X, canonical.Y, canonical.Facing)];
+        foreach ((int x, int y) in sides)
+        {
+            if (x >= 0 && y >= 0 && x < Width && y < Height)
+            {
+                VoxelProfile cell = _cells[x, y];
+                if (cell.Shape != VoxelShape.Solid && select(cell) is string setting)
+                {
+                    return setting;
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Reads <paramref name="area"/>'s checked <c>voxels</c> block over a <paramref name="width"/> by <paramref name="height"/> map.</summary>
     public static AreaVoxels Read(Definition area, string surfacesId, int width, int height)
     {
@@ -406,6 +450,9 @@ public sealed class AreaVoxels
                         glyphTs.CeilingSurface ?? basic.CeilingSurface)
                     {
                         Style = glyphTs.HasKitStyle ? glyphTs.StyleId : basic.Style,
+                        DoorSurface = glyphTs.DoorSurface,
+                        DoorJambSurface = glyphTs.JambSurface,
+                        DoorMotion = glyphTs.HasExplicitDoorMotion ? glyphTs.DoorMotion : null,
                     };
                 }
             }
@@ -439,7 +486,7 @@ public sealed class AreaVoxels
 
         int defaultThickness = defaultTileset?.WallThickness ?? 1;
         int defaultDoorHeight = defaultTileset is not null
-            ? Math.Clamp(defaultTileset.DoorHeightVoxels, 1, authoredCeiling)
+            ? defaultTileset.DoorHeightVoxelsFor(authoredResolution, cellSize, authoredCeiling)
             : Math.Max(1, authoredCeiling * 3 / 4);
         string? kitText = Text(voxels, "kit");
         bool hasKit = kitText is not null
@@ -636,7 +683,9 @@ public sealed class AreaVoxels
         {
             if (profileTheme is not null)
             {
-                style = profileTheme.StyleForRole(profileRole ?? (shape == VoxelShape.Solid ? null : areaRole), shape == VoxelShape.Solid);
+                // Switching to a new theme without an explicit role uses that theme's default hall/pillar role (matching VoxelKitDomain validation).
+                string? effectiveRole = profileRole ?? (profileThemeName is not null || shape == VoxelShape.Solid ? null : areaRole);
+                style = profileTheme.StyleForRole(effectiveRole, shape == VoxelShape.Solid);
             }
             else if (profileTileset is { HasKitStyle: true })
             {
@@ -667,6 +716,9 @@ public sealed class AreaVoxels
         {
             // Rock wears the rooms' style unless it names its own (or its own theme/tileset).
             Style = style,
+            DoorSurface = profileTheme?.Surfaces.Doors ?? profileTileset?.DoorSurface,
+            DoorJambSurface = profileTileset?.JambSurface,
+            DoorMotion = profileTileset is { HasExplicitDoorMotion: true } ? profileTileset.DoorMotion : null,
         };
     }
 

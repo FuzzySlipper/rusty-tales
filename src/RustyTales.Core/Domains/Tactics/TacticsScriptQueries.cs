@@ -325,10 +325,9 @@ internal static class TacticsScriptQueries
         AreaMap map = campaign.Runner.Grid.Map(area);
         ResolvedTilemap? tilemap = campaign.Rules.AreaTilemaps.GetValueOrDefault(area);
         AreaVoxels? voxels = null;
-        if (area.Json.TryGetProperty("voxels", out _))
+        if (area.Json.TryGetProperty("voxels", out _) && VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area) is not null)
         {
-            string surfId = area.Json.GetProperty("voxels").GetProperty("surfaces").GetString() ?? "";
-            voxels = AreaVoxels.Read(area, surfId, map.Width, map.Height);
+            voxels = AreaVoxels.Read(campaign.Rules, area, map.Width, map.Height);
         }
 
         HashSet<(int X, int Y)> occupied = [];
