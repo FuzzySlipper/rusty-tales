@@ -13,7 +13,7 @@ public class HallAir : DispatchProxy
     public const float Voxel = 0.125f;
     private const float SoundSpeed = 340f, Metre = 1 / Voxel;
 
-    private readonly List<(float[] Came, Vector3 From, ulong Id, float Peak, float Wind)> _fronts = [];
+    private readonly List<(float[] Came, Vector3 From, ulong Id, float Peak, float Wind, float GrowsAfter, float GrowsTo)> _fronts = [];
     private (int X, int Y, int Z) _size;
     private bool[] _solid = [];
 
@@ -30,8 +30,8 @@ public class HallAir : DispatchProxy
         return (blasts, air);
     }
 
-    /// <summary>Lets a charge go off now, of so many pascals and metres a second wherever it comes.</summary>
-    public void Burst(Vector3 from, ulong id, float peak, float wind)
+    /// <summary>Lets a charge go off now, of so many pascals and metres a second wherever it comes; optionally grows to <paramref name="growsTo"/> after <paramref name="growsAfter"/> seconds.</summary>
+    public void Burst(Vector3 from, ulong id, float peak, float wind, float growsAfter = 0, float growsTo = 0)
     {
         float[] came = new float[_solid.Length];
         Array.Fill(came, float.PositiveInfinity);
@@ -49,7 +49,7 @@ public class HallAir : DispatchProxy
             }
         }
 
-        _fronts.Add((came, from, id, peak, wind));
+        _fronts.Add((came, from, id, peak, wind, growsAfter, growsTo));
     }
 
     protected override object? Invoke(MethodInfo? method, object?[]? arguments) =>
@@ -73,14 +73,16 @@ public class HallAir : DispatchProxy
         }
 
         BlastSample sample = default(BlastSample) with { Open = true };
-        foreach ((float[] came, Vector3 from, ulong id, float peak, float wind) in _fronts.Where(front => front.Came[at] <= Now).OrderBy(front => front.Came[at]))
+        foreach ((float[] came, Vector3 from, ulong id, float peak, float wind, float growsAfter, float growsTo) in _fronts.Where(front => front.Came[at] <= Now).OrderBy(front => front.Came[at]))
         {
+            float since = Now - came[at];
+            float activePeak = growsTo > peak && since >= growsAfter ? growsTo : peak;
             sample = sample with
             {
                 Fronts = sample.Fronts + 1,
                 Before = sample.Front,
-                Front = default(BlastFront) with { Charge = id, Since = Now - came[at], Peak = peak, Gust = wind },
-                Heave = sample.Heave + (Vector3.Normalize((point - from) * new Vector3(1, 0, 1)) * peak),
+                Front = default(BlastFront) with { Charge = id, Since = since, Peak = activePeak, Gust = wind },
+                Heave = sample.Heave + (Vector3.Normalize((point - from) * new Vector3(1, 0, 1)) * activePeak),
             };
         }
 

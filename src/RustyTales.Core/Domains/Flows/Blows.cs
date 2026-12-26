@@ -272,8 +272,8 @@ internal static class Blows
                 continue;
             }
 
-            bool leaderWas = charge.Struck.Remove(GridWorld.Party, out bool leaders);
-            bool companionWas = charge.Struck.Remove(taken, out bool companions);
+            bool leaderWas = charge.Struck.Remove(GridWorld.Party, out (bool Hurt, double Share) leaders);
+            bool companionWas = charge.Struck.Remove(taken, out (bool Hurt, double Share) companions);
             if (leaderWas)
             {
                 charge.Struck[left] = leaders;
@@ -331,16 +331,32 @@ internal static class Blows
         {
             Definition evt = front.Charge.Event;
             double share = rules.Share(front.Pressure);
-            bool hurts = share > 0, came = front.Charge.Struck.TryGetValue(who, out bool hurt);
-            if (Spares(context, front.Charge, who) || (hurts ? hurt : came || front.Wind < BlastRules.ThrowingWind))
+            bool hurts = share > 0;
+            bool came = front.Charge.Struck.TryGetValue(who, out (bool Hurt, double Share) prior);
+            bool growing = front.Before > 0;
+            double paidShare = growing ? Math.Max(prior.Share, rules.Share(front.Before)) : 0;
+            if (Spares(context, front.Charge, who))
+            {
+                continue;
+            }
+
+            if (growing)
+            {
+                if (hurts ? share <= paidShare : came || front.Wind < BlastRules.ThrowingWind)
+                {
+                    continue;
+                }
+            }
+            else if (hurts ? prior.Hurt : came || front.Wind < BlastRules.ThrowingWind)
             {
                 continue;
             }
 
             long now = context.Campaign.Clock.ElapsedMs;
-            front.Charge.Struck[who] = hurts;
+            bool alreadyHurt = prior.Hurt;
+            front.Charge.Struck[who] = (hurts || alreadyHurt, Math.Max(prior.Share, share));
             RememberCharge(state, front.Charge, now);
-            decimal damage = hurts ? HurtByBlast(context, who, evt, share) : 0;
+            decimal damage = hurts ? HurtByBlast(context, who, evt, share, paidShare, runOperations: !alreadyHurt) : 0;
             context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, who, front.Pressure, front.Wind, damage, now));
             context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, who, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));
         }
@@ -352,20 +368,20 @@ internal static class Blows
         && charge.Event.Json.OptionalBoolean("hits_self") == false
         && (self == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(self) == true));
 
-    private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share)
+    private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share, double beforeShare, bool runOperations)
     {
         if (context.World() is TacticalWorld world && world.Holds(occupant))
         {
-            return world.HurtByBlast(occupant, evt, share);
+            return world.HurtByBlast(occupant, evt, share, beforeShare, runOperations);
         }
 
         decimal all = 0;
         bool anyFell = false;
         foreach (Characters.Character member in Fires.WithoutBody(context, occupant))
         {
-            (decimal dealt, bool fell) = TacticalWorld.BlastDamage(context, evt, member, member.ToLiveCreature(), member.Name, share);
+            (decimal dealt, bool fell) = TacticalWorld.BlastDamage(context, evt, member, member.ToLiveCreature(), member.Name, share, beforeShare);
             all += dealt;
-            anyFell |= fell || (evt.Json.TryGetProperty("operations", out _) && context.RunOperations(evt, "$.operations", member, null));
+            anyFell |= fell || (runOperations && evt.Json.TryGetProperty("operations", out _) && context.RunOperations(evt, "$.operations", member, null));
         }
 
         Fires.AfterFalls(context, anyFell);

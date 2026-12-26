@@ -25,6 +25,9 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
     private const float Starts = 0.5f;
     private const float Forgotten = 8f;
 
+    /// <summary>Seconds a front settles before it is told; a front that grows past it is told again with <see cref="BlastHit.Before"/>.</summary>
+    private const float FrontTellsSeconds = 0.01f;
+
     private const float PascalsPerKilopascal = 1000f;
 
     private readonly Dictionary<ulong, Charge> _charges = [];
@@ -60,7 +63,7 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
     {
         if (!_people.TryGetValue(who, out BlastExposure? exposure))
         {
-            _people[who] = exposure = new BlastExposure();
+            _people[who] = exposure = new BlastExposure(tells: FrontTellsSeconds);
         }
 
         exposure.Step(blasts, blast, chest);
@@ -74,7 +77,7 @@ internal sealed class BlastArrivals(IBlastService blasts, Blast blast, float thr
         {
             if (_charges.TryGetValue(hit.Charge, out Charge? from))
             {
-                state.Fronts.Add(new BlastFront(who, from.What, hit.Peak / PascalsPerKilopascal, hit.Gust));
+                state.Fronts.Add(new BlastFront(who, from.What, hit.Peak / PascalsPerKilopascal, hit.Gust, hit.Before / PascalsPerKilopascal));
             }
         }
     }

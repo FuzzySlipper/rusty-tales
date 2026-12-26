@@ -231,6 +231,44 @@ public sealed class FireAndBlastTests
         }
     });
 
+    [Fact]
+    public void AGrowingFrontIsToldTwiceAndPaysOnlyTheRest() => Play((_, runner, _, state) =>
+    {
+        (IBlastService blasts, HallAir air) = HallAir.Create(8, 3, 1, Vault);
+        BlastArrivals arrivals = new(blasts, null!, throws: 1);
+        Run(runner, "shell_bursts");
+        BlastCharge charge = Assert.Single(state.Charges);
+        state.Charges.Clear();
+        ulong id = arrivals.Add(charge);
+        // Starts at 25 kPa (share = (25 - 10) / (60 - 10) = 0.3 -> 12 damage on 40 whole), then grows past 0.01 s to 50 kPa (share = 0.8 -> 32 total).
+        air.Burst(charge.At.InEngine(), id, peak: 25_000, wind: 15, growsAfter: 0.025f, growsTo: 50_000);
+
+        List<BlastHitFact> hits = [];
+        const float step = 1f / 60;
+        for (; air.Now < 0.25f; air.Now += step)
+        {
+            arrivals.Step(step);
+            arrivals.Feel(state, "guard", new Vector3(2.5f, Chest, 0.5f));
+            state.Pushes.Clear();
+            hits.AddRange(Wait(runner, 50).OfType<BlastHitFact>());
+        }
+
+        // First telling deals 12, second telling pays only the remaining 20 (total 32 = exact damage of 50 kPa).
+        Assert.Equal([12m, 20m], hits.Select(hit => hit.Damage));
+        Assert.Equal(Whole - 32m, Health(runner, "guard"));
+
+        // Further growth when already at or above full share, or a later echo (Before == 0), pays nothing more.
+        state.Fronts.Add(new BlastFront("guard", charge, Pressure: 80, Wind: 25, Before: 50));
+        Assert.Equal(8m, Assert.Single(Wait(runner, 50).OfType<BlastHitFact>()).Damage);
+        Assert.Equal(Whole - 40m, Health(runner, "guard"));
+
+        state.Fronts.Add(new BlastFront("guard", charge, Pressure: 120, Wind: 30, Before: 80));
+        Assert.Empty(Wait(runner, 50).OfType<BlastHitFact>());
+        state.Fronts.Add(new BlastFront("guard", charge, Pressure: 90, Wind: 30));
+        Assert.Empty(Wait(runner, 50).OfType<BlastHitFact>());
+        Assert.Equal(Whole - 40m, Health(runner, "guard"));
+    });
+
     private const float Chest = 1.2f;
 
     /// <summary>

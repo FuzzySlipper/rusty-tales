@@ -341,9 +341,10 @@ materials and slots; `SceneServices.Sounds` hands it to every renderer.
   the `flows.blast_hit` hook; a front that only blows, at 20 m/s or more, is told
   with no damage. Each charge comes to someone once, however soon after another;
   only charges that go off together, or whose fronts come within some 5 ms, are one
-  front, of the greater charge. In a wide place the air is worked out slower than the
-  clock runs: in Tales Doom's first sector a charge hurts half a second to a second and a
-  half after its bang (rusty-engine #12666). In a continuous area the wind behind the front throws
+  front, of the greater charge. `BlastArrivals` tells a front after 0.01 s
+  (`BlastExposure(tells: 0.01f)`); if a front grows afterwards and is told a second
+  time (`Before > 0`), `Blows.Strike` applies only the remaining damage delta up to
+  the new peak without re-running event operations. In a continuous area the wind behind the front throws
   bodies. A locked door stands unless it says `"blasts": true`. Everywhere else, and
   in `tales play`, the same event hurts by its `radius`.
 - **Breath** (`Drowning.cs`). `wading.drowns` says how long someone holds their

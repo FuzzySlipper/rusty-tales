@@ -41,8 +41,8 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
     /// <summary>The occupant ID spared when <c>hits_self</c> is false, traded across squad leader swaps so immunity stays with the originating person.</summary>
     internal string? SelfOccupant { get; set; } = By;
 
-    /// <summary>Whom it came to, by the ID the world knows them by, and whether it hurt them: what comes to them after that is its echo.</summary>
-    internal Dictionary<string, bool> Struck { get; } = new(StringComparer.Ordinal);
+    /// <summary>Whom it came to, by the ID the world knows them by, whether it hurt them, and the highest damage share applied so a growing front pays only the rest.</summary>
+    internal Dictionary<string, (bool Hurt, double Share)> Struck { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The <c>charge</c> field of the event.</summary>
     internal static Field Field { get; } = new(
@@ -62,7 +62,8 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
 /// <param name="Occupant">Who, by the ID the world knows them by.</param>
 /// <param name="Pressure">The most over the air outside, in kilopascals.</param>
 /// <param name="Wind">The fastest the air went by, in world units a second.</param>
-public sealed record BlastFront(string Occupant, BlastCharge Charge, double Pressure, double Wind);
+/// <param name="Before">When a front grew after an earlier telling, the peak in kilopascals that was told before; 0 for a new front.</param>
+public sealed record BlastFront(string Occupant, BlastCharge Charge, double Pressure, double Wind, double Before = 0);
 
 /// <summary>What the air a charge drives does to someone while it goes by, which is longer than its front takes.</summary>
 /// <param name="X">How much faster it makes them go east, in world units a second.</param>

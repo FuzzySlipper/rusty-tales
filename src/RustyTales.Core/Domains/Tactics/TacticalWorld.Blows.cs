@@ -75,10 +75,10 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>What a blast does to everyone in a body: that share of its damage, then its operations. Returns the damage done.</summary>
-    internal decimal HurtByBlast(string occupant, Definition evt, double share) =>
-        Of(occupant) is TacticalBody body ? HurtByBlast(body, evt, share) : 0;
+    internal decimal HurtByBlast(string occupant, Definition evt, double share, double beforeShare = 0, bool runOperations = true) =>
+        Of(occupant) is TacticalBody body ? HurtByBlast(body, evt, share, beforeShare, runOperations) : 0;
 
-    private decimal HurtByBlast(TacticalBody body, Definition evt, double share)
+    private decimal HurtByBlast(TacticalBody body, Definition evt, double share, double beforeShare = 0, bool runOperations = true)
     {
         if (Over || !_bodies.ContainsKey(body.Id))
         {
@@ -94,9 +94,9 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            (decimal dealt, bool fell) = BlastDamage(_context, evt, struck, creature, actor.Name, share);
+            (decimal dealt, bool fell) = BlastDamage(_context, evt, struck, creature, actor.Name, share, beforeShare);
             all += dealt;
-            if (!fell && evt.Json.TryGetProperty("operations", out _))
+            if (!fell && runOperations && evt.Json.TryGetProperty("operations", out _))
             {
                 fell = _context.RunOperations(evt, "$.operations", struck, null);
             }
@@ -129,7 +129,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>A share of a blast's damage to one character, through what they wear. Returns what they lost, and whether they fell.</summary>
-    internal static (decimal Dealt, bool Fell) BlastDamage(CampaignContext context, Definition evt, Character struck, Creature creature, string name, double share)
+    internal static (decimal Dealt, bool Fell) BlastDamage(CampaignContext context, Definition evt, Character struck, Creature creature, string name, double share, double beforeShare = 0)
     {
         if (!evt.Json.TryGetProperty("damage", out _))
         {
@@ -142,8 +142,25 @@ internal sealed partial class TacticalWorld
         decimal damage = CampaignRunner.Located(evt, "$.damage", () =>
         {
             decimal whole = Math.Max(0m, evaluator.Evaluate(context.Rules.Expression(evt, "$.damage"), context.Runner.Operations.Scope(creature)).Number);
-            decimal scaled = share < 1 ? decimal.Floor(whole * (decimal)share) : whole;
-            return type is not null && scaled > 0 ? evaluator.AdjustDamage(creature, null, type, scaled) : scaled;
+            decimal now = Scaled(whole, share);
+            decimal before = Scaled(whole, beforeShare);
+            if (type is not null)
+            {
+                if (now > 0)
+                {
+                    now = evaluator.AdjustDamage(creature, null, type, now);
+                }
+
+                if (before > 0)
+                {
+                    before = evaluator.AdjustDamage(creature, null, type, before);
+                }
+            }
+
+            return Math.Max(0m, now - before);
+
+            static decimal Scaled(decimal amount, double fraction) =>
+                fraction <= 0 ? 0m : fraction < 1 ? decimal.Floor(amount * (decimal)fraction) : amount;
         });
         if (damage <= 0)
         {
