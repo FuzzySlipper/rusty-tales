@@ -30,6 +30,10 @@ API surface), not Engine source at another revision.
 Read [docs/characters.md](docs/characters.md) before changing anything about
 characters, parties, fights or where someone is.
 
+Read [docs/voxels-on-grid-maps.md](docs/voxels-on-grid-maps.md) when authoring
+or advising on voxel areas over grid maps (`voxel_kit`, `voxel_tileset`,
+`prop_set`, `.cubeobject` furniture, and piece sizing/validation rules).
+
 [docs/architecture.md](docs/architecture.md) records what exists; when you
 add or move an owner, update it and `README.md` in the same change.
 
