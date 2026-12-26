@@ -168,7 +168,7 @@ internal sealed class CharacterHandles
             ScriptStateField declared = self!.Declared(ScriptSet.Text(args, 1, "remove_character_data's name"), "remove_character_data");
             self.ActiveEffects.Add(active =>
             {
-                if (!self.ModuleState.RemoveCharacterData(declared.Name, id))
+                if (!active.State.Get(ScriptsSection.Instance).Of(self._module.Id).RemoveCharacterData(declared.Name, id))
                 {
                     return false;
                 }
@@ -206,7 +206,7 @@ internal sealed class CharacterHandles
             return false;
         }
 
-        ModuleState.SetCharacterData(name, id, value);
+        active.State.Get(ScriptsSection.Instance).Of(_module.Id).SetCharacterData(name, id, value);
         active.Emit(new ScriptCharacterDataFact(_module.Id, id, name, value));
         return true;
     }
