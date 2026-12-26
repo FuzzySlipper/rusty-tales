@@ -14,6 +14,7 @@ public sealed class VoxelPlan
     private readonly AreaMap _map;
     private readonly AreaMap _authored;
     private readonly bool _sky;
+    private readonly bool _forceOpenAll;
     private readonly IReadOnlyDictionary<AreaEdge, string> _jambs;
     private readonly IReadOnlyDictionary<string, string>? _worn;
     private readonly Edge[] _edges;
@@ -32,9 +33,10 @@ public sealed class VoxelPlan
         bool sky,
         IReadOnlyDictionary<AreaEdge, string> jambs,
         VoxelDressing? dressing,
-        IReadOnlyDictionary<string, string>? worn)
+        IReadOnlyDictionary<string, string>? worn,
+        bool forceOpenAll = false)
     {
-        (_voxels, _map, _authored, _sky, _jambs, Dressing, _worn) = (voxels, map, authored, sky, jambs, dressing, worn);
+        (_voxels, _map, _authored, _sky, _forceOpenAll, _jambs, Dressing, _worn) = (voxels, map, authored, sky, forceOpenAll, jambs, dressing, worn);
         Cells = new AreaBlock(0, 0, map.Width, map.Height);
 
         // A map can be a view of the game's state, so a plan keeps its edges as they are now.
@@ -66,11 +68,11 @@ public sealed class VoxelPlan
 
     /// <summary>The voxels that are shown, all or a part's, as <see cref="VoxelArchitecture.BuildField"/> makes them.</summary>
     public VoxelField Shown(Func<VoxelBlock, uint> slot, AreaBlock part, Dictionary<string, HashSet<(int X, int Y, int Z)>>? placed = null) =>
-        VoxelArchitecture.BuildField(_voxels, _map, _authored, _sky, _jambs, slot, Dressing, _worn, placed, part);
+        VoxelArchitecture.BuildField(_voxels, _map, _authored, _sky, _jambs, slot, Dressing, _worn, placed, part, _forceOpenAll);
 
     /// <summary>The walls bodies meet, all or a part's: the same without the pieces on them.</summary>
     public VoxelField Walked(AreaBlock part) =>
-        VoxelArchitecture.BuildField(_voxels, _map, _authored, _sky, null, _ => VoxelWalked.Slot, part: part);
+        VoxelArchitecture.BuildField(_voxels, _map, _authored, _sky, null, _ => VoxelWalked.Slot, part: part, forceOpenAll: _forceOpenAll);
 
     /// <summary>
     /// The blocks of cells whose voxels may differ from what <paramref name="before"/> gave, or null when the area is laid out
@@ -80,6 +82,8 @@ public sealed class VoxelPlan
     {
         if (Cells != before.Cells
             || !ReferenceEquals(_voxels, before._voxels)
+            || _sky != before._sky
+            || _forceOpenAll != before._forceOpenAll
             || (Dressing is null) != (before.Dressing is null)
             || (Dressing is not null && VoxelRelief.Slabs(Dressing) != VoxelRelief.Slabs(before.Dressing!)))
         {

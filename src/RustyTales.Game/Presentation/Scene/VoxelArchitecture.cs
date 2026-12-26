@@ -71,7 +71,8 @@ public static class VoxelArchitecture
         AreaMap map,
         AreaMap authored,
         bool sky,
-        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces = null)
+        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces = null,
+        bool forceOpenAll = false)
     {
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = [];
         Action<int> row = Row(voxels, map, authored, sky, doorJambSurfaces, Whole(map), block => block, (x, z, from, to, block) =>
@@ -80,7 +81,7 @@ public static class VoxelArchitecture
             {
                 built[(x, y, z)] = block;
             }
-        });
+        }, forceOpenAll);
         for (int cy = 0; cy < map.Height; cy++)
         {
             row(cy);
@@ -106,7 +107,8 @@ public static class VoxelArchitecture
         VoxelDressing? dressing = null,
         IReadOnlyDictionary<string, string>? worn = null,
         Dictionary<string, HashSet<(int X, int Y, int Z)>>? placed = null,
-        AreaBlock? part = null)
+        AreaBlock? part = null,
+        bool forceOpenAll = false)
     {
         (int under, int over) = dressing is null ? (0, 0) : VoxelRelief.Slabs(dressing);
         int top = TopOf(voxels, map) + 1;
@@ -119,7 +121,7 @@ public static class VoxelArchitecture
                 // The slabs are as thick as what is cut into them needs.
                 field.Fill(x, z, from == -1 ? field.Bottom : from, to == top ? field.Top : to, block);
             }
-        }));
+        }, forceOpenAll));
         if (dressing is not null)
         {
             VoxelRelief.Lay(field, voxels, dressing, map, authored, slot, placed);
@@ -207,7 +209,8 @@ public static class VoxelArchitecture
         IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
         AreaBlock cells,
         Func<VoxelBlock, T> of,
-        Action<int, int, int, int, T> column)
+        Action<int, int, int, int, T> column,
+        bool forceOpenAll = false)
     {
         int r = voxels.Resolution;
         int t = voxels.WallThickness;
@@ -222,10 +225,11 @@ public static class VoxelArchitecture
             {
                 VoxelProfile cell = voxels.At(cx, cy);
                 bool open = cell.Shape != VoxelShape.Solid;
+                bool cellSky = voxels.IsSkyAt(cx, cy, sky, forceOpenAll);
                 blocks[cx, cy] = (
                     of(new VoxelBlock(cell.WallSurface)),
                     open ? of(new VoxelBlock(cell.WallSurface, Top: cell.FloorSurface)) : default,
-                    open && !sky ? of(new VoxelBlock(cell.WallSurface, Bottom: cell.CeilingSurface)) : default);
+                    open && !cellSky ? of(new VoxelBlock(cell.WallSurface, Bottom: cell.CeilingSurface)) : default);
             }
         }
 
@@ -234,8 +238,9 @@ public static class VoxelArchitecture
             for (int cx = cells.West; cx < cells.East; cx++)
             {
                 VoxelProfile cell = voxels.At(cx, cy);
+                bool cellSky = voxels.IsSkyAt(cx, cy, sky, forceOpenAll);
                 (T wall, T? floor, T? ceiling) = blocks[cx, cy];
-                int wallTop = sky ? cell.Ceiling : top + 1;
+                int wallTop = cellSky ? cell.Ceiling : top + 1;
                 for (int i = 0; i < r; i++)
                 {
                     for (int j = 0; j < r; j++)
@@ -258,7 +263,7 @@ public static class VoxelArchitecture
 
                         int ground = (int)Math.Round(cell.FloorAt(u, v));
                         column(x, z, -1, ground, floor!);
-                        if (!sky)
+                        if (!cellSky)
                         {
                             column(x, z, cell.Ceiling, top + 1, ceiling!);
                         }

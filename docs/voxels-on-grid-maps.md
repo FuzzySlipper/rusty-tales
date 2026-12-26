@@ -148,6 +148,7 @@ A grid `map` does not have to be flat 1-height box corridors. Combine these tool
 - **Multi-biome zones with `voxels.tilesets` + `voxels.cells`:** Map single characters in `cells` (same dimensions as the grid `map`) directly to different `voxel_tileset` IDs — doors straddling two zones inherit door surface/jamb/motion cleanly.
 - **Elevation, slopes, diagonals, and pillars with `voxels.profiles`:**
   - `"shape": "open"` (default): custom `floor`, `ceiling` (in authored voxels), surface overrides, `style` / `theme` / `role` / `tileset`.
+  - `"sky": true` (mixed indoor/outdoor courtyards & atriums): when the area declares `area.sky` and at least one profile sets `"sky": true`, Tales renders the `area.sky` panorama/skybox overhead and omits ceiling slabs, ceiling dressing/lamps, and ceiling colliders **only** on `sky: true` cells while indoor rooms keep solid roofs, ceiling dressing, and ceiling-anchored props. (If `area.sky` is set and *no* profile sets `"sky": true`, the whole area stays open-air as before.)
   - `"shape": "solid"`: full-height stone pillar or rock mass inside a grid cell; `style` dresses the faces it shows to neighboring open cells.
   - `"shape": "slope"` (`rises`: `"north" | "south" | "east" | "west"`, `rise`: voxels): stairs/ramps connecting split-level floor heights smoothly.
   - `"shape": "diagonal"` (`open`: `"north_east" | "north_west" | "south_east" | "south_west"`): 45° chamfered corners and diagonal cavern walls.

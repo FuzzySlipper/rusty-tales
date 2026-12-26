@@ -534,6 +534,7 @@ public static partial class DefinitionTypes
         new("theme", new TextKind(), false, "Named theme from the area's voxel kit(s) whose role style and optional surfaces dress this cell."),
         new("role", new TextKind(), false, "Role name within this cell's theme (or the area's default theme), such as \"hall\", \"atrium\", \"passage\", \"duct\", or \"pillar\". Defaults to \"pillar\" on solid cells when the theme defines one, else \"hall\"."),
         new("tileset", new ReferenceKind("voxel_tileset"), false, "Optional voxel_tileset definition supplying this cell's surfaces, ceiling height, and compiled kit style."),
+        new("sky", new BooleanKind(), false, "When true (in an area with \"sky\"), omits the ceiling slab and ceiling dressing only on cells wearing this profile so mixed indoor/outdoor areas reveal the area skybox overhead while keeping solid ceilings indoors. Defaults to false."),
     ]);
 
     internal static readonly ObjectKind AreaVoxelBrushFieldKind = new(

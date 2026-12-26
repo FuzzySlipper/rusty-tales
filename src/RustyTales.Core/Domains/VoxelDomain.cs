@@ -752,6 +752,41 @@ public sealed class VoxelDomain : ITalesDomain
         }
 
         HashSet<string> objectIds = new(StringComparer.Ordinal);
+        bool areaHasSky = area.Json.TryGetProperty("sky", out _);
+        HashSet<char> skyProfiles = [];
+        if (voxels.TryGetProperty("profiles", out JsonElement preProfiles))
+        {
+            foreach (JsonProperty p in preProfiles.EnumerateObject())
+            {
+                if (p.Name.Length == 1 && p.Value.TryGetProperty("sky", out JsonElement skyEl) && skyEl.GetBoolean())
+                {
+                    skyProfiles.Add(p.Name[0]);
+                }
+            }
+        }
+
+        List<string>? skyCellRows = voxels.TryGetProperty("cells", out JsonElement preCells) && preCells.ValueKind == JsonValueKind.Array
+            ? preCells.EnumerateArray().Select(r => r.GetString()!).ToList()
+            : null;
+        bool CellIsSky(int cx, int cy)
+        {
+            if (!areaHasSky)
+            {
+                return false;
+            }
+
+            if (skyProfiles.Count == 0)
+            {
+                return true;
+            }
+
+            if (skyCellRows is null || cy < 0 || cy >= skyCellRows.Count || cx < 0 || cx >= skyCellRows[cy].Length)
+            {
+                return false;
+            }
+
+            return skyProfiles.Contains(skyCellRows[cy][cx]);
+        }
 
         if (voxels.TryGetProperty("props", out JsonElement props))
         {
@@ -871,9 +906,11 @@ public sealed class VoxelDomain : ITalesDomain
                             }
                         }
 
-                        if (resolvedProp.Anchor == "ceiling" && !prop.TryGetProperty("anchor", out _) && area.Json.TryGetProperty("sky", out _))
+                        if (resolvedProp.Anchor == "ceiling" && !prop.TryGetProperty("anchor", out _) && map.Contains(cellX, cellY) && CellIsSky(cellX, cellY))
                         {
-                            problem($"{propPath}.prop", $"Prop '{propId}' hangs from the ceiling, but this area has a \"sky\".");
+                            problem($"{propPath}.prop", skyProfiles.Count > 0
+                                ? $"Prop '{propId}' hangs from the ceiling, but cell [{cellX}, {cellY}] is open to the sky (\"sky\": true)."
+                                : $"Prop '{propId}' hangs from the ceiling, but this area has a \"sky\".");
                         }
                     }
                 }
@@ -901,9 +938,11 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{propPath}.at", $"[{cellX}, {cellY}] is outside the map, which is {map.Width} by {map.Height}.");
                 }
 
-                if (prop.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
+                if (prop.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && map.Contains(cellX, cellY) && CellIsSky(cellX, cellY))
                 {
-                    problem($"{propPath}.anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
+                    problem($"{propPath}.anchor", skyProfiles.Count > 0
+                        ? $"There is no ceiling to hang it from: cell [{cellX}, {cellY}] is open to the sky (\"sky\": true)."
+                        : "There is no ceiling to hang it from: the area has a \"sky\".");
                 }
 
                 bool hasExplicitOnBreak = prop.TryGetProperty("on_break", out _);
@@ -953,9 +992,19 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{meshPath}.collider", "collider is [width, depth, height] in cells, all greater than 0.");
                 }
 
-                if (mesh.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
+                if (mesh.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling")
                 {
-                    problem($"{meshPath}.anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
+                    bool meshCellSky = hasAt
+                        ? map.Contains(atEl[0].GetInt32(), atEl[1].GetInt32()) && CellIsSky(atEl[0].GetInt32(), atEl[1].GetInt32())
+                        : hasPos && mesh.TryGetProperty("pos", out JsonElement mPosEl) && mPosEl.GetArrayLength() >= 2
+                            ? CellIsSky((int)Math.Floor(mPosEl[0].GetDouble()), (int)Math.Floor(mPosEl[1].GetDouble()))
+                            : areaHasSky && skyProfiles.Count == 0;
+                    if (meshCellSky)
+                    {
+                        problem($"{meshPath}.anchor", skyProfiles.Count > 0
+                            ? "There is no ceiling to hang it from: this cell is open to the sky (\"sky\": true)."
+                            : "There is no ceiling to hang it from: the area has a \"sky\".");
+                    }
                 }
 
                 meshIndex++;
@@ -1177,6 +1226,11 @@ public sealed class VoxelDomain : ITalesDomain
 
                 profiles[profile.Name[0]] = profile.Value;
                 CheckProfile(profile.Value, path, ceiling, problem);
+                if (profile.Value.TryGetProperty("sky", out JsonElement profileSkyEl) && profileSkyEl.GetBoolean() && !areaHasSky)
+                {
+                    problem($"{path}.sky", $"Profile '{profile.Name}' sets \"sky\": true, which requires a \"sky\" block on the area.");
+                }
+
                 foreach (string field in new[] { "walls", "floors", "ceilings" })
                 {
                     Surface(profile.Value, field, path);

@@ -54,6 +54,9 @@ public sealed record VoxelProfile(
     /// <summary>Optional zone/tileset default door opening animation for doors touching this cell.</summary>
     public string? DoorMotion { get; init; }
 
+    /// <summary>When true in an area with <c>area.sky</c>, omits the ceiling slab and ceiling dressing on this cell (#12869).</summary>
+    public bool Sky { get; init; }
+
     /// <summary>The floor's height in voxels at (u, v) inside the cell, each from 0 (west, north) to 1 (east, south).</summary>
     public double FloorAt(double u, double v)
     {
@@ -290,6 +293,33 @@ public sealed class AreaVoxels
     /// <summary>Static unbreakable <c>.glb</c> mesh props placed in <c>area.voxels.meshes</c> or resolved from <c>prop_set</c> entries.</summary>
     public IReadOnlyList<VoxelPlacedMesh> Meshes { get; private init; } = [];
 
+    /// <summary>Whether the owning area declares an <c>area.sky</c> backdrop.</summary>
+    public bool AreaHasSky { get; private init; }
+
+    /// <summary>True when at least one profile in <c>voxels.profiles</c> sets <c>sky: true</c> (mixed indoor/outdoor mode, #12869).</summary>
+    public bool HasPerProfileSky { get; private init; }
+
+    /// <summary>
+    /// Whether cell (<paramref name="cx"/>, <paramref name="cy"/>) is open overhead (no ceiling slab or ceiling dressing).
+    /// When <paramref name="forceOpenAll"/> is true (overhead/isometric camera), every cell is open.
+    /// Otherwise, when <paramref name="areaSky"/> is true: if any profile sets <c>sky: true</c>, only cells wearing a
+    /// <see cref="VoxelProfile.Sky"/> profile are open; if no profile sets <c>sky: true</c>, the whole area is open-air.
+    /// </summary>
+    public bool IsSkyAt(int cx, int cy, bool areaSky, bool forceOpenAll = false)
+    {
+        if (forceOpenAll)
+        {
+            return true;
+        }
+
+        if (!areaSky)
+        {
+            return false;
+        }
+
+        return !HasPerProfileSky || _cells[cx, cy].Sky;
+    }
+
     private HashSet<(int X, int Y, int Z)>? _unbreakablePropVoxels;
     private bool _unbreakablePropVoxelsBuilt;
 
@@ -325,6 +355,12 @@ public sealed class AreaVoxels
                 }
 
                 floor[x, y] = cell.Floor;
+                if (IsSkyAt(x, y, AreaHasSky))
+                {
+                    cap[x, y] = int.MaxValue;
+                    continue;
+                }
+
                 int lowest = cell.Shape == VoxelShape.Solid ? int.MaxValue : cell.Ceiling;
                 if (cell.Shape == VoxelShape.Solid)
                 {
@@ -333,7 +369,7 @@ public sealed class AreaVoxels
                         for (int dx = -1; dx <= 1; dx++)
                         {
                             VoxelProfile beside = _cells[x + dx, y + dy];
-                            if (beside.Shape != VoxelShape.Solid)
+                            if (beside.Shape != VoxelShape.Solid && !IsSkyAt(x + dx, y + dy, AreaHasSky))
                             {
                                 lowest = Math.Min(lowest, beside.Ceiling);
                             }
@@ -536,6 +572,7 @@ public sealed class AreaVoxels
             }
         }
 
+        bool hasPerProfileSky = false;
         if (voxels.TryGetProperty("profiles", out JsonElement authored))
         {
             foreach (JsonProperty profile in authored.EnumerateObject())
@@ -545,7 +582,9 @@ public sealed class AreaVoxels
                     && definitions.TryReferenceValue(area, $"$.voxels.profiles.{profile.Name}.tileset") is Definition profTsDef
                         ? VoxelTileset.Read(definitions, profTsDef)
                         : null;
-                profiles[profile.Name[0]] = Profile(profile.Value, basic, detail, authoredResolution, cellSize, kit, areaTheme, areaRole, profileTileset);
+                VoxelProfile parsedProfile = Profile(profile.Value, basic, detail, authoredResolution, cellSize, kit, areaTheme, areaRole, profileTileset);
+                hasPerProfileSky |= parsedProfile.Sky;
+                profiles[profile.Name[0]] = parsedProfile;
             }
         }
 
@@ -597,6 +636,8 @@ public sealed class AreaVoxels
             Pieces = ReadPieces(voxels),
             Objects = objects,
             Meshes = meshes,
+            AreaHasSky = area.Json.TryGetProperty("sky", out _),
+            HasPerProfileSky = hasPerProfileSky,
         };
     }
 
@@ -1102,6 +1143,7 @@ public sealed class AreaVoxels
             DoorSurface = profileTheme?.Surfaces.Doors ?? profileTileset?.DoorSurface,
             DoorJambSurface = profileTileset?.JambSurface,
             DoorMotion = profileTileset is { HasExplicitDoorMotion: true } ? profileTileset.DoorMotion : null,
+            Sky = json.TryGetProperty("sky", out JsonElement skyEl) && skyEl.GetBoolean(),
         };
     }
 

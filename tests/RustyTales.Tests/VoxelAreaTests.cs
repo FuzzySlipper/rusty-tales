@@ -1,3 +1,4 @@
+using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -5,6 +6,8 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation.Scene;
+using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
 using Xunit;
 
 namespace RustyTales.Tests;
@@ -137,5 +140,233 @@ public sealed class VoxelAreaTests
         Assert.True(
             set.Diagnostics.Any(d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith(path[1..], StringComparison.Ordinal)),
             $"Expected area.voxels at {path}; got:{Environment.NewLine}{string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"))}");
+    }
+
+    [Fact]
+    public void PerProfileSky_MixedIndoorOutdoorCourtyard_BuildsIndoorCeilingsAndOmitsCourtyardCeilingsAndDressingAndCollision()
+    {
+        using TempModules scratch = new();
+        string campDir = scratch.Module(
+            "courtyard",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        scratch.Write("courtyard/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "stone.png" },
+              {
+                "type": "surface_set", "id": "set",
+                "surfaces": {
+                  "stone": { "texture": "tex" },
+                  "roof": { "texture": "tex" },
+                  "lamp": { "texture": "tex", "glow": "#ffdd99" }
+                }
+              },
+              {
+                "type": "voxel_kit", "id": "kit", "name": "Kit", "surfaces": "set", "resolution": 8,
+                "pieces": {
+                  "coffer": {
+                    "rows": ["########", "#      #", "#  ##  #", "#  ##  #", "#  ##  #", "#  ##  #", "#      #", "########"],
+                    "legend": { "#": [{ "from": 0, "to": 1, "surface": "lamp" }] },
+                    "light": { "at": [3, 3], "color": "#ffdd99", "intensity": 3, "range": 3 }
+                  }
+                },
+                "styles": {
+                  "hall": {
+                    "ceiling": { "rows": ["c"], "tiles": { "c": [{ "piece": "coffer" }] } }
+                  }
+                }
+              },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "classic:human", "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 }, "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } }, "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] } },
+              {
+                "type": "area", "id": "hangar", "name": "Hangar", "renderer": "voxels",
+                "clock": { "mode": "real_time" },
+                "sky": { "color": "#4477aa", "horizon": "#bbddff" },
+                "continuous": { "body_radius": 0.25, "body_height": 1.0, "eye_height": 0.8, "walk_speed": 4 },
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone", "ceilings": "roof",
+                  "kit": "kit", "style": "hall",
+                  "resolution": 8, "ceiling": 12, "cell_size": 2, "eye_height": 1.2,
+                  "profiles": {
+                    "o": { "sky": true, "ceiling": 10 }
+                  },
+                  "cells": [
+                    ".o",
+                    ".o"
+                  ],
+                  "prop_shapes": {
+                    "chandelier": [{ "min": [-0.15, -0.15, 0], "max": [0.15, 0.15, 0.2], "surface": "lamp" }]
+                  },
+                  "props": [
+                    { "shape": "chandelier", "at": [0, 0], "anchor": "ceiling" }
+                  ]
+                },
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+  +  +",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "start": { "area": "hangar", "entry": "start" } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        RuleSet rules = set.Rules!;
+        Definition area = rules.Find(DefinitionTypes.Area, "courtyard:hangar", out _)!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        AreaMap map = AutoTiler.MapOf(rules, area);
+        AreaVoxels voxels = AreaVoxels.Read(rules, area, map.Width, map.Height);
+
+        Assert.True(voxels.AreaHasSky);
+        Assert.True(voxels.HasPerProfileSky);
+        Assert.False(voxels.IsSkyAt(0, 0, areaSky: true));
+        Assert.True(voxels.IsSkyAt(1, 0, areaSky: true));
+        Assert.True(voxels.IsSkyAt(0, 0, areaSky: true, forceOpenAll: true));
+
+        // 1. VoxelArchitecture builds solid ceilings indoors and omits them on sky: true courtyard cells.
+        Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(voxels, map, map, sky: true);
+        Assert.Equal(new VoxelBlock("stone", Bottom: "roof"), built[(4, 12, 4)]);       // indoor cell (0,0) ceiling at y=12
+        Assert.False(built.ContainsKey((4, 11, 4)));                                    // indoor cell (0,0) air below ceiling
+        Assert.False(built.ContainsKey(((1 * 8) + 4, 10, 4)));                          // courtyard cell (1,0) open overhead at y=10
+        Assert.False(built.ContainsKey(((1 * 8) + 4, 12, 4)));                          // courtyard cell (1,0) open overhead at y=12
+        Assert.True(built.ContainsKey(((1 * 8) + 7, 9, 4)));                            // courtyard east perimeter wall reaches y=9 (<10)
+        Assert.False(built.ContainsKey(((1 * 8) + 7, 10, 4)));                          // courtyard east perimeter wall stops at ceiling=10
+
+        // Overhead/isometric forceOpenAll omits all ceilings even on indoor cells.
+        Dictionary<(int X, int Y, int Z), VoxelBlock> overhead = VoxelArchitecture.Build(voxels, map, map, sky: true, forceOpenAll: true);
+        Assert.False(overhead.ContainsKey((4, 12, 4)));
+        Assert.False(overhead.ContainsKey(((1 * 8) + 4, 10, 4)));
+
+        // 2. VoxelDressing lays ceiling tiles and ceiling lamps ONLY on indoor cells (0,0) and (0,1).
+        VoxelDressing dressing = VoxelDressing.Read(rules, area)!;
+        List<(int X, int Y)> ceilingCells = dressing.Laid
+            .Where(l => l.Wall is null && l.Face.Out.Y < 0)
+            .Select(l => (l.Face.Corner.X / voxels.Resolution, l.Face.Corner.Z / voxels.Resolution))
+            .Order()
+            .ToList();
+        Assert.Equal([(0, 0), (0, 1)], ceilingCells);
+        Assert.Equal(2, dressing.Lamps.Count);
+
+        // 3. Continuous collision has a real ceiling collider indoors and NO phantom ceiling collider in sky: true cells.
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 1))
+            {
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            };
+            runner.Begin(DeterministicRandom.Shared);
+            ISpatialSession session = runner.ActiveCollisionSession(area)!;
+
+            // Cast straight up (Engine +Y = Tales +Z): indoor cell (0.5, 0.5) hits ceiling at y = 12/8 = 1.5; courtyard (1.5, 0.5) hits nothing.
+            SpatialSegmentHit indoorUp = session.CastSegment(new SpatialVec3(0.5, 0.5, 0.5), new SpatialVec3(0.5, 4.0, 0.5));
+            SpatialSegmentHit courtyardUp = session.CastSegment(new SpatialVec3(1.5, 0.5, 0.5), new SpatialVec3(1.5, 4.0, 0.5));
+            Assert.True(indoorUp.Hit, "Expected solid ceiling collider above indoor cell (0,0).");
+            Assert.InRange(indoorUp.Point.Y, 1.45, 1.55);
+            Assert.False(courtyardUp.Hit, "Expected no phantom ceiling collider above sky: true courtyard cell (1,0).");
+            runner.DisposeSpatial();
+        });
+    }
+
+    [Fact]
+    public void AreaSkyWithoutPerProfileSky_RemainsOpenAirEverywhere()
+    {
+        using TempModules scratch = new();
+        string campDir = scratch.Module(
+            "allsky",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        scratch.Write("allsky/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "stone.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "tex" } } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "classic:human", "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 }, "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } }, "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] } },
+              {
+                "type": "area", "id": "yard", "name": "Yard", "renderer": "voxels",
+                "sky": { "color": "#4477aa" },
+                "continuous": { "body_radius": 0.25, "body_height": 1.0, "eye_height": 0.8, "walk_speed": 4 },
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone",
+                  "resolution": 8, "ceiling": 12, "cell_size": 2, "eye_height": 1.2
+                },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "start": { "area": "yard", "entry": "start" } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        RuleSet rules = set.Rules!;
+        Definition area = rules.Find(DefinitionTypes.Area, "allsky:yard", out _)!;
+        AreaMap map = AutoTiler.MapOf(rules, area);
+        AreaVoxels voxels = AreaVoxels.Read(rules, area, map.Width, map.Height);
+
+        Assert.True(voxels.AreaHasSky);
+        Assert.False(voxels.HasPerProfileSky);
+        Assert.True(voxels.IsSkyAt(0, 0, areaSky: true));
+        Assert.True(voxels.IsSkyAt(1, 0, areaSky: true));
+
+        Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(voxels, map, map, sky: true);
+        Assert.False(built.ContainsKey((4, 12, 4)));
+        Assert.False(built.ContainsKey(((1 * 8) + 4, 12, 4)));
+    }
+
+    [Fact]
+    public void PerProfileSky_ValidationRejectsSkyWithoutAreaSky_AndCeilingPropInSkyCell()
+    {
+        using TempModules scratch = new();
+        string campDir = scratch.Module(
+            "badsky",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        scratch.Write("badsky/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "stone.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "tex" } } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "classic:human", "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 }, "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } }, "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] } },
+              {
+                "type": "area", "id": "no_area_sky", "name": "No Area Sky", "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone",
+                  "profiles": { "o": { "sky": true } },
+                  "cells": [".o"]
+                },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area", "id": "bad_ceiling_prop", "name": "Bad Ceiling Prop", "renderer": "voxels",
+                "sky": { "color": "#4477aa" },
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone",
+                  "profiles": { "o": { "sky": true } },
+                  "cells": [".o"],
+                  "prop_shapes": { "lamp": [{ "min": [-0.1, -0.1, 0], "max": [0.1, 0.1, 0.2], "surface": "stone" }] },
+                  "props": [
+                    { "shape": "lamp", "at": [0, 0], "anchor": "ceiling" },
+                    { "shape": "lamp", "at": [1, 0], "anchor": "ceiling" }
+                  ]
+                },
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "start": { "area": "no_area_sky", "entry": "start" } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        Assert.False(set.IsValid);
+        Assert.Contains(set.Diagnostics, d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith("voxels.profiles['o'].sky", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith("voxels.props[1].anchor", StringComparison.Ordinal));
+        Assert.DoesNotContain(set.Diagnostics, d => d.JsonPath!.EndsWith("voxels.props[0].anchor", StringComparison.Ordinal));
     }
 }

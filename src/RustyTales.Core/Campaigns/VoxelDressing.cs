@@ -388,7 +388,7 @@ public sealed class VoxelDressing
                 : new Side(x, y, null, cell.Floor, cell.Ceiling, style, cell.WallSurface, rock);
         }
 
-        return !_sky && beyond is not null && Dressable(beyond) && beyond.Ceiling < cell.Ceiling
+        return beyond is not null && !_voxels.IsSkyAt(nx, ny, _sky) && Dressable(beyond) && beyond.Ceiling < cell.Ceiling
             ? new Side(x, y, beyond.Ceiling, cell.Floor, cell.Ceiling, style, cell.WallSurface, rock)
             : null;
     }
@@ -1200,7 +1200,7 @@ public sealed class VoxelDressing
                         LayTile(style, style.Floor, cx, cy, middleX, middleY, here.Floor, 1, here.FloorSurface);
                     }
 
-                    if (!_sky)
+                    if (!_voxels.IsSkyAt(cx, cy, _sky))
                     {
                         LayTile(style, style.Ceiling, cx, cy, middleX, middleY, here.Ceiling - 1, -1, here.CeilingSurface);
                     }

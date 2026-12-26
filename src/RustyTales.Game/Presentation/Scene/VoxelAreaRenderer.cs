@@ -50,6 +50,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private string? _areaKey;
     private string? _key;
     private bool _sky;
+    private bool _forceOpenTop;
     private AreaVoxels? _voxels;
     private Definition? _surfaceSet;
     private VoxelSurfaceMaterials? _materials;
@@ -257,14 +258,16 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     {
         GameAreaContext ctx = scene.Game();
         Definition area = ctx.Area;
-        bool openTop = area.Json.TryGetProperty("sky", out _) || scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric;
-        string areaKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area)}@{openTop}";
+        bool areaHasSky = area.Json.TryGetProperty("sky", out _);
+        bool forceOpenTop = scene.View is AreaViewMode.Overhead or AreaViewMode.Isometric;
+        string areaKey = $"{AreaBuildKey.AreaIdentity(ctx.Set, ctx.Runner, area)}@{areaHasSky}@{forceOpenTop}";
         bool replaced = _session is not null && !_ownsSession && SharedSession(ctx) != _session;
         if (areaKey != _areaKey || replaced)
         {
             Leave();
             _areaKey = areaKey;
-            _sky = openTop;
+            _sky = areaHasSky;
+            _forceOpenTop = forceOpenTop;
             Open(ctx);
         }
 
@@ -582,7 +585,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             _sky,
             FilterValidJambSurfaces(VoxelArchitecture.DoorJambSurfacesOf(map, authored, ctx.Area, ctx.Runner.State, _voxels)),
             VoxelDressing.Read(ctx.Rules, ctx.Runner.State, ctx.Area),
-            _worn);
+            _worn,
+            forceOpenAll: _forceOpenTop);
         IReadOnlyList<AreaBlock>? parts = _field is null || _hasAppliedDensityEdits || !ReferenceEquals(_falls, FallsOf(ctx)) ? null : plan.ChangesSince(_plan!);
         _plan = plan;
         if (parts is null)

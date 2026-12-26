@@ -1101,7 +1101,8 @@ public sealed record ContinuousAreaConfig(
                 }
 
                 // Ceiling quad (downward normal -Y in Engine axes) when indoors with headroom for the continuous capsule.
-                if (!sky && cz >= fz + BodyHeight + 0.05)
+                bool cellSky = voxels is not null ? voxels.IsSkyAt(x, y, sky) : sky;
+                if (!cellSky && cz >= fz + BodyHeight + 0.05)
                 {
                     addPart(p?.CeilingSurface, (v, t) => EmitQuad(v, t,
                         new SpatialVec3(x, cz, y),
