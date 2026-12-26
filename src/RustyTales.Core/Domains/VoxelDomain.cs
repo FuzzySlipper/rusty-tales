@@ -127,10 +127,23 @@ public sealed class VoxelDomain : ITalesDomain
         foreach ((Definition area, string list, int index) in broken)
         {
             JsonElement entry = area.Json.GetProperty("voxels").GetProperty(list)[index];
-            JsonElement at = entry.GetProperty("at");
-            string key = entry.TryGetProperty("id", out JsonElement id)
-                ? BoardObjects.KeyOf(area.QualifiedId, id.GetString()!)
-                : context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32());
+            string key;
+            if (entry.TryGetProperty("id", out JsonElement id) && !string.IsNullOrWhiteSpace(id.GetString()))
+            {
+                key = BoardObjects.KeyOf(area.QualifiedId, id.GetString()!);
+            }
+            else if (list == "objects")
+            {
+                string rawAsset = entry.GetProperty("object").GetString()!;
+                string assetId = context.Rules.TryReference(area, $"$.voxels.objects[{index}].object")?.QualifiedId ?? rawAsset;
+                key = BoardObjects.KeyOf(area.QualifiedId, $"{assetId}@{index}");
+            }
+            else
+            {
+                JsonElement at = entry.GetProperty("at");
+                key = context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32());
+            }
+
             if (features.BrokenProps.Add(key) && context.Rules.TryReference(area, $"$.voxels.{list}[{index}].on_break") is Definition onBreak)
             {
                 context.RunChain(onBreak);
@@ -450,6 +463,54 @@ public sealed class VoxelDomain : ITalesDomain
                 }
 
                 propIndex++;
+            }
+        }
+
+        if (voxels.TryGetProperty("objects", out JsonElement objects))
+        {
+            HashSet<string> objectIds = new(StringComparer.Ordinal);
+            int objIndex = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
+            {
+                string objPath = $"$.voxels.objects[{objIndex}]";
+                bool hasAt = obj.TryGetProperty("at", out JsonElement atEl);
+                bool hasPos = obj.TryGetProperty("pos", out _);
+                if (hasAt == hasPos)
+                {
+                    problem(objPath, "A cube object placement needs either \"at\": [x, y] or \"pos\": [x, y, z], not both.");
+                }
+                else if (hasAt && !map.Contains(atEl[0].GetInt32(), atEl[1].GetInt32()))
+                {
+                    problem($"{objPath}.at", $"[{atEl[0].GetInt32()}, {atEl[1].GetInt32()}] is outside the map, which is {map.Width} by {map.Height}.");
+                }
+
+                if (obj.TryGetProperty("scale", out JsonElement scaleEl) && scaleEl.GetDouble() <= 0)
+                {
+                    problem($"{objPath}.scale", "scale must be > 0.");
+                }
+
+                if (obj.TryGetProperty("id", out JsonElement idEl))
+                {
+                    string objId = idEl.GetString()!.Trim();
+                    if (objId.Length == 0)
+                    {
+                        problem($"{objPath}.id", "id must not be blank.");
+                    }
+                    else if (!objectIds.Add(objId))
+                    {
+                        problem($"{objPath}.id", $"Duplicate voxels.objects id '{objId}' in area '{area.Id}'.");
+                    }
+                }
+
+                if (obj.TryGetProperty("materials", out JsonElement matsEl))
+                {
+                    foreach (JsonProperty entry in matsEl.EnumerateObject())
+                    {
+                        Surface(matsEl, entry.Name, $"{objPath}.materials");
+                    }
+                }
+
+                objIndex++;
             }
         }
 

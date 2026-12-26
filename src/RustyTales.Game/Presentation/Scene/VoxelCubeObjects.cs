@@ -1,0 +1,874 @@
+using System.Numerics;
+using Rusty.Engine;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// Small-cube 3D furniture and breakable objects (<c>.cubeobject</c> assets placed via
+/// <c>area.voxels.objects</c> or spawned at runtime via <c>spawn_voxel_object</c>) in a voxel area (#12802).
+/// Each object is built from its packed <c>.cubeobject</c> bytes in the module bundle, mapped to the area's
+/// <c>surface_set</c> (with optional per-placement <c>materials</c> remap), drawn in the area's
+/// <see cref="VoxelBodyPresentation"/>, simulated in <see cref="DynamicsWorld"/> (asleep until touched/hit
+/// unless <c>loose</c>), broken by shots, blasts, fire, and knocks with Engine <see cref="VoxelDebris"/>,
+/// and persisted across saves and area transitions.
+/// </summary>
+internal sealed class VoxelCubeObjects : IDisposable
+{
+    private const float StepSeconds = 1f / 60f;
+    private const float MostSecondsAtOnce = 0.1f;
+    private const float Gravity = -14f;
+    private const uint SmallestPiece = 27;
+
+    private readonly IEngineContext _engine;
+    private readonly SpatialSession _session;
+    private readonly SceneArt _art;
+    private readonly IdBlock _lightIds;
+    private readonly AreaVoxels _voxels;
+    private readonly Definition _surfaceSet;
+    private readonly Func<VoxelBlock, uint> _slotOf;
+    private readonly Func<uint, string> _nameOf;
+    private readonly VoxelMatters _matters;
+    private readonly DynamicsWorld _world;
+    private readonly bool _ownsWorld;
+    private readonly List<LiveObject> _objects = [];
+    private readonly Dictionary<string, CubeObjectData?> _modelCache = new(StringComparer.Ordinal);
+    private VoxelBodyPresentation? _look;
+    private bool _collisionBound;
+    private float _owed;
+    private ulong _nextLightOffset;
+
+    private sealed class LivePart(
+        uint partIndex,
+        VoxelBody body,
+        DynamicsBody dynamics,
+        int initialSolid,
+        Vector3 initialPos,
+        Quaternion initialRot,
+        bool isExtraShard = false)
+    {
+        public uint PartIndex { get; } = partIndex;
+
+        public VoxelBody Body { get; } = body;
+
+        public DynamicsBody Dynamics { get; } = dynamics;
+
+        public int InitialSolid { get; } = initialSolid;
+
+        public Vector3 InitialPos { get; } = initialPos;
+
+        public Quaternion InitialRot { get; } = initialRot;
+
+        public bool IsExtraShard { get; } = isExtraShard;
+
+        public bool Modified { get; set; }
+    }
+
+    private sealed class LiveLamp(CubeObjectLampData spec, ulong lightId, Light light, LightDescriptor descriptor, LivePart part, float scale)
+    {
+        public CubeObjectLampData Spec { get; } = spec;
+
+        public ulong LightId { get; } = lightId;
+
+        public Light Light { get; } = light;
+
+        public LightDescriptor Descriptor { get; set; } = descriptor;
+
+        public LivePart Part { get; } = part;
+
+        public float Scale { get; } = scale;
+
+        public bool Lit { get; set; } = true;
+    }
+
+    private sealed class LiveObject(
+        string id,
+        string assetId,
+        int? authoredIndex,
+        bool tellsBreak,
+        bool breakable,
+        bool dynamic,
+        double cellSize,
+        int initialSolid,
+        List<LivePart> parts,
+        List<LiveLamp> lamps)
+    {
+        public string Id { get; } = id;
+
+        public string AssetId { get; } = assetId;
+
+        public int? AuthoredIndex { get; } = authoredIndex;
+
+        public bool TellsBreak { get; } = tellsBreak;
+
+        public bool Breakable { get; } = breakable;
+
+        public bool Dynamic { get; } = dynamic;
+
+        public double CellSize { get; } = cellSize;
+
+        public int InitialSolid { get; } = initialSolid;
+
+        public List<LivePart> Parts { get; } = parts;
+
+        public List<LiveLamp> Lamps { get; } = lamps;
+
+        public bool BrokenReported { get; set; }
+    }
+
+    public VoxelCubeObjects(
+        IEngineContext engine,
+        SpatialSession session,
+        DynamicsWorld? sharedWorld,
+        SceneArt art,
+        IdBlock lightIds,
+        AreaVoxels voxels,
+        Definition surfaceSet,
+        Func<VoxelBlock, uint> slotOf,
+        Func<uint, string> nameOf,
+        VoxelMatters matters)
+    {
+        _engine = engine;
+        _session = session;
+        _art = art;
+        _lightIds = lightIds;
+        _voxels = voxels;
+        _surfaceSet = surfaceSet;
+        _slotOf = slotOf;
+        _nameOf = nameOf;
+        _matters = matters;
+        _ownsWorld = sharedWorld is null;
+        _world = sharedWorld ?? engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0, Gravity, 0)));
+    }
+
+    /// <summary>Number of live cube objects currently placed in this area.</summary>
+    public int Count => _objects.Count;
+
+    /// <summary>Total number of live voxel bodies belonging to placed cube objects.</summary>
+    public int BodyCount => _objects.Sum(o => o.Parts.Count);
+
+    /// <summary>Active cube-object lamps currently lit.</summary>
+    public int LitLampCount => _objects.Sum(o => o.Lamps.Count(l => l.Lit));
+
+    /// <summary>Marks world collision as dirty so the next physics step rebinds it when owning the dynamics world.</summary>
+    public void SceneChanged() => _collisionBound = false;
+
+    /// <summary>Draws all live cube object bodies in <paramref name="look"/>.</summary>
+    public void Show(VoxelBodyPresentation look)
+    {
+        if (ReferenceEquals(_look, look))
+        {
+            return;
+        }
+
+        _look = look;
+        foreach (LiveObject obj in _objects)
+        {
+            foreach (LivePart part in obj.Parts)
+            {
+                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(look, part.Body));
+            }
+        }
+    }
+
+    /// <summary>Synchronizes authored <c>area.voxels.objects</c> and runtime-spawned/removed objects with the area state.</summary>
+    public void Sync(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, bool initialLoad)
+    {
+        FeatureState features = runner.State.Features;
+        string areaId = area.QualifiedId;
+        HashSet<string>? removed = features.RemovedVoxelObjects.GetValueOrDefault(areaId);
+        List<DynamicVoxelObject>? dynamicList = features.DynamicVoxelObjects.GetValueOrDefault(areaId);
+        Dictionary<string, SavedVoxelObject> savedById = initialLoad
+            ? (features.SavedVoxelObjects.GetValueOrDefault(areaId) ?? []).ToDictionary(s => s.Id, StringComparer.Ordinal)
+            : [];
+
+        HashSet<string> wanted = new(StringComparer.Ordinal);
+        foreach (VoxelPlacedObject obj in _voxels.Objects)
+        {
+            if (removed?.Contains(obj.Id) == true)
+            {
+                continue;
+            }
+
+            wanted.Add(obj.Id);
+            if (_objects.Any(existing => string.Equals(existing.Id, obj.Id, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            (double x, double y, double z) pos = obj.Pos is { } p
+                ? (p.X + obj.Offset.X, p.Y + obj.Offset.Y, p.Z + obj.Offset.Z)
+                : (obj.CellX!.Value + 0.5 + obj.Offset.X, obj.CellY!.Value + 0.5 + obj.Offset.Y, _voxels.GroundAt((float)(obj.CellX.Value + 0.5 + obj.Offset.X), (float)(obj.CellY.Value + 0.5 + obj.Offset.Y)) + obj.Offset.Z);
+            PlaceObject(
+                rules,
+                set,
+                obj.Id,
+                obj.AssetId,
+                obj.Index,
+                obj.TellsBreak,
+                pos,
+                obj.YawDegrees,
+                obj.Scale,
+                obj.Loose,
+                obj.Breakable,
+                dynamic: false,
+                obj.Materials,
+                savedById.GetValueOrDefault(obj.Id),
+                features.BrokenProps.Contains(BoardObjects.KeyOf(areaId, obj.Id)));
+        }
+
+        if (dynamicList is not null)
+        {
+            foreach (DynamicVoxelObject obj in dynamicList)
+            {
+                wanted.Add(obj.Id);
+                if (_objects.Any(existing => string.Equals(existing.Id, obj.Id, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                PlaceObject(
+                    rules,
+                    set,
+                    obj.Id,
+                    obj.AssetId,
+                    authoredIndex: null,
+                    tellsBreak: false,
+                    obj.Pos,
+                    obj.YawDegrees,
+                    obj.Scale,
+                    obj.Loose,
+                    obj.Breakable,
+                    dynamic: true,
+                    obj.Materials,
+                    savedById.GetValueOrDefault(obj.Id),
+                    alreadyBroken: false);
+            }
+        }
+
+        for (int i = _objects.Count - 1; i >= 0; i--)
+        {
+            if (!wanted.Contains(_objects[i].Id))
+            {
+                DisposeObject(_objects[i]);
+                _objects.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>Cuts/carves breakable cube objects overlapping any of <paramref name="cuts"/>.</summary>
+    public bool Hit(IReadOnlyList<VoxelCarve> cuts, CampaignRunner runner, Definition area)
+    {
+        if (cuts.Count == 0 || _objects.Count == 0)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        foreach (VoxelCarve cut in cuts)
+        {
+            Vector3 at = new((float)cut.X, (float)cut.Z, (float)cut.Y);
+            float radius = (float)cut.Radius;
+            foreach (LiveObject obj in _objects)
+            {
+                if (!obj.Breakable)
+                {
+                    continue;
+                }
+
+                foreach (LivePart part in obj.Parts.ToArray())
+                {
+                    VoxelBodyEditResult result = _engine.VoxelBodies.Edit(new VoxelBodyEditRequest(part.Body, VoxelBodyBrush.Sphere(at, radius)) with
+                    {
+                        RubbleBelow = SmallestPiece,
+                        Debris = new VoxelDebris(VoxelBreaks.MostDebris),
+                        DebrisMatters = _matters.Table.Debris,
+                    });
+                    if (result.Changed)
+                    {
+                        ApplyEditResult(obj, part, result);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if (changed)
+        {
+            CheckBroken(runner, area);
+        }
+
+        return changed;
+    }
+
+    /// <summary>Applies fire changes to breakable cube object bodies with Engine voxel debris.</summary>
+    public bool Burn(ReadOnlyMemory<FireChange> changes, CampaignRunner runner, Definition area)
+    {
+        if (changes.IsEmpty || _objects.Count == 0)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        ReadOnlyMemory<BlastBreak>.Empty.BreakBodies(
+            _engine.VoxelBodies,
+            changes,
+            result =>
+            {
+                if (result.Changed && FindPart(result.Body) is (LiveObject obj, LivePart part))
+                {
+                    ApplyEditResult(obj, part, result);
+                    changed = true;
+                }
+            },
+            SmallestPiece,
+            debris: new VoxelDebris(VoxelBreaks.MostDebris),
+            debrisMatters: _matters.Table.Debris);
+        if (changed)
+        {
+            CheckBroken(runner, area);
+        }
+
+        return changed;
+    }
+
+    /// <summary>Applies blast breaks to breakable cube object bodies with Engine voxel debris.</summary>
+    public bool Break(ReadOnlyMemory<BlastBreak> breaks, CampaignRunner runner, Definition area)
+    {
+        if (breaks.IsEmpty || _objects.Count == 0)
+        {
+            return false;
+        }
+
+        bool changed = false;
+        breaks.BreakBodies(
+            _engine.VoxelBodies,
+            ReadOnlyMemory<FireChange>.Empty,
+            result =>
+            {
+                if (result.Changed && FindPart(result.Body) is (LiveObject obj, LivePart part))
+                {
+                    ApplyEditResult(obj, part, result);
+                    changed = true;
+                }
+            },
+            SmallestPiece,
+            debris: new VoxelDebris(VoxelBreaks.MostDebris),
+            debrisMatters: _matters.Table.Debris);
+        if (changed)
+        {
+            CheckBroken(runner, area);
+        }
+
+        return changed;
+    }
+
+    /// <summary>Advances standalone physics (when not sharing <see cref="VoxelBreaks.World"/>), updates lamps, and reports newly broken objects.</summary>
+    public void Step(float seconds, CampaignRunner runner, Definition area)
+    {
+        if (_objects.Count == 0)
+        {
+            return;
+        }
+
+        if (_ownsWorld)
+        {
+            _owed += Math.Min(seconds, MostSecondsAtOnce);
+            uint steps = (uint)(_owed / StepSeconds);
+            if (steps > 0)
+            {
+                _owed -= steps * StepSeconds;
+                if (!_collisionBound)
+                {
+                    _engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(_world, _session));
+                    _collisionBound = true;
+                }
+
+                _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, ReadOnlyMemory<DynamicsAction>.Empty));
+            }
+        }
+
+        UpdateLamps();
+        CheckBroken(runner, area);
+    }
+
+    /// <summary>Captures the runtime pose and modified cell runs of every live cube object for saving.</summary>
+    public List<SavedVoxelObject> Save()
+    {
+        List<SavedVoxelObject> saved = [];
+        foreach (LiveObject obj in _objects)
+        {
+            List<SavedVoxelObjectPart> parts = [];
+            bool anyMovedOrChanged = obj.BrokenReported;
+            foreach (LivePart part in obj.Parts)
+            {
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(part.Body);
+                if (!read.State.Present)
+                {
+                    anyMovedOrChanged = true;
+                    continue;
+                }
+
+                DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(part.Dynamics));
+                Vector3 pos = dyn.Transform.Translation;
+                Quaternion rot = dyn.Transform.Rotation;
+                bool moved = part.Modified
+                    || part.IsExtraShard
+                    || !dyn.Sleeping
+                    || Vector3.DistanceSquared(pos, part.InitialPos) > 1e-6f
+                    || MathF.Abs(Quaternion.Dot(rot, part.InitialRot)) < 0.9999f;
+                if (moved)
+                {
+                    anyMovedOrChanged = true;
+                }
+
+                int w = 0, h = 0, d = 0;
+                List<string> surfaces = [];
+                ushort[]? voxels = null;
+                ushort[]? states = null;
+                if (part.Modified || part.IsExtraShard)
+                {
+                    (w, h, d) = ((int)read.Size.X, (int)read.Size.Y, (int)read.Size.Z);
+                    ReadOnlySpan<VoxelBodyCellValue> cells = _engine.VoxelBodies.ReadCells(part.Body).Span;
+                    Dictionary<uint, ushort> surfaceIds = new() { [0] = 0 };
+                    voxels = new ushort[cells.Length];
+                    states = new ushort[cells.Length];
+                    for (int i = 0; i < cells.Length; i++)
+                    {
+                        uint slot = cells[i].MaterialSlot;
+                        if (slot != 0 && !surfaceIds.TryGetValue(slot, out ushort num))
+                        {
+                            surfaces.Add(_nameOf(slot));
+                            surfaceIds[slot] = num = (ushort)surfaces.Count;
+                        }
+
+                        voxels[i] = slot == 0 ? (ushort)0 : surfaceIds[slot];
+                        states[i] = (ushort)cells[i].State;
+                    }
+                }
+
+                parts.Add(new SavedVoxelObjectPart(
+                    part.PartIndex,
+                    (pos.X, pos.Y, pos.Z),
+                    (rot.X, rot.Y, rot.Z, rot.W),
+                    dyn.Sleeping,
+                    (dyn.LinearVelocity.X, dyn.LinearVelocity.Y, dyn.LinearVelocity.Z),
+                    (dyn.AngularVelocity.X, dyn.AngularVelocity.Y, dyn.AngularVelocity.Z),
+                    w,
+                    h,
+                    d,
+                    surfaces,
+                    voxels,
+                    states));
+            }
+
+            if (anyMovedOrChanged || parts.Count == 0)
+            {
+                saved.Add(new SavedVoxelObject(obj.Id, obj.BrokenReported, parts));
+            }
+        }
+
+        return saved;
+    }
+
+    public void Dispose()
+    {
+        foreach (LiveObject obj in _objects)
+        {
+            DisposeObject(obj);
+        }
+
+        _objects.Clear();
+        if (_ownsWorld)
+        {
+            _world.Dispose();
+        }
+    }
+
+    private void PlaceObject(
+        RuleSet rules,
+        ModuleSet set,
+        string id,
+        string assetId,
+        int? authoredIndex,
+        bool tellsBreak,
+        (double X, double Y, double Z) talesPos,
+        double yawDegrees,
+        double scale,
+        bool loose,
+        bool breakable,
+        bool dynamic,
+        IReadOnlyDictionary<string, string>? materials,
+        SavedVoxelObject? saved,
+        bool alreadyBroken)
+    {
+        CubeObjectData? model = LoadModel(rules, set, assetId);
+        if (model is null)
+        {
+            return;
+        }
+
+        uint[] surfaceSlots = ResolveSurfaceSlots(model, materials);
+        double cellSize = model.CellSize / Math.Max(0.001, _voxels.CellSize) * Math.Max(0.01, scale);
+        Vector3 origin = new((float)talesPos.X, (float)talesPos.Z, (float)talesPos.Y);
+        Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(-yawDegrees * Math.PI / 180.0));
+
+        List<LivePart> parts = [];
+        int initialSolid = 0;
+
+        if (saved is not null)
+        {
+            // Restore saved parts (may be empty if the entire object was obliterated).
+            foreach (CubeObjectBodyData bodyDef in model.Bodies)
+            {
+                (_, _, int s) = model.ExpandCells(bodyDef, surfaceSlots);
+                initialSolid += s;
+            }
+
+            foreach (SavedVoxelObjectPart savedPart in saved.Parts)
+            {
+                VoxelBody body;
+                int solid;
+                bool modified;
+                if (savedPart.Voxels is ushort[] vox && savedPart.Width > 0 && savedPart.Height > 0 && savedPart.Depth > 0)
+                {
+                    uint[] slotMap = [0, .. savedPart.Surfaces.Select(name => _slotOf(VoxelBlock.Named(name)))];
+                    uint[] slots = Array.ConvertAll(vox, n => n < slotMap.Length ? slotMap[n] : 0u);
+                    uint[] states = savedPart.States is ushort[] st
+                        ? Array.ConvertAll(st, v => (uint)v)
+                        : new uint[slots.Length];
+                    solid = slots.Count(s => s != 0);
+                    if (solid == 0)
+                    {
+                        continue;
+                    }
+
+                    body = CreateBody(
+                        new VoxelBodyCell((uint)savedPart.Width, (uint)savedPart.Height, (uint)savedPart.Depth),
+                        cellSize,
+                        new Transform(
+                            new Vector3(savedPart.Position.X, savedPart.Position.Y, savedPart.Position.Z),
+                            new Quaternion(savedPart.Rotation.X, savedPart.Rotation.Y, savedPart.Rotation.Z, savedPart.Rotation.W),
+                            Vector3.One),
+                        slots,
+                        states);
+                    modified = true;
+                }
+                else if (savedPart.PartIndex < model.Bodies.Count)
+                {
+                    CubeObjectBodyData bodyDef = model.Bodies[(int)savedPart.PartIndex];
+                    (uint[] slots, uint[] states, int s) = model.ExpandCells(bodyDef, surfaceSlots);
+                    if (s == 0)
+                    {
+                        continue;
+                    }
+
+                    solid = s;
+                    body = CreateBody(
+                        new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
+                        cellSize,
+                        new Transform(
+                            new Vector3(savedPart.Position.X, savedPart.Position.Y, savedPart.Position.Z),
+                            new Quaternion(savedPart.Rotation.X, savedPart.Rotation.Y, savedPart.Rotation.Z, savedPart.Rotation.W),
+                            Vector3.One),
+                        slots,
+                        states);
+                    modified = false;
+                }
+                else
+                {
+                    continue;
+                }
+
+                DynamicsBody dyn = BindBody(body, asleep: savedPart.Asleep);
+                Vector3 p = new(savedPart.Position.X, savedPart.Position.Y, savedPart.Position.Z);
+                Quaternion r = new(savedPart.Rotation.X, savedPart.Rotation.Y, savedPart.Rotation.Z, savedPart.Rotation.W);
+                parts.Add(new LivePart(savedPart.PartIndex, body, dyn, solid, p, r) { Modified = modified });
+            }
+        }
+        else
+        {
+            for (uint i = 0; i < model.Bodies.Count; i++)
+            {
+                CubeObjectBodyData bodyDef = model.Bodies[(int)i];
+                (uint[] slots, uint[] states, int solid) = model.ExpandCells(bodyDef, surfaceSlots);
+                if (solid == 0)
+                {
+                    continue;
+                }
+
+                initialSolid += solid;
+                Vector3 cornerOffset = new Vector3(bodyDef.CornerX, bodyDef.CornerY, bodyDef.CornerZ) * (float)cellSize;
+                Vector3 bodyPos = origin + Vector3.Transform(cornerOffset, rotation);
+                VoxelBody body = CreateBody(
+                    new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
+                    cellSize,
+                    new Transform(bodyPos, rotation, Vector3.One),
+                    slots,
+                    states);
+                DynamicsBody dyn = BindBody(body, asleep: !loose);
+                parts.Add(new LivePart(i, body, dyn, solid, bodyPos, rotation));
+            }
+        }
+
+        if (parts.Count == 0 && saved is null)
+        {
+            return;
+        }
+
+        List<LiveLamp> lamps = [];
+        float scaleFactor = (float)(Math.Max(0.01, scale) / Math.Max(0.001, _voxels.CellSize));
+        foreach (CubeObjectLampData lampDef in model.Lamps)
+        {
+            LivePart? host = parts.FirstOrDefault(p => p.PartIndex == lampDef.BodyIndex);
+            if (host is null)
+            {
+                continue;
+            }
+
+            Vector3 localPos = new Vector3(lampDef.At.X, lampDef.At.Y, lampDef.At.Z) * scaleFactor;
+            Vector3 worldPos = origin + Vector3.Transform(localPos, rotation);
+            Vector3 dir = lampDef.Aim is { } aim
+                ? Vector3.Transform(Vector3.Normalize(new Vector3(aim.X, aim.Y, aim.Z)), rotation)
+                : -Vector3.UnitY;
+            float outerAngle = lampDef.AngleDegrees > 0
+                ? lampDef.AngleDegrees * 0.5f * MathF.PI / 180f
+                : 0.7f;
+            LightDescriptor descriptor = new(
+                lampDef.Aim is not null ? LightKind.Spot : LightKind.Point,
+                new Vector3(lampDef.Color.R, lampDef.Color.G, lampDef.Color.B),
+                Math.Max(0.1f, lampDef.Candela / 25f),
+                true,
+                worldPos,
+                dir,
+                true,
+                Math.Max(0.5f, lampDef.Reach * scaleFactor),
+                2f,
+                outerAngle,
+                0.2f,
+                LightShadowIntent.Disabled);
+            ulong lightId = _lightIds[_nextLightOffset++ % 1024];
+            Light light = _engine.Graphics.CreateLight(new LightRequest(lightId, false, 0, descriptor));
+            lamps.Add(new LiveLamp(lampDef, lightId, light, descriptor, host, scaleFactor));
+        }
+
+        LiveObject live = new(id, assetId, authoredIndex, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), parts, lamps)
+        {
+            BrokenReported = alreadyBroken || (saved?.Broken == true),
+        };
+        _objects.Add(live);
+    }
+
+    private VoxelBody CreateBody(VoxelBodyCell size, double cellSize, Transform transform, uint[] slots, uint[] states)
+    {
+        bool hasStates = states.Any(s => s != 0);
+        VoxelBodyCreateRequest req = hasStates
+            ? new VoxelBodyCreateRequest(size, cellSize, transform, slots, states, default, default, default, default, default, default)
+            : new VoxelBodyCreateRequest(size, cellSize, Vector3.Zero, slots) with { Transform = transform };
+        VoxelBody body = _engine.VoxelBodies.Create(req);
+        if (_look is not null)
+        {
+            _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, body));
+        }
+
+        return body;
+    }
+
+    private DynamicsBody BindBody(VoxelBody body, bool asleep)
+    {
+        VoxelBodyBindRequest req = new(body, _world, VoxelDomain.DefaultDensity);
+        req = req with
+        {
+            Properties = req.Properties with { Sleeping = asleep },
+            Weights = _matters.Table.Weights,
+        };
+        return _engine.VoxelBodies.Bind(req);
+    }
+
+    private void ApplyEditResult(LiveObject obj, LivePart part, VoxelBodyEditResult result)
+    {
+        part.Modified = true;
+        if (!result.After.Present)
+        {
+            obj.Parts.Remove(part);
+            part.Dynamics.Dispose();
+            part.Body.Dispose();
+        }
+
+        foreach (VoxelBodyPiece piece in result.Pieces.Span)
+        {
+            VoxelBody shardBody = _engine.VoxelBodies.Take(piece.Body);
+            DynamicsBody shardDyn = _engine.VoxelBodies.TakeDynamicsBody(piece.Body);
+            if (_look is not null)
+            {
+                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, shardBody));
+            }
+
+            VoxelBodyReadout read = _engine.VoxelBodies.Read(shardBody);
+            obj.Parts.Add(new LivePart(
+                part.PartIndex,
+                shardBody,
+                shardDyn,
+                (int)read.State.SolidCount,
+                read.Transform.Translation,
+                read.Transform.Rotation,
+                isExtraShard: true)
+            {
+                Modified = true,
+            });
+        }
+    }
+
+    private (LiveObject Object, LivePart Part)? FindPart(VoxelBodyReference body)
+    {
+        foreach (LiveObject obj in _objects)
+        {
+            foreach (LivePart part in obj.Parts)
+            {
+                if (part.Body == body)
+                {
+                    return (obj, part);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void CheckBroken(CampaignRunner runner, Definition area)
+    {
+        foreach (LiveObject obj in _objects)
+        {
+            if (obj.BrokenReported || !obj.Breakable)
+            {
+                continue;
+            }
+
+            int remaining = 0;
+            foreach (LivePart part in obj.Parts)
+            {
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(part.Body);
+                if (read.State.Present)
+                {
+                    remaining += (int)read.State.SolidCount;
+                }
+            }
+
+            if (remaining * 2 < obj.InitialSolid)
+            {
+                obj.BrokenReported = true;
+                if (obj.TellsBreak && obj.AuthoredIndex is int idx)
+                {
+                    runner.State.Features.PropsToBreak.Add((area, "objects", idx));
+                }
+                else
+                {
+                    runner.State.Features.BrokenProps.Add(BoardObjects.KeyOf(area.QualifiedId, obj.Id));
+                }
+            }
+        }
+    }
+
+    private void UpdateLamps()
+    {
+        foreach (LiveObject obj in _objects)
+        {
+            foreach (LiveLamp lamp in obj.Lamps)
+            {
+                if (!lamp.Lit)
+                {
+                    continue;
+                }
+
+                if (!obj.Parts.Contains(lamp.Part))
+                {
+                    lamp.Lit = false;
+                    lamp.Descriptor = lamp.Descriptor with { Enabled = false };
+                    _engine.Graphics.UpdateLight(new LightUpdateRequest(lamp.Light, new LightRequest(lamp.LightId, false, 0, lamp.Descriptor)));
+                    continue;
+                }
+
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(lamp.Part.Body);
+                if (!read.State.Present || (int)read.State.SolidCount * 2 < lamp.Part.InitialSolid)
+                {
+                    lamp.Lit = false;
+                    lamp.Descriptor = lamp.Descriptor with { Enabled = false };
+                    _engine.Graphics.UpdateLight(new LightUpdateRequest(lamp.Light, new LightRequest(lamp.LightId, false, 0, lamp.Descriptor)));
+                    continue;
+                }
+
+                DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(lamp.Part.Dynamics));
+                Vector3 pos = dyn.Transform.Translation + Vector3.Transform(new Vector3(lamp.Spec.At.X, lamp.Spec.At.Y, lamp.Spec.At.Z) * lamp.Scale * 0.5f, dyn.Transform.Rotation);
+                if (Vector3.DistanceSquared(pos, lamp.Descriptor.Position) > 1e-4f)
+                {
+                    lamp.Descriptor = lamp.Descriptor with { Position = pos };
+                    _engine.Graphics.UpdateLight(new LightUpdateRequest(lamp.Light, new LightRequest(lamp.LightId, false, 0, lamp.Descriptor)));
+                }
+            }
+        }
+    }
+
+    private uint[] ResolveSurfaceSlots(CubeObjectData model, IReadOnlyDictionary<string, string>? materials)
+    {
+        System.Text.Json.JsonElement surfacesEl = _surfaceSet.Json.GetProperty("surfaces");
+        uint[] slots = new uint[model.Surfaces.Count];
+        for (int i = 0; i < model.Surfaces.Count; i++)
+        {
+            string name = model.Surfaces[i];
+            if (materials is not null && materials.TryGetValue(name, out string? mapped))
+            {
+                name = mapped;
+            }
+
+            slots[i] = surfacesEl.TryGetProperty(name, out _)
+                ? _slotOf(VoxelBlock.Named(name))
+                : 0u;
+        }
+
+        return slots;
+    }
+
+    private CubeObjectData? LoadModel(RuleSet rules, ModuleSet set, string assetId)
+    {
+        if (_modelCache.TryGetValue(assetId, out CubeObjectData? cached))
+        {
+            return cached;
+        }
+
+        Definition? asset = rules.Find(DefinitionTypes.Asset, assetId, out _);
+        if (asset is null)
+        {
+            _modelCache[assetId] = null;
+            return null;
+        }
+
+        ModuleSource source = SceneArtExtensions.SourceOf(set, asset);
+        string file = asset.Json.GetProperty("file").GetString()!;
+        byte[]? bytes = _art.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
+        CubeObjectData? parsed = bytes is not null ? CubeObjectFile.Read(bytes, out _) : null;
+        _modelCache[assetId] = parsed;
+        return parsed;
+    }
+
+    private static void DisposeObject(LiveObject obj)
+    {
+        foreach (LiveLamp lamp in obj.Lamps)
+        {
+            lamp.Light.Dispose();
+        }
+
+        foreach (LivePart part in obj.Parts)
+        {
+            part.Dynamics.Dispose();
+            part.Body.Dispose();
+        }
+
+        obj.Lamps.Clear();
+        obj.Parts.Clear();
+    }
+}

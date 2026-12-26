@@ -112,6 +112,22 @@ internal static class RpgScriptReads
             new("broken", ExprType.Boolean, "True when more than half of it is gone. Only a piece with an on_break event is watched for that."),
         ]);
 
+    public static ScriptRecord VoxelObjectInfo { get; } = new(
+        "VoxelObjectInfo",
+        "One small-cube 3D object (.cubeobject) placed in an area's voxels.objects or spawned via spawn_voxel_object.",
+        [
+            new("id", ExprType.Text, "The object's ID within the area."),
+            new("object", ExprType.Text, "Qualified cube_object asset ID."),
+            new("x", ExprType.Number, "Tales world X coordinate (east)."),
+            new("y", ExprType.Number, "Tales world Y coordinate (south)."),
+            new("z", ExprType.Number, "Tales world Z coordinate (up)."),
+            new("yaw", ExprType.Number, "Clockwise yaw in degrees."),
+            new("scale", ExprType.Number, "Uniform scale multiplier."),
+            new("breakable", ExprType.Boolean, "True when knocks, shots, blasts, and fire can break this object."),
+            new("broken", ExprType.Boolean, "True when more than half of the object's cubes are gone."),
+            new("dynamic", ExprType.Boolean, "True when spawned dynamically at runtime via spawn_voxel_object."),
+        ]);
+
     public static ScriptRecord AreaLightInfo { get; } = new(
         "AreaLightInfo",
         "One authored or runtime-spawned light in an area, with position, color, intensity, range, animation mode, enabled state, and how it shines.",
@@ -288,6 +304,14 @@ internal static class RpgScriptReads
             [("area", ExprType.Text)],
             ScriptField.RecordOf("pieces", VoxelPieceInfo, "The pieces, in the order the area lists them.", list: true),
             (context, args) => QueryVoxelPieces(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "voxel_objects",
+            "Returns the authored and dynamically spawned small-cube 3D objects (.cubeobject) currently present in the current (or named) voxel area.",
+            [("area", ExprType.Text)],
+            ScriptField.RecordOf("objects", VoxelObjectInfo, "Active cube objects in the area.", list: true),
+            (context, args) => QueryVoxelObjects(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         domain.ScriptQuery(new ScriptQuery(
@@ -582,6 +606,74 @@ internal static class RpgScriptReads
                 ("piece", piece is null ? ScriptArg.Null : ScriptArg.Of(piece)),
                 ("broken", ScriptArg.Of(features.BrokenProps.Contains(BoardObjects.KeyOf(area.QualifiedId, id)))),
             ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
+
+    private static ScriptArg QueryVoxelObjects(CampaignContext campaign, IReadOnlyList<Value> args)
+    {
+        Definition area = ResolveQueryArea(campaign, args);
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = [];
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            return ScriptArg.Records(records);
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        HashSet<string>? removed = features.RemovedVoxelObjects.GetValueOrDefault(area.QualifiedId);
+        Dictionary<string, SavedVoxelObject> saved = (features.SavedVoxelObjects.GetValueOrDefault(area.QualifiedId) ?? [])
+            .ToDictionary(s => s.Id, StringComparer.Ordinal);
+        AreaMap map = campaign.Runner.Grid.Map(area);
+        AreaVoxels voxels = AreaVoxels.Read(campaign.Rules, area, map.Width, map.Height);
+
+        foreach (VoxelPlacedObject obj in voxels.Objects)
+        {
+            if (removed?.Contains(obj.Id) == true)
+            {
+                continue;
+            }
+
+            (double x, double y, double z) pos = obj.Pos is { } p
+                ? (p.X + obj.Offset.X, p.Y + obj.Offset.Y, p.Z + obj.Offset.Z)
+                : (obj.CellX!.Value + 0.5 + obj.Offset.X, obj.CellY!.Value + 0.5 + obj.Offset.Y, voxels.GroundAt((float)(obj.CellX.Value + 0.5 + obj.Offset.X), (float)(obj.CellY.Value + 0.5 + obj.Offset.Y)) + obj.Offset.Z);
+            bool broken = features.BrokenProps.Contains(BoardObjects.KeyOf(area.QualifiedId, obj.Id))
+                || (saved.TryGetValue(obj.Id, out SavedVoxelObject? sv) && sv.Broken);
+            records.Add(
+            [
+                ("id", ScriptArg.Of(obj.Id)),
+                ("object", ScriptArg.Of(obj.AssetId)),
+                ("x", ScriptArg.Of((decimal)pos.x)),
+                ("y", ScriptArg.Of((decimal)pos.y)),
+                ("z", ScriptArg.Of((decimal)pos.z)),
+                ("yaw", ScriptArg.Of((decimal)obj.YawDegrees)),
+                ("scale", ScriptArg.Of((decimal)obj.Scale)),
+                ("breakable", ScriptArg.Of(obj.Breakable)),
+                ("broken", ScriptArg.Of(broken)),
+                ("dynamic", ScriptArg.Of(false)),
+            ]);
+        }
+
+        if (features.DynamicVoxelObjects.TryGetValue(area.QualifiedId, out List<DynamicVoxelObject>? dynamicList))
+        {
+            foreach (DynamicVoxelObject obj in dynamicList)
+            {
+                bool broken = features.BrokenProps.Contains(BoardObjects.KeyOf(area.QualifiedId, obj.Id))
+                    || (saved.TryGetValue(obj.Id, out SavedVoxelObject? sv) && sv.Broken);
+                records.Add(
+                [
+                    ("id", ScriptArg.Of(obj.Id)),
+                    ("object", ScriptArg.Of(obj.AssetId)),
+                    ("x", ScriptArg.Of((decimal)obj.Pos.X)),
+                    ("y", ScriptArg.Of((decimal)obj.Pos.Y)),
+                    ("z", ScriptArg.Of((decimal)obj.Pos.Z)),
+                    ("yaw", ScriptArg.Of((decimal)obj.YawDegrees)),
+                    ("scale", ScriptArg.Of((decimal)obj.Scale)),
+                    ("breakable", ScriptArg.Of(obj.Breakable)),
+                    ("broken", ScriptArg.Of(broken)),
+                    ("dynamic", ScriptArg.Of(true)),
+                ]);
+            }
         }
 
         return ScriptArg.Records(records);

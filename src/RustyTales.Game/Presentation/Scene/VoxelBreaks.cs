@@ -63,6 +63,9 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>Collision parts of leaning pieces count up from here, away from the area's own.</summary>
     private const ulong FirstPart = 0x7000_0000UL;
 
+    /// <summary>Maximum Engine debris cubes spawned by one edit (#12800/#12802).</summary>
+    internal const uint MostDebris = 600;
+
     private readonly IEngineContext _engine;
     private readonly SpatialSession _session;
     private readonly ISpatialSession _collision;
@@ -243,6 +246,8 @@ internal sealed class VoxelBreaks : IDisposable
                 VoxelBodyEditResult result = Timed("fall.cut", () => _engine.VoxelBodies.Edit(new VoxelBodyEditRequest(piece.Body, VoxelBodyBrush.Sphere(at, (float)cut.Radius)) with
                 {
                     RubbleBelow = Dust,
+                    Debris = new VoxelDebris(MostDebris),
+                    DebrisMatters = Matters.Table.Debris,
                 }));
                 if (result.Changed)
                 {
@@ -278,8 +283,9 @@ internal sealed class VoxelBreaks : IDisposable
         // The scene collides with a lying piece as it lay down, so one that loses a part lies down anew.
         List<Lying> woken = [.. _lying.Where(piece => thinner.Contains(piece.Body))];
         woken.ForEach(Wake);
-        changes.BurnBodies(
+        ReadOnlyMemory<BlastBreak>.Empty.BreakBodies(
             _engine.VoxelBodies,
+            changes,
             result =>
             {
                 if (result.Changed && _falling.Find(piece => result.Body == piece.Body) is Falling piece)
@@ -287,7 +293,9 @@ internal sealed class VoxelBreaks : IDisposable
                     Divide(piece, result, piece.Breaks);
                 }
             },
-            Dust);
+            Dust,
+            debris: new VoxelDebris(MostDebris),
+            debrisMatters: Matters.Table.Debris);
         return woken.Count > 0;
     }
 
@@ -402,7 +410,13 @@ internal sealed class VoxelBreaks : IDisposable
 
         if (gone.Count > 0)
         {
-            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, gone.ToArray()));
+            VoxelDebrisHit hit = apart ? new VoxelDebrisHit(Vector3.Zero) : VoxelDebrisHit.Drops;
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, gone.ToArray()) with
+            {
+                Debris = new VoxelDebris(MostDebris),
+                DebrisMatters = Matters.Table.Debris,
+                DebrisHits = Enumerable.Repeat(hit, gone.Count).ToArray(),
+            });
         }
 
         Changed(loose.SelectMany(piece => piece));
@@ -627,6 +641,9 @@ internal sealed class VoxelBreaks : IDisposable
         VoxelBodyEditResult result = _engine.VoxelBodies.Edit(new VoxelBodyEditRequest(piece.Body, cracks.ToArray()) with
         {
             RubbleBelow = Dust,
+            Debris = new VoxelDebris(MostDebris),
+            DebrisMatters = Matters.Table.Debris,
+            DebrisHits = Enumerable.Repeat(VoxelDebrisHit.Drops, cracks.Count).ToArray(),
         });
         Divide(piece, result, piece.Breaks + 1);
         return true;

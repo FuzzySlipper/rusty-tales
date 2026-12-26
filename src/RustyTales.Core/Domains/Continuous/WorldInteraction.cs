@@ -62,6 +62,7 @@ public static class WorldInteraction
         Sprite,
         Mesh,
         Model,
+        CubeObject,
     }
 
     public sealed record InteractableSpriteVisual(
@@ -75,7 +76,9 @@ public static class WorldInteraction
         float Scale = 1f,
         float? YawDegrees = null,
         float SpinSpeedDegrees = 0f,
-        float BobAmplitude = 0f);
+        float BobAmplitude = 0f,
+        Definition? SurfaceSet = null,
+        IReadOnlyDictionary<string, string>? Materials = null);
 
     /// <summary>
     /// Returns active authored <c>area.interactables</c> with a declared <c>sprite</c>, <c>mesh</c>, or <c>model</c>
@@ -107,6 +110,11 @@ public static class WorldInteraction
             {
                 visualKind = InteractableVisualKind.Model;
                 assetField = "model";
+            }
+            else if (item.TryGetProperty("cube_object", out _))
+            {
+                visualKind = InteractableVisualKind.CubeObject;
+                assetField = "cube_object";
             }
             else if (item.TryGetProperty("sprite", out _))
             {
@@ -159,6 +167,21 @@ public static class WorldInteraction
             float? yawDegrees = item.TryGetProperty("yaw", out JsonElement yawEl) ? (float)yawEl.GetDouble() : null;
             float spinSpeed = item.TryGetProperty("spin_speed", out JsonElement spinEl) ? (float)spinEl.GetDouble() : 0f;
             float bob = item.TryGetProperty("bob", out JsonElement bobEl) ? (float)Math.Max(0.0, bobEl.GetDouble()) : 0f;
+            Definition? surfaceSet = visualKind == InteractableVisualKind.CubeObject
+                ? runner.Rules.TryReference(area, $"{path}.surfaces")
+                : null;
+            Dictionary<string, string>? materials = null;
+            if (visualKind == InteractableVisualKind.CubeObject
+                && item.TryGetProperty("materials", out JsonElement matsEl)
+                && matsEl.ValueKind == JsonValueKind.Object)
+            {
+                materials = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (JsonProperty mat in matsEl.EnumerateObject())
+                {
+                    materials[mat.Name] = mat.Value.GetString()!;
+                }
+            }
+
             result.Add(new InteractableSpriteVisual(
                 id,
                 asset,
@@ -170,7 +193,9 @@ public static class WorldInteraction
                 (float)scale,
                 yawDegrees,
                 spinSpeed,
-                bob));
+                bob,
+                surfaceSet,
+                materials));
         }
 
         return result;

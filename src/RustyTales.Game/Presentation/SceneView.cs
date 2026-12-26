@@ -88,6 +88,7 @@ internal sealed class SceneView : IDisposable
     private readonly Dictionary<string, InteractableVisual> _interactableVisuals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Appearance?> _interactableAppearances = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _interactableSpriteHandles = [];
+    private readonly CubeObjectSurfaceCache _cubeObjects;
     private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
     private ulong? _viewRevision;
@@ -387,6 +388,7 @@ internal sealed class SceneView : IDisposable
             (set, sound) => _activeSession?.EnqueueSfx(set, sound));
         _combat = new CombatScene(engine.Graphics, _ids, _plain, _renderers, _attachmentHost, _combatChoreography);
         _ragdolls = new RagdollController(engine);
+        _cubeObjects = new CubeObjectSurfaceCache(engine, _art);
         _tactical = new TacticalFigures(
             engine,
             _ids,
@@ -396,7 +398,8 @@ internal sealed class SceneView : IDisposable
             _partyProjectileAppearance,
             _hostileProjectileAppearance,
             _attachmentHost,
-            _ragdolls);
+            _ragdolls,
+            _cubeObjects);
         _formationView = new FormationViewFigures(engine, _ids, _renderers, _attachmentHost);
         _paperdoll = new Paperdoll(engine, _renderers, _attachmentHost);
         _partyLeaderAttachments = new SocketAttachments(_attachmentHost, _ids);
@@ -2521,6 +2524,7 @@ internal sealed class SceneView : IDisposable
         RetirePartyLeader();
         RetireAreaFigures();
         ReleaseRetired();
+        _cubeObjects.Dispose();
         _renderers.Dispose();
         _sounds.Dispose();
         _art.Dispose();
@@ -3270,7 +3274,7 @@ internal sealed class SceneView : IDisposable
                     entry.Figure.Retire(_retired);
                 }
 
-                entry = CreateInteractableVisual(rules, set, v, overhead, spriteKey);
+                entry = CreateInteractableVisual(rules, set, area, v, overhead, spriteKey);
                 if (entry is null)
                 {
                     _interactableVisuals.Remove(key);
@@ -3310,9 +3314,19 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private InteractableVisual? CreateInteractableVisual(RuleSet rules, ModuleSet set, WorldInteraction.InteractableSpriteVisual v, bool overhead, string spriteKey)
+    private InteractableVisual? CreateInteractableVisual(RuleSet rules, ModuleSet set, Definition area, WorldInteraction.InteractableSpriteVisual v, bool overhead, string spriteKey)
     {
         Definition asset = v.Asset;
+        if (v.Kind == WorldInteraction.InteractableVisualKind.CubeObject)
+        {
+            if (_cubeObjects.CreateFigure(rules, set, area, asset, v.SurfaceSet, v.Materials, v.Scale) is not CubeObjectFigure cubeFig)
+            {
+                return null;
+            }
+
+            return new InteractableVisual(spriteKey, v.Kind, cubeFig, 1f, 0, null);
+        }
+
         if (v.Kind == WorldInteraction.InteractableVisualKind.Mesh)
         {
             Appearance? meshApp = ResolveFloorItemMesh(set, asset);
@@ -3363,7 +3377,7 @@ internal sealed class SceneView : IDisposable
         }
 
         Vector3 pos = entry.BasePosition with { Y = entry.BasePosition.Y + InteractableBobOffset(entry.BobAmplitude, seconds) };
-        float yawRad = entry.Kind == WorldInteraction.InteractableVisualKind.Model
+        float yawRad = entry.Kind is WorldInteraction.InteractableVisualKind.Model or WorldInteraction.InteractableVisualKind.CubeObject
             ? MathF.PI - (float)(((entry.YawDegrees ?? 0f) + (entry.SpinSpeedDegrees * seconds)) * Math.PI / 180.0)
             : 0f;
         fig.Place(new FigurePose(pos, yawRad, fig.FacesRight, entry.FigureScale));

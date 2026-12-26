@@ -882,6 +882,18 @@ public sealed class FeatureState
     /// <summary>Saved: the pieces of a breakable area that lie at an angle or are still falling, per area qualified ID.</summary>
     public Dictionary<string, List<FallenPiece>> FallenPieces { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Saved: cube objects dynamically spawned via <c>spawn_voxel_object</c>, per area qualified ID.</summary>
+    public Dictionary<string, List<DynamicVoxelObject>> DynamicVoxelObjects { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved: IDs of authored cube objects removed via <c>remove_voxel_object</c>, per area qualified ID.</summary>
+    public Dictionary<string, HashSet<string>> RemovedVoxelObjects { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Saved: runtime physical/broken state of placed and dynamic cube objects, per area qualified ID.</summary>
+    public Dictionary<string, List<SavedVoxelObject>> SavedVoxelObjects { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Counts runtime cube-object spawns/removals so <c>VoxelAreaRenderer</c> syncs them without rebuilding the area.</summary>
+    public ulong VoxelObjectRevision { get; set; }
+
     /// <summary>Saved: the voxel props and placed wall pieces that have broken, so that their events ran: a prop by its cell, a piece by its id.</summary>
     public HashSet<string> BrokenProps { get; } = new(StringComparer.Ordinal);
 
@@ -1033,7 +1045,7 @@ public sealed class FeatureState
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
     private static readonly string[] Fields =
-        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "voxel_pieces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "flows", "fallen_pieces", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
+        ["found_secrets", "found_illusions", "opened_doors", "broken_doors", "locked_doors", "unlocked_doors", "edge_overrides", "door_traps", "door_surfaces", "voxel_pieces", "object_states", "object_transforms", "light_overrides", "atmosphere_overrides", "area_presentation_overrides", "script_decals", "figure_hidden_parts", "figure_clip_overrides", "prop_animation_elapsed_ms", "figure_ragdolls", "figure_severed_parts", "next_figure_physics_seq", "voxel_cuts", "voxel_falls", "flows", "fallen_pieces", "dynamic_voxel_objects", "removed_voxel_objects", "saved_voxel_objects", "voxel_object_revision", "broken_props", "voxel_edit_revision", "voxel_density_brushes", "voxel_density_revision", "presentation_revision", "dynamic_objects", "attached_objects", "next_object_seq", "tile_conditions", "body_conditions", "pressed_triggers", "opened_cells", "closed_cells", "tile_overrides", "explored_cells", "floor_items", "lighting_override", "vision_effects", "remote_view"];
 
     public override string Id => "features";
 
@@ -1074,6 +1086,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         FlowSaves.Write(writer, state.Flows);
         state.KeepFallenPieces?.Invoke();
         VoxelRuns.WritePieces(writer, "fallen_pieces", state.FallenPieces);
+        VoxelRuns.WriteDynamicObjects(writer, "dynamic_voxel_objects", state.DynamicVoxelObjects);
+        VoxelRuns.WriteRemovedObjects(writer, "removed_voxel_objects", state.RemovedVoxelObjects);
+        VoxelRuns.WriteSavedObjects(writer, "saved_voxel_objects", state.SavedVoxelObjects);
+        if (state.VoxelObjectRevision > 0)
+        {
+            writer.WriteNumber("voxel_object_revision", state.VoxelObjectRevision);
+        }
         WriteVoxelCarves(writer, state.VoxelCarves);
         if (state.VoxelEditRevision > 0)
         {
@@ -1224,6 +1243,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         VoxelRuns.Read(json, "voxel_falls", state.VoxelFalls);
         FlowSaves.Read(json, state.Flows, context);
         VoxelRuns.ReadPieces(json, "fallen_pieces", state.FallenPieces);
+        VoxelRuns.ReadDynamicObjects(json, "dynamic_voxel_objects", state.DynamicVoxelObjects);
+        VoxelRuns.ReadRemovedObjects(json, "removed_voxel_objects", state.RemovedVoxelObjects);
+        VoxelRuns.ReadSavedObjects(json, "saved_voxel_objects", state.SavedVoxelObjects);
+        if (json.TryGetProperty("voxel_object_revision", out JsonElement voRevEl) && voRevEl.ValueKind == JsonValueKind.Number && voRevEl.TryGetUInt64(out ulong voRev))
+        {
+            state.VoxelObjectRevision = voRev;
+        }
         ReadVoxelCarves(json, state.VoxelCarves, rules);
         if (json.TryGetProperty("voxel_edit_revision", out JsonElement vRevEl) && vRevEl.ValueKind == JsonValueKind.Number && vRevEl.TryGetUInt64(out ulong vRev))
         {

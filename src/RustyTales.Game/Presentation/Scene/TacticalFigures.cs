@@ -56,6 +56,7 @@ public sealed class TacticalFigures : IDisposable
     private readonly Action<ModuleSet, Definition> _playSound;
     private readonly AttachmentHost? _attachmentHost;
     private readonly RagdollController? _ragdolls;
+    private readonly CubeObjectSurfaceCache? _cubeObjects;
     private ulong _autoRagdollSeq;
     private readonly Dictionary<string, Drawn> _bodies = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Body, string Actor), List<CombatChoreography.PlayedFx>> _actorFx = [];
@@ -111,7 +112,7 @@ public sealed class TacticalFigures : IDisposable
     /// <param name="fx">The choreography the phase FX play on: its own, ticked on world time.</param>
     /// <param name="playSound">Plays a phase's sound on the world-clock sfx bus.</param>
     /// <param name="partyShot">How a shot the party looses looks; <paramref name="hostileShot"/>, anyone else's.</param>
-    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot, AttachmentHost? attachmentHost = null, RagdollController? ragdolls = null)
+    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot, AttachmentHost? attachmentHost = null, RagdollController? ragdolls = null, CubeObjectSurfaceCache? cubeObjects = null)
     {
         _partyShot = partyShot;
         _hostileShot = hostileShot;
@@ -123,6 +124,7 @@ public sealed class TacticalFigures : IDisposable
         _playSound = playSound;
         _attachmentHost = attachmentHost;
         _ragdolls = ragdolls;
+        _cubeObjects = cubeObjects;
     }
 
     /// <summary>The tweens the last <see cref="StartTweens"/> started, as the Engine read them back.</summary>
@@ -1310,7 +1312,16 @@ public sealed class TacticalFigures : IDisposable
         FigureDress? worn = look is not null && ctx.Runner.State.Characters.AllCharacters.Find(body.Id) is Character person
             ? CharacterFigure.DressIn(ctx.Rules, person, look)
             : null;
+        if (look is null
+            && _cubeObjects is not null
+            && ctx.Rules.CubeObjectFigures.TryGetValue((Definition)placement.Body, out CubeObjectFigureBinding? cubeBinding)
+            && _cubeObjects.CreateFigure(ctx.Rules, ctx.Set, ctx.Area, cubeBinding.Asset, cubeBinding.SurfaceSet, cubeBinding.Materials, (float)cubeBinding.Scale) is CubeObjectFigure cubeFigure)
+        {
+            return (cubeFigure, cubeBinding.Asset);
+        }
+
         if ((look ?? ctx.Rules.Figures.GetValueOrDefault((Definition)placement.Body)) is Definition sheet
+            && Media.MediaOf(sheet) != "cube_object"
             && _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(ctx.Rules, ctx.Set, sheet, worn?.Params ?? NoWardrobe, FigureBillboard.Upright, worn?.Colors)) is IFigure figure)
         {
             return (figure, sheet);

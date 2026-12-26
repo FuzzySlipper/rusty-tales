@@ -33,7 +33,8 @@ internal sealed class VoxelBlasts : IDisposable
             Volume = (float)rules.Volume,
         });
         _arrivals = new BlastArrivals(engine.Blast, _blast, (float)rules.Throws);
-        _effects = new BlastPresentation(engine, new BlastLook { Splinters = splinters });
+        // The Engine throws the broken voxels themselves as debris cubes (#12800/#12802); keep blast flash, fireball and dust, drop custom splinters.
+        _effects = new BlastPresentation(engine, new BlastLook { Splinters = splinters, MostSplinters = 0 });
     }
 
     /// <summary>For who tells it what the voxels are of.</summary>

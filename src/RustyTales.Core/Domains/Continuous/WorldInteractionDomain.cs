@@ -75,6 +75,9 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("sprite", new ReferenceKind("asset", "picture"), false, "Optional 2D image or sprite-sheet asset rendered as an upright 3D billboard at pos while this interactable is active (automatically hidden once collected/opened)."),
         new("mesh", new ReferenceKind("asset", "mesh"), false, "Optional static 3D binary glTF (.glb) mesh asset rendered at pos while this interactable is active (hidden once collected/opened), respecting scale, yaw, spin_speed, and bob."),
         new("model", new ReferenceKind("asset", "figure"), false, "Optional animated 3D model asset (media: \"model\" with a figure block, such as rigged_glb) rendered at pos while this interactable is active (plays looping \"idle\" when available), respecting scale, height, yaw, spin_speed, and bob."),
+        new("cube_object", new ReferenceKind("asset", "cube_object"), false, "Optional small-cube 3D voxel object (.cubeobject) rendered at pos while this interactable is active (hidden once collected/opened), respecting scale, yaw, spin_speed, bob, and optional materials remap."),
+        new("surfaces", new ReferenceKind("surface_set"), false, "With cube_object: optional surface_set supplying materials when the area is not a voxels area or uses another surface set."),
+        new("materials", new MapKind(new TextKind(), new TextKind()), false, "With cube_object: optional remap from the .cubeobject's surface names to surface names in the area's (or interactable's) surface_set."),
         new("height", new NumberKind(), false, "Optional world height in metres/cells for a sprite billboard or 3D model (> 0; defaults to the asset's authored height when present, else 0.75 for sprites)."),
         new("scale", new NumberKind(), false, "Optional uniform scale multiplier applied to the sprite, mesh, or model visual (> 0; defaults to 1.0)."),
         new("yaw", new NumberKind(), false, "Optional base clockwise yaw in degrees around up for 3D mesh/model interactables (default 0; wall-mounted generator interactables default to facing outward from the wall)."),
@@ -280,10 +283,40 @@ public sealed class WorldInteractionDomain : ITalesDomain
                 bool hasSprite = item.TryGetProperty("sprite", out _);
                 bool hasMesh = item.TryGetProperty("mesh", out _);
                 bool hasModel = item.TryGetProperty("model", out _);
-                int visualKinds = (hasSprite ? 1 : 0) + (hasMesh ? 1 : 0) + (hasModel ? 1 : 0);
+                bool hasCubeObject = item.TryGetProperty("cube_object", out _);
+                int visualKinds = (hasSprite ? 1 : 0) + (hasMesh ? 1 : 0) + (hasModel ? 1 : 0) + (hasCubeObject ? 1 : 0);
                 if (visualKinds > 1)
                 {
-                    Error(itemPath, $"Interactable '{id}' may declare at most one of sprite, mesh, or model.");
+                    Error(itemPath, $"Interactable '{id}' may declare at most one of sprite, mesh, model, or cube_object.");
+                }
+
+                if (!hasCubeObject)
+                {
+                    if (item.TryGetProperty("surfaces", out _))
+                    {
+                        Error($"{itemPath}.surfaces", $"Interactable '{id}' may only declare \"surfaces\" with \"cube_object\".");
+                    }
+
+                    if (item.TryGetProperty("materials", out _))
+                    {
+                        Error($"{itemPath}.materials", $"Interactable '{id}' may only declare \"materials\" with \"cube_object\".");
+                    }
+                }
+                else if (item.TryGetProperty("materials", out JsonElement matsEl))
+                {
+                    Definition? surfaceSet = rules.TryReference(area, $"{itemPath}.surfaces")
+                        ?? (area.Json.TryGetProperty("voxels", out _) ? VoxelAreaResolver.SurfaceSetOf(rules, area) : null);
+                    if (surfaceSet is not null && surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfMap))
+                    {
+                        foreach (JsonProperty mat in matsEl.EnumerateObject())
+                        {
+                            string target = mat.Value.GetString()!;
+                            if (!surfMap.TryGetProperty(target, out _))
+                            {
+                                Error($"{itemPath}.materials.{mat.Name}", $"'{target}' is not a surface of {surfaceSet.QualifiedId}.");
+                            }
+                        }
+                    }
                 }
 
                 if (hasSprite)

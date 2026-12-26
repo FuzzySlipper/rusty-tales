@@ -140,8 +140,11 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Named currencies declared by the ruleset. An empty map means the ruleset has no money.</summary>
     public Dictionary<string, Definition> Currencies { get; } = [];
 
-    /// <summary>The sprite asset each character or class is drawn with, from figure definitions.</summary>
+    /// <summary>The sprite (or cube_object) asset each character, class, or body is drawn with, from figure definitions.</summary>
     public Dictionary<Definition, Definition> Figures { get; } = [];
+
+    /// <summary>Optional cube-object figure binding (asset, optional surface_set, optional material remap, and scale) for bodies, characters, or classes drawn as a <c>.cubeobject</c>.</summary>
+    public Dictionary<Definition, CubeObjectFigureBinding> CubeObjectFigures { get; } = [];
 
     /// <summary>Optional per-character/class/body combat or world sprite animation sequence overrides declared on <c>figure.animations</c>.</summary>
     public Dictionary<Definition, IReadOnlyDictionary<string, RustyTales.Sdk.Presentation.SheetAnimationClip>> FigureAnimations { get; } = [];
@@ -781,3 +784,10 @@ public sealed class RuleSet : IDefinitionLookup
         return ids.Count == 0 ? $"No {type.Name} definitions are loaded." : $"Known: {string.Join(", ", ids)}.";
     }
 }
+
+/// <summary>Cube-object figure binding declared on a <c>figure</c> definition with <c>cube_object</c>.</summary>
+public sealed record CubeObjectFigureBinding(
+    Definition Asset,
+    Definition? SurfaceSet,
+    IReadOnlyDictionary<string, string>? Materials,
+    double Scale);

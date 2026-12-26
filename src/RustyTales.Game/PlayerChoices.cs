@@ -49,6 +49,7 @@ internal sealed class PlayerChoices(IEngineContext engine, GameSession session) 
     private ulong revision;
     private ToggleOption verboseJournal = null!;
     private ChoiceOption<string> skin = null!;
+    private ChoiceOption<string> voxelDebris = null!;
     private ChoiceOption<string>? movement;
     private readonly Dictionary<string, RangeOption> layout = new(StringComparer.Ordinal);
     private readonly List<(ResolvedModuleOption Entry, PlayerOption Option)> modules = [];
@@ -163,6 +164,13 @@ internal sealed class PlayerChoices(IEngineContext engine, GameSession session) 
         {
             Group = "Appearance",
         };
+        voxelDebris = new ChoiceOption<string>("voxelDebris", "Voxel debris", "normal",
+            ("off", "Off"), ("low", "Low"), ("normal", "Normal"), ("high", "High"))
+        {
+            Tab = "video",
+            Group = "Effects",
+            Description = "How many broken voxel cubes fly off and bounce when walls, barrels or furniture break.",
+        };
         movement = offer.Campaign is null
             ? null
             : new ChoiceOption<string>("movementMode", "Movement in 3D areas", Campaigns,
@@ -188,7 +196,7 @@ internal sealed class PlayerChoices(IEngineContext engine, GameSession session) 
         }
 
         options = new PlayerOptions(engine,
-            [verboseJournal, skin, .. movement is null ? Array.Empty<PlayerOption>() : [movement], .. layout.Values, .. modules.Select(module => module.Option)]);
+            [verboseJournal, skin, voxelDebris, .. movement is null ? Array.Empty<PlayerOption>() : [movement], .. layout.Values, .. modules.Select(module => module.Option)]);
         foreach (PlayerOptionPart part in AlwaysThere)
         {
             options.Use(part);
@@ -242,6 +250,7 @@ internal sealed class PlayerChoices(IEngineContext engine, GameSession session) 
         Set(verbose != session.VerboseJournalPicked, () => session.SetVerboseJournal(verbose));
         string? picked = from.Get(skin) is var id && id == Campaigns ? null : id;
         Set(picked != session.PickedSkin?.Choice.Id, () => session.PickSkin(picked));
+        ApplyVoxelDebris(from.Get(voxelDebris));
         if (movement is not null)
         {
             string? mode = from.Get(movement) is var chosen && chosen == Campaigns ? null : chosen;
@@ -262,6 +271,18 @@ internal sealed class PlayerChoices(IEngineContext engine, GameSession session) 
         session.FieldOfViewOverride = Look.FieldOfViewDegrees > 0 ? Look.FieldOfViewDegrees : null;
         session.Notes.Clear();
         session.Notes.AddRange(notes);
+    }
+
+    private void ApplyVoxelDebris(string preset)
+    {
+        VoxelDebrisSettings settings = preset switch
+        {
+            "off" => new VoxelDebrisSettings(0f, 0u),
+            "low" => new VoxelDebrisSettings(0.5f, 1_500u),
+            "high" => new VoxelDebrisSettings(1.5f, 8_192u),
+            _ => VoxelDebrisSettings.Default,
+        };
+        engine.Voxel.ConfigureDebris(settings);
     }
 
     private static Value Read(PlayerOptions from, PlayerOption option) => option switch

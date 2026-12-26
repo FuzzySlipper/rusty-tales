@@ -28,6 +28,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private readonly IEngineContext _engine;
     private readonly SceneArt _art;
     private readonly IdBlock _doorIds;
+    private readonly IdBlock _cubeLampIds;
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
     private VoxelMatters? _matters;
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
@@ -60,6 +61,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private VoxelScenePresentation? _scene;
     private ulong _nextDoorOffset;
     private VoxelBreaks? _breaks;
+    private VoxelCubeObjects? _cubeObjects;
+    private ulong _voxelObjectRevision;
 
     /// <summary>How many slots the scene's materials were last given for.</summary>
     private int _boundSlots;
@@ -158,6 +161,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _engine = services.Engine;
         _art = services.Art;
         _doorIds = services.Ids.Objects.Reserve(4096);
+        _cubeLampIds = services.Ids.Lights.Reserve(1024);
         _sounds = services.Sounds;
         _eye = services.Eye;
     }
@@ -211,6 +215,15 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Active rendered door slab count in the current area (diagnostics &amp; tests).</summary>
     public int ActiveDoorCount => _doors.Count;
 
+    /// <summary>Active placed/spawned cube objects in the current voxel area (diagnostics &amp; tests, #12802).</summary>
+    public int ActiveCubeObjectCount => _cubeObjects?.Count ?? 0;
+
+    /// <summary>Total active Engine voxel bodies owned by placed/spawned cube objects (diagnostics &amp; tests, #12802).</summary>
+    public int ActiveCubeObjectBodyCount => _cubeObjects?.BodyCount ?? 0;
+
+    /// <summary>Active lit lamps belonging to placed/spawned cube objects (diagnostics &amp; tests, #12802).</summary>
+    public int ActiveCubeObjectLitLampCount => _cubeObjects?.LitLampCount ?? 0;
+
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         GameAreaContext ctx = scene.Game();
@@ -247,6 +260,11 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             ApplyIncrementalDensityBrushes(ctx);
         }
 
+        if (ctx.Runner.State.Features.VoxelObjectRevision != _voxelObjectRevision)
+        {
+            SyncCubeObjects(ctx, initialLoad: false);
+        }
+
         RunFlows(ctx);
         ShowDoors(ctx, facts);
 
@@ -279,6 +297,11 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         {
             _runner!.VoxelsChanged();
             _engine.VoxelScenePresentation.RefreshScene(_scene!);
+        }
+
+        if (_cubeObjects is not null && _runner is not null && _shown is not null)
+        {
+            _cubeObjects.Step(seconds, _runner, _shown.Area);
         }
 
         if (_runner is not null)
@@ -315,6 +338,9 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _flows?.Dispose();
         _flows = null;
         _shown = null;
+        _cubeObjects?.Dispose();
+        _cubeObjects = null;
+        _voxelObjectRevision = 0;
         _breaks?.Dispose();
         _breaks = null;
         _leaves?.Dispose();
@@ -477,9 +503,27 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Writes down the pieces that lie at an angle or still fall, while the state's record is the one they belong to.</summary>
     private void KeepPieces()
     {
-        if (_breaks is not null && ReferenceEquals(_features!.VoxelFalls.GetValueOrDefault(_areaId!), _falls))
+        if (_features is null || _areaId is null)
         {
-            _features.FallenPieces[_areaId!] = _breaks.Kept();
+            return;
+        }
+
+        if (_breaks is not null && ReferenceEquals(_features.VoxelFalls.GetValueOrDefault(_areaId), _falls))
+        {
+            _features.FallenPieces[_areaId] = _breaks.Kept();
+        }
+
+        if (_cubeObjects is not null)
+        {
+            List<SavedVoxelObject> keptObjects = _cubeObjects.Save();
+            if (keptObjects.Count > 0)
+            {
+                _features.SavedVoxelObjects[_areaId] = keptObjects;
+            }
+            else
+            {
+                _features.SavedVoxelObjects.Remove(_areaId);
+            }
         }
     }
 
@@ -682,8 +726,50 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _voxelDensityRevision = features.VoxelDensityRevision;
+        _cubeObjects?.Dispose();
+        _cubeObjects = null;
+        SyncCubeObjects(ctx, initialLoad: true);
         BindLeaves(ctx);
         SyncSceneMaterials();
+    }
+
+    private void SyncCubeObjects(GameAreaContext ctx, bool initialLoad)
+    {
+        if (_voxels is null || _surfaceSet is null || _session is null)
+        {
+            return;
+        }
+
+        FeatureState features = ctx.Runner.State.Features;
+        _voxelObjectRevision = features.VoxelObjectRevision;
+        bool hasAny = _voxels.Objects.Count > 0
+            || (features.DynamicVoxelObjects.TryGetValue(ctx.Area.QualifiedId, out List<DynamicVoxelObject>? dyn) && dyn.Count > 0);
+        if (!hasAny && _cubeObjects is null)
+        {
+            return;
+        }
+
+        _cubeObjects ??= new VoxelCubeObjects(
+            _engine,
+            _session,
+            _breaks?.World,
+            _art,
+            _cubeLampIds,
+            _voxels,
+            _surfaceSet,
+            Slot,
+            NameOf,
+            SlotMatters);
+        features.KeepFallenPieces = KeepPieces;
+        _cubeObjects.Sync(ctx.Rules, ctx.Set, ctx.Runner, ctx.Area, initialLoad);
+        if (_slots.Count != _boundSlots || (_cubeObjects.Count > 0 && _bodies is null))
+        {
+            SyncSceneMaterials();
+        }
+        else if (_bodies is not null)
+        {
+            _cubeObjects.Show(_bodies);
+        }
     }
 
     /// <summary>Builds the voxels of some blocks of cells anew, as <see cref="BuildAll"/> makes them, and leaves the rest.</summary>
@@ -1035,6 +1121,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             ctx.Runner.VoxelsChanged();
         }
 
+        _cubeObjects?.Hit(cuts, ctx.Runner, ctx.Area);
+
         long started = Stopwatch.GetTimestamp();
         List<VoxelEdit> delta = [];
         List<(VoxelAddress At, uint Slot)> gone = [];
@@ -1125,7 +1213,18 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         if (delta.Count > 0)
         {
-            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session, delta.ToArray()));
+            VoxelEditTransaction tx = new(_session, delta.ToArray());
+            if (cuts.Count > 0)
+            {
+                tx = tx with
+                {
+                    Debris = new VoxelDebris(VoxelBreaks.MostDebris),
+                    DebrisMatters = SlotMatters.Table.Debris,
+                };
+            }
+
+            _engine.Voxel.ApplyEdits(tx);
+            _cubeObjects?.SceneChanged();
             Follow(moved);
             IncrementalVoxelEditCount++;
             SoundCut(gone);
@@ -1454,7 +1553,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         VoxelSceneFaceMaterialBinding[] faces = used
             .SelectMany(block => FaceBindings(block))
             .ToArray();
-        if (_breaks is not null || _leaves is not null)
+        if (_breaks is not null || _leaves is not null || _cubeObjects is not null)
         {
             VoxelBodyPresentationCreateRequest look = new VoxelBodyPresentationCreateRequest(materials) with
             {
@@ -1473,6 +1572,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
             _breaks?.Show(_bodies);
             _leaves?.Show(_bodies);
+            _cubeObjects?.Show(_bodies);
         }
 
         SyncSounds();

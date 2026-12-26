@@ -90,12 +90,26 @@ public sealed partial class VoxelAreaRenderer
             _runner!.VoxelsChanged();
         }
 
+        if (_shown is not null)
+        {
+            _cubeObjects?.Burn(changes, _runner!, _shown.Area);
+        }
+
         List<VoxelEdit> burnt = [];
         changes.AddEdits(burnt);
         List<VoxelEdit> edits = [.. burnt.Where(edit => Turn(edit.Address, edit.Kind == VoxelEditKind.Clear ? 0 : edit.MaterialSlot))];
         if (edits.Count > 0)
         {
-            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()));
+            VoxelDebrisHit[] hits = Array.ConvertAll(
+                edits.ToArray(),
+                edit => edit.Kind == VoxelEditKind.Clear ? VoxelDebrisHit.Burnt : VoxelDebrisHit.None);
+            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()) with
+            {
+                Debris = new VoxelDebris(VoxelBreaks.MostDebris),
+                DebrisMatters = SlotMatters.Table.Debris,
+                DebrisHits = hits,
+            });
+            _cubeObjects?.SceneChanged();
             VoxelAddress[] gone = [.. edits.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)];
             Follow(gone);
             LetGo(gone, apart: false);
@@ -108,7 +122,13 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>Takes away what blasts broke: some of it flies, the rest is dust.</summary>
     private void Break(GameAreaContext ctx, ReadOnlyMemory<BlastBreak> breaks)
     {
-        if (breaks.IsEmpty || _breaks is null)
+        if (breaks.IsEmpty)
+        {
+            return;
+        }
+
+        _cubeObjects?.Break(breaks, ctx.Runner, ctx.Area);
+        if (_breaks is null)
         {
             return;
         }
@@ -156,10 +176,31 @@ public sealed partial class VoxelAreaRenderer
 
         SoundCut(lumps.SelectMany(lump => lump.Voxels.Select(at => (at, lump.Slot))));
         _flows!.Blasts!.Shatter(CollectionsMarshal.AsSpan(gone));
-        VoxelEdit[] dust = [.. _breaks.Throw(lumps).SelectMany(lump => lump.Voxels).Select(at => new VoxelEdit(VoxelEditKind.Clear, at, 0))];
-        if (dust.Length > 0)
+        List<VoxelLump> dustLumps = _breaks.Throw(lumps);
+        if (dustLumps.Count > 0)
         {
-            _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, dust));
+            List<VoxelEdit> dustEdits = [];
+            List<VoxelDebrisHit> dustHits = [];
+            foreach (VoxelLump lump in dustLumps)
+            {
+                VoxelDebrisHit hit = new(lump.Velocity);
+                foreach (VoxelAddress at in lump.Voxels)
+                {
+                    dustEdits.Add(new VoxelEdit(VoxelEditKind.Clear, at, 0));
+                    dustHits.Add(hit);
+                }
+            }
+
+            if (dustEdits.Count > 0)
+            {
+                _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, dustEdits.ToArray()) with
+                {
+                    Debris = new VoxelDebris(VoxelBreaks.MostDebris),
+                    DebrisMatters = SlotMatters.Table.Debris,
+                    DebrisHits = dustHits.ToArray(),
+                });
+                _cubeObjects?.SceneChanged();
+            }
         }
 
         VoxelAddress[] cleared = [.. lumps.SelectMany(lump => lump.Voxels)];

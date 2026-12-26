@@ -35,7 +35,11 @@ public static partial class DefinitionTypes
             new("event", new ReferenceKind("event"), false, "The campaign event it binds a map/journal marker icon to."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
-            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Character, class, body and terrain figures need it."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet or model that draws it (a figure slot). Character, class, body and terrain figures need either \"sprite\" or (for character, class, or body) \"cube_object\"."),
+            new("cube_object", new ReferenceKind("asset", "cube_object"), false, "With body, character, or class (mutually exclusive with \"sprite\"): optional small-cube 3D voxel object (.cubeobject) drawn in place of a flat sprite (for example explosive barrels or cube props)."),
+            new("surfaces", new ReferenceKind("surface_set"), false, "With cube_object: optional surface_set supplying materials for the cube object when the area is not a voxels area or uses another surface set."),
+            new("materials", new MapKind(new TextKind(), new TextKind()), false, "With cube_object: optional remap from the .cubeobject's surface names to surface names in the area's (or figure's) surface_set."),
+            new("scale", new NumberKind(), false, "With cube_object: optional uniform scale multiplier (> 0; defaults to 1.0)."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
             new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With character: optional silhouette or generic figure sheet drawn in combat while the character's group is unidentified."),
             new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With character: optional icon picture shown in lists while the character's group is unidentified."),
@@ -227,9 +231,9 @@ public static partial class DefinitionTypes
         + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes; "
         + "fonts are TrueType (.ttf), OpenType (.otf), WOFF (.woff) or WOFF2 (.woff2), loaded for UI skins through Engine UiFontRequest.",
         [
-            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music), \"font\" (a UI typeface), \"model\" (a rigged 3D figure: a binary glTF .glb for \"rigged_glb\" or a parahuman/1 .parahuman.json recipe for \"parahuman\", drawn by its \"figure\" kind), or \"mesh\" (a static binary glTF .glb prop or item mesh)."),
+            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music), \"font\" (a UI typeface), \"model\" (a rigged 3D figure: a binary glTF .glb for \"rigged_glb\" or a parahuman/1 .parahuman.json recipe for \"parahuman\", drawn by its \"figure\" kind), \"mesh\" (a static binary glTF .glb prop or item mesh), or \"cube_object\" (a packed .cubeobject small-cube voxel object built by `rusty asset cube-objects`)."),
             new("sampling", new EnumKind(Media.SamplingModes), false, "Visual scaling: \"nearest\" keeps pixel art sharp (the default), while \"linear\" smoothly scales illustrated art. Omit it for nearest. A linear sheet frame or named region cut from a larger image needs at least 2 pixels on every cropped axis; use nearest for a one-pixel crop."),
-            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: an 8-bit RGBA PNG for an image or sheet (or a well-formed .svg with viewBox/width/height for DOM-rendered skin UI image slots); a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font; a binary glTF (.glb) for a rigged_glb model or static mesh; or a parahuman/1 JSON recipe (.parahuman.json / .json) for a parahuman model."),
+            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: an 8-bit RGBA PNG for an image or sheet (or a well-formed .svg with viewBox/width/height for DOM-rendered skin UI image slots); a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font; a binary glTF (.glb) for a rigged_glb model or static mesh; a parahuman/1 JSON recipe (.parahuman.json / .json) for a parahuman model; or a packed .cubeobject file for a cube_object."),
             new("fallback", new ReferenceKind("asset", "picture"), false, "video only: optional image or sheet asset shown where video can't play (portraits, icons, backdrops) and after a cutscene finishes or is skipped."),
             new("regions", new MapKind(new TextKind(), new ListKind(new IntegerKind(), 4)), false,
                 "image only: named pixel rectangles [x, y, width, height] inside the image. A wall set needs wall and door, and may have floor and ceiling."),
@@ -604,6 +608,20 @@ public static partial class DefinitionTypes
             new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (the default) stands the prop on its cell's floor; \"ceiling\" hangs it from the cell's ceiling, and its boxes' heights count down from there."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
         ])), false, "Where the area's voxel props stand."),
+        new("objects", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), false, "Optional unique identifier within this area (for scripts, saves, and on_break; defaults to \"<object>@<index>\")."),
+            new("object", new ReferenceKind("asset", "cube_object"), true, "Cube object asset (media: \"cube_object\", a packed .cubeobject file produced by `rusty asset cube-objects`)."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Map cell [x, y] to stand on its floor (centre of the cell plus optional offset). Give either \"at\" or \"pos\"."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "Exact 3D world position [x, y, z] in Tales coordinates (X east, Y south, Z up) where the object's origin sits. Give either \"at\" or \"pos\"."),
+            new("offset", new ListKind(new NumberKind(), 3), false, "Optional local [east, south, up] offset in world units added to \"at\" or \"pos\" (default [0, 0, 0])."),
+            new("yaw", new NumberKind(), false, "Optional clockwise yaw around up in degrees (default 0)."),
+            new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; default 1)."),
+            new("loose", new BooleanKind(), false, "If true, starts awake/unheld so it drops under gravity instead of sleeping on its support (default false)."),
+            new("breakable", new BooleanKind(), false, "Whether knocks, shots, blasts, and fire can break this object (default true; false spares it from knocks)."),
+            new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional per-placement remap from the .cubeobject's surface names to surface names in the area's surface_set (for example { \"oak\": \"dark_oak\" })."),
+            new("on_break", new ReferenceKind("event"), false, "Optional event run once when more than half of the object's cubes are gone (destroyed or broken off)."),
+        ])), false, "Small-cube 3D furniture and breakable objects (.cubeobject assets) placed in this voxel area, alongside prop_shapes."),
     ]);
 
     internal static readonly ObjectKind TerrainPageGridFieldKind = new(

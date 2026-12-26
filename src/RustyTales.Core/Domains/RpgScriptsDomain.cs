@@ -211,6 +211,35 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "set_voxel_piece", "id": "gate_panel", "piece": "panel_green" }""");
 
+    /// <summary><c>{ "op": "spawn_voxel_object", "id": "crate_1", "object": "art:crate", "at": [3, 4], "yaw": 45 }</c>.</summary>
+    public static DefinitionType SpawnVoxelObjectOp { get; } = new(
+        "spawn_voxel_object",
+        "Spawns a breakable small-cube 3D object (.cubeobject asset) into a voxel area at runtime, persisted in saves.",
+        [
+            new("id", new TextKind(), false, "Optional unique ID within this area (defaults to an auto-generated ID). Reusing an existing dynamic ID replaces it."),
+            new("object", new ReferenceKind("asset", "cube_object"), true, "Cube object asset ID (module:id, media: \"cube_object\")."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Map cell [x, y] to stand on its floor (centre of cell plus optional offset). Give either \"at\" or \"pos\"."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "Exact 3D world position [x, y, z] in Tales coordinates (east, south, up). Give either \"at\" or \"pos\"."),
+            new("offset", new ListKind(new NumberKind(), 3), false, "Optional [east, south, up] offset in world units added to \"at\" or \"pos\" (default [0, 0, 0])."),
+            new("yaw", new NumberKind(), false, "Optional clockwise yaw around up in degrees (default 0)."),
+            new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; default 1)."),
+            new("loose", new BooleanKind(), false, "If true, starts awake/unheld so it drops under gravity (default false)."),
+            new("breakable", new BooleanKind(), false, "Whether knocks, shots, blasts, and fire can break this object (default true)."),
+            new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional remap from the .cubeobject's surface names to surfaces in the area's surface_set."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to current area)."),
+        ],
+        """{ "op": "spawn_voxel_object", "id": "supply_crate", "object": "art:crate", "at": [4, 6], "yaw": 30 }""");
+
+    /// <summary><c>{ "op": "remove_voxel_object", "id": "supply_crate" }</c>.</summary>
+    public static DefinitionType RemoveVoxelObjectOp { get; } = new(
+        "remove_voxel_object",
+        "Removes an authored (area.voxels.objects) or runtime-spawned cube object from a voxel area, persisted in saves.",
+        [
+            new("id", new TextKind(), true, "The cube object's ID within the area."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to current area)."),
+        ],
+        """{ "op": "remove_voxel_object", "id": "supply_crate" }""");
+
     /// <summary><c>{ "op": "set_light", "id": "alarm_1", "on": true, "color": "#ff2222", "mode": "strobe", "speed": 2.5, "min_intensity": 0.1 }</c>.</summary>
     public static DefinitionType SetLightOp { get; } = new(
         "set_light",
@@ -566,6 +595,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(OperationTypes.TweenObject, ApplyTweenObject));
         domain.ScriptOperation(new ScriptOperation(SetDoorSurfaceOp, ApplySetDoorSurface));
         domain.ScriptOperation(new ScriptOperation(SetVoxelPieceOp, ApplySetVoxelPiece));
+        domain.ScriptOperation(new ScriptOperation(SpawnVoxelObjectOp, ApplySpawnVoxelObject));
+        domain.ScriptOperation(new ScriptOperation(RemoveVoxelObjectOp, ApplyRemoveVoxelObject));
         domain.ScriptOperation(new ScriptOperation(SetLightOp, ApplySetLight));
         domain.ScriptOperation(new ScriptOperation(AdvanceLevelsOp, ApplyAdvanceLevels));
         domain.ScriptOperation(new ScriptOperation(AwardXpOp, ApplyAwardXp));
@@ -1189,6 +1220,123 @@ public sealed class RpgScriptsDomain : ITalesDomain
         {
             pieces[id] = piece;
         }
+    }
+
+    private static void ApplySpawnVoxelObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            throw new ScriptValueException($"spawn_voxel_object: area '{area.QualifiedId}' does not declare \"voxels\".");
+        }
+
+        string rawAsset = Text(json, "object").Trim();
+        Definition? asset = campaign.Rules.Find(DefinitionTypes.Asset, rawAsset, out _)
+            ?? campaign.Rules.OfType(DefinitionTypes.Asset).FirstOrDefault(a => string.Equals(a.Id, rawAsset, StringComparison.Ordinal));
+        if (asset is null || Media.MediaOf(asset) != "cube_object")
+        {
+            throw new ScriptValueException($"spawn_voxel_object: '{rawAsset}' is not a loaded cube_object asset.");
+        }
+
+        bool hasAt = json.TryGetProperty("at", out JsonElement atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() == 2;
+        bool hasPos = json.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3;
+        if (hasAt == hasPos)
+        {
+            throw new ScriptValueException("spawn_voxel_object needs either \"at\": [x, y] or \"pos\": [x, y, z], not both.");
+        }
+
+        double offX = 0, offY = 0, offZ = 0;
+        if (json.TryGetProperty("offset", out JsonElement offEl) && offEl.ValueKind == JsonValueKind.Array && offEl.GetArrayLength() == 3)
+        {
+            (offX, offY, offZ) = (offEl[0].GetDouble(), offEl[1].GetDouble(), offEl[2].GetDouble());
+        }
+
+        (double x, double y, double z) pos;
+        if (hasPos)
+        {
+            pos = (posEl[0].GetDouble() + offX, posEl[1].GetDouble() + offY, posEl[2].GetDouble() + offZ);
+        }
+        else
+        {
+            AreaMap map = campaign.Runner.Grid.Map(area);
+            AreaVoxels voxels = AreaVoxels.Read(campaign.Rules, area, map.Width, map.Height);
+            int cx = atEl[0].GetInt32();
+            int cy = atEl[1].GetInt32();
+            double px = cx + 0.5 + offX;
+            double py = cy + 0.5 + offY;
+            double pz = voxels.GroundAt((float)px, (float)py) + offZ;
+            pos = (px, py, pz);
+        }
+
+        double scale = json.TryGetProperty("scale", out JsonElement scaleEl) && scaleEl.ValueKind == JsonValueKind.Number
+            ? scaleEl.GetDouble()
+            : 1.0;
+        if (scale <= 0)
+        {
+            throw new ScriptValueException($"spawn_voxel_object: scale must be > 0, not {scale}.");
+        }
+
+        Dictionary<string, string>? materials = null;
+        if (json.TryGetProperty("materials", out JsonElement matsEl) && matsEl.ValueKind == JsonValueKind.Object)
+        {
+            Definition? surfaceSet = VoxelAreaResolver.SurfaceSetOf(campaign.Rules, area);
+            JsonElement? known = surfaceSet is not null && surfaceSet.Json.TryGetProperty("surfaces", out JsonElement sEl) ? sEl : null;
+            materials = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in matsEl.EnumerateObject())
+            {
+                string target = prop.Value.GetString()!;
+                if (known is JsonElement k && !k.TryGetProperty(target, out _))
+                {
+                    throw new ScriptValueException($"spawn_voxel_object: unknown surface '{target}' in '{surfaceSet!.QualifiedId}'.");
+                }
+
+                materials[prop.Name] = target;
+            }
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        string id = json.OptionalText("id")?.Trim() is string explicitId && explicitId.Length > 0
+            ? explicitId
+            : $"cubeobj_{++features.NextDynamicObjectSeq}";
+        if (!features.DynamicVoxelObjects.TryGetValue(area.QualifiedId, out List<DynamicVoxelObject>? list))
+        {
+            features.DynamicVoxelObjects[area.QualifiedId] = list = [];
+        }
+
+        list.RemoveAll(existing => string.Equals(existing.Id, id, StringComparison.Ordinal));
+        features.RemovedVoxelObjects.GetValueOrDefault(area.QualifiedId)?.Remove(id);
+        features.SavedVoxelObjects.GetValueOrDefault(area.QualifiedId)?.RemoveAll(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+        double yaw = json.TryGetProperty("yaw", out JsonElement yawEl) && yawEl.ValueKind == JsonValueKind.Number
+            ? yawEl.GetDouble()
+            : 0.0;
+        list.Add(new DynamicVoxelObject(
+            id,
+            asset.QualifiedId,
+            pos,
+            yaw,
+            scale,
+            json.OptionalBoolean("loose") == true,
+            json.OptionalBoolean("breakable") != false,
+            materials));
+        features.VoxelObjectRevision++;
+    }
+
+    private static void ApplyRemoveVoxelObject(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = ResolveScriptArea(campaign, json);
+        string id = Text(json, "id").Trim();
+        FeatureState features = campaign.Campaign.Features;
+        features.DynamicVoxelObjects.GetValueOrDefault(area.QualifiedId)?.RemoveAll(o => string.Equals(o.Id, id, StringComparison.Ordinal));
+        features.SavedVoxelObjects.GetValueOrDefault(area.QualifiedId)?.RemoveAll(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+        if (!features.RemovedVoxelObjects.TryGetValue(area.QualifiedId, out HashSet<string>? removed))
+        {
+            features.RemovedVoxelObjects[area.QualifiedId] = removed = new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        removed.Add(id);
+        features.VoxelObjectRevision++;
     }
 
     private static void ApplySetLight(DomainContext context, JsonElement json)

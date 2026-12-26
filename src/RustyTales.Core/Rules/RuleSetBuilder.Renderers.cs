@@ -213,6 +213,41 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    /// <summary>A cube object asset is a packed .cubeobject file produced by `rusty asset cube-objects` with no sheet/image/figure fields.</summary>
+    private void CheckCubeObject(Definition asset, ModuleSource source, string file)
+    {
+        foreach (string field in Media.SheetFields
+            .Concat(Media.VisualMaterialFields)
+            .Concat(Media.ImageOnlyFields)
+            .Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Append("figure")
+            .Where(field => asset.Json.TryGetProperty(field, out _)))
+        {
+            Error(asset, "asset.cube_object", $"$.{field}", $"\"{field}\" is not valid on a cube object asset (media: \"cube_object\").");
+        }
+
+        if (!file.EndsWith(Campaigns.CubeObjectFile.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            Error(asset, "asset.cube_object", "$.file", $"'{file}' must be a packed cube object with the {Campaigns.CubeObjectFile.Extension} extension (produced by `rusty asset cube-objects`).");
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        if (Campaigns.CubeObjectFile.Read(bytes, out string? problem) is null)
+        {
+            Error(asset, "asset.cube_object", "$.file", $"'{file}' {problem}");
+        }
+    }
+
     /// <summary>A model asset is a glTF 2.0 binary (rigged_glb) or parahuman/1 JSON recipe (parahuman) whose figure block names a model kind.</summary>
     private void CheckModel(Definition asset, ModuleSource source, string file)
     {

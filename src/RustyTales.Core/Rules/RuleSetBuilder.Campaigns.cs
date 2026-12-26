@@ -137,6 +137,10 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckStaticMesh(definition, source, file);
                 }
+                else if (Media.MediaOf(definition) == "cube_object")
+                {
+                    CheckCubeObject(definition, source, file);
+                }
                 else
                 {
                     CheckImage(definition, source, file);
@@ -1520,20 +1524,52 @@ public sealed partial class RuleSetBuilder
             Error(figure, "figure.attachment", badPath, "Only an item figure may set \"attachment\", \"attachments\", \"fx\" or \"viewmodel\".");
         }
 
-        if (!figure.Json.TryGetProperty("sprite", out _))
-        {
-            Error(figure, "figure.sprite", "$.sprite", "A character, class, body or terrain figure needs the \"sprite\" that draws it.");
-            return;
-        }
-
+        bool hasSprite = figure.Json.TryGetProperty("sprite", out _);
+        bool hasCubeObject = figure.Json.TryGetProperty("cube_object", out _);
         if (terrain)
         {
+            if (hasCubeObject)
+            {
+                Error(figure, "figure.cube_object", "$.cube_object", "A terrain figure draws a \"sprite\" sheet; remove \"cube_object\".");
+                return;
+            }
+
+            if (!hasSprite)
+            {
+                Error(figure, "figure.sprite", "$.sprite", "A character, class, body or terrain figure needs the \"sprite\" that draws it.");
+                return;
+            }
+
             CheckTerrainFigure(figure);
             return;
         }
 
+        if (hasSprite && hasCubeObject)
+        {
+            Error(figure, "figure.cube_object", "$.cube_object", "Give either \"sprite\" or \"cube_object\", not both.");
+            return;
+        }
+
+        if (!hasSprite && !hasCubeObject)
+        {
+            Error(figure, "figure.sprite", "$.sprite", "A character, class, body or terrain figure needs the \"sprite\" (or \"cube_object\") that draws it.");
+            return;
+        }
+
+        if (!hasCubeObject)
+        {
+            foreach (string cubeOnly in new[] { "surfaces", "materials", "scale" })
+            {
+                if (figure.Json.TryGetProperty(cubeOnly, out _))
+                {
+                    Error(figure, "figure.cube_object", $"$.{cubeOnly}", $"\"{cubeOnly}\" is only used with \"cube_object\" on a figure.");
+                }
+            }
+        }
+
         string path = template ? "$.character" : body ? "$.body" : "$.class";
-        if (!_rules.References.TryGetValue((figure, path), out Definition? subject) || !_rules.References.TryGetValue((figure, "$.sprite"), out Definition? sprite))
+        string visualPath = hasCubeObject ? "$.cube_object" : "$.sprite";
+        if (!_rules.References.TryGetValue((figure, path), out Definition? subject) || !_rules.References.TryGetValue((figure, visualPath), out Definition? visualAsset))
         {
             return;
         }
@@ -1547,14 +1583,50 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        _rules.Figures[subject] = sprite;
+        _rules.Figures[subject] = visualAsset;
+        if (hasCubeObject)
+        {
+            double scale = 1.0;
+            if (figure.Json.TryGetProperty("scale", out JsonElement scaleEl))
+            {
+                scale = scaleEl.GetDouble();
+                if (scale <= 0)
+                {
+                    Error(figure, "figure.cube_object", "$.scale", "scale must be > 0.");
+                }
+            }
+
+            Definition? surfaceSet = _rules.References.GetValueOrDefault((figure, "$.surfaces"));
+            Dictionary<string, string>? materials = null;
+            if (figure.Json.TryGetProperty("materials", out JsonElement matsEl))
+            {
+                materials = new Dictionary<string, string>(StringComparer.Ordinal);
+                JsonElement? knownSurfaces = surfaceSet is not null && surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfMap) ? surfMap : null;
+                foreach (JsonProperty entry in matsEl.EnumerateObject())
+                {
+                    string target = entry.Value.GetString()!;
+                    if (knownSurfaces is JsonElement known && !known.TryGetProperty(target, out _))
+                    {
+                        Error(figure, "figure.cube_object", $"$.materials.{entry.Name}", $"'{target}' is not a surface of {surfaceSet!.QualifiedId}.");
+                    }
+
+                    materials[entry.Name] = target;
+                }
+            }
+
+            _rules.CubeObjectFigures[subject] = new CubeObjectFigureBinding(visualAsset, surfaceSet, materials, scale);
+        }
+
         if (_rules.References.TryGetValue((figure, "$.icon"), out Definition? icon))
         {
             _rules.Icons[subject] = icon;
         }
 
         CheckFigurePortraits(figure, subject);
-        CheckFigureAnimations(figure, subject, sprite);
+        if (hasSprite)
+        {
+            CheckFigureAnimations(figure, subject, visualAsset);
+        }
 
         if (!template && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
         {
@@ -1577,7 +1649,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
     private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
     {
-        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "animations", "combat" })
+        foreach (string forbidden in new[] { "sprite", "cube_object", "surfaces", "materials", "scale", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "animations", "combat" })
         {
             if (figure.Json.TryGetProperty(forbidden, out _))
             {
@@ -1625,6 +1697,11 @@ public sealed partial class RuleSetBuilder
         if (figure.Json.TryGetProperty("sprite", out _))
         {
             Error(figure, "figure.item", "$.sprite", "An item figure dresses its wearer or gives the item an icon; it draws no sprite itself. Remove \"sprite\".");
+        }
+
+        if (figure.Json.TryGetProperty("cube_object", out _))
+        {
+            Error(figure, "figure.item", "$.cube_object", "An item figure draws no cube_object itself; place pickups as interactables with \"cube_object\" instead.");
         }
 
         if (figure.Json.TryGetProperty("animations", out _))
