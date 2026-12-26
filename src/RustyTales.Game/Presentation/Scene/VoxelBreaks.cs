@@ -526,11 +526,11 @@ internal sealed class VoxelBreaks : IDisposable
         }
     }
 
-    /// <summary>Moves what is falling. True when a piece came to rest and is voxels of the scene again.</summary>
-    public bool Step(float seconds)
+    /// <summary>Moves what is falling (and any external bodies sharing <see cref="World"/>). True when a piece came to rest and is voxels of the scene again.</summary>
+    public bool Step(float seconds, bool hasExternalBodies = false)
     {
         Lift();
-        if (_falling.Count == 0)
+        if (_falling.Count == 0 && !hasExternalBodies)
         {
             _owed = 0;
             return false;
@@ -556,7 +556,7 @@ internal sealed class VoxelBreaks : IDisposable
             _stepsSinceBind = 0;
         }
 
-        if (Water is not null)
+        if (Water is not null && _falling.Count > 0)
         {
             _engine.Dynamics.SetWater(new DynamicsWaterRequest(_world, Water, _falling.Select(piece => piece.Dynamics).ToArray()));
         }
@@ -564,6 +564,10 @@ internal sealed class VoxelBreaks : IDisposable
         Timed("fall.solve", () => _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, ReadOnlyMemory<DynamicsAction>.Empty)));
         NoteSolve(VoxelAreaRenderer.Costs["fall.solve_ms"], steps);
         _stepsSinceBind += steps;
+        if (_falling.Count == 0)
+        {
+            return false;
+        }
         float passed = steps * StepSeconds;
         bool settled = false;
         foreach (Falling piece in _falling.ToArray())

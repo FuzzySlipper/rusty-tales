@@ -139,7 +139,8 @@ public sealed record VoxelProp(
     VoxelPropLight? Light = null,
     int SourceIndex = -1,
     bool Breakable = true,
-    string? OnBreakEventId = null);
+    string? OnBreakEventId = null,
+    string? ExplicitId = null);
 
 /// <summary>A placed <c>.cubeobject</c> furniture or breakable prop in <c>area.voxels.objects</c> or resolved from <c>area.voxels.props</c>.</summary>
 public sealed record VoxelPlacedObject(
@@ -170,7 +171,9 @@ public sealed record VoxelPlacedMesh(
     (double X, double Y, double Z) Offset,
     double YawDegrees,
     double Scale,
-    bool Hangs = false);
+    bool Hangs = false,
+    bool Solid = true,
+    (double W, double D, double H) Collider = default);
 
 /// <summary>
 /// An area's <c>voxels</c> block, read: how the voxel renderer builds the
@@ -610,6 +613,21 @@ public sealed class AreaVoxels
 
     public static IReadOnlyList<string> DensityBrushOperations { get; } = ["add", "subtract", "smooth", "paint"];
 
+    /// <summary>
+    /// Canonical <c>BrokenProps</c> identity key for a <c>shapes</c>-backed voxel prop, shared by validation,
+    /// <see cref="Domains.VoxelDomain"/> break dispatch, and the voxel renderer so floor/ceiling and explicit-ID props never collide.
+    /// </summary>
+    public static string PropBreakKey(string areaQualifiedId, string? explicitId, int cellX, int cellY, bool hangs)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitId))
+        {
+            return $"{areaQualifiedId}@{explicitId.Trim()}";
+        }
+
+        string cellKey = $"{areaQualifiedId}@{cellX},{cellY}";
+        return hangs ? $"{cellKey}#ceiling" : cellKey;
+    }
+
     private static (List<VoxelProp> Props, List<VoxelPlacedObject> Objects, List<VoxelPlacedMesh> Meshes) ReadPropsObjectsAndMeshes(
         Definition area,
         JsonElement voxels,
@@ -681,6 +699,7 @@ public sealed class AreaVoxels
                         : prop.TryGetProperty("yaw", out JsonElement yawEl)
                             ? ((int)Math.Round(yawEl.GetDouble() / 90.0)) & 3
                             : 0;
+                    string? shapeExplicitId = Text(prop, "id") is string sid && !string.IsNullOrWhiteSpace(sid) ? sid.Trim() : null;
                     props.Add(new VoxelProp(
                         name,
                         cellX,
@@ -692,7 +711,8 @@ public sealed class AreaVoxels
                         shines,
                         propIndex,
                         breakable,
-                        explicitOnBreakId));
+                        explicitOnBreakId,
+                        shapeExplicitId));
                 }
             }
             else if (prop.TryGetProperty("prop", out JsonElement propNameEl) && propNameEl.ValueKind == JsonValueKind.String)
@@ -717,9 +737,10 @@ public sealed class AreaVoxels
                     double yaw = hasYaw ? yawEl.GetDouble() : turn * 90.0;
                     string? onBreakEventId = explicitOnBreakId ?? entry.OnBreakEventId;
                     bool tellsBreak = onBreakEventId is not null;
-                    string explicitId = Text(prop, "id") is string idText && !string.IsNullOrWhiteSpace(idText)
-                        ? idText
-                        : $"{entry.Id}@{propIndex}";
+                    string? explicitIdTrimmed = Text(prop, "id") is string idText && !string.IsNullOrWhiteSpace(idText)
+                        ? idText.Trim()
+                        : null;
+                    string explicitId = explicitIdTrimmed ?? $"{entry.Id}@{propIndex}";
 
                     switch (entry.Backing)
                     {
@@ -736,7 +757,8 @@ public sealed class AreaVoxels
                                 entry.Light,
                                 propIndex,
                                 shapeBreakable,
-                                onBreakEventId));
+                                onBreakEventId,
+                                explicitIdTrimmed));
                             break;
 
                         case PropBackingKind.CubeObject:
@@ -790,6 +812,13 @@ public sealed class AreaVoxels
                             }
 
                             double meshScale = prop.TryGetProperty("scale", out JsonElement meshScaleEl) ? meshScaleEl.GetDouble() : entry.Scale;
+                            bool meshSolid = prop.TryGetProperty("solid", out JsonElement meshSolidEl) ? meshSolidEl.GetBoolean() : entry.Solid;
+                            (double W, double D, double H) meshCollider = entry.Collider is { W: > 0, D: > 0, H: > 0 } ? entry.Collider : PropSet.DefaultMeshCollider;
+                            if (prop.TryGetProperty("collider", out JsonElement meshColEl) && meshColEl.ValueKind == JsonValueKind.Array && meshColEl.GetArrayLength() == 3)
+                            {
+                                meshCollider = (meshColEl[0].GetDouble(), meshColEl[1].GetDouble(), meshColEl[2].GetDouble());
+                            }
+
                             meshes.Add(new VoxelPlacedMesh(
                                 explicitId,
                                 entry.MeshAssetId!,
@@ -800,7 +829,9 @@ public sealed class AreaVoxels
                                 meshOffset,
                                 yaw,
                                 meshScale,
-                                hangs));
+                                hangs,
+                                meshSolid,
+                                meshCollider));
                             break;
                     }
                 }
@@ -853,7 +884,14 @@ public sealed class AreaVoxels
             double yaw = Number(entry, "yaw", 0);
             double scale = Number(entry, "scale", 1);
             bool hangs = Text(entry, "anchor") == "ceiling";
-            meshes.Add(new VoxelPlacedMesh(id, assetId, index, cellX, cellY, pos, offset, yaw, scale, hangs));
+            bool solid = !entry.TryGetProperty("solid", out JsonElement solidEl) || solidEl.GetBoolean();
+            (double W, double D, double H) collider = PropSet.DefaultMeshCollider;
+            if (entry.TryGetProperty("collider", out JsonElement colEl) && colEl.ValueKind == JsonValueKind.Array && colEl.GetArrayLength() == 3)
+            {
+                collider = (colEl[0].GetDouble(), colEl[1].GetDouble(), colEl[2].GetDouble());
+            }
+
+            meshes.Add(new VoxelPlacedMesh(id, assetId, index, cellX, cellY, pos, offset, yaw, scale, hangs, solid, collider));
             index++;
         }
 

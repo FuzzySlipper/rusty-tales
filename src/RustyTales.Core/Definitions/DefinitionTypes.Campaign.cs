@@ -615,6 +615,8 @@ public static partial class DefinitionTypes
             new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional material remap override for cube_object prop_set entries."),
             new("loose", new BooleanKind(), false, "Optional loose override for cube_object prop_set entries."),
             new("breakable", new BooleanKind(), false, "Optional breakable override for shapes or cube_object prop_set entries (ignored on static mesh props)."),
+            new("solid", new BooleanKind(), false, "Optional solid collision override for static mesh prop_set entries (defaults to the prop_set entry's solid setting, which defaults to true)."),
+            new("collider", new ListKind(new NumberKind(), 3), false, "Optional [width, depth, height] solid collider box in cells (before scale; defaults to the prop_set entry's collider or [0.6, 0.6, 0.8]) for static mesh prop_set entries."),
             new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (the default) stands the prop on its cell's floor; \"ceiling\" hangs it from the cell's ceiling, and its boxes' heights count down from there."),
             new("on_break", new ReferenceKind("event"), false, "The event that runs once when more than half of the prop is shot away or has fallen, such as a treasure event with what was in it. In a breakable area, as the game shows it."),
         ])), false, "Where the area's voxel props stand (referencing either inline prop_shapes via \"shape\" or reusable prop_set entries via \"prop\")."),
@@ -641,6 +643,8 @@ public static partial class DefinitionTypes
             new("offset", new ListKind(new NumberKind(), 3), false, "Optional local [east, south, up] offset in world units (default [0, 0, 0])."),
             new("yaw", new NumberKind(), false, "Optional clockwise yaw around up in degrees (default 0)."),
             new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; default 1)."),
+            new("solid", new BooleanKind(), false, "Whether this static mesh prop blocks movement and shots through the spatial collision session (default true; set false for decorative pass-through props)."),
+            new("collider", new ListKind(new NumberKind(), 3), false, "Optional [width, depth, height] solid collider box in cells (before scale; default [0.6, 0.6, 0.8], rotated by yaw)."),
             new("anchor", new EnumKind(["floor", "ceiling"]), false, "\"floor\" (default) or \"ceiling\" when placed with \"at\"."),
         ])), false, "Static non-breakable .glb mesh props placed in this voxel area."),
     ]);

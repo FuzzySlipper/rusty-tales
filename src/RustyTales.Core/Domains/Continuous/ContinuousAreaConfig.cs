@@ -1259,6 +1259,77 @@ public sealed record ContinuousAreaConfig(
             }
         }
 
+        // Solid static .glb mesh props from voxels.meshes / voxels.props (blocks movement, shots, and sight; distinct from pickups).
+        if (voxels is not null && voxels.Meshes.Count > 0)
+        {
+            foreach (VoxelPlacedMesh mesh in voxels.Meshes)
+            {
+                if (!mesh.Solid)
+                {
+                    continue;
+                }
+
+                double cx;
+                double cy;
+                double baseZ;
+                if (mesh.Pos is { } p)
+                {
+                    cx = p.X + mesh.Offset.X;
+                    cy = p.Y + mesh.Offset.Y;
+                    baseZ = p.Z + mesh.Offset.Z;
+                }
+                else
+                {
+                    int cellX = mesh.CellX!.Value;
+                    int cellY = mesh.CellY!.Value;
+                    cx = cellX + 0.5 + mesh.Offset.X;
+                    cy = cellY + 0.5 + mesh.Offset.Y;
+                    double anchorZ = mesh.Hangs
+                        ? (double)voxels.At(cellX, cellY).Ceiling / Math.Max(1, voxels.Resolution)
+                        : voxels.GroundAt((float)cx, (float)cy);
+                    baseZ = anchorZ + mesh.Offset.Z;
+                }
+
+                double scale = Math.Max(0.01, mesh.Scale);
+                (double rawW, double rawD, double rawH) = mesh.Collider is { W: > 0, D: > 0, H: > 0 }
+                    ? mesh.Collider
+                    : PropSet.DefaultMeshCollider;
+                double hx = rawW * scale * 0.5;
+                double hy = rawD * scale * 0.5;
+                double h = rawH * scale;
+                double y0 = mesh.Hangs ? baseZ - h : baseZ;
+                double y1 = mesh.Hangs ? baseZ : baseZ + h;
+                double yawRad = mesh.YawDegrees * Math.PI / 180.0;
+                double cos = Math.Cos(yawRad);
+                double sin = Math.Sin(yawRad);
+
+                // Clockwise yaw in Tales XZ plane (X east, Z south): (lx, lz) -> (lx*cos - lz*sin, lx*sin + lz*cos).
+                SpatialVec3 Corner(double lx, double lz, double ey) => new(
+                    cx + (lx * cos) - (lz * sin),
+                    ey,
+                    cy + (lx * sin) + (lz * cos));
+
+                addPart(null, (v, t) =>
+                {
+                    SpatialVec3 b0 = Corner(-hx, -hy, y0);
+                    SpatialVec3 b1 = Corner(hx, -hy, y0);
+                    SpatialVec3 b2 = Corner(hx, hy, y0);
+                    SpatialVec3 b3 = Corner(-hx, hy, y0);
+                    SpatialVec3 t0 = Corner(-hx, -hy, y1);
+                    SpatialVec3 t1 = Corner(hx, -hy, y1);
+                    SpatialVec3 t2 = Corner(hx, hy, y1);
+                    SpatialVec3 t3 = Corner(-hx, hy, y1);
+                    // Top (+Y), Bottom (-Y), and 4 side faces.
+                    EmitQuad(v, t, t0, t3, t2, t1);
+                    EmitQuad(v, t, b0, b1, b2, b3);
+                    EmitQuad(v, t, b0, t0, t1, b1);
+                    EmitQuad(v, t, b1, t1, t2, b2);
+                    EmitQuad(v, t, b2, t2, t3, b3);
+                    EmitQuad(v, t, b3, t3, t0, b0);
+                });
+            }
+        }
+
         return true;
     }
 

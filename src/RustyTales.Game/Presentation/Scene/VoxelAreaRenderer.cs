@@ -233,6 +233,26 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Active static unbreakable <c>.glb</c> mesh props emitted in the current voxel area (diagnostics &amp; tests, #12816).</summary>
     public int ActiveMeshPropCount { get; private set; }
 
+    internal (Vector3 Position, Vector3 LinearVelocity, bool Sleeping, int SolidCount)? InspectCubeObjectForTests(string objectId) =>
+        _cubeObjects?.InspectForTests(objectId);
+
+    internal VoxelBodyReference[] CubeObjectBodiesForTests(string objectId) =>
+        _cubeObjects?.BodiesForTests(objectId) ?? [];
+
+    internal VoxelBodyReference[] RegisteredFireBodiesForTests() =>
+        _flows?.RegisteredFireBodiesForTests() ?? [];
+
+    internal Matter? SlotMatterForTests(VoxelBlock block) =>
+        _slots.TryGetValue(block, out uint slot) ? SlotMatters[slot] : null;
+
+    internal void ApplyFlowDamageForTests(ReadOnlyMemory<FireChange> burnt, ReadOnlyMemory<BlastBreak> broken)
+    {
+        if (_shown is not null)
+        {
+            ApplyFlowDamage(_shown, burnt, broken);
+        }
+    }
+
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         GameAreaContext ctx = scene.Game();
@@ -303,7 +323,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     {
         _leaves?.Step(seconds);
         StepFlows(seconds);
-        if (_breaks?.Step(seconds) == true)
+        if (_breaks?.Step(seconds, hasExternalBodies: _cubeObjects is { BodyCount: > 0 }) == true)
         {
             _runner!.VoxelsChanged();
             _engine.VoxelScenePresentation.RefreshScene(_scene!);
@@ -613,15 +633,20 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         (_features, _areaId, _falls) = (features, areaId, FallsOf(ctx));
-        List<VoxelCarve> cuts = breaks ? TakeCuts(features, areaId) : [];
-        foreach (VoxelDoorSpec door in cuts.Count > 0 ? DoorsNow(ctx).Where(door => IsReached(door, cuts)).ToList() : [])
+        bool hasCubeObjects = _voxels!.Objects.Count > 0
+            || (features.DynamicVoxelObjects.TryGetValue(areaId, out List<DynamicVoxelObject>? dynObjs) && dynObjs.Count > 0);
+        List<VoxelCarve> cuts = (breaks || hasCubeObjects) ? TakeCuts(features, areaId) : [];
+        if (breaks)
         {
-            ctx.Runner.Doors.Break(ctx.Area, door.Edge);
-        }
+            foreach (VoxelDoorSpec door in cuts.Count > 0 ? DoorsNow(ctx).Where(door => IsReached(door, cuts)).ToList() : [])
+            {
+                ctx.Runner.Doors.Break(ctx.Area, door.Edge);
+            }
 
-        foreach (VoxelCarve cut in cuts)
-        {
-            ClearFallen(cut, at => _falls![at] = null);
+            foreach (VoxelCarve cut in cuts)
+            {
+                ClearFallen(cut, at => _falls![at] = null);
+            }
         }
 
         lock (CostsLock)
@@ -675,7 +700,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         for (int i = 0; breaks && i < _voxels!.Props.Count; i++)
         {
             VoxelProp prop = _voxels.Props[i];
-            if (prop.TellsBreak && !features.BrokenProps.Contains(ctx.Runner.State.CellKey(ctx.Area, prop.X, prop.Y)))
+            if (prop.TellsBreak && !features.BrokenProps.Contains(AreaVoxels.PropBreakKey(ctx.Area.QualifiedId, prop.ExplicitId, prop.X, prop.Y, prop.Hangs)))
             {
                 AddWhole("props", prop.SourceIndex >= 0 ? prop.SourceIndex : i, VoxelProps.PlacesOf(_voxels, prop).Keys);
             }
@@ -747,6 +772,11 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _cubeObjects?.Dispose();
         _cubeObjects = null;
         SyncCubeObjects(ctx, initialLoad: true);
+        if (cuts.Count > 0 && _cubeObjects?.Hit(cuts, ctx.Runner, ctx.Area) == true)
+        {
+            _flows?.SetFireBodies(_cubeObjects.BurnableBodies());
+        }
+
         BindLeaves(ctx);
         SyncSceneMaterials();
     }
@@ -787,6 +817,12 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         else if (_bodies is not null)
         {
             _cubeObjects.Show(_bodies);
+        }
+
+        if (_flows is not null)
+        {
+            _flows.Follow(_breaks, _cubeObjects.World);
+            _flows.SetFireBodies(_cubeObjects.BurnableBodies());
         }
     }
 
@@ -1139,7 +1175,10 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             ctx.Runner.VoxelsChanged();
         }
 
-        _cubeObjects?.Hit(cuts, ctx.Runner, ctx.Area);
+        if (_cubeObjects?.Hit(cuts, ctx.Runner, ctx.Area) == true)
+        {
+            _flows?.SetFireBodies(_cubeObjects.BurnableBodies());
+        }
 
         long started = Stopwatch.GetTimestamp();
         List<VoxelEdit> delta = [];

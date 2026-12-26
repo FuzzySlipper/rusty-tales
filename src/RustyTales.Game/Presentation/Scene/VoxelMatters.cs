@@ -67,10 +67,17 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
             float density = surfaces.GetProperty(block.Sides).TryGetProperty("density", out JsonElement weighs) ? weighs.GetSingle() : VoxelDomain.DefaultDensity;
 
             // The Engine takes away at once what it breaks, so a floor it thought weak would take the front with it.
-            bool goes = breakable && block is { Top: null, Bottom: null };
+            // Breakable .cubeobject bodies stay breakable/burnable even in intact (breakable: false) terrain areas,
+            // while intact (breakable: false) bodies never break or burn even in breakable terrain areas (#12802).
+            bool goes = block.Kind switch
+            {
+                VoxelBlockKind.BreakableBody => true,
+                VoxelBlockKind.IntactBody => false,
+                _ => breakable && block is { Top: null, Bottom: null },
+            };
             _table[slot] = Like(says.Burns?.Like, sounds?.Like) with
             {
-                Burns = burns && says.Burns is SurfaceBurns fire ? FireOf(fire, goes, SlotLike) : default,
+                Burns = burns && block.Kind != VoxelBlockKind.IntactBody && says.Burns is SurfaceBurns fire ? FireOf(fire, goes, SlotLike) : default,
                 Breaks = goes && says.Stands is double stands ? new BlastMatter(0, (float)stands * PascalsPerKilopascal, density, says.Conducts ? 0 : Dust / density) : default,
                 Weighs = density,
                 Sounds = sounds is null ? null : SurfaceImpacts.Sounding(sounds),
@@ -78,7 +85,7 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
             };
             _known = slot;
 
-            uint SlotLike(string surface) => slotOf(new VoxelBlock(surface, block.Top is null ? null : surface, block.Bottom is null ? null : surface));
+            uint SlotLike(string surface) => slotOf(new VoxelBlock(surface, block.Top is null ? null : surface, block.Bottom is null ? null : surface, block.Kind));
         }
     }
 

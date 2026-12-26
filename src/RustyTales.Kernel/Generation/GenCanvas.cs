@@ -22,7 +22,9 @@ public sealed record GenPlacedProp(
     double YawDegrees,
     string Anchor,
     int FootprintWidth = 1,
-    int FootprintDepth = 1);
+    int FootprintDepth = 1,
+    int Clearance = 0,
+    int Spacing = 0);
 
 /// <summary>What a layer left on the edge between two cells.</summary>
 public enum GenEdge

@@ -1106,7 +1106,9 @@ public static class PresentationCues
             return;
         }
 
-        if (voxels.Breakable && campaign.Runner.HostFillsVoxels)
+        bool hasCubeObjects = voxels.Objects.Count > 0
+            || (features.DynamicVoxelObjects.TryGetValue(area.QualifiedId, out List<DynamicVoxelObject>? dynObjs) && dynObjs.Count > 0);
+        if ((voxels.Breakable || hasCubeObjects) && campaign.Runner.HostFillsVoxels)
         {
             features.VoxelCarves.Add(new VoxelCarve(area.QualifiedId, wx, wy, wz, radius / r));
             features.VoxelEditRevision++;

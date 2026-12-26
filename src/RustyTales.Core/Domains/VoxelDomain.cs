@@ -135,6 +135,8 @@ public sealed class VoxelDomain : ITalesDomain
                 new("materials", new MapKind(new TextKind(), new TextKind()), false, "Optional surface remap from .cubeobject surface names to area surface_set names. Only valid with object."),
                 new("loose", new BooleanKind(), false, "If true, a cube_object prop starts awake/unheld instead of sleeping (default false). Only valid with object."),
                 new("mesh", new ReferenceKind("asset", "mesh"), false, "Static non-breakable .glb mesh asset (media: \"mesh\"). Give exactly one of shapes, object, or mesh."),
+                new("solid", new BooleanKind(), false, "Whether a static mesh prop blocks movement and shots in the spatial collision session (default true; set false for decorative pass-through props). Only valid with mesh."),
+                new("collider", new ListKind(new NumberKind(), 3), false, "Optional [width, depth, height] solid collider box in cells (before scale; default [0.6, 0.6, 0.8]) for static mesh props. Only valid with mesh."),
                 new("offset", new ListKind(new NumberKind(), 3), false, "Optional local [east, south, up] offset in world units for object or mesh props (default [0, 0, 0])."),
                 new("scale", new NumberKind(), false, "Optional uniform scale multiplier (> 0; default 1) for object or mesh props."),
             ])), true, "The catalog's props, keyed by prop ID."),
@@ -184,10 +186,19 @@ public sealed class VoxelDomain : ITalesDomain
         {
             JsonElement voxelsJson = area.Json.GetProperty("voxels");
             JsonElement entry = voxelsJson.GetProperty(list)[index];
+            PropSetEntry? propEntry = list == "props"
+                && entry.TryGetProperty("prop", out JsonElement propNameEl)
+                && propNameEl.ValueKind == JsonValueKind.String
+                ? ResolveAreaPropEntry(context.Rules, area, voxelsJson, entry, index, propNameEl.GetString()!)
+                : null;
+
+            string? explicitId = entry.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString())
+                ? idEl.GetString()!.Trim()
+                : null;
             string key;
-            if (entry.TryGetProperty("id", out JsonElement id) && !string.IsNullOrWhiteSpace(id.GetString()))
+            if (explicitId is not null)
             {
-                key = BoardObjects.KeyOf(area.QualifiedId, id.GetString()!);
+                key = BoardObjects.KeyOf(area.QualifiedId, explicitId);
             }
             else if (list == "objects")
             {
@@ -195,21 +206,21 @@ public sealed class VoxelDomain : ITalesDomain
                 string assetId = context.Rules.TryReference(area, $"$.voxels.objects[{index}].object")?.QualifiedId ?? rawAsset;
                 key = BoardObjects.KeyOf(area.QualifiedId, $"{assetId}@{index}");
             }
+            else if (list == "props" && propEntry is { Backing: PropBackingKind.CubeObject })
+            {
+                key = BoardObjects.KeyOf(area.QualifiedId, $"{propEntry.Id}@{index}");
+            }
             else
             {
                 JsonElement at = entry.GetProperty("at");
-                key = context.Campaign.CellKey(area, at[0].GetInt32(), at[1].GetInt32());
+                bool hangs = (entry.OptionalText("anchor") ?? (propEntry?.Anchor == "ceiling" ? "ceiling" : "floor")) == "ceiling";
+                key = AreaVoxels.PropBreakKey(area.QualifiedId, null, at[0].GetInt32(), at[1].GetInt32(), hangs);
             }
 
             Definition? onBreak = context.Rules.TryReference(area, $"$.voxels.{list}[{index}].on_break");
-            if (onBreak is null && list == "props" && entry.TryGetProperty("prop", out JsonElement propNameEl) && propNameEl.ValueKind == JsonValueKind.String)
+            if (onBreak is null && propEntry?.OnBreakEventId is string inheritedEventId)
             {
-                string propId = propNameEl.GetString()!;
-                PropSetEntry? propEntry = ResolveAreaPropEntry(context.Rules, area, voxelsJson, entry, index, propId);
-                if (propEntry?.OnBreakEventId is string inheritedEventId)
-                {
-                    onBreak = context.Rules.Find(DefinitionTypes.Event, inheritedEventId, out _);
-                }
+                onBreak = context.Rules.Find(DefinitionTypes.Event, inheritedEventId, out _);
             }
 
             if (features.BrokenProps.Add(key) && onBreak is not null)
@@ -378,6 +389,23 @@ public sealed class VoxelDomain : ITalesDomain
                 if (hasMesh && val.TryGetProperty("on_break", out _))
                 {
                     Problem($"{path}.on_break", "Static \"mesh\" (.glb) props are non-breakable and do not trigger \"on_break\".");
+                }
+
+                if (!hasMesh)
+                {
+                    if (val.TryGetProperty("solid", out _))
+                    {
+                        Problem($"{path}.solid", "\"solid\" applies only to static \"mesh\" (.glb) props.");
+                    }
+
+                    if (val.TryGetProperty("collider", out _))
+                    {
+                        Problem($"{path}.collider", "\"collider\" applies only to static \"mesh\" (.glb) props.");
+                    }
+                }
+                else if (val.TryGetProperty("collider", out JsonElement colEl) && colEl.EnumerateArray().Any(v => v.GetDouble() <= 0))
+                {
+                    Problem($"{path}.collider", "collider is [width, depth, height] in cells, all greater than 0.");
                 }
 
                 if (hasShapes)
@@ -698,6 +726,7 @@ public sealed class VoxelDomain : ITalesDomain
         }
 
         Dictionary<string, PropSetEntry>? areaPropCatalog = null;
+        HashSet<string> rawAreaPropIds = new(StringComparer.Ordinal);
         if (voxels.TryGetProperty("prop_sets", out JsonElement propSetsEl) && propSetsEl.ValueKind == JsonValueKind.Array)
         {
             List<Definition> sets = [];
@@ -706,6 +735,13 @@ public sealed class VoxelDomain : ITalesDomain
                 if (definitions.TryReferenceValue(area, $"$.voxels.prop_sets[{i}]") is Definition setDef)
                 {
                     sets.Add(setDef);
+                    if (setDef.Json.TryGetProperty("props", out JsonElement rawProps) && rawProps.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (JsonProperty p in rawProps.EnumerateObject())
+                        {
+                            rawAreaPropIds.Add(p.Name);
+                        }
+                    }
                 }
             }
 
@@ -715,16 +751,36 @@ public sealed class VoxelDomain : ITalesDomain
             }
         }
 
+        HashSet<string> objectIds = new(StringComparer.Ordinal);
+
         if (voxels.TryGetProperty("props", out JsonElement props))
         {
-            HashSet<(int X, int Y)> telling = [];
+            HashSet<string> tellingKeys = new(StringComparer.Ordinal);
             int propIndex = 0;
             foreach (JsonElement prop in props.EnumerateArray())
             {
                 string propPath = $"$.voxels.props[{propIndex}]";
                 JsonElement at = prop.GetProperty("at");
+                int cellX = at[0].GetInt32();
+                int cellY = at[1].GetInt32();
                 bool hasShape = prop.TryGetProperty("shape", out JsonElement shapeEl);
                 bool hasProp = prop.TryGetProperty("prop", out JsonElement propEl);
+                PropSetEntry? resolvedProp = null;
+
+                string? explicitId = null;
+                if (prop.TryGetProperty("id", out JsonElement idEl))
+                {
+                    string trimmed = idEl.GetString()!.Trim();
+                    if (trimmed.Length == 0)
+                    {
+                        problem($"{propPath}.id", "id must not be blank.");
+                    }
+                    else
+                    {
+                        explicitId = trimmed;
+                    }
+                }
+
                 if (hasShape == hasProp)
                 {
                     problem(propPath, "A voxels.props entry needs either \"shape\" (from prop_shapes) or \"prop\" (from prop_sets), not both.");
@@ -739,13 +795,15 @@ public sealed class VoxelDomain : ITalesDomain
                 else
                 {
                     string propId = propEl.GetString()!;
-                    PropSetEntry? resolvedProp = null;
                     if (prop.TryGetProperty("set", out _))
                     {
                         if (definitions.TryReferenceValue(area, $"{propPath}.set") is Definition explicitSet)
                         {
+                            bool existsInRaw = explicitSet.Json.TryGetProperty("props", out JsonElement rawSetProps)
+                                && rawSetProps.ValueKind == JsonValueKind.Object
+                                && rawSetProps.TryGetProperty(propId, out _);
                             Campaigns.PropSet.Read(definitions, explicitSet).Props.TryGetValue(propId, out resolvedProp);
-                            if (resolvedProp is null)
+                            if (resolvedProp is null && !existsInRaw)
                             {
                                 problem($"{propPath}.prop", $"'{propId}' is not a prop in {explicitSet.QualifiedId}.");
                             }
@@ -753,10 +811,13 @@ public sealed class VoxelDomain : ITalesDomain
                     }
                     else if (areaPropCatalog is null || !areaPropCatalog.TryGetValue(propId, out resolvedProp))
                     {
-                        string available = areaPropCatalog is { Count: > 0 }
-                            ? $", which has {string.Join(", ", areaPropCatalog.Keys.Order(StringComparer.Ordinal))}"
-                            : " (declare \"prop_sets\" on area.voxels or pass \"set\" on the entry)";
-                        problem($"{propPath}.prop", $"'{propId}' is not a prop in this area's prop_sets{available}.");
+                        if (!rawAreaPropIds.Contains(propId))
+                        {
+                            string available = areaPropCatalog is { Count: > 0 }
+                                ? $", which has {string.Join(", ", areaPropCatalog.Keys.Order(StringComparer.Ordinal))}"
+                                : " (declare \"prop_sets\" on area.voxels or pass \"set\" on the entry)";
+                            problem($"{propPath}.prop", $"'{propId}' is not a prop in this area's prop_sets{available}.");
+                        }
                     }
 
                     if (resolvedProp is not null)
@@ -772,15 +833,41 @@ public sealed class VoxelDomain : ITalesDomain
                                 }
                             }
                         }
-                        else if (resolvedProp.Backing == PropBackingKind.CubeObject && resolvedProp.Materials is not null)
+                        else if (resolvedProp.Backing == PropBackingKind.CubeObject)
                         {
-                            foreach ((string _, string targetSurf) in resolvedProp.Materials)
+                            // Validate effective merged materials (catalog defaults overlaid with placement overrides).
+                            Dictionary<string, string>? mergedMats = resolvedProp.Materials is not null
+                                ? new Dictionary<string, string>(resolvedProp.Materials, StringComparer.Ordinal)
+                                : null;
+                            if (prop.TryGetProperty("materials", out JsonElement overrideMats) && overrideMats.ValueKind == JsonValueKind.Object)
                             {
-                                if (!surfaces.Contains(targetSurf))
+                                mergedMats ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                                foreach (JsonProperty mat in overrideMats.EnumerateObject())
                                 {
-                                    problem($"{propPath}.prop", $"Prop '{propId}' from {resolvedProp.SourceSetId} maps a material to '{targetSurf}', which is not in {surfaceSet.QualifiedId}.");
-                                    break;
+                                    mergedMats[mat.Name] = mat.Value.GetString()!;
                                 }
+                            }
+
+                            if (mergedMats is not null)
+                            {
+                                foreach ((string sourceSurf, string targetSurf) in mergedMats)
+                                {
+                                    if (!surfaces.Contains(targetSurf))
+                                    {
+                                        bool fromOverride = prop.TryGetProperty("materials", out JsonElement ovEl) && ovEl.TryGetProperty(sourceSurf, out _);
+                                        if (!fromOverride)
+                                        {
+                                            problem($"{propPath}.prop", $"Prop '{propId}' from {resolvedProp.SourceSetId} maps '{sourceSurf}' to '{targetSurf}', which is not in {surfaceSet.QualifiedId} (override it in \"materials\" or add the surface).");
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+
+                            string effectiveObjId = explicitId ?? $"{resolvedProp.Id}@{propIndex}";
+                            if (!objectIds.Add(effectiveObjId))
+                            {
+                                problem(explicitId is not null ? $"{propPath}.id" : propPath, $"Duplicate cube object id '{effectiveObjId}' in area '{area.Id}'.");
                             }
                         }
 
@@ -796,6 +883,11 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{propPath}.scale", "scale must be > 0.");
                 }
 
+                if (prop.TryGetProperty("collider", out JsonElement propColEl) && propColEl.EnumerateArray().Any(v => v.GetDouble() <= 0))
+                {
+                    problem($"{propPath}.collider", "collider is [width, depth, height] in cells, all greater than 0.");
+                }
+
                 if (prop.TryGetProperty("materials", out JsonElement propMats))
                 {
                     foreach (JsonProperty entry in propMats.EnumerateObject())
@@ -804,9 +896,9 @@ public sealed class VoxelDomain : ITalesDomain
                     }
                 }
 
-                if (!map.Contains(at[0].GetInt32(), at[1].GetInt32()))
+                if (!map.Contains(cellX, cellY))
                 {
-                    problem($"{propPath}.at", $"[{at[0].GetInt32()}, {at[1].GetInt32()}] is outside the map, which is {map.Width} by {map.Height}.");
+                    problem($"{propPath}.at", $"[{cellX}, {cellY}] is outside the map, which is {map.Width} by {map.Height}.");
                 }
 
                 if (prop.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
@@ -814,9 +906,20 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{propPath}.anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
                 }
 
-                if (prop.TryGetProperty("on_break", out _) && !telling.Add((at[0].GetInt32(), at[1].GetInt32())))
+                bool hasExplicitOnBreak = prop.TryGetProperty("on_break", out _);
+                bool hasEffectiveOnBreak = hasExplicitOnBreak || resolvedProp?.OnBreakEventId is not null;
+                if (hasEffectiveOnBreak)
                 {
-                    problem($"{propPath}.on_break", $"Another prop in cell [{at[0].GetInt32()}, {at[1].GetInt32()}] has an on_break event, and a save knows a broken prop by its cell, so only one of them would run. Move one of the props to another cell, or run both effects from one event.");
+                    bool hangs = (prop.OptionalText("anchor") ?? (resolvedProp?.Anchor == "ceiling" ? "ceiling" : "floor")) == "ceiling";
+                    string breakKey = resolvedProp is { Backing: PropBackingKind.CubeObject }
+                        ? BoardObjects.KeyOf(area.QualifiedId, explicitId ?? $"{resolvedProp.Id}@{propIndex}")
+                        : AreaVoxels.PropBreakKey(area.QualifiedId, explicitId, cellX, cellY, hangs);
+                    if (!tellingKeys.Add(breakKey))
+                    {
+                        problem(
+                            hasExplicitOnBreak ? $"{propPath}.on_break" : propPath,
+                            $"Another prop in cell [{cellX}, {cellY}] shares the same break identity ('{breakKey}'), so only one on_break event would run. Give each prop a distinct \"id\", move one to another cell, or run both effects from one event.");
+                    }
                 }
 
                 propIndex++;
@@ -845,6 +948,11 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{meshPath}.scale", "scale must be > 0.");
                 }
 
+                if (mesh.TryGetProperty("collider", out JsonElement colEl) && colEl.EnumerateArray().Any(v => v.GetDouble() <= 0))
+                {
+                    problem($"{meshPath}.collider", "collider is [width, depth, height] in cells, all greater than 0.");
+                }
+
                 if (mesh.TryGetProperty("anchor", out JsonElement anchor) && anchor.GetString() == "ceiling" && area.Json.TryGetProperty("sky", out _))
                 {
                     problem($"{meshPath}.anchor", "There is no ceiling to hang it from: the area has a \"sky\".");
@@ -856,7 +964,6 @@ public sealed class VoxelDomain : ITalesDomain
 
         if (voxels.TryGetProperty("objects", out JsonElement objects))
         {
-            HashSet<string> objectIds = new(StringComparer.Ordinal);
             int objIndex = 0;
             foreach (JsonElement obj in objects.EnumerateArray())
             {
@@ -877,6 +984,12 @@ public sealed class VoxelDomain : ITalesDomain
                     problem($"{objPath}.scale", "scale must be > 0.");
                 }
 
+                string rawAsset = obj.GetProperty("object").GetString()!;
+                string assetId = definitions.TryReferenceValue(area, $"{objPath}.object") is Definition resolvedAsset
+                    ? resolvedAsset.QualifiedId
+                    : rawAsset;
+                string effectiveObjId = $"{assetId}@{objIndex}";
+                bool hasExplicitId = false;
                 if (obj.TryGetProperty("id", out JsonElement idEl))
                 {
                     string objId = idEl.GetString()!.Trim();
@@ -884,10 +997,16 @@ public sealed class VoxelDomain : ITalesDomain
                     {
                         problem($"{objPath}.id", "id must not be blank.");
                     }
-                    else if (!objectIds.Add(objId))
+                    else
                     {
-                        problem($"{objPath}.id", $"Duplicate voxels.objects id '{objId}' in area '{area.Id}'.");
+                        effectiveObjId = objId;
+                        hasExplicitId = true;
                     }
+                }
+
+                if (!objectIds.Add(effectiveObjId))
+                {
+                    problem(hasExplicitId ? $"{objPath}.id" : objPath, $"Duplicate cube object id '{effectiveObjId}' in area '{area.Id}'.");
                 }
 
                 if (obj.TryGetProperty("materials", out JsonElement matsEl))

@@ -109,8 +109,9 @@ public static partial class GenSteps
             ? canvas.Channels.Where(c => c.StartsWith("tag_", StringComparison.Ordinal) && c.Length > 4).ToList()
             : [];
 
-        // Track existing occupancy from prior place_props layers (floor and ceiling separately).
+        // Restore occupancy, reserved clearance margins, and effective spacing from all prior place_props layers.
         HashSet<(int X, int Y)> occupiedFloor = [];
+        HashSet<(int X, int Y)> reservedClearance = [];
         HashSet<(int X, int Y)> occupiedCeiling = [];
         List<(int X, int Y, int Spacing, bool Ceiling)> placedPoints = [];
         Dictionary<int, int> countByRegion = [];
@@ -124,10 +125,18 @@ public static partial class GenSteps
             }
             else
             {
-                MarkFootprint(occupiedFloor, existing.X, existing.Y, existing.FootprintWidth, existing.FootprintDepth, existing.Turn);
+                MarkFootprintAndClearance(
+                    occupiedFloor,
+                    reservedClearance,
+                    existing.X,
+                    existing.Y,
+                    existing.FootprintWidth,
+                    existing.FootprintDepth,
+                    existing.Turn,
+                    existing.Clearance);
             }
 
-            placedPoints.Add((existing.X, existing.Y, 0, isCeiling));
+            placedPoints.Add((existing.X, existing.Y, existing.Spacing, isCeiling));
         }
 
         HashSet<(int X, int Y)> blockedFeatureCells = [];
@@ -334,7 +343,9 @@ public static partial class GenSteps
                     continue;
                 }
 
-                if (isCeiling ? occupiedCeiling.Contains((x, y)) : occupiedFloor.Contains((x, y)))
+                if (isCeiling
+                    ? occupiedCeiling.Contains((x, y))
+                    : occupiedFloor.Contains((x, y)) || reservedClearance.Contains((x, y)))
                 {
                     continue;
                 }
@@ -350,21 +361,23 @@ public static partial class GenSteps
                     continue;
                 }
 
-                (int turn, double yaw) = ChooseOrientation(entry, x, y, wallMask, stream, IsRockBehind);
-
-                if (!isCeiling && !FootprintAndClearanceFit(
+                if (!TryChooseFittingOrientation(
+                    entry,
                     canvas,
                     x,
                     y,
-                    entry.FootprintWidth,
-                    entry.FootprintDepth,
-                    turn,
-                    entry.Clearance,
+                    wallMask,
                     region,
+                    isCeiling,
                     occupiedFloor,
+                    reservedClearance,
                     blockedFeatureCells,
                     avoidDoors ? TouchesDoor : null,
-                    avoidChannels.Count > 0 ? IsBlockedByChannel : null))
+                    avoidChannels.Count > 0 ? IsBlockedByChannel : null,
+                    stream,
+                    IsRockBehind,
+                    out int turn,
+                    out double yaw))
                 {
                     continue;
                 }
@@ -393,16 +406,25 @@ public static partial class GenSteps
             }
 
             bool chosenCeiling = chosen.Anchor == "ceiling";
+            int chosenEffectiveSpacing = Math.Max(layerSpacing, chosen.Spacing);
             if (chosenCeiling)
             {
                 occupiedCeiling.Add((x, y));
             }
             else
             {
-                MarkFootprint(occupiedFloor, x, y, chosen.FootprintWidth, chosen.FootprintDepth, chosenTurn);
+                MarkFootprintAndClearance(
+                    occupiedFloor,
+                    reservedClearance,
+                    x,
+                    y,
+                    chosen.FootprintWidth,
+                    chosen.FootprintDepth,
+                    chosenTurn,
+                    chosen.Clearance);
             }
 
-            placedPoints.Add((x, y, Math.Max(layerSpacing, chosen.Spacing), chosenCeiling));
+            placedPoints.Add((x, y, chosenEffectiveSpacing, chosenCeiling));
             if (region > 0)
             {
                 countByRegion[region] = countByRegion.GetValueOrDefault(region) + 1;
@@ -417,7 +439,9 @@ public static partial class GenSteps
                 chosenYaw,
                 chosenCeiling ? "ceiling" : "floor",
                 chosen.FootprintWidth,
-                chosen.FootprintDepth));
+                chosen.FootprintDepth,
+                chosenCeiling ? 0 : chosen.Clearance,
+                chosenEffectiveSpacing));
             placedCount++;
         }
     }
@@ -470,14 +494,26 @@ public static partial class GenSteps
         return false;
     }
 
-    private static (int Turn, double Yaw) ChooseOrientation(
+    private static bool TryChooseFittingOrientation(
         PropSetEntry entry,
+        GenCanvas canvas,
         int x,
         int y,
         int wallMask,
+        int region,
+        bool isCeiling,
+        HashSet<(int X, int Y)> occupiedFloor,
+        HashSet<(int X, int Y)> reservedClearance,
+        HashSet<(int X, int Y)> blockedFeatureCells,
+        Func<int, int, bool>? touchesDoor,
+        Func<int, int, bool>? blockedByChannel,
         ITalesRandomStream stream,
-        Func<int, int, int, bool> isRockBehind)
+        Func<int, int, int, bool> isRockBehind,
+        out int chosenTurn,
+        out double chosenYaw)
     {
+        List<(int Turn, double Yaw)> options = [];
+
         if (entry.YawMode == "wall" && wallMask != 0)
         {
             // Alcove (3 walls): put back against the wall opposite the 1 open side.
@@ -495,51 +531,153 @@ public static partial class GenSteps
             if (openCount == 1)
             {
                 int back = (openDir + 2) & 3;
-                return (back, back * 90.0);
+                options.Add((back, back * 90.0));
             }
-
-            // Prefer solid rock walls behind the prop, matching GenEmitter.WallBeside.
-            List<int> rockSides = [];
-            List<int> allSides = [];
-            for (int d = 0; d < 4; d++)
+            else
             {
-                if ((wallMask & (1 << d)) != 0)
+                List<int> rockSides = [];
+                List<int> allSides = [];
+                for (int d = 0; d < 4; d++)
                 {
-                    allSides.Add(d);
-                    if (isRockBehind(x, y, d))
+                    if ((wallMask & (1 << d)) != 0)
                     {
-                        rockSides.Add(d);
+                        allSides.Add(d);
+                        if (isRockBehind(x, y, d))
+                        {
+                            rockSides.Add(d);
+                        }
                     }
                 }
+
+                List<int> pool = rockSides.Count > 0 ? rockSides : allSides;
+                for (int i = pool.Count - 1; i > 0; i--)
+                {
+                    int j = (int)stream.NextBounded((uint)(i + 1));
+                    (pool[i], pool[j]) = (pool[j], pool[i]);
+                }
+
+                foreach (int side in pool)
+                {
+                    options.Add((side, side * 90.0));
+                }
+            }
+        }
+        else if (entry.YawMode == "any" && entry.Backing != PropBackingKind.Shapes)
+        {
+            double yaw = Math.Round(stream.NextBounded(3600) / 10.0, 1);
+            int turn = ((int)Math.Round(yaw / 90.0)) & 3;
+            options.Add((turn, yaw));
+        }
+        else
+        {
+            int[] turns = [0, 1, 2, 3];
+            for (int i = turns.Length - 1; i > 0; i--)
+            {
+                int j = (int)stream.NextBounded((uint)(i + 1));
+                (turns[i], turns[j]) = (turns[j], turns[i]);
             }
 
-            List<int> pool = rockSides.Count > 0 ? rockSides : allSides;
-            int picked = pool[(int)stream.NextBounded((uint)pool.Count)];
-            return (picked, picked * 90.0);
+            foreach (int q in turns)
+            {
+                options.Add((q, q * 90.0));
+            }
         }
 
-        if (entry.YawMode == "any" && entry.Backing != PropBackingKind.Shapes)
+        foreach ((int turn, double yaw) in options)
         {
-            double yaw = Math.Round((stream.NextBounded(3600) / 10.0), 1);
-            int turn = ((int)Math.Round(yaw / 90.0)) & 3;
-            return (turn, yaw);
+            if (isCeiling || FootprintAndClearanceFit(
+                canvas,
+                x,
+                y,
+                entry.FootprintWidth,
+                entry.FootprintDepth,
+                turn,
+                entry.Clearance,
+                region,
+                occupiedFloor,
+                reservedClearance,
+                blockedFeatureCells,
+                touchesDoor,
+                blockedByChannel))
+            {
+                chosenTurn = turn;
+                chosenYaw = yaw;
+                return true;
+            }
         }
 
-        int q = (int)stream.NextBounded(4);
-        return (q, q * 90.0);
+        chosenTurn = 0;
+        chosenYaw = 0;
+        return false;
     }
 
-    private static (int W, int D) RotatedFootprint(int fw, int fd, int turn) =>
-        (turn & 1) == 1 ? (fd, fw) : (fw, fd);
-
-    private static void MarkFootprint(HashSet<(int X, int Y)> occupied, int x, int y, int fw, int fd, int turn)
+    /// <summary>
+    /// Computes the exact cells covered by a <paramref name="fw"/>×<paramref name="fd"/> footprint
+    /// rotated clockwise around its anchor cell (<paramref name="x"/>, <paramref name="y"/>)
+    /// using the same pivot convention as <see cref="VoxelProps.Lay"/>.
+    /// </summary>
+    public static (int MinX, int MaxX, int MinY, int MaxY) RotatedFootprintBounds(int x, int y, int fw, int fd, int turn)
     {
-        (int w, int d) = RotatedFootprint(fw, fd, turn);
-        for (int dy = 0; dy < d; dy++)
+        int minX = x;
+        int maxX = x;
+        int minY = y;
+        int maxY = y;
+        int t = turn & 3;
+        for (int dy = 0; dy < fd; dy++)
         {
-            for (int dx = 0; dx < w; dx++)
+            for (int dx = 0; dx < fw; dx++)
             {
-                occupied.Add((x + dx, y + dy));
+                (int rx, int ry) = t switch
+                {
+                    1 => (-dy, dx),
+                    2 => (-dx, -dy),
+                    3 => (dy, -dx),
+                    _ => (dx, dy),
+                };
+                int cx = x + rx;
+                int cy = y + ry;
+                if (cx < minX) minX = cx;
+                if (cx > maxX) maxX = cx;
+                if (cy < minY) minY = cy;
+                if (cy > maxY) maxY = cy;
+            }
+        }
+
+        return (minX, maxX, minY, maxY);
+    }
+
+    private static void MarkFootprintAndClearance(
+        HashSet<(int X, int Y)> occupiedFloor,
+        HashSet<(int X, int Y)> reservedClearance,
+        int x,
+        int y,
+        int fw,
+        int fd,
+        int turn,
+        int clearance)
+    {
+        (int minX, int maxX, int minY, int maxY) = RotatedFootprintBounds(x, y, fw, fd, turn);
+        for (int cy = minY; cy <= maxY; cy++)
+        {
+            for (int cx = minX; cx <= maxX; cx++)
+            {
+                occupiedFloor.Add((cx, cy));
+            }
+        }
+
+        if (clearance > 0)
+        {
+            for (int cy = minY - clearance; cy <= maxY + clearance; cy++)
+            {
+                for (int cx = minX - clearance; cx <= maxX + clearance; cx++)
+                {
+                    if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY)
+                    {
+                        continue;
+                    }
+
+                    reservedClearance.Add((cx, cy));
+                }
             }
         }
     }
@@ -554,17 +692,16 @@ public static partial class GenSteps
         int clearance,
         int region,
         HashSet<(int X, int Y)> occupiedFloor,
+        HashSet<(int X, int Y)> reservedClearance,
         HashSet<(int X, int Y)> blockedFeatureCells,
         Func<int, int, bool>? touchesDoor,
         Func<int, int, bool>? blockedByChannel)
     {
-        (int w, int d) = RotatedFootprint(fw, fd, turn);
-        for (int dy = 0; dy < d; dy++)
+        (int minX, int maxX, int minY, int maxY) = RotatedFootprintBounds(x, y, fw, fd, turn);
+        for (int cy = minY; cy <= maxY; cy++)
         {
-            for (int dx = 0; dx < w; dx++)
+            for (int cx = minX; cx <= maxX; cx++)
             {
-                int cx = x + dx;
-                int cy = y + dy;
                 if (!canvas.InBounds(cx, cy) || !canvas.Passable(cx, cy))
                 {
                     return false;
@@ -575,7 +712,7 @@ public static partial class GenSteps
                     return false;
                 }
 
-                if (occupiedFloor.Contains((cx, cy)) || blockedFeatureCells.Contains((cx, cy)))
+                if (occupiedFloor.Contains((cx, cy)) || reservedClearance.Contains((cx, cy)) || blockedFeatureCells.Contains((cx, cy)))
                 {
                     return false;
                 }
@@ -594,11 +731,11 @@ public static partial class GenSteps
 
         if (clearance > 0)
         {
-            for (int cy = y - clearance; cy < y + d + clearance; cy++)
+            for (int cy = minY - clearance; cy <= maxY + clearance; cy++)
             {
-                for (int cx = x - clearance; cx < x + w + clearance; cx++)
+                for (int cx = minX - clearance; cx <= maxX + clearance; cx++)
                 {
-                    if (cx >= x && cx < x + w && cy >= y && cy < y + d)
+                    if (cx >= minX && cx <= maxX && cy >= minY && cy <= maxY)
                     {
                         continue;
                     }

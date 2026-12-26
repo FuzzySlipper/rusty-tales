@@ -5,11 +5,22 @@ using RustyTales.Core.Domains;
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>
+/// Distinguishes terrain voxels from <c>.cubeobject</c> furniture voxels so per-object <c>breakable</c>
+/// controls blast/fire destructibility independently of <c>area.voxels.breakable</c> (#12802).
+/// </summary>
+public enum VoxelBlockKind
+{
+    Terrain = 0,
+    BreakableBody = 1,
+    IntactBody = 2,
+}
+
+/// <summary>
 /// What one voxel is made of: the surface its sides wear, and the surfaces
 /// on its top and bottom when they differ (a floor's top, a ceiling's
 /// underside). Each distinct block is one voxel material slot.
 /// </summary>
-public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null)
+public readonly record struct VoxelBlock(string Sides, string? Top = null, string? Bottom = null, VoxelBlockKind Kind = VoxelBlockKind.Terrain)
 {
     /// <summary>The block as a save names it: its sides' surface, then its top's and bottom's when it has them.</summary>
     public string Name => Top is null && Bottom is null ? Sides : $"{Sides}|{Top}|{Bottom}";
@@ -18,6 +29,9 @@ public readonly record struct VoxelBlock(string Sides, string? Top = null, strin
         name.Split('|') is [string sides, string top, string bottom]
             ? new VoxelBlock(sides, top.Length > 0 ? top : null, bottom.Length > 0 ? bottom : null)
             : new VoxelBlock(name);
+
+    public static VoxelBlock ForBody(string surface, bool breakable) =>
+        new(surface, Kind: breakable ? VoxelBlockKind.BreakableBody : VoxelBlockKind.IntactBody);
 }
 
 /// <summary>One logical <c>area.map</c> doorway in a voxel area, rendered as a dedicated 3D slab mesh (#11874, #11895).</summary>

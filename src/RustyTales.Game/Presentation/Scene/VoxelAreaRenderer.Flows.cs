@@ -47,7 +47,8 @@ public sealed partial class VoxelAreaRenderer
                 _ownsSession);
         }
 
-        _flows.Follow(_breaks);
+        _flows.Follow(_breaks, _cubeObjects?.World);
+        _flows.SetFireBodies(_cubeObjects?.BurnableBodies() ?? []);
         TellDoors(ctx);
         if (_slots.Count != _boundSlots)
         {
@@ -72,8 +73,88 @@ public sealed partial class VoxelAreaRenderer
         }
 
         _flows.Step(seconds);
-        Burn(_flows.Burnt(seconds));
-        Break(_shown, _flows.Broken());
+        ReadOnlyMemory<FireChange> burnt = _flows.Burnt(seconds);
+        ReadOnlyMemory<BlastBreak> broken = _flows.Broken();
+        ApplyFlowDamage(_shown, burnt, broken);
+    }
+
+    private void ApplyFlowDamage(GameAreaContext ctx, ReadOnlyMemory<FireChange> burnt, ReadOnlyMemory<BlastBreak> broken)
+    {
+        // Partition body edits by owner BEFORE calling BreakBodies so each body is edited at most once
+        // and breakable: false cube objects are never touched by fire or blasts (#12802).
+        List<FireChange>? terrainFire = null;
+        List<FireChange>? cubeFire = null;
+        if (!burnt.IsEmpty)
+        {
+            foreach (FireChange change in burnt.Span)
+            {
+                if (change.Body.Value == 0)
+                {
+                    terrainFire ??= [];
+                    terrainFire.Add(change);
+                }
+                else if (_cubeObjects?.OwnsBreakableBody(change.Body) == true)
+                {
+                    cubeFire ??= [];
+                    cubeFire.Add(change);
+                }
+                else if (_cubeObjects?.OwnsBody(change.Body) != true)
+                {
+                    terrainFire ??= [];
+                    terrainFire.Add(change);
+                }
+            }
+        }
+
+        List<BlastBreak>? terrainBreaks = null;
+        List<BlastBreak>? cubeBreaks = null;
+        if (!broken.IsEmpty)
+        {
+            foreach (BlastBreak b in broken.Span)
+            {
+                if (b.Kind != BlastBreakKind.Body)
+                {
+                    terrainBreaks ??= [];
+                    terrainBreaks.Add(b);
+                }
+                else
+                {
+                    VoxelBodyReference bodyRef = new(b.Id);
+                    if (_cubeObjects?.OwnsBreakableBody(bodyRef) == true)
+                    {
+                        cubeBreaks ??= [];
+                        cubeBreaks.Add(b);
+                    }
+                    else if (_cubeObjects?.OwnsBody(bodyRef) != true)
+                    {
+                        terrainBreaks ??= [];
+                        terrainBreaks.Add(b);
+                    }
+                }
+            }
+        }
+
+        if (_cubeObjects is not null && (cubeBreaks is { Count: > 0 } || cubeFire is { Count: > 0 }))
+        {
+            if (_cubeObjects.ApplyBodyDamage(
+                cubeBreaks is null ? ReadOnlyMemory<BlastBreak>.Empty : cubeBreaks.ToArray(),
+                cubeFire is null ? ReadOnlyMemory<FireChange>.Empty : cubeFire.ToArray(),
+                ctx.Runner,
+                ctx.Area))
+            {
+                _flows?.SetFireBodies(_cubeObjects.BurnableBodies());
+            }
+        }
+
+        if (terrainFire is { Count: > 0 })
+        {
+            Burn(terrainFire.ToArray());
+        }
+
+        if (terrainBreaks is { Count: > 0 })
+        {
+            Break(ctx, terrainBreaks.ToArray());
+        }
     }
 
     /// <summary>Makes the voxels, and what fell of them, what the fire left.</summary>
@@ -88,11 +169,6 @@ public sealed partial class VoxelAreaRenderer
         if (_breaks?.Burn(changes) == true)
         {
             _runner!.VoxelsChanged();
-        }
-
-        if (_shown is not null)
-        {
-            _cubeObjects?.Burn(changes, _runner!, _shown.Area);
         }
 
         List<VoxelEdit> burnt = [];
@@ -122,13 +198,7 @@ public sealed partial class VoxelAreaRenderer
     /// <summary>Takes away what blasts broke: some of it flies, the rest is dust.</summary>
     private void Break(GameAreaContext ctx, ReadOnlyMemory<BlastBreak> breaks)
     {
-        if (breaks.IsEmpty)
-        {
-            return;
-        }
-
-        _cubeObjects?.Break(breaks, ctx.Runner, ctx.Area);
-        if (_breaks is null)
+        if (breaks.IsEmpty || _breaks is null)
         {
             return;
         }

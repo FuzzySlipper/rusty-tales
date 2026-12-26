@@ -48,7 +48,9 @@ public sealed record PropSetEntry(
     IReadOnlyDictionary<string, string>? Materials,
     (double X, double Y, double Z) Offset,
     double Scale,
-    bool Loose);
+    bool Loose,
+    bool Solid = true,
+    (double W, double D, double H) Collider = default);
 
 /// <summary>
 /// A parsed <c>prop_set</c> definition: reusable tagged props shared across
@@ -57,6 +59,8 @@ public sealed record PropSetEntry(
 /// </summary>
 public sealed class PropSet
 {
+    public static readonly (double W, double D, double H) DefaultMeshCollider = (0.6, 0.6, 0.8);
+
     public static IReadOnlyList<string> AnchorNames { get; } = ["floor", "wall", "corner", "alcove", "ceiling"];
 
     public static IReadOnlyList<string> YawModes { get; } = ["quarter", "wall", "any"];
@@ -185,6 +189,15 @@ public sealed class PropSet
                 double scale = val.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
                 bool loose = val.TryGetProperty("loose", out JsonElement looseEl) && looseEl.GetBoolean();
 
+                bool hasShapes = val.TryGetProperty("shapes", out JsonElement shapesEl) && shapesEl.ValueKind == JsonValueKind.Array;
+                bool hasObject = val.TryGetProperty("object", out JsonElement objEl) && objEl.ValueKind == JsonValueKind.String;
+                bool hasMesh = val.TryGetProperty("mesh", out JsonElement meshEl) && meshEl.ValueKind == JsonValueKind.String;
+                if (((hasShapes ? 1 : 0) + (hasObject ? 1 : 0) + (hasMesh ? 1 : 0)) != 1)
+                {
+                    // Incomplete or invalid prop entry — CheckPropSets reports the exact diagnostic; skip here so validation never throws.
+                    continue;
+                }
+
                 PropBackingKind backing;
                 IReadOnlyList<VoxelPropBox>? boxes = null;
                 VoxelPropLight? light = null;
@@ -192,20 +205,21 @@ public sealed class PropSet
                 string? meshAssetId = null;
                 Dictionary<string, string>? materials = null;
                 bool breakable;
+                bool solid = true;
+                (double W, double D, double H) collider = DefaultMeshCollider;
 
-                if (val.TryGetProperty("shapes", out JsonElement shapesEl))
+                if (hasShapes)
                 {
                     backing = PropBackingKind.Shapes;
                     boxes = ReadBoxes(shapesEl);
                     breakable = !val.TryGetProperty("breakable", out JsonElement brkEl) || brkEl.GetBoolean();
-                    if (val.TryGetProperty("light", out JsonElement lightEl))
+                    if (val.TryGetProperty("light", out JsonElement lightEl) && lightEl.TryGetProperty("at", out JsonElement from))
                     {
-                        JsonElement from = lightEl.GetProperty("at");
                         VoxelPieceLight pieceLight = VoxelKit.ReadLight(lightEl, $"{path}.light") with { Source = definition };
                         light = new VoxelPropLight(from[0].GetDouble(), from[1].GetDouble(), from[2].GetDouble(), pieceLight);
                     }
                 }
-                else if (val.TryGetProperty("object", out JsonElement objEl))
+                else if (hasObject)
                 {
                     backing = PropBackingKind.CubeObject;
                     objectAssetId = definitions?.TryReferenceValue(definition, $"{path}.object")?.QualifiedId
@@ -224,9 +238,14 @@ public sealed class PropSet
                 {
                     backing = PropBackingKind.Mesh;
                     meshAssetId = definitions?.TryReferenceValue(definition, $"{path}.mesh")?.QualifiedId
-                        ?? val.GetProperty("mesh").GetString()!;
+                        ?? meshEl.GetString()!;
                     // Static .glb mesh props are always unbreakable (breakable flag ignored by contract).
                     breakable = false;
+                    solid = !val.TryGetProperty("solid", out JsonElement solidEl) || solidEl.GetBoolean();
+                    if (val.TryGetProperty("collider", out JsonElement colEl) && colEl.ValueKind == JsonValueKind.Array && colEl.GetArrayLength() == 3)
+                    {
+                        collider = (colEl[0].GetDouble(), colEl[1].GetDouble(), colEl[2].GetDouble());
+                    }
                 }
 
                 props[id] = new PropSetEntry(
@@ -251,7 +270,9 @@ public sealed class PropSet
                     materials,
                     offset,
                     scale,
-                    loose);
+                    loose,
+                    solid,
+                    collider);
             }
         }
 

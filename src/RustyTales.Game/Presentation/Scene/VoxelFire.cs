@@ -69,6 +69,7 @@ internal sealed class VoxelFire : IDisposable
     private readonly List<(Vector3 At, float Watts)> _hearths = [];
     private float _sinceChange;
     private readonly List<(Vector3 At, float Reach, ulong Seed, float Wait)> _thrown = [];
+    private VoxelBodyReference[] _registeredBodies = [];
 
     public VoxelFire(IEngineContext engine, CampaignRunner runner, string area, SpatialSession session, VoxelPlace place, int resolution)
     {
@@ -81,6 +82,20 @@ internal sealed class VoxelFire : IDisposable
 
     /// <summary>For who tells it what the voxels are of.</summary>
     public Fire Burning => _fire;
+
+    /// <summary>Registers non-detached voxel bodies (such as breakable cube-object furniture) that fire may burn.</summary>
+    public void SetBodies(VoxelBodyReference[] bodies)
+    {
+        if (bodies.AsSpan().SequenceEqual(_registeredBodies))
+        {
+            return;
+        }
+
+        _registeredBodies = [.. bodies];
+        _engine.Fire.SetBodies(_fire, _registeredBodies);
+    }
+
+    internal VoxelBodyReference[] RegisteredBodiesForTests() => [.. _registeredBodies];
 
     /// <summary>Lights again what a save says burned, from above.</summary>
     public void Relight(IReadOnlyList<VoxelBox> burning)

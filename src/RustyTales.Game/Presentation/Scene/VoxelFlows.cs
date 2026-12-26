@@ -83,6 +83,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private VoxelBlasts? _blasts;
     private uint _told;
     private VoxelBreaks? _breaks;
+    private DynamicsWorld? _dynamicsWorld;
     private ulong _sparks;
     private float _sinceListened = ListenSeconds;
     private float _rain;
@@ -178,26 +179,33 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public SpatialSession Session { get; }
 
     /// <summary>
-    /// Goes on with what falls in the area, or null where nothing does: it floats in the water, and blasts throw it and
-    /// break what stands.
+    /// Goes on with what falls in the area (and any standalone cube-object Dynamics world), or null where nothing does:
+    /// it floats in the water, and blasts throw it and break what stands.
     /// </summary>
-    public void Follow(VoxelBreaks? breaks)
+    public void Follow(VoxelBreaks? breaks, DynamicsWorld? dynamicsWorld = null)
     {
-        if (_blasts is not null && _breaks == breaks)
+        DynamicsWorld? effectiveWorld = breaks?.World ?? dynamicsWorld;
+        if (_blasts is not null && _breaks == breaks && _dynamicsWorld == effectiveWorld)
         {
             return;
         }
 
         _breaks = breaks;
+        _dynamicsWorld = effectiveWorld;
         if (breaks is not null)
         {
             breaks.Water = _flows.Water is null ? null : _place;
         }
 
         _blasts?.Dispose();
-        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, breaks?.World, _matters.Table.Splinters) : null;
+        _blasts = _flows.Blasts is BlastRules rules ? new VoxelBlasts(_engine, _runner, rules, _place, effectiveWorld, _matters.Table.Splinters) : null;
         _told = 0;
     }
+
+    /// <summary>Registers eligible cube-object voxel bodies with Engine fire so fire can ignite and burn them.</summary>
+    public void SetFireBodies(VoxelBodyReference[] bodies) => _fire?.SetBodies(bodies);
+
+    internal VoxelBodyReference[] RegisteredFireBodiesForTests() => _fire?.RegisteredBodiesForTests() ?? [];
 
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
     public bool Runs(CampaignRunner runner, Definition area, SpatialSession session) =>
