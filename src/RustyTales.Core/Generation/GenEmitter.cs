@@ -644,6 +644,10 @@ public static partial class GenEmitter
             {
                 entry["pos"] = new JsonArray(wallMount.X, wallMount.Y, wallMount.Z);
                 entry["wall_mount"] = WallMountJson(feature.X, feature.Y, wallMount);
+                if (!entry.ContainsKey("yaw"))
+                {
+                    entry["yaw"] = wallMount.Yaw;
+                }
             }
             else
             {

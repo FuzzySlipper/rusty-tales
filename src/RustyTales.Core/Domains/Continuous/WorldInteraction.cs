@@ -57,17 +57,29 @@ public static class WorldInteraction
         string? ContextReason,
         IReadOnlyList<WorldTargetSummary> Candidates);
 
+    public enum InteractableVisualKind
+    {
+        Sprite,
+        Mesh,
+        Model,
+    }
+
     public sealed record InteractableSpriteVisual(
         string Id,
         Definition Asset,
         double X,
         double Y,
         double Z,
-        float Height);
+        float Height,
+        InteractableVisualKind Kind = InteractableVisualKind.Sprite,
+        float Scale = 1f,
+        float? YawDegrees = null,
+        float SpinSpeedDegrees = 0f,
+        float BobAmplitude = 0f);
 
     /// <summary>
-    /// Returns active authored <c>area.interactables</c> with a declared <c>sprite</c> asset to render
-    /// as upright 3D billboards in continuous areas. Automatically hides collected/opened pickups and
+    /// Returns active authored <c>area.interactables</c> with a declared <c>sprite</c>, <c>mesh</c>, or <c>model</c>
+    /// asset to render in 3D continuous areas. Automatically hides collected/opened pickups and
     /// once-interactables, undiscovered perception secrets, and non-pickup interactables whose <c>when</c> is false.
     /// </summary>
     public static IReadOnlyList<InteractableSpriteVisual> VisibleInteractableSprites(CampaignRunner runner, Definition area)
@@ -84,7 +96,24 @@ public static class WorldInteraction
         {
             string path = $"$.interactables[{idx}]";
             idx++;
-            if (!item.TryGetProperty("sprite", out _))
+            InteractableVisualKind visualKind;
+            string assetField;
+            if (item.TryGetProperty("mesh", out _))
+            {
+                visualKind = InteractableVisualKind.Mesh;
+                assetField = "mesh";
+            }
+            else if (item.TryGetProperty("model", out _))
+            {
+                visualKind = InteractableVisualKind.Model;
+                assetField = "model";
+            }
+            else if (item.TryGetProperty("sprite", out _))
+            {
+                visualKind = InteractableVisualKind.Sprite;
+                assetField = "sprite";
+            }
+            else
             {
                 continue;
             }
@@ -111,16 +140,34 @@ public static class WorldInteraction
                 continue;
             }
 
-            Definition asset = runner.Rules.Reference(area, $"{path}.sprite");
+            Definition asset = runner.Rules.Reference(area, $"{path}.{assetField}");
             SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
+            double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
             double baseHeight = item.TryGetProperty("height", out JsonElement hEl)
                 ? hEl.GetDouble()
-                : asset.Json.TryGetProperty("height", out JsonElement ahEl)
-                    ? ahEl.GetDouble()
-                    : 0.75;
-            double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
+                : visualKind == InteractableVisualKind.Model
+                    && asset.Json.TryGetProperty("figure", out JsonElement figEl)
+                    && figEl.TryGetProperty("height", out JsonElement fhEl)
+                    ? fhEl.GetDouble()
+                    : asset.Json.TryGetProperty("height", out JsonElement ahEl)
+                        ? ahEl.GetDouble()
+                        : visualKind == InteractableVisualKind.Sprite ? 0.75 : 1.0;
             float height = (float)Math.Max(0.05, baseHeight * scale);
-            result.Add(new InteractableSpriteVisual(id, asset, pos.X, pos.Y, pos.Z, height));
+            float? yawDegrees = item.TryGetProperty("yaw", out JsonElement yawEl) ? (float)yawEl.GetDouble() : null;
+            float spinSpeed = item.TryGetProperty("spin_speed", out JsonElement spinEl) ? (float)spinEl.GetDouble() : 0f;
+            float bob = item.TryGetProperty("bob", out JsonElement bobEl) ? (float)Math.Max(0.0, bobEl.GetDouble()) : 0f;
+            result.Add(new InteractableSpriteVisual(
+                id,
+                asset,
+                pos.X,
+                pos.Y,
+                pos.Z,
+                height,
+                visualKind,
+                (float)Math.Max(0.01, scale),
+                yawDegrees,
+                spinSpeed,
+                bob));
         }
 
         return result;

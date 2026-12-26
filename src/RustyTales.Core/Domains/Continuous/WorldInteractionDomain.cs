@@ -73,8 +73,13 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("collect_radius", new NumberKind(), false, "Proximity radius in world units for auto_collect pickups (default 1.2)."),
         new("prompt", new BooleanKind(), false, "Whether reticle focus and [E] interaction prompts target this interactable (defaults to false for auto_collect: true pickups, true otherwise)."),
         new("sprite", new ReferenceKind("asset", "picture"), false, "Optional 2D image or sprite-sheet asset rendered as an upright 3D billboard at pos while this interactable is active (automatically hidden once collected/opened)."),
-        new("height", new NumberKind(), false, "Optional world height in metres/cells for the 3D billboard sprite (> 0; defaults to the sheet's authored height when present, else 0.75)."),
-        new("scale", new NumberKind(), false, "Optional uniform scale multiplier applied to the 3D billboard sprite (> 0; defaults to 1.0)."),
+        new("mesh", new ReferenceKind("asset", "mesh"), false, "Optional static 3D binary glTF (.glb) mesh asset rendered at pos while this interactable is active (hidden once collected/opened), respecting scale, yaw, spin_speed, and bob."),
+        new("model", new ReferenceKind("asset", "figure"), false, "Optional animated 3D model asset (media: \"model\" with a figure block, such as rigged_glb) rendered at pos while this interactable is active (plays looping \"idle\" when available), respecting scale, height, yaw, spin_speed, and bob."),
+        new("height", new NumberKind(), false, "Optional world height in metres/cells for a sprite billboard or 3D model (> 0; defaults to the asset's authored height when present, else 0.75 for sprites)."),
+        new("scale", new NumberKind(), false, "Optional uniform scale multiplier applied to the sprite, mesh, or model visual (> 0; defaults to 1.0)."),
+        new("yaw", new NumberKind(), false, "Optional base clockwise yaw in degrees around up for 3D mesh/model interactables (default 0; wall-mounted generator interactables default to facing outward from the wall)."),
+        new("spin_speed", new NumberKind(), false, "Optional continuous rotation speed in degrees per second for 3D mesh/model interactables (default 0)."),
+        new("bob", new NumberKind(), false, "Optional vertical sinusoidal bob amplitude in world units for 3D interactables (>= 0; default 0)."),
         new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "kill", "revive", "set_attitude", "apply_condition", "remove_condition", "alter_stat", "check", "if"])), false, "Optional inline operations run when collected or activated."),
         new("member", new EnumKind(["leader", "party", "random"]), false, "Which active party member(s) receive inline operations: \"leader\" (default), \"party\", or \"random\"."),
         new("once", new BooleanKind(), false, "If true, can only be used once per campaign."),
@@ -267,13 +272,36 @@ public sealed class WorldInteractionDomain : ITalesDomain
                     Error($"{itemPath}.scale", "Interactable scale must be > 0.");
                 }
 
-                if (item.TryGetProperty("sprite", out _))
+                if (item.TryGetProperty("bob", out JsonElement bobEl) && bobEl.GetDouble() < 0)
+                {
+                    Error($"{itemPath}.bob", "Interactable bob must be >= 0.");
+                }
+
+                bool hasSprite = item.TryGetProperty("sprite", out _);
+                bool hasMesh = item.TryGetProperty("mesh", out _);
+                bool hasModel = item.TryGetProperty("model", out _);
+                int visualKinds = (hasSprite ? 1 : 0) + (hasMesh ? 1 : 0) + (hasModel ? 1 : 0);
+                if (visualKinds > 1)
+                {
+                    Error(itemPath, $"Interactable '{id}' may declare at most one of sprite, mesh, or model.");
+                }
+
+                if (hasSprite)
                 {
                     Definition spriteAsset = rules.Reference(area, $"{itemPath}.sprite");
                     string media = Media.MediaOf(spriteAsset);
                     if (media is not ("image" or "sheet") || Media.IsSvg(spriteAsset))
                     {
                         Error($"{itemPath}.sprite", $"Interactable '{id}' sprite '{spriteAsset.QualifiedId}' must be an 8-bit RGBA PNG image or sheet asset.");
+                    }
+                }
+
+                if (hasModel)
+                {
+                    Definition modelAsset = rules.Reference(area, $"{itemPath}.model");
+                    if (!string.Equals(Media.MediaOf(modelAsset), "model", StringComparison.Ordinal))
+                    {
+                        Error($"{itemPath}.model", $"Interactable '{id}' model '{modelAsset.QualifiedId}' must be a 3D model asset (media: \"model\" with a figure block).");
                     }
                 }
 

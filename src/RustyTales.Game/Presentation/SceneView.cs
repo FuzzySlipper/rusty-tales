@@ -1302,7 +1302,17 @@ internal sealed class SceneView : IDisposable
             {
                 if (iv.Figure is not null)
                 {
+                    if (iv.Animated && _admittedSeconds > 0)
+                    {
+                        PlaceInteractableFigure(iv, _worldSeconds);
+                        changed = true;
+                    }
+
                     changed |= iv.Figure.Tick(_frames);
+                }
+                else if (iv.Animated && iv.Appearance is not null && _admittedSeconds > 0 && UpdatePublishedInteractableTransform(iv, _worldSeconds))
+                {
+                    changed = true;
                 }
             }
 
@@ -3250,7 +3260,7 @@ internal sealed class SceneView : IDisposable
         foreach (WorldInteraction.InteractableSpriteVisual v in visuals)
         {
             string key = $"{area.QualifiedId}@{v.Id}";
-            string spriteKey = $"{v.Asset.QualifiedId}@{v.Height:F3}@{overhead}";
+            string spriteKey = $"{v.Kind}@{v.Asset.QualifiedId}@{v.Height:F3}@{v.Scale:F3}@{overhead}";
             activeKeys.Add(key);
 
             if (!_interactableVisuals.TryGetValue(key, out InteractableVisual? entry)
@@ -3261,7 +3271,7 @@ internal sealed class SceneView : IDisposable
                     entry.Figure.Retire(_retired);
                 }
 
-                entry = CreateInteractableVisual(rules, set, v.Asset, v.Height, overhead, spriteKey);
+                entry = CreateInteractableVisual(rules, set, v, overhead, spriteKey);
                 if (entry is null)
                 {
                     _interactableVisuals.Remove(key);
@@ -3272,14 +3282,20 @@ internal sealed class SceneView : IDisposable
             }
 
             Vector3 worldPos = new((float)v.X, (float)v.Z, (float)v.Y);
+            entry.BasePosition = worldPos;
+            entry.YawDegrees = v.YawDegrees;
+            entry.SpinSpeedDegrees = v.SpinSpeedDegrees;
+            entry.BobAmplitude = v.BobAmplitude;
+            entry.MeshScale = v.Kind == WorldInteraction.InteractableVisualKind.Mesh ? v.Scale : 1f;
+
             if (entry.Figure is IFigure fig)
             {
-                fig.Place(new FigurePose(worldPos, 0f, fig.FacesRight, entry.FigureScale));
+                PlaceInteractableFigure(entry, _worldSeconds);
                 fig.Emit(!dark, facts);
             }
             else if (!dark && entry.Appearance is Appearance app)
             {
-                Transform placement = new(worldPos, Quaternion.Identity, Vector3.One);
+                Transform placement = InteractableTransform(entry, _worldSeconds);
                 facts.Appearances.Add(new AppearanceFact(entry.ObjectId, false, 0, placement, app, true, RenderLayer.Scene));
             }
         }
@@ -3295,8 +3311,33 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private InteractableVisual? CreateInteractableVisual(RuleSet rules, ModuleSet set, Definition asset, float height, bool overhead, string spriteKey)
+    private InteractableVisual? CreateInteractableVisual(RuleSet rules, ModuleSet set, WorldInteraction.InteractableSpriteVisual v, bool overhead, string spriteKey)
     {
+        Definition asset = v.Asset;
+        if (v.Kind == WorldInteraction.InteractableVisualKind.Mesh)
+        {
+            Appearance? meshApp = ResolveFloorItemMesh(set, asset);
+            return meshApp is null
+                ? null
+                : new InteractableVisual(spriteKey, v.Kind, null, 1f, _ids.Objects.Take(), meshApp);
+        }
+
+        if (v.Kind == WorldInteraction.InteractableVisualKind.Model)
+        {
+            if (AreaFigure(rules, set, asset, overhead) is not IFigure modelFig)
+            {
+                return null;
+            }
+
+            modelFig.Play("idle", loop: true);
+            float baseH = asset.Json.TryGetProperty("figure", out JsonElement figEl)
+                && figEl.TryGetProperty("height", out JsonElement fhEl)
+                ? (float)Math.Max(0.05, fhEl.GetDouble())
+                : 1f;
+            float figScale = v.Height / baseH;
+            return new InteractableVisual(spriteKey, v.Kind, modelFig, figScale, 0, null);
+        }
+
         if (string.Equals(Media.MediaOf(asset), "sheet", StringComparison.Ordinal)
             && asset.Json.TryGetProperty("faces", out _)
             && asset.Json.TryGetProperty("height", out JsonElement sheetHeightEl)
@@ -3304,11 +3345,57 @@ internal sealed class SceneView : IDisposable
         {
             fig.Play("idle", loop: true);
             float baseH = (float)Math.Max(0.05, sheetHeightEl.GetDouble());
-            return new InteractableVisual(spriteKey, fig, height / baseH, 0, null);
+            return new InteractableVisual(spriteKey, v.Kind, fig, v.Height / baseH, 0, null);
         }
 
-        Appearance? app = ResolveInteractableBillboard(rules, set, asset, height, overhead);
-        return app is null ? null : new InteractableVisual(spriteKey, null, 1f, _ids.Objects.Take(), app);
+        Appearance? app = ResolveInteractableBillboard(rules, set, asset, v.Height, overhead);
+        return app is null ? null : new InteractableVisual(spriteKey, v.Kind, null, 1f, _ids.Objects.Take(), app);
+    }
+
+    private static float InteractableBobOffset(float amplitude, double seconds) =>
+        amplitude > 0f ? (float)(Math.Sin(seconds * 2.5) * amplitude) : 0f;
+
+    private static void PlaceInteractableFigure(InteractableVisual entry, double seconds)
+    {
+        if (entry.Figure is not IFigure fig)
+        {
+            return;
+        }
+
+        Vector3 pos = entry.BasePosition with { Y = entry.BasePosition.Y + InteractableBobOffset(entry.BobAmplitude, seconds) };
+        float yawRad = entry.Kind == WorldInteraction.InteractableVisualKind.Model
+            ? (entry.YawDegrees is float deg ? MathF.PI - (deg * MathF.PI / 180f) : 0f) - (float)(entry.SpinSpeedDegrees * seconds * Math.PI / 180.0)
+            : 0f;
+        fig.Place(new FigurePose(pos, yawRad, fig.FacesRight, entry.FigureScale));
+    }
+
+    private static Transform InteractableTransform(InteractableVisual entry, double seconds)
+    {
+        Vector3 pos = entry.BasePosition with { Y = entry.BasePosition.Y + InteractableBobOffset(entry.BobAmplitude, seconds) };
+        if (entry.Kind != WorldInteraction.InteractableVisualKind.Mesh)
+        {
+            return new Transform(pos, Quaternion.Identity, Vector3.One);
+        }
+
+        double totalDegrees = (entry.YawDegrees ?? 0f) + (entry.SpinSpeedDegrees * seconds);
+        Quaternion rot = totalDegrees != 0.0
+            ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(-totalDegrees * Math.PI / 180.0))
+            : Quaternion.Identity;
+        return new Transform(pos, rot, new Vector3(entry.MeshScale));
+    }
+
+    private bool UpdatePublishedInteractableTransform(InteractableVisual entry, double seconds)
+    {
+        for (int i = 0; i < _published.Length; i++)
+        {
+            if (_published[i].ObjectId == entry.ObjectId)
+            {
+                _published[i] = _published[i] with { Transform = InteractableTransform(entry, seconds) };
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private Appearance? ResolveInteractableBillboard(RuleSet rules, ModuleSet set, Definition asset, float height, bool overhead)
@@ -3682,7 +3769,26 @@ internal sealed class SceneView : IDisposable
 
     private sealed record DynamicPropVisual(string SpriteId, IFigure Figure);
 
-    private sealed record InteractableVisual(string SpriteKey, IFigure? Figure, float FigureScale, ulong ObjectId, Appearance? Appearance);
+    private sealed record InteractableVisual(
+        string SpriteKey,
+        WorldInteraction.InteractableVisualKind Kind,
+        IFigure? Figure,
+        float FigureScale,
+        ulong ObjectId,
+        Appearance? Appearance)
+    {
+        public Vector3 BasePosition { get; set; }
+
+        public float? YawDegrees { get; set; }
+
+        public float SpinSpeedDegrees { get; set; }
+
+        public float BobAmplitude { get; set; }
+
+        public float MeshScale { get; set; } = 1f;
+
+        public bool Animated => SpinSpeedDegrees != 0f || BobAmplitude > 0f;
+    }
 
     /// <summary>Someone on the map: the figure they show now, and the asset it was made from (their look can change).</summary>
     private sealed record ActorVisual(string Id, Definition Sprite, IFigure Figure, bool Overhead, bool Shown, bool Down);
