@@ -44,6 +44,9 @@ public sealed record BlastCharge(Definition Event, WorldPoint At, string? By, do
     /// <summary>Whom it came to, by the ID the world knows them by, whether it hurt them, and the highest damage share applied so a growing front pays only the rest.</summary>
     internal Dictionary<string, (bool Hurt, double Share)> Struck { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The full unscaled blast damage roll per permanent character ID, retained across growing-front tellings and squad swaps so a front never rerolls dice.</summary>
+    internal Dictionary<string, decimal> RolledWhole { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The <c>charge</c> field of the event.</summary>
     internal static Field Field { get; } = new(
         "charge",

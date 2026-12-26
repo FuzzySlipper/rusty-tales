@@ -94,6 +94,7 @@ public sealed class FireAndBlastTests
                 "progression": { "creation": "foundry-rules:standard", "levels": [{ "class": "foundry-rules:smith", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
               { "type": "event", "id": "keg_bursts", "kind": "blast", "radius": 3, "damage": "40", "charge": {{charge}} },
               { "type": "event", "id": "shell_bursts", "kind": "blast", "radius": 3, "damage": "40", "origin": [1.5, 0.5, 0.5], "charge": {{charge}} },
+              { "type": "event", "id": "dice_bursts", "kind": "blast", "radius": 3, "damage": "6d6", "origin": [1.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "vault_bursts", "kind": "blast", "radius": 3, "damage": "12", "origin": [7.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "bench_bursts", "kind": "blast", "radius": 3, "damage": "16", "origin": [5.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "cable_falls", "kind": "shock", "pos": [1.5, 0.5, 0.1], "reach": 2, "operations": [{ "op": "damage", "track": "foundry-rules:hp", "amount": "7" }], "text": "The cable falls." },
@@ -134,11 +135,11 @@ public sealed class FireAndBlastTests
         return set;
     }
 
-    private static CampaignRunner Start(ModuleSet set, IEngineContext engine, IAreaFlows? flows, bool host = true)
+    private static CampaignRunner Start(ModuleSet set, IEngineContext engine, IAreaFlows? flows, bool host = true, ulong seed = 1)
     {
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
-        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1))
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: seed))
         {
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
             HostFillsVoxels = host,
@@ -149,7 +150,7 @@ public sealed class FireAndBlastTests
     }
 
     /// <summary>Plays in a foundry with a host whose answers are set by hand.</summary>
-    private static void Play(Action<ModuleSet, CampaignRunner, StillFlows, AreaFlowState> play)
+    private static void Play(Action<ModuleSet, CampaignRunner, StillFlows, AreaFlowState> play, ulong seed = 1)
     {
         using TempModules scratch = new();
         ModuleSet set = Load(scratch);
@@ -157,7 +158,7 @@ public sealed class FireAndBlastTests
         host.Call(engine =>
         {
             StillFlows flows = new();
-            CampaignRunner runner = Start(set, engine, flows);
+            CampaignRunner runner = Start(set, engine, flows, seed: seed);
             play(set, runner, flows, FlowsDomain.StateOf(runner.State.Domains).For(runner.State.Area));
             runner.DisposeSpatial();
         });
@@ -268,6 +269,63 @@ public sealed class FireAndBlastTests
         Assert.Empty(Wait(runner, 50).OfType<BlastHitFact>());
         Assert.Equal(Whole - 40m, Health(runner, "guard"));
     });
+
+    [Fact]
+    public void AGrowingDiceFrontMatchesSingleFinalPeakHitWithSameSeed()
+    {
+        for (ulong seed = 1; seed <= 10; seed++)
+        {
+            (decimal splitTotal, decimal splitHp, decimal splitNext) = RunSeed(seed, split: true);
+            (decimal singleTotal, decimal singleHp, decimal singleNext) = RunSeed(seed, split: false);
+            Assert.Equal(singleTotal, splitTotal);
+            Assert.Equal(singleHp, splitHp);
+            Assert.Equal(singleNext, splitNext);
+        }
+
+        (decimal Total, decimal GuardHp, decimal NextRollDamage) RunSeed(ulong seed, bool split)
+        {
+            decimal total = 0, hp = 0, nextDamage = 0;
+            Play((_, runner, _, state) =>
+            {
+                Run(runner, "dice_bursts");
+                BlastCharge charge = Assert.Single(state.Charges);
+                state.Charges.Clear();
+
+                if (split)
+                {
+                    // First telling at 25 kPa (share 0.3) in step 1, then grows to 50 kPa (share 0.8) in step 2.
+                    state.Fronts.Add(new BlastFront("guard", charge, Pressure: 25, Wind: 15));
+                    BlastHitFact first = Assert.Single(Wait(runner, 50).OfType<BlastHitFact>());
+
+                    // Queue a second dice blast on smith in the same step 2 to prove the growing front consumes zero extra dice.
+                    Run(runner, "dice_bursts");
+                    BlastCharge secondCharge = Assert.Single(state.Charges);
+                    state.Charges.Clear();
+                    state.Fronts.Add(new BlastFront("guard", charge, Pressure: 50, Wind: 20, Before: 25));
+                    state.Fronts.Add(new BlastFront("smith", secondCharge, Pressure: 60, Wind: 20));
+                    List<BlastHitFact> step2 = [.. Wait(runner, 50).OfType<BlastHitFact>()];
+                    BlastHitFact second = Assert.Single(step2, hit => hit.Body == "guard");
+                    nextDamage = Assert.Single(step2, hit => hit.Body == "smith").Damage;
+                    total = first.Damage + second.Damage;
+                }
+                else
+                {
+                    state.Fronts.Add(new BlastFront("guard", charge, Pressure: 50, Wind: 20));
+                    BlastHitFact single = Assert.Single(Wait(runner, 50).OfType<BlastHitFact>());
+                    total = single.Damage;
+
+                    Run(runner, "dice_bursts");
+                    BlastCharge secondCharge = Assert.Single(state.Charges);
+                    state.Charges.Clear();
+                    state.Fronts.Add(new BlastFront("smith", secondCharge, Pressure: 60, Wind: 20));
+                    nextDamage = Assert.Single(Wait(runner, 50).OfType<BlastHitFact>()).Damage;
+                }
+
+                hp = Health(runner, "guard");
+            }, seed: seed);
+            return (total, hp, nextDamage);
+        }
+    }
 
     private const float Chest = 1.2f;
 

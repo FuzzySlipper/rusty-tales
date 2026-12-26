@@ -218,6 +218,47 @@ public sealed class BlastLeaderSwapTests
             Assert.InRange(Math.Abs(pose.Y - adaY1), 0.0, 0.1);
         });
 
+    [Fact]
+    public void GrowingDiceFrontRetainsOriginalRollAcrossLeaderSwap()
+    {
+        for (ulong seed = 1; seed <= 5; seed++)
+        {
+            (decimal splitTotal, decimal splitAdaHp) = RunWithSwap(seed, splitAndSwap: true);
+            (decimal singleTotal, decimal singleAdaHp) = RunWithSwap(seed, splitAndSwap: false);
+            Assert.Equal(singleTotal, splitTotal);
+            Assert.Equal(singleAdaHp, splitAdaHp);
+        }
+
+        (decimal Total, decimal AdaHp) RunWithSwap(ulong seed, bool splitAndSwap)
+        {
+            decimal total = 0, adaHp = 0;
+            Play(adaHp: 100, (runner, state) =>
+            {
+                BlastCharge charge = SetOffEvent(runner, state, "bunker:dice_shell");
+                string adaCompId = $"party_member_{runner.State.Party[0].Id}";
+
+                if (splitAndSwap)
+                {
+                    state.Fronts.Add(new BlastFront(GridWorld.Party, charge, Pressure: 25, Wind: 15));
+                    BlastHitFact first = Assert.Single(Advance(runner, 50).OfType<BlastHitFact>());
+                    runner.Execute("lead 2", DeterministicRandom.Shared);
+                    state.Fronts.Add(new BlastFront(adaCompId, charge, Pressure: 50, Wind: 20, Before: 25));
+                    BlastHitFact second = Assert.Single(Advance(runner, 50).OfType<BlastHitFact>());
+                    total = first.Damage + second.Damage;
+                }
+                else
+                {
+                    state.Fronts.Add(new BlastFront(GridWorld.Party, charge, Pressure: 50, Wind: 20));
+                    BlastHitFact single = Assert.Single(Advance(runner, 50).OfType<BlastHitFact>());
+                    total = single.Damage;
+                }
+
+                adaHp = runner.State.Party[0].Tracks["hp"].Current!.Value;
+            }, seed: seed);
+            return (total, adaHp);
+        }
+    }
+
     private static BlastCharge SetOffShell(CampaignRunner runner, AreaFlowState state) =>
         SetOffEvent(runner, state, "bunker:shell");
 
@@ -246,7 +287,7 @@ public sealed class BlastLeaderSwapTests
         return facts;
     }
 
-    private static void Play(int adaHp, Action<CampaignRunner, AreaFlowState> play)
+    private static void Play(int adaHp, Action<CampaignRunner, AreaFlowState> play, ulong seed = 1)
     {
         using TempModules scratch = new();
         scratch.Module("bunker-rules", "ruleset");
@@ -308,6 +349,7 @@ public sealed class BlastLeaderSwapTests
                 "entries": { "start": { "at": [4, 4], "pos": [4.0, 4.0, 0], "facing": "east", "yaw": 90 } }
               },
               { "type": "event", "id": "shell", "kind": "blast", "origin": [2.0, 4.0, 1.0], "radius": 6, "damage": "60", "charge": { "kilograms": 0.5 } },
+              { "type": "event", "id": "dice_shell", "kind": "blast", "origin": [2.0, 4.0, 1.0], "radius": 6, "damage": "6d6", "charge": { "kilograms": 0.5 } },
               { "type": "event", "id": "self_safe", "kind": "blast", "hits_self": false, "radius": 6, "damage": "60", "charge": { "kilograms": 0.5 } },
               { "type": "tactical_behavior", "id": "stays", "name": "Stays", "think_ms": 200, "sight": 1, "start": "stay", "states": { "stay": { "do": "patrol" } } },
               { "type": "tactics", "id": "bay_tactics", "area": "bay", "companions": { "enabled": true, "body": "trooper", "default_behavior": "stays", "slots": [[0, 3]] }, "bodies": [
@@ -324,7 +366,7 @@ public sealed class BlastLeaderSwapTests
         {
             RuleSet rules = set.Rules!;
             Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
-            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1))
+            CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: seed))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
                 HostFillsVoxels = true,

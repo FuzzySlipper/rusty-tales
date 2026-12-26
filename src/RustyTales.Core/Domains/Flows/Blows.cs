@@ -356,7 +356,7 @@ internal static class Blows
             bool alreadyHurt = prior.Hurt;
             front.Charge.Struck[who] = (hurts || alreadyHurt, Math.Max(prior.Share, share));
             RememberCharge(state, front.Charge, now);
-            decimal damage = hurts ? HurtByBlast(context, who, evt, share, paidShare, runOperations: !alreadyHurt) : 0;
+            decimal damage = hurts ? HurtByBlast(context, who, evt, share, paidShare, runOperations: !alreadyHurt, front.Charge.RolledWhole) : 0;
             context.Emit(new BlastHitFact(area.QualifiedId, evt.QualifiedId, who, front.Pressure, front.Wind, damage, now));
             context.Raise(FlowHooks.BlastHit, new BlastHitRaised(area.QualifiedId, evt.QualifiedId, who, front.Charge.By ?? string.Empty, front.Pressure, front.Wind, damage, now));
         }
@@ -368,18 +368,18 @@ internal static class Blows
         && charge.Event.Json.OptionalBoolean("hits_self") == false
         && (self == occupant || (occupant == GridWorld.Party && context.World()?.IsParty(self) == true));
 
-    private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share, double beforeShare, bool runOperations)
+    private static decimal HurtByBlast(CampaignContext context, string occupant, Definition evt, double share, double beforeShare, bool runOperations, Dictionary<string, decimal> rolledWhole)
     {
         if (context.World() is TacticalWorld world && world.Holds(occupant))
         {
-            return world.HurtByBlast(occupant, evt, share, beforeShare, runOperations);
+            return world.HurtByBlast(occupant, evt, share, beforeShare, runOperations, rolledWhole);
         }
 
         decimal all = 0;
         bool anyFell = false;
         foreach (Characters.Character member in Fires.WithoutBody(context, occupant))
         {
-            (decimal dealt, bool fell) = TacticalWorld.BlastDamage(context, evt, member, member.ToLiveCreature(), member.Name, share, beforeShare);
+            (decimal dealt, bool fell) = TacticalWorld.BlastDamage(context, evt, member, member.ToLiveCreature(), member.Name, share, beforeShare, rolledWhole);
             all += dealt;
             anyFell |= fell || (runOperations && evt.Json.TryGetProperty("operations", out _) && context.RunOperations(evt, "$.operations", member, null));
         }
