@@ -142,17 +142,20 @@ public static class WorldInteraction
 
             Definition asset = runner.Rules.Reference(area, $"{path}.{assetField}");
             SpatialVec3 pos = ReadPos(item.GetProperty("pos"));
-            double scale = item.TryGetProperty("scale", out JsonElement scEl) ? scEl.GetDouble() : 1.0;
-            double baseHeight = item.TryGetProperty("height", out JsonElement hEl)
+            double scale = item.TryGetProperty("scale", out JsonElement scEl) && scEl.GetDouble() > 0 ? scEl.GetDouble() : 1.0;
+            double baseHeight = item.TryGetProperty("height", out JsonElement hEl) && hEl.GetDouble() > 0
                 ? hEl.GetDouble()
                 : visualKind == InteractableVisualKind.Model
                     && asset.Json.TryGetProperty("figure", out JsonElement figEl)
                     && figEl.TryGetProperty("height", out JsonElement fhEl)
+                    && fhEl.GetDouble() > 0
                     ? fhEl.GetDouble()
-                    : asset.Json.TryGetProperty("height", out JsonElement ahEl)
+                    : asset.Json.TryGetProperty("height", out JsonElement ahEl) && ahEl.GetDouble() > 0
                         ? ahEl.GetDouble()
                         : visualKind == InteractableVisualKind.Sprite ? 0.75 : 1.0;
-            float height = (float)Math.Max(0.05, baseHeight * scale);
+            float height = visualKind == InteractableVisualKind.Sprite
+                ? (float)Math.Max(0.05, baseHeight * scale)
+                : (float)(baseHeight * scale);
             float? yawDegrees = item.TryGetProperty("yaw", out JsonElement yawEl) ? (float)yawEl.GetDouble() : null;
             float spinSpeed = item.TryGetProperty("spin_speed", out JsonElement spinEl) ? (float)spinEl.GetDouble() : 0f;
             float bob = item.TryGetProperty("bob", out JsonElement bobEl) ? (float)Math.Max(0.0, bobEl.GetDouble()) : 0f;
@@ -164,7 +167,7 @@ public static class WorldInteraction
                 pos.Z,
                 height,
                 visualKind,
-                (float)Math.Max(0.01, scale),
+                (float)scale,
                 yawDegrees,
                 spinSpeed,
                 bob));

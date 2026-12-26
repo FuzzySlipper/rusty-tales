@@ -361,4 +361,109 @@ public sealed class InteractableMeshTests
             Assert.DoesNotContain(publishedBatches.Last(), f => f.ObjectId == meshObjectId);
         });
     }
+
+    [Fact]
+    public void SceneViewModelInteractableSpinsBobsMatchesDefaultYawAndPreservesSmallScales()
+    {
+        using TempModules scratch = new();
+        (string rulesDir, string artDir, string campDir) = WriteFixture(scratch, """
+            [
+              {
+                "id": "model_default_yaw",
+                "name": "Model Default Yaw",
+                "kind": "pickup",
+                "pos": [2.0, 1.5, 0.2],
+                "model": "mesh-art:sentinel_model",
+                "spin_speed": 90,
+                "bob": 0.1
+              },
+              {
+                "id": "model_zero_yaw",
+                "name": "Model Zero Yaw",
+                "kind": "pickup",
+                "pos": [3.0, 1.5, 0.2],
+                "model": "mesh-art:sentinel_model",
+                "yaw": 0
+              },
+              {
+                "id": "tiny_mesh",
+                "name": "Tiny Millimetre Mesh",
+                "kind": "pickup",
+                "pos": [2.0, 2.5, 0.0],
+                "mesh": "mesh-art:medkit_mesh",
+                "scale": 0.001
+              },
+              {
+                "id": "tiny_model",
+                "name": "Tiny Model",
+                "kind": "pickup",
+                "pos": [3.0, 2.5, 0.0],
+                "model": "mesh-art:sentinel_model",
+                "scale": 0.02
+              }
+            ]
+            """);
+
+        List<string> containers =
+        [
+            EngineContentTests.Pack(rulesDir, scratch),
+            EngineContentTests.Pack(artDir, scratch),
+            EngineContentTests.Pack(campDir, scratch),
+        ];
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            List<AppearanceFact[]> publishedBatches = [];
+            object graphics = Relay.Of(engine.Graphics, (method, arguments) =>
+            {
+                if (method.Name == nameof(IGraphicsService.PublishChanges) && arguments[0] is AppearanceChangesRequest req)
+                {
+                    (ReadOnlyMemory<AppearanceFact> upserts, _, _) = req;
+                    publishedBatches.Add(upserts.ToArray());
+                }
+
+                return null;
+            });
+            IEngineContext watched = Relay.Of(engine, (method, _) => method.Name == "get_Graphics" ? graphics : null);
+
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            Assert.True(new TalesDebugModule(session, watched, () => { }).Start("mesh-camp", "1").Succeeded);
+
+            IReadOnlyList<WorldInteraction.InteractableSpriteVisual> visuals = WorldInteraction.VisibleInteractableSprites(session.Runner!, session.Runner!.State.Area);
+            Assert.Equal(0.001f, Assert.Single(visuals, v => v.Id == "tiny_mesh").Scale, 6);
+            Assert.Equal(0.032f, Assert.Single(visuals, v => v.Id == "tiny_model").Height, 5);
+
+            using SceneView view = new(watched, library);
+            view.Advance(0, 1, 1.0 / 60.0, 0.0);
+            view.Show(session);
+
+            AppearanceFact[] initial = publishedBatches.Last();
+            AppearanceFact defaultYawModel = Assert.Single(initial, f => MathF.Abs(f.Transform.Translation.X - 2.0f) < 0.01f && MathF.Abs(f.Transform.Translation.Z - 1.5f) < 0.01f);
+            AppearanceFact zeroYawModel = Assert.Single(initial, f => MathF.Abs(f.Transform.Translation.X - 3.0f) < 0.01f && MathF.Abs(f.Transform.Translation.Z - 1.5f) < 0.01f);
+            AppearanceFact tinyMesh = Assert.Single(initial, f => MathF.Abs(f.Transform.Translation.X - 2.0f) < 0.01f && MathF.Abs(f.Transform.Translation.Z - 2.5f) < 0.01f);
+            AppearanceFact tinyModel = Assert.Single(initial, f => MathF.Abs(f.Transform.Translation.X - 3.0f) < 0.01f && MathF.Abs(f.Transform.Translation.Z - 2.5f) < 0.01f);
+
+            // R12765-2: Omitting model yaw matches explicit yaw: 0.
+            Assert.True(MathF.Abs(Quaternion.Dot(defaultYawModel.Transform.Rotation, zeroYawModel.Transform.Rotation)) > 0.9999f,
+                $"Expected omitted yaw {defaultYawModel.Transform.Rotation} to match explicit yaw:0 {zeroYawModel.Transform.Rotation}.");
+
+            // R12765-3: Small positive mesh and model scales are preserved without billboard clamping.
+            Assert.Equal(0.001f, tinyMesh.Transform.Scale.X, 6);
+            Assert.Equal(zeroYawModel.Transform.Scale.Y * 0.02f, tinyModel.Transform.Scale.Y, 5);
+
+            // R12765-1: Advancing and calling Tick() without another Show() updates the model's published rotation and Y.
+            ulong modelObjectId = defaultYawModel.ObjectId;
+            Quaternion rot0 = defaultYawModel.Transform.Rotation;
+            float y0 = defaultYawModel.Transform.Translation.Y;
+            int beforeTick = publishedBatches.Count;
+            view.Advance(30, 30, 1.0 / 60.0, 0.5);
+            view.Tick();
+            Assert.True(publishedBatches.Count > beforeTick);
+            AppearanceFact ticked = Assert.Single(publishedBatches.Last(), f => f.ObjectId == modelObjectId);
+            Assert.True(MathF.Abs(Quaternion.Dot(rot0, ticked.Transform.Rotation)) < 0.95f, "Expected model rotation to advance on Tick.");
+            Assert.NotEqual(y0, ticked.Transform.Translation.Y);
+        });
+    }
 }

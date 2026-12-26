@@ -1302,9 +1302,8 @@ internal sealed class SceneView : IDisposable
             {
                 if (iv.Figure is not null)
                 {
-                    if (iv.Animated && _admittedSeconds > 0)
+                    if (iv.Animated && _admittedSeconds > 0 && UpdatePublishedInteractableFigure(iv, _worldSeconds))
                     {
-                        PlaceInteractableFigure(iv, _worldSeconds);
                         changed = true;
                     }
 
@@ -3260,7 +3259,7 @@ internal sealed class SceneView : IDisposable
         foreach (WorldInteraction.InteractableSpriteVisual v in visuals)
         {
             string key = $"{area.QualifiedId}@{v.Id}";
-            string spriteKey = $"{v.Kind}@{v.Asset.QualifiedId}@{v.Height:F3}@{v.Scale:F3}@{overhead}";
+            string spriteKey = $"{v.Kind}@{v.Asset.QualifiedId}@{v.Height:G9}@{v.Scale:G9}@{overhead}";
             activeKeys.Add(key);
 
             if (!_interactableVisuals.TryGetValue(key, out InteractableVisual? entry)
@@ -3332,7 +3331,8 @@ internal sealed class SceneView : IDisposable
             modelFig.Play("idle", loop: true);
             float baseH = asset.Json.TryGetProperty("figure", out JsonElement figEl)
                 && figEl.TryGetProperty("height", out JsonElement fhEl)
-                ? (float)Math.Max(0.05, fhEl.GetDouble())
+                && fhEl.GetDouble() > 0
+                ? (float)fhEl.GetDouble()
                 : 1f;
             float figScale = v.Height / baseH;
             return new InteractableVisual(spriteKey, v.Kind, modelFig, figScale, 0, null);
@@ -3364,9 +3364,36 @@ internal sealed class SceneView : IDisposable
 
         Vector3 pos = entry.BasePosition with { Y = entry.BasePosition.Y + InteractableBobOffset(entry.BobAmplitude, seconds) };
         float yawRad = entry.Kind == WorldInteraction.InteractableVisualKind.Model
-            ? (entry.YawDegrees is float deg ? MathF.PI - (deg * MathF.PI / 180f) : 0f) - (float)(entry.SpinSpeedDegrees * seconds * Math.PI / 180.0)
+            ? MathF.PI - (float)(((entry.YawDegrees ?? 0f) + (entry.SpinSpeedDegrees * seconds)) * Math.PI / 180.0)
             : 0f;
         fig.Place(new FigurePose(pos, yawRad, fig.FacesRight, entry.FigureScale));
+    }
+
+    private bool UpdatePublishedInteractableFigure(InteractableVisual entry, double seconds)
+    {
+        if (entry.Figure is not IFigure fig)
+        {
+            return false;
+        }
+
+        PlaceInteractableFigure(entry, seconds);
+        List<AppearanceFact> emitted = [];
+        fig.Emit(true, new SceneFacts(emitted, []));
+        bool updated = false;
+        foreach (AppearanceFact fact in emitted)
+        {
+            for (int i = 0; i < _published.Length; i++)
+            {
+                if (_published[i].ObjectId == fact.ObjectId)
+                {
+                    _published[i] = _published[i] with { Transform = fact.Transform };
+                    updated = true;
+                    break;
+                }
+            }
+        }
+
+        return updated;
     }
 
     private static Transform InteractableTransform(InteractableVisual entry, double seconds)
