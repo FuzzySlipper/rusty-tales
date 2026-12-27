@@ -113,3 +113,19 @@ test("buildParserChatMessages creates identical 3-turn SFT messages", () => {
   assert.equal(msgs[2].role, "assistant");
   assert.equal(msgs[2].content, '{"kind":"command","cmds":["close door_bottom_west"]}');
 });
+
+test("formatParserRoomContext groups stacked pack cells so items past slot 14 stay visible to Sir", () => {
+  const cells: any[] = [];
+  for (let i = 0; i < 16; i++) {
+    cells.push({ id: "ultima-base-rules:sulfurous_ash", name: "Sulfurous Ash", kind: "reagent", usable: false });
+  }
+  cells.push({ id: "ultima-base-rules:flour", name: "Sack of Flour", kind: "trinket", usable: false });
+  cells.push({ id: "ultima-base-rules:flint", name: "Flint and Steel", kind: "trinket", usable: false });
+
+  const ctx = formatParserRoomContext({
+    screen: "play",
+    position: { area: "u4-bench:moonglow", name: "Moonglow", x: 3, y: 3, facing: "south" },
+    packs: { shared: true, columns: 8, cells },
+  });
+  assert.match(ctx, /PACK_SHARED: A1:sulfurous_ash:"Sulfurous Ash"x16\(reagent\), A3:flour:"Sack of Flour"\(trinket\), B3:flint:"Flint and Steel"\(trinket\)/);
+});

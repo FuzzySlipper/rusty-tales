@@ -59,6 +59,31 @@ function cellCoord(index: number, columns: number): string {
   return `${letter}${row}`;
 }
 
+function formatCompactPackCells(cells: any[], columns: number, maxDistinct: number, includeKind: boolean): string[] {
+  const grouped = new Map<string, { firstCoord: string; shortId: string; name: string; flagStr: string; count: number }>();
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (!c) continue;
+    const shortId = stripModulePrefix(c.id);
+    const name = String(c.name || shortId);
+    const flags: string[] = [];
+    if (c.usable) flags.push(includeKind ? "usable" : "use");
+    if (includeKind && c.kind && c.kind !== "gear") flags.push(String(c.kind));
+    const flagStr = flags.length > 0 ? `(${flags.join(",")})` : "";
+    const qty = typeof c.count === "number" && c.count > 0 ? c.count : 1;
+    const key = `${shortId}|${name}|${flagStr}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.count += qty;
+    } else if (grouped.size < maxDistinct) {
+      grouped.set(key, { firstCoord: cellCoord(i, columns), shortId, name, flagStr, count: qty });
+    }
+  }
+  return Array.from(grouped.values()).map(
+    (g) => `${g.firstCoord}:${g.shortId}:"${g.name}"${g.count > 1 ? `x${g.count}` : ""}${g.flagStr}`,
+  );
+}
+
 function deriveCardinals(obs: any): string | null {
   const tm = obs?.terrainMap;
   const pos = obs?.position;
@@ -164,12 +189,7 @@ export function formatParserRoomContext(obs: any): string {
         ? ` cond=[${m.conditions.map((c: any) => (typeof c === "string" ? c : c.name || stripModulePrefix(c.id))).join(",")}]`
         : "";
       const packItems = m.pack && Array.isArray(m.pack.cells)
-        ? m.pack.cells
-            .map((c: any, idx: number) =>
-              c ? `${cellCoord(idx, m.pack.columns || 6)}:${stripModulePrefix(c.id)}:"${c.name}"${c.usable ? "(use)" : ""}` : null,
-            )
-            .filter(Boolean)
-            .slice(0, 10)
+        ? formatCompactPackCells(m.pack.cells, typeof m.pack.columns === "number" ? m.pack.columns : 6, 24, false)
         : [];
       const packStr = packItems.length > 0 ? ` pack=[${packItems.join(", ")}]` : "";
       memberLines.push(`party${i + 1}:${m.name}(${tracks}${worn}${spells}${conds}${packStr})`);
@@ -182,19 +202,10 @@ export function formatParserRoomContext(obs: any): string {
   // Shared pack / inventory
   if (obs.packs && Array.isArray(obs.packs.cells)) {
     const cols = typeof obs.packs.columns === "number" ? obs.packs.columns : 6;
-    const cellEntries: string[] = [];
-    for (let i = 0; i < obs.packs.cells.length && cellEntries.length < 14; i++) {
-      const c = obs.packs.cells[i];
-      if (!c) continue;
-      const flags: string[] = [];
-      if (c.usable) flags.push("usable");
-      if (c.kind && c.kind !== "gear") flags.push(String(c.kind));
-      const flagStr = flags.length > 0 ? `(${flags.join(",")})` : "";
-      cellEntries.push(`${cellCoord(i, cols)}:${stripModulePrefix(c.id)}:"${c.name}"${flagStr}`);
-    }
+    const cellEntries = formatCompactPackCells(obs.packs.cells, cols, 32, true);
     lines.push(`PACK_SHARED: ${cellEntries.length > 0 ? cellEntries.join(", ") : "empty"}`);
   } else if (Array.isArray(obs.inventory) && obs.inventory.length > 0) {
-    const invEntries = obs.inventory.slice(0, 14).map((it: any) => {
+    const invEntries = obs.inventory.slice(0, 32).map((it: any) => {
       const qty = typeof it.count === "number" && it.count > 1 ? ` x${it.count}` : "";
       return `${stripModulePrefix(it.id)}:"${it.name}"${qty}${it.usable ? "(usable)" : ""}`;
     });

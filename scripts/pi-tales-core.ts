@@ -2608,6 +2608,105 @@ export function formatBenchmarkTable(rows: EvalMetricsRow[], extended = false): 
  * `tales_observe("fight")` stays ~2-3KB (~600 tokens) instead of ~79KB (~19K
  * tokens) while keeping every decision ID, target, cost, and reachable cell.
  */
+export function compactPacksObservation(obs: any): any {
+  if (!obs || typeof obs !== "object" || !obs.packs || typeof obs.packs !== "object") {
+    return obs;
+  }
+
+  const cellCoord = (index: number, columns: number): string => {
+    const cols = Math.max(1, columns || 6);
+    const col = index % cols;
+    const row = Math.floor(index / cols) + 1;
+    return `${String.fromCharCode(65 + col)}${row}`;
+  };
+
+  const compactGrid = (pack: any) => {
+    if (!pack || typeof pack !== "object" || !Array.isArray(pack.cells)) return pack;
+    const cols = typeof pack.columns === "number" && pack.columns > 0 ? pack.columns : 6;
+    const groups = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        kind?: string;
+        count: number;
+        cells: string[];
+        usable?: boolean;
+        combatUsable?: boolean;
+        useTarget?: string;
+        charges?: number;
+        cursed?: boolean;
+        identified?: boolean;
+        value?: string;
+        tags?: string[];
+        description?: string;
+      }
+    >();
+    let occupied = 0;
+    for (let i = 0; i < pack.cells.length; i++) {
+      const c = pack.cells[i];
+      if (!c || typeof c !== "object") continue;
+      occupied += 1;
+      const coord = cellCoord(i, cols);
+      const id = String(c.id || "");
+      const name = String(c.name || id);
+      const kind = typeof c.kind === "string" && c.kind ? c.kind : undefined;
+      const qty = typeof c.count === "number" && c.count > 0 ? c.count : 1;
+      const charges = typeof c.charges === "number" ? c.charges : undefined;
+      const key = `${id}|${name}|${kind ?? ""}|${Boolean(c.usable)}|${Boolean(c.cursed)}|${c.identified === false ? "unid" : "id"}|${charges ?? ""}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += qty;
+        existing.cells.push(coord);
+      } else {
+        const entry: any = {
+          id,
+          name,
+          count: qty,
+          cells: [coord],
+        };
+        if (kind) entry.kind = kind;
+        if (c.usable) entry.usable = true;
+        if (c.combatUsable) entry.combatUsable = true;
+        if (typeof c.useTarget === "string" && c.useTarget) entry.useTarget = c.useTarget;
+        if (charges !== undefined) entry.charges = charges;
+        if (c.cursed) entry.cursed = true;
+        if (c.identified === false) entry.identified = false;
+        if (typeof c.value === "string" && c.value) entry.value = c.value;
+        if (Array.isArray(c.tags) && c.tags.length > 0) entry.tags = c.tags;
+        if (typeof c.description === "string" && c.description.trim()) entry.description = c.description.trim();
+        groups.set(key, entry);
+      }
+    }
+    const out: Record<string, unknown> = {
+      shared: Boolean(pack.shared),
+      spaces: pack.spaces ?? pack.cells.length,
+      columns: cols,
+      occupied: typeof pack.occupied === "number" ? pack.occupied : occupied,
+      items: Array.from(groups.values()),
+    };
+    if (typeof pack.name === "string" && pack.name) out.name = pack.name;
+    return out;
+  };
+
+  const p = obs.packs;
+  const compacted = Array.isArray(p.cells)
+    ? compactGrid(p)
+    : Array.isArray(p.members)
+      ? {
+          ...p,
+          members: p.members.map((m: any) =>
+            m && typeof m === "object" && Array.isArray(m.cells) ? compactGrid(m) : m,
+          ),
+        }
+      : p;
+
+  return {
+    ...obs,
+    packs: compacted,
+  };
+}
+
 export function compactFightObservation(obs: any): any {
   if (!obs || typeof obs !== "object" || !obs.fight || typeof obs.fight !== "object") {
     return obs;
@@ -4218,7 +4317,7 @@ export function shouldTriggerSirFallback(command: string, refused: boolean, outp
   if (isWallBumpText(output, cmd)) return false;
   if (/^(?:save|load)\b/i.test(cmd)) return false;
   if (
-    /\b(?:not enough|insufficient|cannot afford|can't afford|on cooldown|already (?:open|unlocked|equipped|searched|dead|full|active)|out of (?:ammo|charges|uses|mana|mp|ap|stamina))\b/i.test(
+    /\b(?:not enough|insufficient|cannot afford|can't afford|on cooldown|already (?:open|unlocked|equipped|searched|dead|full|active)|out of (?:ammo|charges|uses|mana|mp|ap|stamina|reach|range)|too far away|move closer|move adjacent|not adjacent|not in reach)\b/i.test(
       output,
     )
   ) {

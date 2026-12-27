@@ -20,6 +20,7 @@ import {
   buildStateFingerprint,
   classifyWakeAction,
   compactFightObservation,
+  compactPacksObservation,
   computeEvalMetrics,
   detectMovementOscillation,
   detectSemanticBoundary,
@@ -1849,4 +1850,64 @@ test("an open place under slices reaches the pinned state, the in-reach summary 
   assert.match(formatPinnedLiveState(customPlaceObs)!, /Active place open: guild_ledger/);
   assert.match(formatInReachSummary(customPlaceObs).join("\n"), /Active place: guild_ledger/);
   assert.match(formatParserRoomContext(customPlaceObs), /OPEN_PLACE: guild_ledger \(use leave\)/);
+});
+
+test("shouldTriggerSirFallback skips reach/distance refusals and compactPacksObservation shrinks verbose grid packs", () => {
+  assert.equal(
+    shouldTriggerSirFallback("look at chest", true, "Can't: Town Chest is too far away; move closer first."),
+    false,
+  );
+  assert.equal(
+    shouldTriggerSirFallback("talk mariah", true, "Can't: Mariah is too far away; move adjacent to talk."),
+    false,
+  );
+  assert.equal(
+    shouldTriggerSirFallback("open chest", true, "Can't: That target is out of reach."),
+    false,
+  );
+
+  const rawCells: any[] = [];
+  for (let i = 0; i < 15; i++) {
+    rawCells.push({
+      id: "ultima-base-rules:sulfurous_ash",
+      name: "Sulfurous Ash",
+      kind: "reagent",
+      weight: 0.1,
+      width: 1,
+      height: 1,
+      value: "5 Gold",
+      valueNumber: 5,
+      count: 1,
+      tags: ["reagent"],
+      props: null,
+      description: null,
+      usable: false,
+      useTarget: null,
+      combatUsable: false,
+      identified: true,
+      cursed: false,
+      charges: null,
+      effects: [],
+      icon: null,
+    });
+  }
+  rawCells.push({
+    id: "ultima-base-rules:flour",
+    name: "Sack of Flour",
+    kind: "trinket",
+    count: 1,
+    usable: false,
+    identified: true,
+    cursed: false,
+    charges: null,
+    effects: [],
+  });
+  const rawObs = { screen: "play", packs: { shared: true, spaces: 48, columns: 8, occupied: 16, cells: rawCells } };
+  const compacted = compactPacksObservation(rawObs);
+  assert.equal(compacted.packs.items.length, 2);
+  assert.equal(compacted.packs.items[0].count, 15);
+  assert.equal(compacted.packs.items[0].cells[0], "A1");
+  assert.equal(compacted.packs.items[1].id, "ultima-base-rules:flour");
+  assert.deepEqual(compacted.packs.items[1].cells, ["H2"]);
+  assert.ok(JSON.stringify(compacted).length < JSON.stringify(rawObs).length * 0.25);
 });
