@@ -1279,12 +1279,17 @@ img.gb-picture { object-fit: contain; }
 .gb-inv-body h3 { margin: .42em 0 .18em; font-size: .74em; letter-spacing: .08em; text-transform: uppercase; color: var(--gb-accent); border-bottom: 1px solid color-mix(in srgb, var(--gb-border) 35%, transparent); padding-bottom: .12em; }
 .gb-inv-body h3 small { letter-spacing: 0; text-transform: none; color: var(--gb-muted); }
 .gb-inv-doll, .gb-inv-stats, .gb-inv-pack { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.gb-doll { flex: 1; min-height: 9em; display: grid; grid-template-columns: auto minmax(4em, 1fr) auto; gap: .5em; align-items: stretch; }
-.gb-slot-column { display: flex; flex-direction: column; justify-content: center; gap: .55em; }
+.gb-inv-doll { overflow-y: auto; overscroll-behavior: contain; }
+.gb-doll { flex: 1 0 auto; min-height: 9em; display: grid; grid-template-columns: auto minmax(4em, 1fr) auto; gap: .5em; align-items: stretch; }
+.gb-slot-column { display: flex; flex-direction: column; justify-content: safe center; gap: .5em; }
+.gb-doll.gb-doll-dense { gap: .38em; }
+.gb-doll.gb-doll-dense .gb-slot-column { display: grid; grid-template-columns: repeat(2, auto); align-content: safe center; justify-items: center; gap: .34em .3em; }
 .gb-slot { display: flex; flex-direction: column; align-items: center; gap: .15em; }
-.gb-slot-name { font-size: .72em; color: var(--gb-muted); letter-spacing: .04em; text-transform: uppercase; }
+.gb-slot-name { font-size: .72em; color: var(--gb-muted); letter-spacing: .04em; text-transform: uppercase; max-width: 5.4em; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gb-slot-box { width: 3.6em; height: 3.6em; display: grid; place-items: stretch; border: 1px solid var(--gb-border); border-radius: 3px;
   background: color-mix(in srgb, var(--gb-inset) 85%, transparent); box-shadow: inset 0 0 0 1px var(--gb-inset), inset 0 0 .8em color-mix(in srgb, #000 55%, transparent); }
+.gb-doll.gb-doll-dense .gb-slot-box { width: 3em; height: 3em; }
+.gb-doll.gb-doll-dense .gb-slot-name { font-size: .66em; max-width: 4.8em; }
 .gb-doll-box { position: relative; z-index: -1; min-height: 8em; border: 1px solid color-mix(in srgb, var(--gb-border) 70%, transparent); border-radius: 4px;
   background: transparent; box-shadow: 0 0 0 100vmax var(--gb-background); }
 .gb-doll-box::after { content: ''; position: absolute; left: 12%; right: 12%; bottom: 4%; height: 5%; border-radius: 50%; background: radial-gradient(color-mix(in srgb, #000 55%, transparent), transparent 70%); pointer-events: none; }
@@ -1452,6 +1457,7 @@ img.gb-picture { object-fit: contain; }
 /* Map, or foes in combat */
 .gb-map { flex: 1; min-height: 4em; overflow: hidden; }
 .gb-frame[data-screen="combat"][data-arrangement="standard"] .gb-map { min-height: 10em; }
+.gb-map-body { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; }
 .gb-map-wrap { position: relative; z-index: 1; flex: 1; min-height: 0; padding: .45em; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .gb-map-wrap[data-expandable="true"] { cursor: pointer; }
 .gb-map-svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; display: block; }

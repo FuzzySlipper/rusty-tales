@@ -3,8 +3,13 @@
 export function element(tag, attributes = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) {
+      continue;
+    }
     if (key === 'value') {
       node.value = value;
+    } else if (value === true) {
+      node.setAttribute(key, '');
     } else {
       node.setAttribute(key, value);
     }

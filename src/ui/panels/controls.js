@@ -535,7 +535,7 @@ export function createControls(send, ui) {
         : `${act.name} — ${act.reason ?? 'not ready'}`;
       return button(`${act.name}${badge}`, play(act.command), {
         class: `gb-context-btn gb-tactics-action-btn${ready === 0 ? ' gb-action-unavailable' : ''}`,
-        disabled: ready === 0 || follower,
+        ...(ready === 0 || follower ? { disabled: '' } : {}),
         title: tip,
         'data-command': act.command,
       });

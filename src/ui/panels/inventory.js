@@ -305,6 +305,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
   const doll = (view, member, who, enabled) => {
     const slots = (who.slots ?? []).flatMap((slot) => slot.items.map((item, position) => slotBox(member, who, slot, position, item, enabled, who.forbidden ?? [])));
     const half = Math.ceil(slots.length / 2);
+    const dense = slots.length > 10;
     dollBox.dataset.drop = `${member + 1}/worn`;
     dollBox.title = 'Drop an item on the figure to put it on';
     dollFallback.replaceChildren(...(who.figure ? [] : picture(who.portraitPicture, `${who.name}'s portrait`, 'fill')));
@@ -312,7 +313,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     const worn = who.worn ?? [];
     const plain = (who.slots ?? []).length === 0;
     return element('div', { class: 'gb-inv-doll' },
-      element('div', { class: 'gb-doll' },
+      element('div', { class: dense ? 'gb-doll gb-doll-dense' : 'gb-doll' },
         element('div', { class: 'gb-slot-column' }, ...slots.slice(0, half)),
         dollBox,
         element('div', { class: 'gb-slot-column' }, ...slots.slice(half))),

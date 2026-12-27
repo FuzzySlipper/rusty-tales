@@ -1,4 +1,4 @@
-import { element, picture } from '../dom.js';
+import { element, button, picture } from '../dom.js';
 import { bar } from './members.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -942,50 +942,42 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
   let lastActorsByCell = new Map();
 
   const titleText = element('span', { class: 'gb-map-title-text' });
-  const zoomOutBtn = element('button', {
-    type: 'button',
+  const zoomOutBtn = button('−', (ev) => {
+    ev.stopPropagation();
+    setZoom(stepMapZoom(zoom, -1));
+  }, {
     class: 'gb-map-zoom-btn',
     title: 'Zoom out map (scroll down)',
     'aria-label': 'Zoom out map',
     hidden: true,
-    onClick: (ev) => {
-      ev.stopPropagation();
-      setZoom(stepMapZoom(zoom, -1));
-    },
-  }, '−');
-  const zoomResetBtn = element('button', {
-    type: 'button',
+  });
+  const zoomResetBtn = button('100%', (ev) => {
+    ev.stopPropagation();
+    setZoom(1);
+  }, {
     class: 'gb-map-zoom-btn gb-map-zoom-readout',
     title: 'Reset map zoom to 100%',
     'aria-label': 'Reset map zoom',
     hidden: true,
-    onClick: (ev) => {
-      ev.stopPropagation();
-      setZoom(1);
-    },
-  }, '100%');
-  const zoomInBtn = element('button', {
-    type: 'button',
+  });
+  const zoomInBtn = button('+', (ev) => {
+    ev.stopPropagation();
+    setZoom(stepMapZoom(zoom, 1));
+  }, {
     class: 'gb-map-zoom-btn',
     title: 'Zoom in map (scroll up)',
     'aria-label': 'Zoom in map',
     hidden: true,
-    onClick: (ev) => {
-      ev.stopPropagation();
-      setZoom(stepMapZoom(zoom, 1));
-    },
-  }, '+');
-  const expandBtn = element('button', {
-    type: 'button',
+  });
+  const expandBtn = button('⤢', (ev) => {
+    ev.stopPropagation();
+    onExpandMap?.();
+  }, {
     class: 'gb-map-expand-btn',
     title: 'Expand Map (M)',
     'aria-label': 'Expand Map',
     hidden: true,
-    onClick: (ev) => {
-      ev.stopPropagation();
-      onExpandMap?.();
-    },
-  }, '⤢');
+  });
   const tools = element('span', { class: 'gb-map-tools' }, zoomOutBtn, zoomResetBtn, zoomInBtn, expandBtn);
   const title = element('h2', { class: 'gb-map-heading' }, titleText, tools);
   const map = svgElement('svg', {
@@ -1006,8 +998,9 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
     class: 'gb-map-wrap',
     ...(onExpandMap ? { tabindex: '0', role: 'button', 'aria-label': 'Expand Map (click or Enter; scroll to zoom)' } : {}),
   }, map);
+  const mapBody = element('div', { class: 'gb-map-body' }, mapWrap, bezel);
   const foes = element('ul', { class: 'gb-foes' });
-  const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapWrap, bezel, foes, tooltip);
+  const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapBody, foes, tooltip);
 
   const syncZoomButtons = (hasMap) => {
     zoomOutBtn.hidden = !hasMap;
@@ -1136,6 +1129,7 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
+    mapBody.hidden = combat;
     mapWrap.hidden = combat;
     foes.hidden = !combat;
     if (!combat) {
