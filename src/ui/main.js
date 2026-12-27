@@ -286,11 +286,25 @@ export function mountProductUi(root, context) {
     'data-active': 'false',
     'aria-hidden': 'true',
   }, sceneCoverCaption);
+  const setData = (el, key, value) => {
+    if (el.dataset[key] !== value) {
+      el.dataset[key] = value;
+    }
+  };
+  const setHidden = (el, hidden) => {
+    const next = Boolean(hidden);
+    if (el.hidden !== next) {
+      el.hidden = next;
+    }
+  };
   const renderSceneCover = (projection, screen) => {
     const cover = projection.sceneCover;
     const active = (screen === 'play' || screen === 'combat') && Boolean(cover?.active);
-    sceneCover.dataset.active = active ? 'true' : 'false';
-    sceneCover.setAttribute('aria-hidden', active ? 'false' : 'true');
+    setData(sceneCover, 'active', active ? 'true' : 'false');
+    const ariaHidden = active ? 'false' : 'true';
+    if (sceneCover.getAttribute('aria-hidden') !== ariaHidden) {
+      sceneCover.setAttribute('aria-hidden', ariaHidden);
+    }
     if (active) {
       const label = typeof cover?.label === 'string' && cover.label.trim().length > 0
         ? `Preparing ${cover.label.trim()}…`
@@ -463,24 +477,41 @@ export function mountProductUi(root, context) {
     });
   };
   const applyHudOrnaments = (skin, showDivider) => {
+    let changed = false;
     const syncImg = (img, pic, visible = true) => {
       const url = visible ? (pic?.url ?? '') : '';
       if (!url) {
-        img.hidden = true;
-        img.removeAttribute('src');
+        if (!img.hidden) {
+          img.hidden = true;
+          changed = true;
+        }
+        if (img.hasAttribute('src')) {
+          img.removeAttribute('src');
+          changed = true;
+        }
         return;
       }
       if (img.getAttribute('src') !== url) {
         img.src = url;
+        changed = true;
       }
-      img.dataset.gbSampling = pic.sampling === 'linear' ? 'linear' : 'nearest';
-      img.hidden = false;
+      const sampling = pic.sampling === 'linear' ? 'linear' : 'nearest';
+      if (img.dataset.gbSampling !== sampling) {
+        img.dataset.gbSampling = sampling;
+        changed = true;
+      }
+      if (img.hidden) {
+        img.hidden = false;
+        changed = true;
+      }
     };
     syncImg(hudFlankLeft, skin?.hudFlankLeft);
     syncImg(hudFlankRight, skin?.hudFlankRight);
     syncImg(hudDivider, skin?.hudDivider, showDivider);
     syncImg(hudCenterCap, skin?.hudCenterCap);
-    scheduleFlankClearance();
+    if (changed) {
+      scheduleFlankClearance();
+    }
   };
   const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
@@ -561,11 +592,11 @@ export function mountProductUi(root, context) {
     const wantedCursor = fpsMouseLocked ? 'pointer-lock' : (projection.cursorMode ?? 'unlocked');
     applyCursorMode(wantedCursor);
 
-    videoSkip.hidden = !projection.video?.active;
+    setHidden(videoSkip, !projection.video?.active);
     renderVignetteBar(projection);
     workbench.render(projection);
     applySkin(projection.skin);
-    frame.dataset.layoutPreset = projection.skin?.layoutPreset ?? 'classic';
+    setData(frame, 'layoutPreset', projection.skin?.layoutPreset ?? 'classic');
     showLayout(projection.layout);
     const fxActive = Boolean(projection.fxPreview?.active);
     const screen = fxActive ? 'fx-preview' : projection.screen;
@@ -635,22 +666,22 @@ export function mountProductUi(root, context) {
         hotbar.node.hidden = true;
       }
       const isWidescreen = preset === 'widescreen_bar';
-      portraits.node.hidden = isWidescreen && !showPortraits;
-      controls.node.hidden = isWidescreen && !showControls;
+      setHidden(portraits.node, isWidescreen && !showPortraits);
+      setHidden(controls.node, isWidescreen && !showControls);
       const hasCenterTop = showPortraits || Boolean(hudState?.center_hud);
       const showBottomHotbar = isWidescreen && (hasInteractiveHotbar || Boolean(hudState?.bottom_hotbar));
-      bottomHotbarDock.hidden = !showBottomHotbar;
-      centerHud.hidden = !isWidescreen || (!hasCenterTop && !showBottomHotbar);
-      frame.dataset.hasHotbar = showBottomHotbar ? 'true' : 'false';
-      frame.dataset.showControls = showControls ? 'true' : 'false';
-      frame.dataset.showHotbar = showHotbar ? 'true' : 'false';
-      frame.dataset.showPortraits = showPortraits ? 'true' : 'false';
-      frame.dataset.minimapShape = projection.skin?.minimapShape ?? 'square';
-      frame.dataset.rightStack = projection.skin?.rightStack ?? 'status_top';
-      frame.dataset.rightMapSide = projection.skin?.rightMapSide ?? 'left';
-      frame.dataset.hasMinimapBezel = projection.skin?.minimapBezel?.url ? 'true' : 'false';
+      setHidden(bottomHotbarDock, !showBottomHotbar);
+      setHidden(centerHud, !isWidescreen || (!hasCenterTop && !showBottomHotbar));
+      setData(frame, 'hasHotbar', showBottomHotbar ? 'true' : 'false');
+      setData(frame, 'showControls', showControls ? 'true' : 'false');
+      setData(frame, 'showHotbar', showHotbar ? 'true' : 'false');
+      setData(frame, 'showPortraits', showPortraits ? 'true' : 'false');
+      setData(frame, 'minimapShape', projection.skin?.minimapShape ?? 'square');
+      setData(frame, 'rightStack', projection.skin?.rightStack ?? 'status_top');
+      setData(frame, 'rightMapSide', projection.skin?.rightMapSide ?? 'left');
+      setData(frame, 'hasMinimapBezel', projection.skin?.minimapBezel?.url ? 'true' : 'false');
       applyHudOrnaments(projection.skin, hasCenterTop && showBottomHotbar);
-      logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
+      setData(logRow, 'hasDock', hudState?.beside_log ? 'true' : 'false');
       controls.render(projection);
       combatOverlay.render(projection);
       viewmodel.render(projection);
@@ -660,7 +691,7 @@ export function mountProductUi(root, context) {
         open = null;
       }
       overlay.render(projection, open?.kind === 'spellbook' ? null : open);
-      frame.dataset.fullscreenPanel = overlay.hasFullscreenPanel() ? 'true' : 'false';
+      setData(frame, 'fullscreenPanel', overlay.hasFullscreenPanel() ? 'true' : 'false');
       spellbook.render(projection, open);
       syncOverlayPause();
       if (open !== null || overlay.hasModulePanel() || isInventoryOpen(projection) || projection.ended) {
@@ -671,17 +702,23 @@ export function mountProductUi(root, context) {
       const corners = screen === 'play' ? projection.camera?.selectedCellScreen : null;
       if (screen === 'play' && projection.camera?.projection === 'orthographic' && Array.isArray(corners) && corners.length === 4) {
         const pts = corners.map((pt) => `${(Number(pt[0]) * 1000).toFixed(1)},${(Number(pt[1]) * 1000).toFixed(1)}`).join(' ');
-        isoPickPoly.setAttribute('points', pts);
-        isoPickOverlay.style.display = '';
-      } else {
+        if (isoPickPoly.getAttribute('points') !== pts) {
+          isoPickPoly.setAttribute('points', pts);
+        }
+        if (isoPickOverlay.style.display !== '') {
+          isoPickOverlay.style.display = '';
+        }
+      } else if (isoPickOverlay.style.display !== 'none') {
         isoPickOverlay.style.display = 'none';
       }
       inventory.render(projection);
       return;
     }
 
-    frame.dataset.fullscreenPanel = 'false';
-    isoPickOverlay.style.display = 'none';
+    setData(frame, 'fullscreenPanel', 'false');
+    if (isoPickOverlay.style.display !== 'none') {
+      isoPickOverlay.style.display = 'none';
+    }
     reticlePrompt.hidden = true;
     reticlePromptKey = '';
     gameOverOverlay.hidden = true;
@@ -767,17 +804,23 @@ export function mountProductUi(root, context) {
     const fps = isFpsControls();
     const locked = fps && isPointerLocked();
     if (fps || dragDrop.isDragging() || isOrthographicPick()) {
-      viewSurface.setAttribute('data-rusty-ui-interactive', '');
+      if (!viewSurface.hasAttribute('data-rusty-ui-interactive')) {
+        viewSurface.setAttribute('data-rusty-ui-interactive', '');
+      }
       if (fps) {
-        viewSurface.dataset.fpsCursor = locked ? 'locked' : 'unlocked';
-      } else {
+        setData(viewSurface, 'fpsCursor', locked ? 'locked' : 'unlocked');
+      } else if ('fpsCursor' in viewSurface.dataset) {
         delete viewSurface.dataset.fpsCursor;
       }
     } else {
-      viewSurface.removeAttribute('data-rusty-ui-interactive');
-      delete viewSurface.dataset.fpsCursor;
+      if (viewSurface.hasAttribute('data-rusty-ui-interactive')) {
+        viewSurface.removeAttribute('data-rusty-ui-interactive');
+      }
+      if ('fpsCursor' in viewSurface.dataset) {
+        delete viewSurface.dataset.fpsCursor;
+      }
     }
-    fpsLockHint.hidden = !fps || locked;
+    setHidden(fpsLockHint, !fps || locked);
     status.setPointerLocked?.(locked);
     fpsBar.setPointerLocked?.(locked);
   };

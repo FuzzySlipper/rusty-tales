@@ -11,6 +11,12 @@
  * markup), and writes it again whenever the SVG, the classes around it or
  * the theme change. A browser draws the same as before: its stylesheet rules
  * still win over presentation attributes.
+ *
+ * Performance: Servo's getComputedStyle() is expensive (~0.9 ms/element), so
+ * this caches computed paint by (SVG context, parent paint, tag, class,
+ * authored paint attributes) per theme revision, ignores geometry and no-op
+ * mutations, paints only added/dirty subtrees, and coalesces passes onto
+ * animation frames.
  */
 
 /** The properties copied, by whether a child inherits them from its parent. */
@@ -25,6 +31,7 @@ const INHERITED = [
 const OWN = ['opacity', 'stop-color', 'stop-opacity'];
 const PROPERTIES = [...INHERITED, ...OWN];
 const INHERITS = new Set(INHERITED);
+const OUR_PROPERTIES = new Set(PROPERTIES);
 
 /** What each property is when nothing sets it, so an unset one needs no attribute. */
 const INITIAL = {
@@ -51,6 +58,24 @@ const INITIAL = {
 
 const SKIPPED = new Set(['title', 'desc', 'metadata', 'script', 'style']);
 
+/** SVG attributes that move or size geometry without changing CSS paint rules. */
+const SVG_NON_PAINT_ATTRS = new Set([
+  'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
+  'width', 'height', 'd', 'points', 'transform', 'viewBox', 'preserveAspectRatio',
+  'href', 'xlink:href', 'clip-path', 'title', 'role', 'aria-label', 'aria-hidden',
+  'tabindex', 'data-cell-x', 'data-cell-y',
+]);
+
+/** Attributes on non-SVG ancestors that can change descendant CSS selectors or variables. */
+function affectsDescendantPaint(name) {
+  return name === 'class'
+    || name === 'style'
+    || name === 'disabled'
+    || name === 'hidden'
+    || name === 'id'
+    || name.startsWith('data-');
+}
+
 /** A colour the markup can hold: color(srgb r g b / a), as color-mix() computes, becomes rgba(). */
 function plainColour(value) {
   return value.replace(/color\(srgb\s+([-\d.e]+)\s+([-\d.e]+)\s+([-\d.e]+)(?:\s*\/\s*([-\d.e]+%?))?\s*\)/g, (_, r, g, b, a) => {
@@ -60,15 +85,46 @@ function plainColour(value) {
   });
 }
 
+function isElement(node) {
+  return Boolean(node && node.nodeType === 1);
+}
+
+function localNameOf(el) {
+  return el.localName ?? el.tagName?.toLowerCase() ?? '';
+}
+
+function isSvgElement(el) {
+  return el.namespaceURI === 'http://www.w3.org/2000/svg' || localNameOf(el) === 'svg';
+}
+
 /** The outermost <svg> holding <paramref name="node"/>, or null outside one. */
 function outermostSvg(node) {
   let svg = null;
-  for (let at = node instanceof Element ? node : node?.parentElement; at; at = at.parentElement) {
-    if (at.namespaceURI === 'http://www.w3.org/2000/svg' && at.localName === 'svg') {
+  for (let at = isElement(node) ? node : node?.parentElement ?? node?.parentNode; at && isElement(at); at = at.parentElement ?? at.parentNode) {
+    if (localNameOf(at) === 'svg' && isSvgElement(at)) {
       svg = at;
     }
   }
   return svg;
+}
+
+function inheritedKeyOf(values) {
+  let key = '';
+  for (let i = 0; i < INHERITED.length; i++) {
+    if (i > 0) key += '\x1f';
+    key += values[INHERITED[i]] ?? '';
+  }
+  return key;
+}
+
+function readComputedValues(el) {
+  const style = getComputedStyle(el);
+  const values = {};
+  for (let i = 0; i < PROPERTIES.length; i++) {
+    const p = PROPERTIES[i];
+    values[p] = plainColour(style.getPropertyValue(p).trim());
+  }
+  return values;
 }
 
 /**
@@ -79,147 +135,461 @@ export function paintInlineSvg(root) {
   // What this wrote on each element: property -> { authored, wrote }, so a later pass
   // can put back what the panel authored before reading the stylesheet's answer again.
   const written = new WeakMap();
-  const dirty = new Set();
+  // Last computed { version, values, inheritedKey } per element, used as parent context
+  // when painting incremental subtrees inside an already-painted SVG.
+  const computedState = new WeakMap();
+  // Style cache keyed by (svgContext, parentContext, localName, className, authoredKey),
+  // cleared whenever the theme stylesheet or root CSS variables change.
+  const styleCache = new Map();
+  let themeVersion = 1;
+
+  // Dirty subtrees to paint on the next pass: element -> bypassCache boolean.
+  const dirtySubtrees = new Map();
   let all = false;
   let scheduled = false;
+  let rafId = null;
+  let disposed = false;
 
-  const paintSvg = (svg) => {
-    const elements = [svg, ...svg.querySelectorAll('*')].filter((el) => !SKIPPED.has(el.localName));
+  const invalidateCache = () => {
+    themeVersion++;
+    styleCache.clear();
+  };
 
-    // Put back what was authored, so the computed style is the stylesheet's, not last pass's.
-    for (const el of elements) {
-      const mine = written.get(el);
-      if (!mine) {
-        continue;
-      }
-      for (const [property, record] of mine) {
-        if (el.getAttribute(property) !== record.wrote) {
-          // The panel set it since: that is what it authored now.
-          mine.delete(property);
-          continue;
-        }
-        if (record.authored === null) {
-          el.removeAttribute(property);
+  /** Returns the authored value for each property on `el` (reconciling panel overwrites) plus a cache key. */
+  const readAuthored = (el) => {
+    const mine = written.get(el);
+    const authored = {};
+    let authoredKey = '';
+    for (let i = 0; i < PROPERTIES.length; i++) {
+      const prop = PROPERTIES[i];
+      const current = el.getAttribute(prop);
+      let orig = current;
+      if (mine && mine.has(prop)) {
+        const rec = mine.get(prop);
+        if (current === rec.wrote) {
+          orig = rec.authored;
         } else {
-          el.setAttribute(property, record.authored);
+          // The panel set it since: that is what it authored now.
+          mine.delete(prop);
         }
+      }
+      authored[prop] = orig;
+      if (orig !== null) {
+        authoredKey += `${prop}=${orig};`;
       }
     }
+    return { mine, authored, authoredKey };
+  };
 
-    // Read every element's computed paint in one go, then write.
-    const computed = new Map(elements.map((el) => {
-      const style = getComputedStyle(el);
-      return [el, Object.fromEntries(PROPERTIES.map((p) => [p, plainColour(style.getPropertyValue(p).trim())]))];
-    }));
-    for (const el of elements) {
-      const values = computed.get(el);
-      const parent = el === svg ? null : computed.get(el.parentElement);
-      for (const property of PROPERTIES) {
+  /** Restores previously written attributes on `el` so getComputedStyle sees authored state. */
+  const restoreAuthored = (el, mine) => {
+    if (!mine || mine.size === 0) {
+      return;
+    }
+    for (const [property, record] of mine) {
+      if (el.getAttribute(property) !== record.wrote) {
+        mine.delete(property);
+        continue;
+      }
+      if (record.authored === null) {
+        el.removeAttribute(property);
+      } else {
+        el.setAttribute(property, record.authored);
+      }
+    }
+  };
+
+  /** Ensures `el` has up-to-date computed values in `computedState` (walking ancestors up to `svg` if needed). */
+  const ensureAncestorState = (el, svg) => {
+    const existing = computedState.get(el);
+    if (existing && existing.version === themeVersion) {
+      return existing;
+    }
+    const mine = written.get(el);
+    restoreAuthored(el, mine);
+    const values = readComputedValues(el);
+    const state = { version: themeVersion, values, inheritedKey: inheritedKeyOf(values) };
+    computedState.set(el, state);
+    // Re-apply what we had written so restoring an ancestor doesn't leave it stripped.
+    if (mine && mine.size > 0) {
+      for (const [property, record] of mine) {
+        el.setAttribute(property, record.wrote);
+      }
+    }
+    return state;
+  };
+
+  /**
+   * Paints one or more elements (and their descendants) inside a single `<svg>`.
+   * Pass 1 resolves styles (hitting `styleCache` where safe, or restoring+reading on miss).
+   * Pass 2 writes only the attributes that differ from what is currently set.
+   */
+  const paintBatch = (svg, subtrees) => {
+    if (!svg.isConnected && svg !== root && !root.contains?.(svg)) {
+      return;
+    }
+
+    const svgClass = svg.getAttribute('class') ?? '';
+    const svgParentClass = (svg.parentElement ?? svg.parentNode)?.getAttribute?.('class') ?? '';
+    const svgContext = `${svgClass}\x1e${svgParentClass}`;
+
+    // Collect elements in tree order without duplicates, tracking per-element bypassCache.
+    const elementBypass = new Map();
+    const elements = [];
+    const visit = (node, bypass) => {
+      if (!isElement(node)) {
+        return;
+      }
+      const name = localNameOf(node);
+      if (SKIPPED.has(name)) {
+        return;
+      }
+      const prev = elementBypass.get(node);
+      if (prev === undefined) {
+        elementBypass.set(node, bypass);
+        elements.push(node);
+      } else {
+        if (bypass && !prev) {
+          elementBypass.set(node, true);
+        }
+        return;
+      }
+      const children = node.children;
+      if (children) {
+        for (let i = 0; i < children.length; i++) {
+          visit(children[i], bypass);
+        }
+      }
+    };
+
+    for (const [subRoot, bypass] of subtrees) {
+      visit(subRoot, bypass);
+    }
+    if (elements.length === 0) {
+      return;
+    }
+
+    // Pass 1: resolve computed paint values without writing new attributes mid-pass.
+    const resolved = [];
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      const bypass = elementBypass.get(el);
+      const { mine, authored, authoredKey } = readAuthored(el);
+      const isRoot = el === svg;
+
+      let parentState = null;
+      if (!isRoot) {
+        const parentEl = el.parentElement ?? el.parentNode;
+        if (parentEl && isElement(parentEl)) {
+          parentState = ensureAncestorState(parentEl, svg);
+        }
+      }
+
+      const inlineStyle = el.getAttribute('style');
+      const elId = el.getAttribute('id');
+      const cacheable = !bypass && !isRoot && !elId && !inlineStyle;
+      let cacheKey = null;
+      let values = null;
+
+      if (cacheable) {
+        const parentEl = el.parentElement ?? el.parentNode;
+        const parentClass = parentEl?.getAttribute?.('class') ?? '';
+        const cls = el.getAttribute('class') ?? '';
+        cacheKey = `${svgContext}\0${parentClass}\0${parentState?.inheritedKey ?? ''}\0${localNameOf(el)}\0${cls}\0${authoredKey}`;
+        values = styleCache.get(cacheKey) ?? null;
+      }
+
+      if (values === null) {
+        restoreAuthored(el, mine);
+        values = readComputedValues(el);
+        if (cacheable && cacheKey !== null) {
+          styleCache.set(cacheKey, values);
+        }
+      }
+
+      const state = { version: themeVersion, values, inheritedKey: inheritedKeyOf(values) };
+      computedState.set(el, state);
+      resolved.push({ el, isRoot, values, parentValues: parentState?.values ?? null, authored, mine });
+    }
+
+    // Pass 2: apply minimal presentation attribute diffs.
+    for (let i = 0; i < resolved.length; i++) {
+      const { el, isRoot, values, parentValues, authored } = resolved[i];
+      let mine = resolved[i].mine;
+
+      for (let j = 0; j < PROPERTIES.length; j++) {
+        const property = PROPERTIES[j];
         const value = values[property];
         if (!value) {
           continue;
         }
-        const authored = el.getAttribute(property);
+        const orig = authored[property];
         let wanted;
-        if (authored !== null) {
+        if (orig !== null) {
           wanted = value;
-        } else if (parent && INHERITS.has(property)) {
-          wanted = parent[property] === value ? null : value;
+        } else if (parentValues && INHERITS.has(property)) {
+          wanted = parentValues[property] === value ? null : value;
         } else {
           wanted = INITIAL[property] === value ? null : value;
         }
         // The root carries the page's text colour for currentColor, and its font for text.
-        if (el === svg && (property === 'color' || property === 'font-family' || property === 'font-size')) {
+        if (isRoot && (property === 'color' || property === 'font-family' || property === 'font-size')) {
           wanted = value;
         }
-        if (wanted === null || wanted === authored) {
+
+        const current = el.getAttribute(property);
+        if (wanted === null || wanted === orig) {
+          if (mine && mine.has(property)) {
+            if (orig === null) {
+              if (current !== null) {
+                el.removeAttribute(property);
+              }
+            } else if (current !== orig) {
+              el.setAttribute(property, orig);
+            }
+            mine.delete(property);
+          }
           continue;
         }
-        let mine = written.get(el);
+
         if (!mine) {
           mine = new Map();
           written.set(el, mine);
         }
         if (!mine.has(property)) {
-          mine.set(property, { authored, wrote: wanted });
+          mine.set(property, { authored: orig, wrote: wanted });
         } else {
           mine.get(property).wrote = wanted;
         }
-        el.setAttribute(property, wanted);
+        if (current !== wanted) {
+          el.setAttribute(property, wanted);
+        }
       }
     }
   };
 
   const run = () => {
     scheduled = false;
-    const targets = all ? [...root.getElementsByTagName('svg')].filter((svg) => outermostSvg(svg) === svg) : [...dirty];
-    all = false;
-    dirty.clear();
-    for (const svg of targets) {
-      if (svg.isConnected) {
-        paintSvg(svg);
-      }
+    rafId = null;
+    if (disposed) {
+      return;
     }
-  };
 
-  const schedule = (later = false) => {
-    if (!scheduled) {
-      scheduled = true;
-      if (later) {
-        requestAnimationFrame(run);
+    if (all) {
+      all = false;
+      dirtySubtrees.clear();
+      const svgs = [...root.getElementsByTagName('svg')].filter((svg) => outermostSvg(svg) === svg);
+      for (const svg of svgs) {
+        paintBatch(svg, [[svg, false]]);
+      }
+      return;
+    }
+
+    if (dirtySubtrees.size === 0) {
+      return;
+    }
+
+    // Group dirty subtrees by their outermost <svg> and prune entries contained in another dirty subtree.
+    const bySvg = new Map();
+    for (const [node, bypass] of dirtySubtrees) {
+      if (!node.isConnected && !root.contains?.(node)) {
+        continue;
+      }
+      const svg = outermostSvg(node);
+      if (!svg) {
+        continue;
+      }
+      let map = bySvg.get(svg);
+      if (!map) {
+        map = new Map();
+        bySvg.set(svg, map);
+      }
+      map.set(node, Boolean(map.get(node) || bypass));
+    }
+    dirtySubtrees.clear();
+
+    for (const [svg, subtrees] of bySvg) {
+      if (subtrees.has(svg)) {
+        paintBatch(svg, [[svg, subtrees.get(svg)]]);
       } else {
-        queueMicrotask(run);
+        paintBatch(svg, [...subtrees.entries()]);
       }
     }
   };
 
-  // Marks the SVG a node is in, or the SVGs a node holds, for the next pass.
-  const mark = (node, later = false) => {
-    if (!(node instanceof Element)) {
+  const schedule = () => {
+    if (scheduled || disposed) {
+      return;
+    }
+    scheduled = true;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(run);
+    } else {
+      queueMicrotask(run);
+    }
+  };
+
+  const markSubtree = (node, bypass = false) => {
+    if (!isElement(node)) {
+      return;
+    }
+    const prev = dirtySubtrees.get(node);
+    dirtySubtrees.set(node, Boolean(prev || bypass));
+    schedule();
+  };
+
+  const markDescendants = (container, bypass = false) => {
+    if (!isElement(container)) {
+      return;
+    }
+    const svgs = container.getElementsByTagName('svg');
+    if (svgs.length === 0) {
+      return;
+    }
+    for (let i = 0; i < svgs.length; i++) {
+      const svg = outermostSvg(svgs[i]);
+      if (svg) {
+        markSubtree(svg, bypass);
+      }
+    }
+  };
+
+  const markAddedNode = (node) => {
+    if (!isElement(node)) {
+      return;
+    }
+    const name = localNameOf(node);
+    if (name === 'style') {
+      invalidateCache();
+      all = true;
+      schedule();
       return;
     }
     const inside = outermostSvg(node);
     if (inside) {
-      dirty.add(inside);
-    } else if (node.localName === 'style' || node === root || node === document.documentElement || node === document.body) {
+      markSubtree(node, false);
+      return;
+    }
+    if (node.getElementsByTagName('style').length > 0) {
+      invalidateCache();
       all = true;
-    } else {
-      for (const svg of node.getElementsByTagName('svg')) {
-        dirty.add(outermostSvg(svg));
-      }
+      schedule();
+      return;
     }
-    if (dirty.size > 0 || all) {
-      schedule(later);
-    }
+    markDescendants(node, false);
   };
 
-  const ours = new Set(PROPERTIES);
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (mutation.type === 'attributes') {
-        // This pass's own writes are paint attributes, and the window marks an SVG it must draw
-        // again with data-rusty-*; any other change of class, style or state may change paint.
-        const name = mutation.attributeName ?? '';
-        if (!ours.has(name) && !name.startsWith('data-rusty-')) {
-          mark(mutation.target);
-        }
-      } else if (mutation.type === 'characterData') {
-        mark(mutation.target.parentElement);
-      } else {
-        mark(mutation.target);
-        for (const added of mutation.addedNodes) {
-          mark(added);
+  const observer = typeof MutationObserver === 'function'
+    ? new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        const mutation = mutations[i];
+        const target = mutation.target;
+        if (mutation.type === 'attributes') {
+          const name = mutation.attributeName ?? '';
+          if (OUR_PROPERTIES.has(name) || name.startsWith('data-rusty-')) {
+            continue;
+          }
+          if (!isElement(target)) {
+            continue;
+          }
+          // Skip no-op attribute writes (e.g. el.dataset.x = sameValue).
+          const currentVal = target.getAttribute(name);
+          if (mutation.oldValue !== undefined && mutation.oldValue === currentVal) {
+            continue;
+          }
+          const inside = outermostSvg(target);
+          if (inside) {
+            if (!SVG_NON_PAINT_ATTRS.has(name)) {
+              markSubtree(target, false);
+            }
+            continue;
+          }
+          if (localNameOf(target) === 'style') {
+            invalidateCache();
+            all = true;
+            schedule();
+            continue;
+          }
+          if (!affectsDescendantPaint(name)) {
+            continue;
+          }
+          if (target === root || target === document.documentElement || target === document.body) {
+            invalidateCache();
+            all = true;
+            schedule();
+          } else if (name === 'style') {
+            // Inline CSS custom properties on an ancestor (e.g. layout/skin panel) can shift colours.
+            if (target.getElementsByTagName('svg').length > 0) {
+              invalidateCache();
+              markDescendants(target, false);
+            }
+          } else {
+            // Ancestor class/disabled/hidden/data-* change: repaint only SVGs inside this ancestor.
+            markDescendants(target, true);
+          }
+        } else if (mutation.type === 'characterData') {
+          const parent = target.parentElement ?? target.parentNode;
+          if (isElement(parent) && localNameOf(parent) === 'style') {
+            invalidateCache();
+            all = true;
+            schedule();
+          }
+        } else if (mutation.type === 'childList') {
+          if (isElement(target) && localNameOf(target) === 'style') {
+            invalidateCache();
+            all = true;
+            schedule();
+            continue;
+          }
+          const added = mutation.addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            markAddedNode(added[j]);
+          }
+          const removed = mutation.removedNodes;
+          for (let j = 0; j < removed.length; j++) {
+            const rem = removed[j];
+            if (isElement(rem) && (localNameOf(rem) === 'style' || rem.getElementsByTagName('style').length > 0)) {
+              invalidateCache();
+              all = true;
+              schedule();
+              break;
+            }
+          }
         }
       }
-    }
-  });
-  observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    })
+    : null;
 
-  // :hover and focus restyle without a mutation; transitions end after one.
-  const onPointer = (event) => mark(event.target, true);
+  observer?.observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeOldValue: true,
+    characterData: true,
+  });
+
+  // :hover and :focus restyle without a DOM mutation; transitions end after one.
+  // Restrict to elements inside an SVG (repainting only that element's subtree) or
+  // interactive controls holding an icon SVG, so moving the pointer over page containers
+  // never triggers a map-wide repaint.
+  const onInteractive = (event) => {
+    const target = event.target;
+    if (!isElement(target)) {
+      return;
+    }
+    const inside = outermostSvg(target);
+    if (inside) {
+      markSubtree(target, true);
+      return;
+    }
+    const control = target.closest?.('button, a, [role="button"]');
+    if (control) {
+      markDescendants(control, true);
+    }
+  };
   const events = ['pointerover', 'pointerout', 'focusin', 'focusout', 'transitionend'];
   for (const name of events) {
-    root.addEventListener(name, onPointer, true);
+    root.addEventListener(name, onInteractive, true);
   }
 
   all = true;
@@ -227,13 +597,19 @@ export function paintInlineSvg(root) {
 
   return {
     paint() {
+      invalidateCache();
       all = true;
       run();
     },
     dispose() {
-      observer.disconnect();
+      disposed = true;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      observer?.disconnect();
       for (const name of events) {
-        root.removeEventListener(name, onPointer, true);
+        root.removeEventListener(name, onInteractive, true);
       }
     },
   };
