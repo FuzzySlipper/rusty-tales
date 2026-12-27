@@ -172,7 +172,8 @@ function createSvgEnv() {
   function mockGetComputedStyle(el) {
     styleReads++;
     const cls = (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
-    const parentColor = el.parentElement?.hovered ? theme.accent : theme.text;
+    const parentPressed = el.parentElement?.getAttribute('aria-pressed') === 'true';
+    const parentColor = (el.parentElement?.hovered || parentPressed) ? theme.accent : theme.text;
     const base = {
       fill: el.getAttribute('fill') ?? 'rgb(0, 0, 0)',
       'fill-opacity': '1',
@@ -344,13 +345,20 @@ test('svgPaint caches repeated map shapes, ignores geometry/no-op mutations, and
     assert.equal(mapSvg.children[0].getAttribute('fill'), 'rgb(51, 64, 77)', 'rebuilt map elements still get painted attributes');
     assert.equal(mapSvg.children[100].getAttribute('stroke'), 'rgb(204, 191, 179)');
 
-    // 5. Hovering a single map cell repaints ONLY that cell (1 read), not all 231 elements.
+    // 5. Hovering a single map cell repaints ONLY that cell (1 read), not all 231 elements,
+    //    and a full paint()/theme repaint while hovered does not leak its highlight to sibling cells (R12948-1).
     const hitCell = mapSvg.children[211];
+    const siblingHitCell = mapSvg.children[212];
     hitCell.hovered = true;
     env.root.dispatch('pointerover', hitCell);
     env.flush();
     assert.equal(env.getStyleReads(), 1, 'hovering one map cell should read only that 1 element');
     assert.equal(hitCell.getAttribute('stroke'), 'rgb(240, 192, 80)');
+    assert.equal(siblingHitCell.getAttribute('stroke'), 'rgba(0, 0, 0, 0)');
+
+    painter.paint();
+    assert.equal(hitCell.getAttribute('stroke'), 'rgb(240, 192, 80)', 'hovered cell keeps highlight across full repaint');
+    assert.equal(siblingHitCell.getAttribute('stroke'), 'rgba(0, 0, 0, 0)', 'sibling cell must not inherit hovered cell style from cache');
 
     env.resetStyleReads();
     hitCell.hovered = false;
@@ -359,13 +367,28 @@ test('svgPaint caches repeated map shapes, ignores geometry/no-op mutations, and
     assert.equal(env.getStyleReads(), 1, 'leaving one map cell should read only that 1 element');
     assert.equal(hitCell.getAttribute('stroke'), 'rgba(0, 0, 0, 0)');
 
-    // 6. Hovering an icon button repaints ONLY its icon SVG, not the map!
+    // 6. Hovering an icon button — even when the pointer hits the inner <path> — refreshes the icon SVG root,
+    //    and aria-pressed toggles on the button also refresh the icon SVG (R12948-2).
     env.resetStyleReads();
     iconBtn.hovered = true;
-    env.root.dispatch('pointerover', iconBtn);
+    env.root.dispatch('pointerover', iconPath);
     env.flush();
-    assert.equal(env.getStyleReads(), 2, 'hovering icon button should read only iconSvg + its path (2 reads)');
+    assert.equal(env.getStyleReads(), 2, 'hovering inner icon path should refresh enclosing iconSvg + path (2 reads)');
     assert.equal(iconSvg.getAttribute('stroke'), 'rgb(240, 192, 80)');
+
+    env.resetStyleReads();
+    iconBtn.hovered = false;
+    env.root.dispatch('pointerout', iconPath);
+    env.flush();
+    assert.equal(iconSvg.getAttribute('stroke'), 'rgb(220, 210, 190)');
+
+    env.resetStyleReads();
+    iconBtn.setAttribute('aria-pressed', 'true');
+    env.flush();
+    assert.equal(iconSvg.getAttribute('stroke'), 'rgb(240, 192, 80)', 'aria-pressed change refreshes button icon stroke');
+    iconBtn.setAttribute('aria-pressed', 'false');
+    env.flush();
+    assert.equal(iconSvg.getAttribute('stroke'), 'rgb(220, 210, 190)');
 
     // 7. Pointer moving over frame/log containers triggers 0 reads.
     env.resetStyleReads();

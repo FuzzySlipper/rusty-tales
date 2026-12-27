@@ -73,6 +73,10 @@ function affectsDescendantPaint(name) {
     || name === 'disabled'
     || name === 'hidden'
     || name === 'id'
+    || name === 'aria-pressed'
+    || name === 'aria-selected'
+    || name === 'aria-expanded'
+    || name === 'aria-current'
     || name.startsWith('data-');
 }
 
@@ -143,12 +147,34 @@ export function paintInlineSvg(root) {
   const styleCache = new Map();
   let themeVersion = 1;
 
+  // Elements currently hovered or focused, so full repaints never read or poison
+  // the shared static styleCache with transient :hover / :focus styles.
+  const activeInteractive = new WeakSet();
+
   // Dirty subtrees to paint on the next pass: element -> bypassCache boolean.
   const dirtySubtrees = new Map();
   let all = false;
   let scheduled = false;
   let rafId = null;
   let disposed = false;
+
+  const isElementInteractive = (el, svg) => {
+    for (let at = el; at && isElement(at) && at !== svg; at = at.parentElement ?? at.parentNode) {
+      if (activeInteractive.has(at)) {
+        return true;
+      }
+      if (typeof at.matches === 'function') {
+        try {
+          if (at.matches(':hover, :focus, :focus-visible')) {
+            return true;
+          }
+        } catch {
+          // Ignore unsupported pseudo-class selectors in minimal runtimes.
+        }
+      }
+    }
+    return false;
+  };
 
   const invalidateCache = () => {
     themeVersion++;
@@ -287,7 +313,8 @@ export function paintInlineSvg(root) {
 
       const inlineStyle = el.getAttribute('style');
       const elId = el.getAttribute('id');
-      const cacheable = !bypass && !isRoot && !elId && !inlineStyle;
+      const interactive = bypass || (!isRoot && isElementInteractive(el, svg));
+      const cacheable = !interactive && !isRoot && !elId && !inlineStyle;
       let cacheKey = null;
       let values = null;
 
@@ -569,17 +596,30 @@ export function paintInlineSvg(root) {
   });
 
   // :hover and :focus restyle without a DOM mutation; transitions end after one.
-  // Restrict to elements inside an SVG (repainting only that element's subtree) or
-  // interactive controls holding an icon SVG, so moving the pointer over page containers
-  // never triggers a map-wide repaint.
+  // Restrict to elements inside an SVG (repainting only that element's subtree, or
+  // the enclosing icon SVG when inside an interactive HTML control like a button)
+  // so moving the pointer over page containers never triggers a map-wide repaint.
   const onInteractive = (event) => {
     const target = event.target;
     if (!isElement(target)) {
       return;
     }
+    const entering = event.type === 'pointerover' || event.type === 'focusin';
+    const leaving = event.type === 'pointerout' || event.type === 'focusout';
+    if (entering) {
+      activeInteractive.add(target);
+    } else if (leaving) {
+      activeInteractive.delete(target);
+    }
+
     const inside = outermostSvg(target);
     if (inside) {
-      markSubtree(target, true);
+      const control = inside.closest?.('button, a, [role="button"]');
+      if (control) {
+        markSubtree(inside, true);
+      } else {
+        markSubtree(target, true);
+      }
       return;
     }
     const control = target.closest?.('button, a, [role="button"]');
