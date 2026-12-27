@@ -635,7 +635,7 @@ public sealed class PrefabRenderer : IDisposable
         }
 
         MaterialShader shader = grazingHi > 0f && foliageCardsShader is not null
-            ? new MaterialShader(foliageCardsShader(), new Vector4(grazingLo, grazingHi, grazingTexels, alphaCutoff))
+            ? new MaterialShader(foliageCardsShader(), new Vector4(grazingLo, grazingHi, grazingTexels, 0f))
             : default;
 
         return new MaterialRequest(

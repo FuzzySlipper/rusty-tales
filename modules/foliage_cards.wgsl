@@ -9,7 +9,7 @@
 //   x = fade start |N·V| (below this the card dissolves completely, e.g. 0.24)
 //   y = fade full  |N·V| (above this the card stays solid, e.g. 0.50; <= 0 disables dissolve)
 //   z = texels per card along U/V for the texel-locked 4x4 Bayer grid (e.g. 64.0)
-//   w = shadow caster alpha cutoff (<= 0 defaults to 0.5)
+//   w = unused
 
 #import rusty::types::{Surface, Caster}
 #import rusty::view::frame
@@ -50,20 +50,28 @@ fn shade(surface: Surface) -> vec4<f32> {
     if (hi > 0.0) {
         let dx = dpdx(surface.world_position);
         let dy = dpdy(surface.world_position);
-        let raw_n = cross(dx, dy);
-        if (dot(raw_n, raw_n) > 1e-12) {
-            let geom_n = normalize(raw_n);
-            let view_dir = normalize(frame.camera.xyz - surface.world_position);
-            let facing = abs(dot(geom_n, view_dir));
-            let keep = smoothstep(lo, hi, facing);
+        let dx_len_sq = dot(dx, dx);
+        let dy_len_sq = dot(dy, dy);
+        if (dx_len_sq > 0.0 && dy_len_sq > 0.0) {
+            // Normalize derivatives before crossing so degeneracy checks stay scale- and resolution-independent.
+            let raw_n = cross(dx * inverseSqrt(dx_len_sq), dy * inverseSqrt(dy_len_sq));
+            let raw_len_sq = dot(raw_n, raw_n);
+            let to_cam = frame.camera.xyz - surface.world_position;
+            let cam_len_sq = dot(to_cam, to_cam);
+            if (raw_len_sq > 1e-12 && cam_len_sq > 0.0) {
+                let geom_n = raw_n * inverseSqrt(raw_len_sq);
+                let view_dir = to_cam * inverseSqrt(cam_len_sq);
+                let facing = abs(dot(geom_n, view_dir));
+                let keep = smoothstep(lo, hi, facing);
 
-            if (keep < 0.999) {
-                let tp = vec2<u32>(
-                    u32(abs(floor(surface.uv.x * texels))),
-                    u32(abs(floor(surface.uv.y * texels)))
-                );
-                if (keep < bayer4(tp)) {
-                    discard;
+                if (keep < 0.999) {
+                    let tp = vec2<u32>(
+                        u32(abs(floor(surface.uv.x * texels))),
+                        u32(abs(floor(surface.uv.y * texels)))
+                    );
+                    if (keep < bayer4(tp)) {
+                        discard;
+                    }
                 }
             }
         }
@@ -73,8 +81,7 @@ fn shade(surface: Surface) -> vec4<f32> {
 }
 
 fn cast_shadow(caster: Caster) {
-    let cutoff = select(0.5, material.parameters[0].w, material.parameters[0].w > 0.0);
-    if (caster.alpha < cutoff) {
+    if (caster.alpha < 0.5) {
         discard;
     }
 }

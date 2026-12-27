@@ -239,7 +239,7 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
             Color tint = new(rgb.X, rgb.Y, rgb.Z, 1f);
             Color baseColor = texture.Value != 0 ? new Color(1, 1, 1, 1) : tint;
             MaterialShader shader = spec.GrazingFadeHigh > 0f
-                ? new MaterialShader(_art.FoliageCardsShader, new Vector4(spec.GrazingFadeLow, spec.GrazingFadeHigh, spec.GrazingTexels, spec.AlphaCutoff))
+                ? new MaterialShader(_art.FoliageCardsShader, new Vector4(spec.GrazingFadeLow, spec.GrazingFadeHigh, spec.GrazingTexels, 0f))
                 : default;
 
             return _engine.Graphics.CreateMaterial(new MaterialRequest(

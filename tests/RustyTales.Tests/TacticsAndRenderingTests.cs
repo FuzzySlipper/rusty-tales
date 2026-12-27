@@ -625,7 +625,7 @@ public sealed class TacticsAndRenderingTests
             Assert.Equal(0.015f, defaultReq.WindBend, 4);
             Assert.Equal(0.14f, defaultReq.WindFlutter, 4);
             Assert.NotEqual(default(MaterialShader), defaultReq.Shader);
-            Assert.Equal(new Vector4(MeshKitDomain.DefaultGrazingFadeLow, MeshKitDomain.DefaultGrazingFadeHigh, MeshKitDomain.DefaultGrazingTexels, 0.5f), defaultReq.Shader.Parameter0);
+            Assert.Equal(new Vector4(MeshKitDomain.DefaultGrazingFadeLow, MeshKitDomain.DefaultGrazingFadeHigh, MeshKitDomain.DefaultGrazingTexels, 0f), defaultReq.Shader.Parameter0);
             using Material createdDefault = engine.Graphics.CreateMaterial(defaultReq);
 
             using JsonDocument tunedDoc = JsonDocument.Parse("""
@@ -640,7 +640,8 @@ public sealed class TacticsAndRenderingTests
             MaterialRequest tunedReq = PrefabRenderer.BuildPrefabMaterialRequest(
                 tunedDoc.RootElement, white, default, default, () => shader);
             Assert.NotEqual(default(MaterialShader), tunedReq.Shader);
-            Assert.Equal(new Vector4(0.18f, 0.42f, 32f, 0.35f), tunedReq.Shader.Parameter0);
+            Assert.Equal(0.35f, tunedReq.AlphaCutoff, 4);
+            Assert.Equal(new Vector4(0.18f, 0.42f, 32f, 0f), tunedReq.Shader.Parameter0);
             using Material createdTuned = engine.Graphics.CreateMaterial(tunedReq);
 
             using JsonDocument optOutDoc = JsonDocument.Parse("""

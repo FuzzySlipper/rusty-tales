@@ -360,7 +360,7 @@ public sealed class PlaceMeshOverlay : IDisposable
 
         float alphaCutoff = Math.Clamp(def.AlphaCutoff, 0f, 1f);
         MaterialShader shader = def.GrazingFadeHigh > 0f
-            ? new MaterialShader(_art.FoliageCardsShader, new Vector4(def.GrazingFadeLow, def.GrazingFadeHigh, def.GrazingTexels, alphaCutoff))
+            ? new MaterialShader(_art.FoliageCardsShader, new Vector4(def.GrazingFadeLow, def.GrazingFadeHigh, def.GrazingTexels, 0f))
             : default;
 
         return _engine.Graphics.CreateMaterial(new MaterialRequest(
