@@ -45,6 +45,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
   let pendingView = null; // a projection that arrived mid-drag, shown after the drop
   let confirm = null; // { from, item }: a discard waiting for its confirmation
   let scrollTop = 0;
+  let slotScrollTops = [0, 0];
   let shownMember = null;
   let lastTap = null; // { from, at }: tiles re-render on every click, so a double click is two taps found here
   let inspected = null; // { place, item, isEquipped }: currently focused/selected item for comparison
@@ -312,11 +313,15 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     dollBox.classList.toggle('gb-doll-drawn', Boolean(who.figure));
     const worn = who.worn ?? [];
     const plain = (who.slots ?? []).length === 0;
+    const leftColumn = element('div', { class: 'gb-slot-column', 'data-slot-column': '0' }, ...slots.slice(0, half));
+    const rightColumn = element('div', { class: 'gb-slot-column', 'data-slot-column': '1' }, ...slots.slice(half));
+    leftColumn.addEventListener('scroll', () => { slotScrollTops[0] = leftColumn.scrollTop; });
+    rightColumn.addEventListener('scroll', () => { slotScrollTops[1] = rightColumn.scrollTop; });
     return element('div', { class: 'gb-inv-doll' },
       element('div', { class: dense ? 'gb-doll gb-doll-dense' : 'gb-doll' },
-        element('div', { class: 'gb-slot-column' }, ...slots.slice(0, half)),
+        leftColumn,
         dollBox,
-        element('div', { class: 'gb-slot-column' }, ...slots.slice(half))),
+        rightColumn),
       ...(plain || worn.length
         ? [element('h3', {}, plain ? 'Worn' : 'Also worn'),
           place({ class: 'gb-worn' }, `${member + 1}/worn`,
@@ -596,6 +601,11 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
     const prevSelStart = prevFocus === filterBar.searchInput ? filterBar.searchInput.selectionStart : null;
     const prevSelEnd = prevFocus === filterBar.searchInput ? filterBar.searchInput.selectionEnd : null;
 
+    const prevSlotCols = [...body.querySelectorAll('.gb-slot-column')];
+    for (let i = 0; i < prevSlotCols.length && i < slotScrollTops.length; i++) {
+      slotScrollTops[i] = prevSlotCols[i].scrollTop ?? slotScrollTops[i];
+    }
+
     node.hidden = false;
     if (member !== shownMember) {
       // A pick or a discard waiting for confirmation belongs to the member it was made on.
@@ -604,6 +614,7 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
       confirm = null;
       inspected = null;
       scrollTop = 0;
+      slotScrollTops = [0, 0];
     }
 
     const party = view.party;
@@ -615,6 +626,10 @@ export function createInventory(send, viewport, dragDrop = null, root = null) {
         ...(party.length > 1 ? [button('◀', step(-1), { 'aria-label': 'Previous member', 'data-focus-key': 'inventory:previous' }), ' ', button('▶', step(1), { 'aria-label': 'Next member', 'data-focus-key': 'inventory:next' }), ' '] : []),
         button('✕', () => show(null), { class: 'gb-close', 'aria-label': 'Close inventory', 'data-focus-key': 'inventory:close' })));
     body.replaceChildren(doll(view, member, who, enabled), stats(who), pack(view, member, who, enabled));
+    const nextSlotCols = [...body.querySelectorAll('.gb-slot-column')];
+    for (let i = 0; i < nextSlotCols.length && i < slotScrollTops.length; i++) {
+      nextSlotCols[i].scrollTop = slotScrollTops[i];
+    }
     if (picked) {
       markTargets(picked.item);
     }

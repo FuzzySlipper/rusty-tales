@@ -1279,9 +1279,9 @@ img.gb-picture { object-fit: contain; }
 .gb-inv-body h3 { margin: .42em 0 .18em; font-size: .74em; letter-spacing: .08em; text-transform: uppercase; color: var(--gb-accent); border-bottom: 1px solid color-mix(in srgb, var(--gb-border) 35%, transparent); padding-bottom: .12em; }
 .gb-inv-body h3 small { letter-spacing: 0; text-transform: none; color: var(--gb-muted); }
 .gb-inv-doll, .gb-inv-stats, .gb-inv-pack { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.gb-inv-doll { overflow-y: auto; overscroll-behavior: contain; }
-.gb-doll { flex: 1 0 auto; min-height: 9em; display: grid; grid-template-columns: auto minmax(4em, 1fr) auto; gap: .5em; align-items: stretch; }
-.gb-slot-column { display: flex; flex-direction: column; justify-content: safe center; gap: .5em; }
+/* Keep .gb-inv-doll and .gb-doll free of overflow so .gb-doll-box's 100vmax shadow paints the panel background behind stats and pack; scroll only the slot columns instead (#12986). */
+.gb-doll { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(4em, 1fr) auto; gap: .5em; align-items: stretch; }
+.gb-slot-column { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; justify-content: safe center; gap: .5em; }
 .gb-doll.gb-doll-dense { gap: .38em; }
 .gb-doll.gb-doll-dense .gb-slot-column { display: grid; grid-template-columns: repeat(2, auto); align-content: safe center; justify-items: center; gap: .34em .3em; }
 .gb-slot { display: flex; flex-direction: column; align-items: center; gap: .15em; }

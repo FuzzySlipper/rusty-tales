@@ -130,11 +130,19 @@ export function createDomShim({ rect = { width: 1440, height: 900 } } = {}) {
       if (name === 'value') this.value = String(value);
       if (name === 'title') this.title = String(value);
       if (name === 'tabindex') this.tabIndex = Number(value);
+      if (name.startsWith('data-')) {
+        const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[key] = String(value);
+      }
     }
     removeAttribute(name) {
       this.attributes.delete(name);
       if (name === 'disabled') this.disabled = false;
       if (name === 'hidden') this.hidden = false;
+      if (name.startsWith('data-')) {
+        const key = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        delete this.dataset[key];
+      }
     }
     getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
     hasAttribute(name) { return this.attributes.has(name); }
@@ -275,6 +283,7 @@ export function createDomShim({ rect = { width: 1440, height: 900 } } = {}) {
   globalThis.Element = MockNode;
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '', fontSize: '16px' });
 
   // A click as a browser delivers it: focus, then the event bubbles through the node's ancestors to the document.
   const userClick = (node) => {
