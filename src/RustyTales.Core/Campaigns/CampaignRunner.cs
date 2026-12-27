@@ -2609,6 +2609,10 @@ public sealed partial class CampaignRunner
     /// <summary>The voxels in <see cref="VoxelSession"/> changed, so ground navigation is out of date.</summary>
     public void VoxelsChanged() => Continuous.VoxelsChanged();
 
+    /// <summary>Changes whenever static collision geometry in the active spatial session changes (rebuilds, doors, place_mesh revisions, voxel edits; #12876).</summary>
+    public (int Rebuilds, int Doors, long Place, int Voxels) SpatialCollisionRevision =>
+        _continuous is null ? default : (_continuous.FullCollisionRebuildCount, _continuous.DoorResidencyUpdateCount, _continuous.CollisionVersion.Place, _continuous.VoxelChanges);
+
     /// <summary>The way ground navigation takes between two places of the current area, for the console.</summary>
     public (List<WorldPoint> Way, string Outcome, double WorstMilliseconds) Route(double fromX, double fromY, double toX, double toY, uint budget) =>
         Continuous.Route(

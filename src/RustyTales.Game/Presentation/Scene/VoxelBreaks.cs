@@ -135,6 +135,34 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>What falls moves in it, and so what a blast throws.</summary>
     public DynamicsWorld World => _world;
 
+    /// <summary>Total number of <c>BindWorldCollision</c> calls issued by this world (diagnostics &amp; tests, #12877).</summary>
+    internal int CollisionBindCount { get; private set; }
+
+    /// <summary>
+    /// Binds the loaded level's static voxel collision and runs one empty broadphase step during load so the first
+    /// charge/fall only pays incremental diff cost (#12877).
+    /// </summary>
+    public void WarmCollision()
+    {
+        if (!_collisionMoved)
+        {
+            return;
+        }
+
+        Timed("load.physics_bind", () =>
+        {
+            _engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(_world, _session));
+            return 0;
+        });
+        CollisionBindCount++;
+        _collisionMoved = false;
+        _stepsSinceBind = 0;
+        if (_falling.Count == 0)
+        {
+            Timed("load.physics_warm", () => _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, 1, ReadOnlyMemory<DynamicsAction>.Empty)));
+        }
+    }
+
     private int _nextLying;
 
     /// <summary>The pieces that are not voxels of the scene now, as a save keeps them.</summary>
@@ -552,6 +580,7 @@ internal sealed class VoxelBreaks : IDisposable
                 _engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(_world, _session));
                 return 0;
             });
+            CollisionBindCount++;
             _collisionMoved = false;
             _stepsSinceBind = 0;
         }

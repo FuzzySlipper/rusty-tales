@@ -219,6 +219,22 @@ internal sealed class VoxelCubeObjects : IDisposable
     /// <summary>Marks world collision as dirty so the next physics step rebinds it when owning the dynamics world.</summary>
     public void SceneChanged() => _collisionBound = false;
 
+    /// <summary>Binds owned world collision during area load and runs one empty broadphase step before bodies are added (#12877).</summary>
+    public void WarmCollision()
+    {
+        if (!_ownsWorld || _collisionBound)
+        {
+            return;
+        }
+
+        _engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(_world, _session));
+        _collisionBound = true;
+        if (_objects.Count == 0)
+        {
+            _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, 1, ReadOnlyMemory<DynamicsAction>.Empty));
+        }
+    }
+
     /// <summary>Draws all live cube object bodies in <paramref name="look"/>.</summary>
     public void Show(VoxelBodyPresentation look)
     {

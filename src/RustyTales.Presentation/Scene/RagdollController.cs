@@ -52,6 +52,7 @@ public sealed class RagdollController : IDisposable
     private readonly IEngineContext _engine;
     private DynamicsWorld? _world;
     private SpatialSession? _boundSession;
+    private bool _collisionDirty;
     private DynamicsBody? _fallbackFloor;
     private float _accumulator;
 
@@ -115,6 +116,12 @@ public sealed class RagdollController : IDisposable
     /// <summary>Number of live Engine severed figure pieces currently simulating.</summary>
     public int ActiveSeveredPartCount => _severed.Values.Sum(list => list.Count);
 
+    /// <summary>Whether the ragdoll physics world has been created (diagnostics &amp; tests, #12877).</summary>
+    public bool HasWorld => _world is not null;
+
+    /// <summary>Total number of <c>BindWorldCollision</c> calls issued by this controller (diagnostics &amp; tests, #12876/#12877).</summary>
+    public int CollisionBindCount { get; private set; }
+
     /// <summary>Whether any severed-part sequence for <paramref name="key"/> has not yet been spawned (#12001).</summary>
     public bool HasUnappliedSeveredParts(string key, IEnumerable<ulong> sequences)
     {
@@ -160,18 +167,77 @@ public sealed class RagdollController : IDisposable
     {
         if (_world is null)
         {
-            _boundSession = session;
+            if (!ReferenceEquals(session, _boundSession))
+            {
+                _boundSession = session;
+                _collisionDirty = true;
+            }
+
             return;
         }
 
-        if (ReferenceEquals(session, _boundSession) && (session is not null || _fallbackFloor is not null))
+        if (!ReferenceEquals(session, _boundSession))
         {
+            _boundSession = session;
+            _collisionDirty = true;
+            ApplyCollisionBinding();
             return;
         }
 
-        _boundSession = session;
-        ApplyCollisionBinding();
+        if (_collisionDirty && (_ragdolls.Count > 0 || _severed.Count > 0))
+        {
+            ApplyCollisionBinding();
+            return;
+        }
+
+        if (session is null && _fallbackFloor is null)
+        {
+            ApplyCollisionBinding();
+        }
     }
+
+    /// <summary>
+    /// Pre-creates the ragdoll physics world on level load, binds <paramref name="session"/>, and runs one empty
+    /// broadphase step so the first death/blast only pays incremental diff cost (#12877).
+    /// </summary>
+    public void WarmCollision(SpatialSession? session)
+    {
+        if (session is null)
+        {
+            BindCollision(null);
+            return;
+        }
+
+        bool sameSession = ReferenceEquals(session, _boundSession);
+        _boundSession = session;
+        if (_world is null)
+        {
+            _collisionDirty = true;
+            DynamicsWorld world = EnsureWorld();
+            if (_ragdolls.Count == 0 && _severed.Count == 0)
+            {
+                _engine.Dynamics.Step(new DynamicsStepRequest(world, FixedStepSeconds, 1, ReadOnlyMemory<DynamicsAction>.Empty));
+            }
+
+            return;
+        }
+
+        if (!sameSession || _collisionDirty)
+        {
+            _collisionDirty = true;
+            ApplyCollisionBinding();
+            if (_ragdolls.Count == 0 && _severed.Count == 0)
+            {
+                _engine.Dynamics.Step(new DynamicsStepRequest(_world, FixedStepSeconds, 1, ReadOnlyMemory<DynamicsAction>.Empty));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Marks the currently bound <see cref="SpatialSession"/> collision as changed (for example after voxel edits,
+    /// blasts, or falling rubble) so the ragdoll world incrementally rebinds before the next spawn or step (#12876).
+    /// </summary>
+    public void MarkCollisionDirty() => _collisionDirty = true;
 
     /// <summary>Ensures <paramref name="key"/>'s figure matches <paramref name="desired"/> (or ends its ragdoll when null).</summary>
     public void SyncRagdoll(string key, IFigure figure, RagdollDesiredSpec? desired)
@@ -299,6 +365,11 @@ public sealed class RagdollController : IDisposable
             return;
         }
 
+        if (_collisionDirty)
+        {
+            ApplyCollisionBinding();
+        }
+
         float clamped = MathF.Min(deltaSeconds, MaxFrameSeconds);
         _accumulator += clamped;
         uint steps = (uint)MathF.Floor(_accumulator / FixedStepSeconds);
@@ -355,6 +426,7 @@ public sealed class RagdollController : IDisposable
         _world?.Dispose();
         _world = null;
         _boundSession = null;
+        _collisionDirty = false;
         _accumulator = 0f;
     }
 
@@ -364,10 +436,16 @@ public sealed class RagdollController : IDisposable
     {
         if (_world is not null)
         {
+            if (_collisionDirty)
+            {
+                ApplyCollisionBinding();
+            }
+
             return _world;
         }
 
         _world = _engine.Dynamics.CreateWorld(new DynamicsWorldConfig(new Vector3(0f, -9.81f, 0f)));
+        _collisionDirty = true;
         ApplyCollisionBinding();
         return _world;
     }
@@ -379,11 +457,13 @@ public sealed class RagdollController : IDisposable
             return;
         }
 
+        _collisionDirty = false;
         if (_boundSession is not null)
         {
             _fallbackFloor?.Dispose();
             _fallbackFloor = null;
             _engine.Dynamics.BindWorldCollision(new DynamicsWorldCollisionBindingRequest(_world, _boundSession));
+            CollisionBindCount++;
             return;
         }
 

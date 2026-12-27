@@ -44,6 +44,9 @@ public interface IAreaRenderer : IDisposable
     /// <summary>Optional Engine <see cref="SpatialSession"/> holding this area's static collision geometry (for example voxels), bound to physics ragdolls when present.</summary>
     SpatialSession? CollisionSession => null;
 
+    /// <summary>Monotonic revision incremented whenever <see cref="CollisionSession"/> geometry changes (edits, blasts, falls, sculpts) so consumers can rebind physics collision incrementally (#12876).</summary>
+    ulong CollisionRevision => 0;
+
     /// <summary>Takes everything it shows out of use: another kind draws the area now, or no area shows.</summary>
     void Leave();
 

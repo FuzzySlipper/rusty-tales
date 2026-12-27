@@ -241,6 +241,7 @@ internal sealed class SceneView : IDisposable
     private bool _leaderTweenPending;
     private readonly TacticalFigures _tactical;
     private readonly RagdollController _ragdolls;
+    private (SpatialSession? Session, ulong RendererRevision, int WorldRebuilds, int WorldDoors, long WorldPlace, int WorldVoxels) _ragdollCollisionKey;
     private readonly FormationViewFigures _formationView;
 
     /// <summary>How many appearances and joint attachments the scene published before the tactics bodies', so they can be emitted again alone.</summary>
@@ -410,6 +411,8 @@ internal sealed class SceneView : IDisposable
     internal TacticalFigures Tactical => _tactical;
 
     internal RagdollController Ragdolls => _ragdolls;
+
+    internal IAreaRenderer? AreaRendererForTests => _areaRenderer;
 
     internal ImpactSounds Sounds => _sounds;
 
@@ -966,6 +969,7 @@ internal sealed class SceneView : IDisposable
             _fx.Clear();
             _prefabs.Clear();
             _ragdolls.Clear();
+            _ragdollCollisionKey = default;
             RetireAreaFigures();
 
             // A renderer may keep its own retained presentation (a voxel scene), which shows until it leaves.
@@ -1233,6 +1237,7 @@ internal sealed class SceneView : IDisposable
                 }
 
                 _areaRenderer?.Step((float)_admittedSeconds);
+                SyncRagdollCollision(_activeSession?.Runner, warmOnNewSession: false);
                 _ragdolls.Step((float)_admittedSeconds);
                 if (!_showingOverhead)
                 {
@@ -2356,15 +2361,44 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
+    private void SyncRagdollCollision(CampaignRunner? runner, bool warmOnNewSession)
     {
         SpatialSession? collisionSession = _areaRenderer?.CollisionSession;
-        if (collisionSession is null && runner.ActiveCollisionSession(runner.State.Area) is ISpatialSession activeSpatial)
+        if (collisionSession is null && runner is not null && runner.ActiveCollisionSession(runner.State.Area) is ISpatialSession activeSpatial)
         {
             collisionSession = RustyTales.Presentation.Spatial.EngineSpatialBackend.NativeSessionOf(activeSpatial);
         }
 
-        _ragdolls.BindCollision(collisionSession);
+        ulong rendererRev = _areaRenderer?.CollisionRevision ?? 0;
+        (int rebuilds, int doors, long place, int voxels) = runner is not null
+            ? runner.SpatialCollisionRevision
+            : (0, 0, 0L, 0);
+        var key = (collisionSession, rendererRev, rebuilds, doors, place, voxels);
+        if (!ReferenceEquals(collisionSession, _ragdollCollisionKey.Session))
+        {
+            _ragdollCollisionKey = key;
+            if (warmOnNewSession && collisionSession is not null)
+            {
+                _ragdolls.WarmCollision(collisionSession);
+            }
+            else
+            {
+                _ragdolls.BindCollision(collisionSession);
+            }
+
+            return;
+        }
+
+        if (key != _ragdollCollisionKey)
+        {
+            _ragdollCollisionKey = key;
+            _ragdolls.MarkCollisionDirty();
+        }
+    }
+
+    private void SyncAreaRagdolls(CampaignRunner runner, bool leaderWasEvaluatedInWorld)
+    {
+        SyncRagdollCollision(runner, warmOnNewSession: true);
         _tactical.SyncRagdolls(runner, runner.State.Area.QualifiedId);
 
         if (_partyLeader is not null && _partyLeaderPhysicsKey is string leaderKey && _partyLeader.AnimationInstance is not null)

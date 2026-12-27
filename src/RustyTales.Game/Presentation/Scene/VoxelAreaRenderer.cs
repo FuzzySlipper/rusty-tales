@@ -177,6 +177,11 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
     public SpatialSession? CollisionSession => _session;
 
+    public ulong CollisionRevision { get; private set; }
+
+    /// <summary>Total <c>BindWorldCollision</c> calls issued by <see cref="VoxelBreaks"/> (diagnostics &amp; tests, #12877).</summary>
+    internal int BreaksCollisionBindCount => _breaks?.CollisionBindCount ?? 0;
+
     /// <summary>Number of static voxel rebuilds performed for the current area (diagnostics &amp; tests).</summary>
     public int StaticVoxelBuildCount { get; private set; }
 
@@ -328,6 +333,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         StepFlows(seconds);
         if (_breaks?.Step(seconds, hasExternalBodies: _cubeObjects is { BodyCount: > 0 }) == true)
         {
+            CollisionRevision++;
             _runner!.VoxelsChanged();
             _engine.VoxelScenePresentation.RefreshScene(_scene!);
         }
@@ -773,6 +779,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _voxelDensityRevision = features.VoxelDensityRevision;
+        _breaks?.WarmCollision();
         _cubeObjects?.Dispose();
         _cubeObjects = null;
         SyncCubeObjects(ctx, initialLoad: true);
@@ -783,6 +790,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         BindLeaves(ctx);
         SyncSceneMaterials();
+        CollisionRevision++;
     }
 
     private void SyncCubeObjects(GameAreaContext ctx, bool initialLoad)
@@ -801,17 +809,21 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             return;
         }
 
-        _cubeObjects ??= new VoxelCubeObjects(
-            _engine,
-            _session,
-            _breaks?.World,
-            _art,
-            _cubeLampIds,
-            _voxels,
-            _surfaceSet,
-            Slot,
-            NameOf,
-            SlotMatters);
+        if (_cubeObjects is null)
+        {
+            _cubeObjects = new VoxelCubeObjects(
+                _engine,
+                _session,
+                _breaks?.World,
+                _art,
+                _cubeLampIds,
+                _voxels,
+                _surfaceSet,
+                Slot,
+                NameOf,
+                SlotMatters);
+            _cubeObjects.WarmCollision();
+        }
         features.KeepFallenPieces = KeepPieces;
         _cubeObjects.Sync(ctx.Rules, ctx.Set, ctx.Runner, ctx.Area, initialLoad);
         if (_slots.Count != _boundSlots || (_cubeObjects.Count > 0 && _bodies is null))
@@ -969,6 +981,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _hasAppliedDensityEdits = true;
+        CollisionRevision++;
     }
 
     /// <summary>The walls bodies meet: the <paramref name="plain"/> ones, with what play has <paramref name="changed"/> of those <paramref name="shown"/>.</summary>
@@ -1028,6 +1041,10 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         if (edits.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(session, edits.ToArray()));
+            if (ReferenceEquals(session, _session))
+            {
+                CollisionRevision++;
+            }
         }
     }
 
@@ -1285,6 +1302,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             }
 
             _engine.Voxel.ApplyEdits(tx);
+            CollisionRevision++;
             _cubeObjects?.SceneChanged();
             Follow(moved);
             IncrementalVoxelEditCount++;

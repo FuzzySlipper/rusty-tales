@@ -296,4 +296,231 @@ public sealed class RagdollAndSeveredPartsTests
             }
         }
     }
+
+    [Fact]
+    public void PhysicsWorldsWarmBindOnLoad_AndRagdollFliesThroughNewlyBlownVoxelHole()
+    {
+        // Covers #12877 (both VoxelBreaks and RagdollController pre-bind & warm-step collision on area load with zero
+        // redundant binds when unchanged) and #12876 (ragdoll thrown at a hole blown in a voxel wall passes through it).
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "ragvox-art",
+            """{ "format": 1, "id": "ragvox-art", "kind": "assets", "version": "0.1.0", "title": "RagVox Art", "requires": [], "provenance": "Test fixture." }""",
+            ("art.json", """
+            [
+              { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "stone_tex", "density": 1800 } } },
+              {
+                "type": "asset",
+                "id": "bot_model",
+                "media": "model",
+                "file": "models/sentinel.glb",
+                "figure": {
+                  "kind": "rigged_glb",
+                  "height": 0.9,
+                  "parts": { "torso": "spine" },
+                  "ragdoll": { "preset": "auto", "friction": 0.4, "restitution": 0.05 },
+                  "clips": { "idle": { "clip": "idle", "loop": true } }
+                }
+              }
+            ]
+            """));
+        File.WriteAllBytes(Path.Combine(artDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        Directory.CreateDirectory(Path.Combine(artDir, "models"));
+        File.Copy(SentinelGlb, Path.Combine(artDir, "models", "sentinel.glb"));
+
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "ragvox-rules",
+            """{ "format": 1, "id": "ragvox-rules", "kind": "ruleset", "version": "0.1.0", "title": "RagVox Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "currency", "id": "coin", "name": "Coin" },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "character", "id": "sentinel", "name": "Sentinel", "vitals": { "tracks": { "hp": 10 } }, "combat": { "xp": 10 } },
+              { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 },
+              { "type": "body", "id": "bot_body", "name": "Sentinel", "faction": "enemy", "step_ms": 400 }
+            ]
+            """));
+
+        string campDir = WriteModuleFiles(
+            scratch,
+            "ragvox-camp",
+            """
+            {
+              "format": 1,
+              "id": "ragvox-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Ragdoll Wall Breach",
+              "requires": [
+                { "id": "ragvox-rules", "version": "^0.1.0" },
+                { "id": "ragvox-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/rag.ts"] },
+              "provenance": "Test fixture."
+            }
+            """,
+            ("campaign.json", """
+            [
+              { "type": "figure", "id": "bot_fig", "body": "ragvox-rules:bot_body", "sprite": "ragvox-art:bot_model" },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "ragvox-rules:std", "levels": [{ "class": "ragvox-rules:hero", "gain": 20 }], "experience": 0 } },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Wall Breach Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "bunker", "entry": "start" },
+                "starting_party": ["vance"]
+              },
+              {
+                "type": "area",
+                "id": "bunker",
+                "name": "Bunker",
+                "renderer": "voxels",
+                "clock": { "mode": "real_time" },
+                "continuous": { "body_radius": 0.25, "body_height": 1.0, "eye_height": 0.8, "walk_speed": 4 },
+                "voxels": {
+                  "surfaces": "ragvox-art:set", "walls": "stone", "floors": "stone", "ceilings": "stone",
+                  "resolution": 8, "ceiling": 12, "cell_size": 2, "eye_height": 1.0, "breakable": true
+                },
+                "map": [
+                  "+--+--+--+--+",
+                  "|     |     |",
+                  "+  +  +  +  +",
+                  "|     |     |",
+                  "+  +  +  +  +",
+                  "|     |     |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 1], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "bunker_tactics",
+                "area": "bunker",
+                "factions": { "party": { "hostile_to": ["enemy"] }, "enemy": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "ragvox-rules:party_body", "party": true },
+                  { "id": "bot_1", "body": "ragvox-rules:bot_body", "pos": [1.55, 1.5, 0], "facing": "east", "members": [{ "character": "ragvox-rules:sentinel" }] },
+                  { "id": "bot_2", "body": "ragvox-rules:bot_body", "pos": [1.55, 1.5, 0], "facing": "east", "members": [{ "character": "ragvox-rules:sentinel" }] }
+                ]
+              }
+            ]
+            """),
+            ("scripts/rag.ts", """
+            command("throw-1", function () {
+              op({ op: "ragdoll_figure", target: "body:bot_1", mode: "limp", impulse: { vector: [160, 0, 20] } });
+            });
+            command("throw-2", function () {
+              op({ op: "ragdoll_figure", target: "body:bot_2", mode: "limp", impulse: { vector: [160, 0, 20] } });
+            });
+            command("blow-hole", function () {
+              op({ op: "carve_voxels", pos: { x: 2.0, y: 1.5, z: 0.65 }, radius_voxels: 5.5 });
+            });
+            """));
+
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", scratch.Root);
+        Assert.True(valCode == 0, valOut);
+
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        GameSession? session = null;
+        SceneView? view = null;
+        string bot1Key = "";
+        string bot2Key = "";
+
+        try
+        {
+            // Frame 1: load bunker -> BOTH VoxelBreaks and RagdollController warm-bind collision on load (#12877).
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                session = new GameSession(library);
+                TalesDebugModule debug = new(session, engine, () => { });
+                Assert.True(debug.Start("ragvox-camp", "11").Succeeded);
+
+                string areaId = session.Runner!.State.Area.QualifiedId;
+                bot1Key = PresentationCues.BodyFigureKey(areaId, "bot_1");
+                bot2Key = PresentationCues.BodyFigureKey(areaId, "bot_2");
+
+                view = new SceneView(engine, library);
+                view.Show(session);
+                view.Tick();
+
+                VoxelAreaRenderer voxelRenderer = Assert.IsType<VoxelAreaRenderer>(view.AreaRendererForTests);
+                Assert.True(view.Ragdolls.HasWorld, "Expected RagdollController to pre-create physics world on load (#12877).");
+                Assert.Equal(1, view.Ragdolls.CollisionBindCount);
+                Assert.Equal(1, voxelRenderer.BreaksCollisionBindCount);
+
+                // Stepping/showing again with no edits must NOT issue redundant BindWorldCollision calls.
+                view.Show(session);
+                view.Tick();
+                Assert.Equal(1, view.Ragdolls.CollisionBindCount);
+                Assert.Equal(1, voxelRenderer.BreaksCollisionBindCount);
+            });
+
+            // Frame 2: throw bot_1 against the INTACT wall at x = 2.0 -> wall stops it; then blow a hole in the wall
+            // and throw bot_2 at the exact same spot -> RagdollController rebinds and bot_2 flies THROUGH the hole (#12876)!
+            host.Call(engine =>
+            {
+                // 1. Throw bot_1 into the intact wall at x = 2.0.
+                session!.Execute(engine, "throw-1");
+                view!.Show(session);
+                for (int i = 0; i < 20; i++)
+                {
+                    view.Ragdolls.Step(0.05f);
+                }
+
+                Assert.True(view.Ragdolls.TryReadRagdoll(bot1Key, out DynamicsRagdollResult blocked));
+                float maxBlockedX = 0f;
+                foreach (Transform bone in blocked.Bones.Span)
+                {
+                    maxBlockedX = MathF.Max(maxBlockedX, bone.Translation.X);
+                }
+
+                Assert.True(maxBlockedX < 2.05f, $"Expected intact wall at x=2.0 to stop bot_1 (maxX={maxBlockedX:F2}).");
+
+                // 2. Blow a hole through the wall at x = 2.0, y = 1.5, z = 0.65.
+                int bindsBeforeBlast = view.Ragdolls.CollisionBindCount;
+                session.Execute(engine, "blow-hole");
+                view.Show(session);
+                view.Advance(1, 1, 1.0 / 60.0, 1.0 / 60.0);
+                view.Tick();
+                Assert.True(view.Ragdolls.CollisionBindCount > bindsBeforeBlast, "Expected RagdollController to rebind collision after voxel hole edit (#12876).");
+
+                // 3. Throw bot_2 directly through the newly blown hole!
+                session.Execute(engine, "throw-2");
+                view.Show(session);
+                for (int i = 0; i < 25; i++)
+                {
+                    view.Ragdolls.Step(0.05f);
+                }
+
+                Assert.True(view.Ragdolls.TryReadRagdoll(bot2Key, out DynamicsRagdollResult through));
+                float maxThroughX = 0f;
+                foreach (Transform bone in through.Bones.Span)
+                {
+                    maxThroughX = MathF.Max(maxThroughX, bone.Translation.X);
+                }
+
+                Assert.True(maxThroughX > 2.25f, $"Expected bot_2 ragdoll thrown at blown wall hole to pass through x=2.0 (maxX={maxThroughX:F2}).");
+            });
+        }
+        finally
+        {
+            if (view is not null)
+            {
+                host.Call(_ => view.Dispose());
+            }
+        }
+    }
 }

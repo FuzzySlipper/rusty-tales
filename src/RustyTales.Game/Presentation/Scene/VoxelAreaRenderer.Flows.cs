@@ -168,6 +168,7 @@ public sealed partial class VoxelAreaRenderer
         long started = Stopwatch.GetTimestamp();
         if (_breaks?.Burn(changes) == true)
         {
+            CollisionRevision++;
             _runner!.VoxelsChanged();
         }
 
@@ -185,6 +186,7 @@ public sealed partial class VoxelAreaRenderer
                 DebrisMatters = SlotMatters.Table.Debris,
                 DebrisHits = hits,
             });
+            CollisionRevision++;
             _cubeObjects?.SceneChanged();
             VoxelAddress[] gone = [.. edits.Where(edit => edit.Kind == VoxelEditKind.Clear).Select(edit => edit.Address)];
             Follow(gone);
@@ -241,12 +243,14 @@ public sealed partial class VoxelAreaRenderer
         if (stood.Count > 0)
         {
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, stood.ToArray()));
+            CollisionRevision++;
             TellDoors(ctx);
         }
 
         SoundCut(lumps.SelectMany(lump => lump.Voxels.Select(at => (at, lump.Slot))));
         _flows!.Blasts!.Shatter(CollectionsMarshal.AsSpan(gone));
         List<VoxelLump> dustLumps = _breaks.Throw(lumps);
+        CollisionRevision++;
         if (dustLumps.Count > 0)
         {
             List<VoxelEdit> dustEdits = [];
@@ -356,6 +360,7 @@ public sealed partial class VoxelAreaRenderer
         }
 
         _breaks.Cut(cleared, apart);
+        CollisionRevision++;
         VoxelKitDomain.PutOut(_runner!, _shown!.Area);
         _runner!.VoxelsChanged();
         TellBrokenProps(_shown, _touched);
