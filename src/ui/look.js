@@ -402,6 +402,7 @@ export const BASE_LOOK = `
   grid-area: status;
   align-self: end;
   justify-self: end;
+  z-index: 7;
   width: fit-content;
   max-width: 100%;
   padding: .18em .45em;
@@ -630,7 +631,7 @@ export const BASE_LOOK = `
   inset: -2px;
   pointer-events: none;
   user-select: none;
-  z-index: 4;
+  z-index: 3;
   background-position: center;
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -1449,10 +1450,11 @@ img.gb-picture { object-fit: contain; }
 .gb-bar i { display: block; height: 100%; }
 
 /* Map, or foes in combat */
-.gb-map { flex: 1; min-height: 4em; }
+.gb-map { flex: 1; min-height: 4em; overflow: hidden; }
 .gb-frame[data-screen="combat"][data-arrangement="standard"] .gb-map { min-height: 10em; }
-.gb-map-wrap { flex: 1; min-height: 0; padding: .45em; display: grid; place-items: center; overflow: hidden; }
-.gb-map-svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
+.gb-map-wrap { position: relative; z-index: 1; flex: 1; min-height: 0; padding: .45em; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.gb-map-wrap[data-expandable="true"] { cursor: pointer; }
+.gb-map-svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0; display: block; }
 .gb-map-cell { fill: color-mix(in srgb, var(--gb-text) 12%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-border) 32%, transparent); stroke-width: .75; }
 .gb-map-cell.gb-map-explored { fill: color-mix(in srgb, var(--gb-text) 3.5%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-border) 14%, transparent); }
 .gb-map-cell.gb-map-occupied { fill: color-mix(in srgb, var(--gb-text) 16%, var(--gb-inset)); }
@@ -1464,14 +1466,17 @@ img.gb-picture { object-fit: contain; }
 .gb-map-player { fill: var(--gb-accent); stroke: var(--gb-inset); stroke-width: 1; }
 .gb-map-pit { fill: #07070c; stroke: #6b6b84; stroke-width: 1.2; }
 .gb-map-pit-x { stroke: #4e4e66; stroke-width: 1; }
-.gb-map-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.4em; }
-.gb-map-expand-btn { background: transparent; border: 1px solid var(--gb-border); color: var(--gb-ink); font-size: 0.78em; line-height: 1; padding: 2px 5px; border-radius: 3px; cursor: pointer; }
-.gb-map-expand-btn:hover { border-color: var(--gb-accent); color: var(--gb-accent); }
+.gb-map-heading { position: relative; z-index: 5; background: var(--gb-background); display: flex; align-items: center; justify-content: space-between; gap: 0.35em; }
+.gb-map-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-map-tools { display: inline-flex; align-items: center; gap: 0.2em; flex: none; }
+.gb-map-expand-btn, .gb-map-zoom-btn { background: transparent; border: 1px solid var(--gb-border); color: var(--gb-text); font-size: 0.78em; line-height: 1; padding: 2px 5px; border-radius: 3px; cursor: pointer; box-shadow: none; }
+.gb-map-zoom-readout { font-family: var(--gb-mono-font); font-variant-numeric: tabular-nums; }
+.gb-map-expand-btn:hover:not(:disabled), .gb-map-zoom-btn:hover:not(:disabled) { border-color: var(--gb-accent); color: var(--gb-accent); }
 .gb-radar-bg { fill: #0c1218; stroke: var(--gb-border); stroke-width: 1.5; }
 .gb-radar-ring { fill: none; stroke: rgba(210, 224, 238, 0.16); stroke-width: 1; stroke-dasharray: 2 3; }
 .gb-radar-axis { stroke: rgba(210, 224, 238, 0.12); stroke-width: 1; }
 .gb-radar-explored { fill: rgba(164, 184, 198, 0.24); }
-.gb-radar-cardinal { fill: rgba(215, 225, 235, 0.75); font-size: 9px; font-weight: 700; font-family: var(--gb-font-mono, monospace); }
+.gb-radar-cardinal { fill: rgba(232, 240, 248, 0.92); font-size: 9px; font-weight: 700; font-family: var(--gb-mono-font, monospace); pointer-events: none; }
 .gb-radar-north { fill: var(--gb-accent, #f0c050); }
 .gb-radar-landmark { fill: #f0c96a; stroke: #1a1204; stroke-width: 1; }
 .gb-radar-landmark-portal, .gb-radar-landmark-exit { fill: #6ad7ff; }
@@ -1481,9 +1486,13 @@ img.gb-picture { object-fit: contain; }
 .gb-radar-actor-neutral { fill: #f0c850; }
 .gb-radar-actor-hostile { fill: #f24e4e; }
 .gb-radar-party { fill: #ffffff; stroke: #0a1420; stroke-width: 1.1; }
-.gb-radar-label { fill: rgba(235, 240, 245, 0.88); font-size: 8.5px; font-family: var(--gb-font-sans, sans-serif); pointer-events: none; }
-.gb-map-drawer-wrap { display: flex; justify-content: center; padding: 0.4em 0; }
-.gb-map-drawer-svg { width: min(100%, 420px); height: auto; max-height: 55vh; }
+.gb-radar-label-bg { fill: rgba(8, 12, 18, 0.78); pointer-events: none; }
+.gb-radar-label { fill: rgba(242, 246, 250, 0.96); font-size: 8.5px; font-family: var(--gb-font, sans-serif); pointer-events: none; }
+.gb-map-drawer-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4em; margin-bottom: 0.45em; }
+.gb-map-drawer-controls { display: inline-flex; align-items: center; gap: 0.3em; }
+.gb-map-drawer-hint { font-size: 0.8em; }
+.gb-map-drawer-wrap { position: relative; display: flex; justify-content: center; align-items: center; padding: 0.4em; overflow: hidden; background: color-mix(in srgb, var(--gb-inset) 65%, transparent); border: 1px solid color-mix(in srgb, var(--gb-border) 50%, transparent); border-radius: 4px; }
+.gb-map-drawer-svg { width: min(100%, 620px); height: min(58vh, 520px); max-height: 58vh; }
 .gb-map-plate { fill: none; stroke: #a8a496; stroke-width: 1.1; stroke-dasharray: 2 1.5; }
 .gb-map-plate-pressed { fill: rgba(235, 178, 66, 0.35); stroke: #f2be54; stroke-dasharray: none; }
 .gb-map-floor-item { fill: #f7c948; stroke: #3a2604; stroke-width: .8; }
@@ -1499,7 +1508,7 @@ img.gb-picture { object-fit: contain; }
 .gb-map-cell-hit { fill: transparent; stroke: transparent; stroke-width: 1.4; cursor: pointer; outline: none; }
 .gb-map-cell-hit:hover, .gb-map-cell-hit:focus-visible { fill: rgba(230, 180, 80, 0.14); stroke: var(--gb-accent); }
 .gb-map-tooltip {
-  position: fixed; z-index: 30; pointer-events: none;
+  position: absolute; z-index: 60; pointer-events: none;
   min-width: 13.5em; max-width: 20em;
   background: color-mix(in srgb, var(--gb-inset) 94%, var(--gb-background));
   border: 1.5px solid var(--gb-accent);

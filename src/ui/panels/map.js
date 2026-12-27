@@ -3,6 +3,49 @@ import { bar } from './members.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+export const MIN_MAP_ZOOM = 0.5;
+export const MAX_MAP_ZOOM = 4;
+const ZOOM_STEP = 1.25;
+
+/** Clamps a map zoom multiplier to [MIN_MAP_ZOOM, MAX_MAP_ZOOM], snapping near 1.0 to exact 1. */
+export function clampMapZoom(zoom) {
+  const n = Number(zoom);
+  if (!Number.isFinite(n) || n <= 0) {
+    return 1;
+  }
+  const clamped = Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, n));
+  return Math.abs(clamped - 1) < 0.06 ? 1 : Number(clamped.toFixed(3));
+}
+
+/** Steps a map zoom multiplier up (direction > 0) or down (direction < 0). */
+export function stepMapZoom(zoom, direction) {
+  const base = clampMapZoom(zoom);
+  if (!direction) {
+    return base;
+  }
+  const next = direction > 0 ? base * ZOOM_STEP : base / ZOOM_STEP;
+  return clampMapZoom(next);
+}
+
+function computeZoomViewBox(width, height, centerX, centerY, zoom) {
+  const z = clampMapZoom(zoom);
+  if (z === 1) {
+    return `0 0 ${width} ${height}`;
+  }
+  const vw = width / z;
+  const vh = height / z;
+  let vx;
+  let vy;
+  if (z > 1) {
+    vx = Math.max(0, Math.min(width - vw, centerX - vw / 2));
+    vy = Math.max(0, Math.min(height - vh, centerY - vh / 2));
+  } else {
+    vx = (width - vw) / 2;
+    vy = (height - vh) / 2;
+  }
+  return `${vx.toFixed(1)} ${vy.toFixed(1)} ${vw.toFixed(1)} ${vh.toFixed(1)}`;
+}
+
 function svgElement(tag, attrs = {}, ...children) {
   const node = document.createElementNS(SVG_NS, tag);
   for (const [name, value] of Object.entries(attrs)) {
@@ -255,7 +298,7 @@ function renderOverflowBadge(box, overflow) {
  * into a vector SVG minimap with dynamically scaled character icons and
  * interactive hit targets for visible occupied squares.
  */
-function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, onHoverCell, onLeaveCell) {
+export function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, onHoverCell, onLeaveCell, options = {}) {
   const lines = (ascii ?? '').split('\n').filter((line) => line.length > 0);
   if (lines.length < 3 || lines.length % 2 === 0 || (lines[0].length - 1) % 3 !== 0) {
     svg.replaceChildren();
@@ -268,7 +311,9 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
   const pad = 8;
   const width = cols * cell + pad * 2;
   const height = rows * cell + pad * 2;
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  const zoom = clampMapZoom(options.zoom ?? 1);
+  let playerX = width / 2;
+  let playerY = height / 2;
 
   const originX = typeof mapFog?.originX === 'number' ? mapFog.originX : 0;
   const originY = typeof mapFog?.originY === 'number' ? mapFog.originY : 0;
@@ -349,10 +394,10 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
           role: 'button',
           'aria-label': `Square ${worldX}, ${worldY}: ${names}`,
         });
-        hit.addEventListener('pointerenter', () => onHoverCell(worldX, worldY, occupants, hit));
-        hit.addEventListener('focus', () => onHoverCell(worldX, worldY, occupants, hit));
-        hit.addEventListener('pointerleave', () => onLeaveCell(worldX, worldY));
-        hit.addEventListener('blur', () => onLeaveCell(worldX, worldY));
+        hit.addEventListener('pointerenter', () => onHoverCell?.(worldX, worldY, occupants, hit));
+        hit.addEventListener('focus', () => onHoverCell?.(worldX, worldY, occupants, hit));
+        hit.addEventListener('pointerleave', () => onLeaveCell?.(worldX, worldY));
+        hit.addEventListener('blur', () => onLeaveCell?.(worldX, worldY));
         hitTargets.push(hit);
       }
 
@@ -360,6 +405,8 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
         const angle = interior === '^^' ? 0 : interior === '>>' ? 90 : interior === 'vv' ? 180 : 270;
         const mx = cx + cell / 2;
         const my = cy + cell / 2;
+        playerX = mx;
+        playerY = my;
         markers.push(svgElement('polygon', {
           points: `${mx},${my - 6.5} ${mx + 5.5},${my + 5.5} ${mx},${my + 2.5} ${mx - 5.5},${my + 5.5}`,
           transform: angle === 0 ? undefined : `rotate(${angle} ${mx} ${my})`,
@@ -501,6 +548,9 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, pits, plates, floorItems, 
     }
   }
 
+  svg.setAttribute('viewBox', computeZoomViewBox(width, height, playerX, playerY, zoom));
+  svg.setAttribute('data-zoom', String(zoom));
+
   svg.replaceChildren(
     ...exploredFloors,
     ...visibleFloors,
@@ -532,16 +582,17 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
   }
 
   const mode = options.mode === 'overview' ? 'overview' : 'radar';
+  const zoom = clampMapZoom(options.zoom ?? 1);
   const size = mode === 'overview' ? 320 : 200;
   const cx = size / 2;
   const cy = size / 2;
-  const pad = mode === 'overview' ? 18 : 12;
+  const pad = mode === 'overview' ? 16 : 10;
   const spanPx = size - pad * 2;
   const halfPx = spanPx / 2;
-  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
 
-  const radius = Math.max(5, Number(continuousMap.radius ?? 45));
-  const bounds = continuousMap.bounds ?? { minX: party.x - radius, minY: party.y - radius, maxX: party.x + radius, maxY: party.y + radius };
+  const baseRadius = Math.max(5, Number(continuousMap.radius ?? 45));
+  const radius = mode === 'radar' ? Math.max(4, baseRadius / zoom) : baseRadius;
+  const bounds = continuousMap.bounds ?? { minX: party.x - baseRadius, minY: party.y - baseRadius, maxX: party.x + baseRadius, maxY: party.y + baseRadius };
   const worldSpanX = Math.max(1, Number(bounds.maxX) - Number(bounds.minX));
   const worldSpanY = Math.max(1, Number(bounds.maxY) - Number(bounds.minY));
   const worldSpan = Math.max(worldSpanX, worldSpanY);
@@ -561,6 +612,13 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
     };
   };
 
+  const partyPt = project(party.x, party.y);
+  svg.setAttribute(
+    'viewBox',
+    mode === 'overview' ? computeZoomViewBox(size, size, partyPt.x, partyPt.y, zoom) : `0 0 ${size} ${size}`,
+  );
+  svg.setAttribute('data-zoom', String(zoom));
+
   const clipId = `gb-radar-clip-${mode}-${Math.random().toString(36).slice(2, 8)}`;
   const defs = svgElement('defs', {},
     svgElement('clipPath', { id: clipId },
@@ -579,18 +637,27 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
   const terrainLayer = [];
   if (Array.isArray(terrainRows) && terrainRows.length > 0) {
     const gridN = terrainRows.length;
-    const cellW = spanPx / gridN;
-    const cellH = spanPx / gridN;
+    const terrainScale = mode === 'radar' ? zoom : 1;
+    const scaledSpan = spanPx * terrainScale;
+    const originLeft = cx - scaledSpan / 2;
+    const originTop = cy - scaledSpan / 2;
+    const cellW = scaledSpan / gridN;
+    const cellH = scaledSpan / gridN;
     for (let gy = 0; gy < gridN; gy++) {
       const row = terrainRows[gy];
       if (typeof row !== 'string') continue;
       for (let gx = 0; gx < row.length; gx++) {
         const ch = row[gx];
         if (ch === ' ') continue;
+        const rx = originLeft + gx * cellW;
+        const ry = originTop + gy * cellH;
+        if (rx + cellW < pad - 2 || rx > size - pad + 2 || ry + cellH < pad - 2 || ry > size - pad + 2) {
+          continue;
+        }
         const fill = terrainPalette[ch] ?? (ch === '~' ? '#1c4a70' : '#3a4a3a');
         terrainLayer.push(svgElement('rect', {
-          x: (pad + gx * cellW).toFixed(2),
-          y: (pad + gy * cellH).toFixed(2),
+          x: rx.toFixed(2),
+          y: ry.toFixed(2),
           width: (cellW + 0.6).toFixed(2),
           height: (cellH + 0.6).toFixed(2),
           fill,
@@ -637,6 +704,7 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
 
   const clippedGroup = svgElement('g', { 'clip-path': `url(#${clipId})` }, ...terrainLayer);
   const landmarkNodes = [];
+  const landmarkLabels = [];
   const actorNodes = [];
   const hitNodes = [];
   const pointMeta = new Map();
@@ -707,12 +775,24 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
     if (mode === 'overview' && lm.name) {
       const placed = tryPlaceLabel(pt.x, pt.y, r, lm.name);
       if (placed) {
-        landmarkNodes.push(svgElement('text', {
-          x: placed.x,
-          y: placed.y,
-          'text-anchor': placed.anchor,
-          class: 'gb-radar-label',
-        }, lm.name));
+        const bgW = Math.max(24, Math.min(140, lm.name.length * 5.2 + 6));
+        const bgX = placed.anchor === 'end' ? placed.x - bgW + 2 : placed.x - 2;
+        landmarkLabels.push(
+          svgElement('rect', {
+            x: bgX.toFixed(1),
+            y: (placed.y - 8.5).toFixed(1),
+            width: bgW.toFixed(1),
+            height: 11,
+            rx: 2,
+            class: 'gb-radar-label-bg',
+          }),
+          svgElement('text', {
+            x: placed.x,
+            y: placed.y,
+            'text-anchor': placed.anchor,
+            class: 'gb-radar-label',
+          }, lm.name),
+        );
       }
     }
 
@@ -778,7 +858,6 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
     }
   }
 
-  const partyPt = project(party.x, party.y);
   const yaw = Number(party.yaw ?? 0);
   const arrowScale = mode === 'overview' ? 1.15 : 1.0;
   const partyArrow = svgElement('polygon', {
@@ -787,11 +866,14 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
     class: 'gb-map-player gb-radar-party',
   });
 
+  // Render cardinal compass labels cleanly inside the rim and above all map shapes
+  // so circular minimaps, bezels, and icons never clip or cover them.
+  const compassInset = mode === 'overview' ? 11 : 10;
   const compassNodes = [
-    svgElement('text', { x: cx, y: pad - 2, 'text-anchor': 'middle', class: 'gb-radar-cardinal gb-radar-north' }, 'N'),
-    svgElement('text', { x: size - pad + 4, y: cy + 3, 'text-anchor': 'start', class: 'gb-radar-cardinal' }, 'E'),
-    svgElement('text', { x: cx, y: size - pad + 10, 'text-anchor': 'middle', class: 'gb-radar-cardinal' }, 'S'),
-    svgElement('text', { x: pad - 4, y: cy + 3, 'text-anchor': 'end', class: 'gb-radar-cardinal' }, 'W'),
+    svgElement('text', { x: cx, y: pad + compassInset, 'text-anchor': 'middle', class: 'gb-radar-cardinal gb-radar-north' }, 'N'),
+    svgElement('text', { x: size - pad - 4, y: cy + 3, 'text-anchor': 'end', class: 'gb-radar-cardinal' }, 'E'),
+    svgElement('text', { x: cx, y: size - pad - 4, 'text-anchor': 'middle', class: 'gb-radar-cardinal' }, 'S'),
+    svgElement('text', { x: pad + 4, y: cy + 3, 'text-anchor': 'start', class: 'gb-radar-cardinal' }, 'W'),
   ];
 
   svg.replaceChildren(
@@ -802,13 +884,14 @@ export function renderContinuousRadarSvg(svg, continuousMap, automap, onHoverPoi
     ...landmarkNodes,
     ...actorNodes,
     partyArrow,
+    ...landmarkLabels,
     ...compassNodes,
     ...hitNodes,
   );
   return pointMeta;
 }
 
-function buildTooltipContents(tooltip, x, y, occupants) {
+export function buildTooltipContents(tooltip, x, y, occupants) {
   const lead = occupants[0];
   const dist = typeof lead?.distance === 'number' ? lead.distance : null;
   const bearing = lead?.bearing ?? lead?.direction ?? null;
@@ -852,16 +935,59 @@ function buildTooltipContents(tooltip, x, y, occupants) {
 
 /** The side column's free space: a rendered vector minimap in play, the other sides of the fight in combat. */
 export function createMap(onPickTarget = null, onExpandMap = null) {
-  const titleText = element('span', {});
+  let zoom = 1;
+  let lastView = null;
+  let lastRenderKey = null;
+  let hoveredCellKey = null;
+  let lastActorsByCell = new Map();
+
+  const titleText = element('span', { class: 'gb-map-title-text' });
+  const zoomOutBtn = element('button', {
+    type: 'button',
+    class: 'gb-map-zoom-btn',
+    title: 'Zoom out map (scroll down)',
+    'aria-label': 'Zoom out map',
+    hidden: true,
+    onClick: (ev) => {
+      ev.stopPropagation();
+      setZoom(stepMapZoom(zoom, -1));
+    },
+  }, '−');
+  const zoomResetBtn = element('button', {
+    type: 'button',
+    class: 'gb-map-zoom-btn gb-map-zoom-readout',
+    title: 'Reset map zoom to 100%',
+    'aria-label': 'Reset map zoom',
+    hidden: true,
+    onClick: (ev) => {
+      ev.stopPropagation();
+      setZoom(1);
+    },
+  }, '100%');
+  const zoomInBtn = element('button', {
+    type: 'button',
+    class: 'gb-map-zoom-btn',
+    title: 'Zoom in map (scroll up)',
+    'aria-label': 'Zoom in map',
+    hidden: true,
+    onClick: (ev) => {
+      ev.stopPropagation();
+      setZoom(stepMapZoom(zoom, 1));
+    },
+  }, '+');
   const expandBtn = element('button', {
     type: 'button',
     class: 'gb-map-expand-btn',
     title: 'Expand Map (M)',
     'aria-label': 'Expand Map',
     hidden: true,
-    onClick: () => onExpandMap?.(),
+    onClick: (ev) => {
+      ev.stopPropagation();
+      onExpandMap?.();
+    },
   }, '⤢');
-  const title = element('h2', { class: 'gb-map-heading' }, titleText, expandBtn);
+  const tools = element('span', { class: 'gb-map-tools' }, zoomOutBtn, zoomResetBtn, zoomInBtn, expandBtn);
+  const title = element('h2', { class: 'gb-map-heading' }, titleText, tools);
   const map = svgElement('svg', {
     id: 'rusty-tales-map',
     class: 'gb-map-svg',
@@ -875,13 +1001,43 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
     role: 'tooltip',
     hidden: 'hidden',
   });
-  const mapWrap = element('div', { class: 'gb-map-wrap' }, map);
   const bezel = element('div', { class: 'gb-map-bezel', 'aria-hidden': 'true' });
+  const mapWrap = element('div', {
+    class: 'gb-map-wrap',
+    ...(onExpandMap ? { tabindex: '0', role: 'button', 'aria-label': 'Expand Map (click or Enter; scroll to zoom)' } : {}),
+  }, map);
   const foes = element('ul', { class: 'gb-foes' });
   const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapWrap, bezel, foes, tooltip);
-  let lastRenderKey = null;
-  let hoveredCellKey = null;
-  let lastActorsByCell = new Map();
+
+  const syncZoomButtons = (hasMap) => {
+    zoomOutBtn.hidden = !hasMap;
+    zoomInBtn.hidden = !hasMap;
+    zoomResetBtn.hidden = !hasMap || zoom === 1;
+    zoomResetBtn.textContent = `${Math.round(zoom * 100)}%`;
+    zoomOutBtn.disabled = zoom <= MIN_MAP_ZOOM;
+    zoomInBtn.disabled = zoom >= MAX_MAP_ZOOM;
+  };
+
+  const setZoom = (nextZoom) => {
+    const clamped = clampMapZoom(nextZoom);
+    if (clamped === zoom) {
+      return;
+    }
+    zoom = clamped;
+    if (lastView && lastView.screen !== 'combat') {
+      render(lastView);
+    } else {
+      syncZoomButtons(false);
+    }
+  };
+
+  const mountTooltipHost = () => {
+    const host = node.closest?.('[data-tales-panel]');
+    if (host && tooltip.parentNode !== host) {
+      host.appendChild(tooltip);
+    }
+    return host ?? document.documentElement;
+  };
 
   const hideTooltip = () => {
     hoveredCellKey = null;
@@ -889,8 +1045,9 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
   };
 
   const positionTooltip = (anchorEl) => {
+    const host = mountTooltipHost();
     const anchor = anchorEl.getBoundingClientRect();
-    const panel = (node.closest('[data-tales-panel]') ?? document.documentElement).getBoundingClientRect();
+    const panel = host.getBoundingClientRect();
     const tipRect = tooltip.getBoundingClientRect();
     const gap = 8;
 
@@ -916,6 +1073,7 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
       return;
     }
     hoveredCellKey = `${x},${y}`;
+    mountTooltipHost();
     buildTooltipContents(tooltip, x, y, occupants);
     tooltip.hidden = false;
     positionTooltip(anchorEl);
@@ -928,8 +1086,55 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
   };
 
   mapWrap.addEventListener('pointerleave', hideTooltip);
+  mapWrap.addEventListener('wheel', (ev) => {
+    if (!lastView || lastView.screen === 'combat') {
+      return;
+    }
+    if (!lastView.continuousMap && !(lastView.map && lastView.map.trim())) {
+      return;
+    }
+    const delta = Number(ev.deltaY ?? 0);
+    if (!delta) {
+      return;
+    }
+    ev.preventDefault?.();
+    setZoom(stepMapZoom(zoom, delta < 0 ? 1 : -1));
+  }, { passive: false });
+
+  if (onExpandMap) {
+    mapWrap.addEventListener('click', () => {
+      if (!lastView || lastView.screen === 'combat') {
+        return;
+      }
+      if (!lastView.continuousMap && !(lastView.map && lastView.map.trim())) {
+        return;
+      }
+      hideTooltip();
+      onExpandMap();
+    });
+    mapWrap.addEventListener('keydown', (ev) => {
+      if (!lastView || lastView.screen === 'combat') {
+        return;
+      }
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault?.();
+        hideTooltip();
+        onExpandMap();
+      } else if (ev.key === '+' || ev.key === '=') {
+        ev.preventDefault?.();
+        setZoom(stepMapZoom(zoom, 1));
+      } else if (ev.key === '-' || ev.key === '_') {
+        ev.preventDefault?.();
+        setZoom(stepMapZoom(zoom, -1));
+      } else if (ev.key === '0') {
+        ev.preventDefault?.();
+        setZoom(1);
+      }
+    });
+  }
 
   const render = (view) => {
+    lastView = view;
     const combat = view.screen === 'combat';
     mapWrap.hidden = combat;
     foes.hidden = !combat;
@@ -937,7 +1142,16 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
       titleText.textContent = view.position?.name ?? 'Map';
       const ascii = view.map ?? '';
       const continuousMap = view.continuousMap ?? null;
-      expandBtn.hidden = !(onExpandMap && continuousMap);
+      const hasMap = Boolean(continuousMap || (typeof ascii === 'string' && ascii.trim().length > 0));
+      expandBtn.hidden = !(onExpandMap && hasMap);
+      syncZoomButtons(hasMap);
+      if (onExpandMap && hasMap) {
+        mapWrap.dataset.expandable = 'true';
+        mapWrap.title = 'Click to open larger map · Scroll wheel to zoom';
+      } else {
+        delete mapWrap.dataset.expandable;
+        mapWrap.title = '';
+      }
       if (continuousMap) {
         const automap = view.slices?.automap ?? null;
         const cKey = JSON.stringify([
@@ -949,10 +1163,11 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
           (continuousMap.actors ?? []).map((a) => `${a.id}@${a.x},${a.y}:${a.disposition}`).join('|'),
           continuousMap.terrain?.rows?.join('') ?? '',
           automap?.explored_count ?? 0,
+          zoom,
         ]);
         if (cKey !== lastRenderKey) {
           lastRenderKey = cKey;
-          lastActorsByCell = renderContinuousRadarSvg(map, continuousMap, automap, showTooltip, leaveCell, { mode: 'radar' });
+          lastActorsByCell = renderContinuousRadarSvg(map, continuousMap, automap, showTooltip, leaveCell, { mode: 'radar', zoom });
         }
         return;
       }
@@ -971,10 +1186,10 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
         plates.map((p) => `${p.x},${p.y}:${p.pressed ? 1 : 0}`).join(';'),
         floorItems.map((i) => `${i.x},${i.y}:${i.itemId}:${i.count}`).join(';'),
       ].join('#');
-      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}\0${puzzleKey}`;
+      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}\0${puzzleKey}\0${zoom}`;
       if (renderKey !== lastRenderKey) {
         lastRenderKey = renderKey;
-        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, pits, plates, floorItems, showTooltip, leaveCell);
+        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, pits, plates, floorItems, showTooltip, leaveCell, { zoom });
         if (hoveredCellKey) {
           const nextOccupants = lastActorsByCell.get(hoveredCellKey);
           const nextHit = map.querySelector(`.gb-map-cell-hit[data-cell-x="${hoveredCellKey.split(',')[0]}"][data-cell-y="${hoveredCellKey.split(',')[1]}"]`);
@@ -988,6 +1203,8 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
       return;
     }
 
+    syncZoomButtons(false);
+    expandBtn.hidden = true;
     hideTooltip();
 
     const others = (view.fight?.members ?? []).filter((member) => member.side !== 0);
@@ -1019,5 +1236,14 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
     }));
   };
 
-  return { node, render, dispose: () => { hideTooltip(); } };
+  return {
+    node,
+    render,
+    getZoom: () => zoom,
+    setZoom,
+    dispose: () => {
+      hideTooltip();
+      tooltip.remove?.();
+    },
+  };
 }

@@ -2,7 +2,14 @@ import { element, button, row, fill, selectBox, currencyName, formatBalances, tr
 import { renderSpells, renderMemorised } from './members.js';
 import { invitation } from '../table.js';
 import { createModulePanels } from './modulePanels.js';
-import { renderContinuousRadarSvg } from './map.js';
+import {
+  renderContinuousRadarSvg,
+  renderMinimapSvg,
+  buildTooltipContents,
+  stepMapZoom,
+  MIN_MAP_ZOOM,
+  MAX_MAP_ZOOM,
+} from './map.js';
 import {
   createItemFilterBar,
   filterAndSortEntries,
@@ -471,6 +478,42 @@ export function createOverlay(send, ui, dragDrop = null) {
   // One window for each of modulePanels.js's builtinPlaces.
   const places = { shop, temple, training, tavern, vault };
 
+  let mapDrawerZoom = 1;
+  let mapDrawerMode = 'overview';
+  const drawerTooltip = element('div', {
+    class: 'gb-map-tooltip',
+    role: 'tooltip',
+    hidden: 'hidden',
+  });
+  const hideDrawerTooltip = () => {
+    drawerTooltip.hidden = true;
+  };
+  const showDrawerTooltip = (x, y, occupants, anchorEl) => {
+    if (!occupants || occupants.length === 0) {
+      hideDrawerTooltip();
+      return;
+    }
+    const host = node.closest?.('[data-tales-panel]') ?? document.documentElement;
+    if (host && drawerTooltip.parentNode !== host) {
+      host.appendChild(drawerTooltip);
+    }
+    buildTooltipContents(drawerTooltip, x, y, occupants);
+    drawerTooltip.hidden = false;
+    const anchor = anchorEl.getBoundingClientRect();
+    const panel = host.getBoundingClientRect();
+    const tipRect = drawerTooltip.getBoundingClientRect();
+    const gap = 8;
+    let left = anchor.right + gap;
+    if (left + tipRect.width > panel.right - 6) {
+      left = anchor.left - tipRect.width - gap;
+    }
+    left = Math.max(panel.left + 6, Math.min(left, panel.right - tipRect.width - 6));
+    let top = anchor.top + anchor.height / 2 - tipRect.height / 2;
+    top = Math.max(panel.top + 6, Math.min(top, panel.bottom - tipRect.height - 6));
+    drawerTooltip.style.left = `${Math.round(left - panel.left)}px`;
+    drawerTooltip.style.top = `${Math.round(top - panel.top)}px`;
+  };
+
   const mapDrawer = (view) => {
     const cm = view.continuousMap;
     const title = cm?.name ?? view.position?.name ?? 'Map';
@@ -479,31 +522,132 @@ export function createOverlay(send, ui, dragDrop = null) {
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', `${title} Map`);
     svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+
+    let coordText = '';
+    const extraSections = [];
     if (cm) {
-      renderContinuousRadarSvg(svg, cm, view.slices?.automap ?? null, null, null, { mode: 'overview' });
+      renderContinuousRadarSvg(svg, cm, view.slices?.automap ?? null, showDrawerTooltip, hideDrawerTooltip, {
+        mode: mapDrawerMode,
+        zoom: mapDrawerZoom,
+      });
+      const party = cm.party;
+      coordText = party
+        ? `Position (${Math.round(party.x)}, ${Math.round(party.y)}) · Heading ${Math.round(party.yaw)}°`
+        : '';
+      const landmarks = Array.isArray(cm.landmarks) ? cm.landmarks : [];
+      const actors = Array.isArray(cm.actors) ? cm.actors : [];
+      if (landmarks.length > 0) {
+        extraSections.push(
+          element('h3', {}, 'Landmarks & Exits'),
+          table(landmarks.map((lm) => [lm.name ?? lm.id, lm.kind ?? 'landmark', `[${Math.round(lm.x)}, ${Math.round(lm.y)}]`])),
+        );
+      }
+      if (actors.length > 0) {
+        extraSections.push(
+          element('h3', {}, 'Nearby Actors'),
+          table(actors.map((a) => [a.name ?? a.id, a.disposition ?? 'neutral', `[${Math.round(a.x)}, ${Math.round(a.y)}]`])),
+        );
+      }
+    } else {
+      const ascii = view.map ?? '';
+      const fog = view.mapFog ?? null;
+      const actors = Array.isArray(view.actors) ? view.actors : [];
+      const pits = Array.isArray(view.pits) ? view.pits : [];
+      const plates = Array.isArray(view.plates) ? view.plates : [];
+      const floorItems = Array.isArray(view.floorItems) ? view.floorItems : [];
+      const visibleActorsByCell = renderMinimapSvg(
+        svg, ascii, fog, actors, pits, plates, floorItems,
+        showDrawerTooltip, hideDrawerTooltip,
+        { zoom: mapDrawerZoom },
+      );
+      const pos = view.position;
+      if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+        const dir = pos.facing ? ` · Facing ${pos.facing}` : '';
+        coordText = `Square [${pos.x}, ${pos.y}]${dir}`;
+      }
+      const visibleActors = [...visibleActorsByCell.values()].flat();
+      if (visibleActors.length > 0) {
+        extraSections.push(
+          element('h3', {}, 'Visible Nearby'),
+          table(visibleActors.map((a) => [
+            a.name ?? a.id ?? 'Unknown',
+            a.disposition ?? (a.talkable ? 'friendly' : 'neutral'),
+            `[${a.x}, ${a.y}]`,
+          ])),
+        );
+      }
     }
-    const party = cm?.party;
-    const coordText = party
-      ? `Position (${Math.round(party.x)}, ${Math.round(party.y)}) · Heading ${Math.round(party.yaw)}°`
-      : '';
-    const landmarks = Array.isArray(cm?.landmarks) ? cm.landmarks : [];
-    const actors = Array.isArray(cm?.actors) ? cm.actors : [];
+
+    const toolbarControls = [
+      button('−', () => {
+        mapDrawerZoom = stepMapZoom(mapDrawerZoom, -1);
+        ui.refresh?.();
+      }, {
+        class: 'gb-map-zoom-btn',
+        title: 'Zoom out map',
+        'aria-label': 'Zoom out map',
+        disabled: mapDrawerZoom <= MIN_MAP_ZOOM,
+        'data-focus-key': 'map:zoom-out',
+      }),
+      button(`${Math.round(mapDrawerZoom * 100)}%`, () => {
+        mapDrawerZoom = 1;
+        ui.refresh?.();
+      }, {
+        class: 'gb-map-zoom-btn gb-map-zoom-readout',
+        title: 'Reset zoom to 100%',
+        'aria-label': 'Reset map zoom',
+        'data-focus-key': 'map:zoom-reset',
+      }),
+      button('+', () => {
+        mapDrawerZoom = stepMapZoom(mapDrawerZoom, 1);
+        ui.refresh?.();
+      }, {
+        class: 'gb-map-zoom-btn',
+        title: 'Zoom in map',
+        'aria-label': 'Zoom in map',
+        disabled: mapDrawerZoom >= MAX_MAP_ZOOM,
+        'data-focus-key': 'map:zoom-in',
+      }),
+    ];
+    if (cm) {
+      toolbarControls.push(button(mapDrawerMode === 'overview' ? 'Follow Party' : 'Full Overview', () => {
+        mapDrawerMode = mapDrawerMode === 'overview' ? 'radar' : 'overview';
+        mapDrawerZoom = 1;
+        ui.refresh?.();
+      }, {
+        class: 'gb-map-zoom-btn',
+        'data-focus-key': 'map:mode',
+      }));
+    }
+
+    const toolbar = element(
+      'div',
+      { class: 'gb-map-drawer-toolbar' },
+      element('div', { class: 'gb-map-drawer-controls' }, ...toolbarControls),
+      element('span', { class: 'gb-muted gb-map-drawer-hint' }, 'Scroll wheel to zoom · Esc to close'),
+    );
+
+    const wrap = element('div', { class: 'gb-map-drawer-wrap' }, svg);
+    wrap.addEventListener('pointerleave', hideDrawerTooltip);
+    wrap.addEventListener('wheel', (ev) => {
+      const delta = Number(ev.deltaY ?? 0);
+      if (!delta) {
+        return;
+      }
+      ev.preventDefault?.();
+      const next = stepMapZoom(mapDrawerZoom, delta < 0 ? 1 : -1);
+      if (next !== mapDrawerZoom) {
+        mapDrawerZoom = next;
+        ui.refresh?.();
+      }
+    }, { passive: false });
+
     return frame(
       `${title} — Map`,
       coordText,
-      element('div', { class: 'gb-map-drawer-wrap' }, svg),
-      ...(landmarks.length > 0
-        ? [
-          element('h3', {}, 'Landmarks & Exits'),
-          table(landmarks.map((lm) => [lm.name ?? lm.id, lm.kind ?? 'landmark', `[${Math.round(lm.x)}, ${Math.round(lm.y)}]`])),
-        ]
-        : []),
-      ...(actors.length > 0
-        ? [
-          element('h3', {}, 'Nearby Actors'),
-          table(actors.map((a) => [a.name ?? a.id, a.disposition ?? 'neutral', `[${Math.round(a.x)}, ${Math.round(a.y)}]`])),
-        ]
-        : []),
+      toolbar,
+      wrap,
+      ...extraSections,
     );
   };
 
@@ -630,7 +774,9 @@ export function createOverlay(send, ui, dragDrop = null) {
         ? 'craft'
         : open?.kind === 'codex' && view.screen === 'play'
           ? 'codex'
-          : playerPanel ? `panel:${playerPanel.id}`
+          : open?.kind === 'map' && view.screen === 'play'
+            ? 'map'
+            : playerPanel ? `panel:${playerPanel.id}`
           : place ? view.openPlace
             : automaticPanel ? `panel:${automaticPanel.id}` : '';
     const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
@@ -673,6 +819,11 @@ export function createOverlay(send, ui, dragDrop = null) {
       shopSelectedKey = null;
       shopFilterBar.reset();
     }
+    if (previousShowing === 'map' && showing !== 'map') {
+      mapDrawerZoom = 1;
+      mapDrawerMode = 'overview';
+      hideDrawerTooltip();
+    }
     if (!content && place) {
       content = place(view);
     }
@@ -707,6 +858,8 @@ export function createOverlay(send, ui, dragDrop = null) {
     hasFullscreenPanel: () => modulePanelFullscreen,
     pausesPlay: () => modulePanelPauses,
     dispose: () => {
+      hideDrawerTooltip();
+      drawerTooltip.remove?.();
       modules.dispose();
     },
   };

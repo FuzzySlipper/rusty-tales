@@ -1177,7 +1177,7 @@ export function mountProductUi(root, context) {
     if (ev.ctrlKey) {
       return;
     }
-    if (bound?.id === 'map' && lastView?.screen === 'play' && !isFpsControls() && lastView?.continuousMap) {
+    if (bound?.id === 'map' && lastView?.screen === 'play' && !isFpsControls() && (lastView?.continuousMap || (typeof lastView?.map === 'string' && lastView.map.trim().length > 0))) {
       ev.preventDefault();
       ui.toggle({ kind: 'map' });
       return;
