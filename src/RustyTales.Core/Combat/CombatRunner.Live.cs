@@ -1265,10 +1265,8 @@ public sealed partial class CombatRunner
                     ? "Not enough actions remaining"
                     : !actor.CanUseItem(use)
                         ? "No item uses remaining"
-                    : use.Spell is Definition && _setup?.AntiMagic == true
-                        ? "Magic fails in an anti-magic zone"
-                    : use.Spell is Definition spell && !actor.CanCast(spell)
-                        ? "No spell uses remaining"
+                    : SpellUnavailabilityReason(actor, use) is string spellReason
+                        ? spellReason
                         : !available
                             ? "Condition prevents this action"
                             : "No valid targets in range";
@@ -1276,7 +1274,7 @@ public sealed partial class CombatRunner
                     actionChoiceId,
                     use.Action.QualifiedId,
                     use.Name,
-                    use.Spell?.QualifiedId,
+                    (use.Spell ?? use.DeviceSpell)?.QualifiedId,
                     cost,
                     TargetKind(use.Action),
                     PreviewRange(actor, use),
@@ -1411,6 +1409,117 @@ public sealed partial class CombatRunner
         }
 
         return action.Json.TryGetProperty("portions", out _) ? "portions" : "one";
+    }
+
+    private string? SpellUnavailabilityReason(Combatant actor, UseOption use)
+    {
+        if (use.Spell is null && use.DeviceSpell is null)
+        {
+            return null;
+        }
+
+        if (_setup?.AntiMagic == true)
+        {
+            return "Magic fails in an anti-magic zone";
+        }
+
+        if (use.DeviceSpell is Definition deviceSpell)
+        {
+            if (!CanKnowDeviceSpell(actor, use))
+            {
+                return "Cannot cast this spell";
+            }
+
+            if (!use.DeviceIgnoreCosts && !actor.CanCast(deviceSpell))
+            {
+                return "No spell uses remaining";
+            }
+        }
+
+        if (use.Spell is Definition knownSpell && !actor.CanCast(knownSpell))
+        {
+            return "No spell uses remaining";
+        }
+
+        if (PricedSpellOf(use) is not Definition pricedSpell || actor.CastsLeft.ContainsKey(pricedSpell))
+        {
+            return null;
+        }
+
+        bool ignoreKnown = use.DeviceSpell is not null && use.DeviceIgnoreKnown;
+        if (!ignoreKnown && RustyTales.Core.Domains.SpellAccess.LevelProblem(_rules, actor.DisplayName, actor.Creature, pricedSpell) is string levelProblem)
+        {
+            return levelProblem;
+        }
+
+        if (!RustyTales.Core.Domains.SpellItemCosts.CanPayCombat(_rules, actor, _sides[actor.Side].Members, pricedSpell, out string? itemReason))
+        {
+            return itemReason ?? "Missing required casting items";
+        }
+
+        try
+        {
+            RustyTales.Core.Domains.SpellPowerBounds bounds = ResolveUsePowerBounds(actor, use, null);
+            IReadOnlyDictionary<string, decimal>? minPoolCosts = RustyTales.Core.Domains.SpellPower.TryPreviewPoolCosts(_rules, actor.Creature, pricedSpell, bounds.Min, bounds.Max);
+            if (minPoolCosts is not null && !RustyTales.Core.Domains.SpellPower.CanPayPools(actor.Creature, actor.DisplayName, pricedSpell, minPoolCosts, out string? poolReason))
+            {
+                return poolReason ?? "Not enough spell resources";
+            }
+
+            if (pricedSpell.Json.TryGetProperty("cost", out JsonElement costEl))
+            {
+                IReadOnlyDictionary<string, decimal>? minTrackCosts = PreviewSpellCostValuesAt(actor, pricedSpell, bounds.Min, bounds.Max);
+                if (minTrackCosts is not null)
+                {
+                    foreach (JsonProperty entry in costEl.EnumerateObject())
+                    {
+                        Definition track = _rules.Reference(pricedSpell, $"$.cost.{entry.Name}");
+                        decimal have = _evaluator.TrackCurrent(actor.Creature, track);
+                        decimal needed = minTrackCosts[entry.Name];
+                        if (have < needed)
+                        {
+                            return FormattableString.Invariant($"Not enough {track.Name} (needs {needed:0.##}, has {have:0.##})");
+                        }
+                    }
+                }
+            }
+        }
+        catch (RuleFailure)
+        {
+            return "Spell cannot be cast right now";
+        }
+
+        return null;
+    }
+
+    private bool CanTakeAutomaticMoveStep(Combatant actor, UseOption use, Combatant target)
+    {
+        if (_field is null || actor.Creature.Position is not Cell start || target.Creature.Position is not Cell goalCell || target == actor)
+        {
+            return false;
+        }
+
+        if (!TryMovementSpec(use, actor, target, preview: true, out _, out _, out decimal allowed, out decimal within, out decimal? beyond, out bool away)
+            || allowed <= 0)
+        {
+            return false;
+        }
+
+        if (!away && _field.Distance(start, goalCell) <= within && _field.CanSee(start, goalCell))
+        {
+            return false;
+        }
+
+        if (away && beyond is decimal far && _field.Distance(start, goalCell) >= far)
+        {
+            return false;
+        }
+
+        HashSet<Cell> blocked = BlockedCells(actor);
+        Cell? firstStep = away
+            ? StepAway(start, goalCell, blocked)
+            : StepToward(start, CostsToReach(actor, start, goalCell, within, blocked));
+        return firstStep is Cell step && _field.Cost(step) <= allowed;
     }
 
     private static bool ActionHasMove(Definition action) => ContainsOperation(action.Json, "move");

@@ -442,7 +442,7 @@ public sealed class SystemicDomain : ITalesDomain
         }
 
         StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
-        (string? subjectToken, string targetToken) = ParseSubjectAndTarget(rawArgs);
+        (string? subjectToken, string targetToken) = ParseSubjectAndTarget(StripVerbPreposition(verb, rawArgs));
         if (string.IsNullOrWhiteSpace(targetToken))
         {
             return null;
@@ -464,13 +464,25 @@ public sealed class SystemicDomain : ITalesDomain
         }
 
         StimulusEngine.InitializeAreaConditions(runner, runner.State.Area, runtime.ClockIndex);
-        (string? subjectToken, string targetToken) = ParseSubjectAndTarget(rawArgs);
+        (string? subjectToken, string targetToken) = ParseSubjectAndTarget(StripVerbPreposition(verb, rawArgs));
         if (string.IsNullOrWhiteSpace(targetToken))
         {
             return null;
         }
 
         return InteractionEngine.ExplainRefusal(runner, verb, subjectToken, targetToken);
+    }
+
+    private static string StripVerbPreposition(string verb, string rawArgs)
+    {
+        string trimmed = rawArgs.Trim();
+        if (verb.Equals("look", StringComparison.OrdinalIgnoreCase)
+            && trimmed.StartsWith("at ", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed[3..].TrimStart();
+        }
+
+        return trimmed;
     }
 
     /// <summary>

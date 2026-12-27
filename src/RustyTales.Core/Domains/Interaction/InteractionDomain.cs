@@ -726,9 +726,21 @@ public sealed class InteractionDomain : ITalesDomain
         public override void Run(DomainContext context, string payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            if (!campaign.Runner.AreaObjects.TryExecuteVerbNoun(payload, context.Dice, campaign.FactSink, reportNearMiss: true))
+            string displayTarget = payload[(payload.IndexOf(' ') + 1)..].Trim();
+            if (displayTarget.Equals("at", StringComparison.OrdinalIgnoreCase))
             {
-                campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{payload[(payload.IndexOf(' ') + 1)..]}' to look at here."));
+                campaign.FactSink.Add(new RefusedFact("look at what?"));
+                return;
+            }
+
+            if (displayTarget.StartsWith("at ", StringComparison.OrdinalIgnoreCase))
+            {
+                displayTarget = displayTarget[3..].TrimStart();
+            }
+
+            if (!VerbNoun(context, payload))
+            {
+                campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{displayTarget}' to look at here."));
             }
         }
     }

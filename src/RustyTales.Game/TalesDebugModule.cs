@@ -959,6 +959,17 @@ public sealed class TalesDebugModule : IDebugCommandModule
             lines.Add(header);
             List<string> combatAfter = combat.Facts.Select(fact => fact.Describe()).ToList();
             lines.AddRange(DiffSuffix(combatBefore, combatAfter));
+            if (combat.Phase != CombatPhase.Ended
+                && combat.PendingDecision is CombatDecision decision
+                && decision.Kind == CombatDecisionKind.Action
+                && decision.CanEndTurn
+                && decision.Actions.All(action => action.IsMoveAction))
+            {
+                string remaining = decision.Actions.Count == 0
+                    ? "no actions remain"
+                    : "only movement remains (attack budget spent)";
+                lines.Add($"Turn hint: {remaining} for {decision.ActorId}; run `end` to finish the turn.");
+            }
         }
         else if (_session.Runner is CampaignRunner runner)
         {
@@ -975,10 +986,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 lines.Add(damageWarning);
             }
 
-            IReadOnlyList<(int Number, string Label)> menu = runner.Choices.Options();
-            if (menu.Count > 0)
+            if (runner.Choices.CurrentMenu() is MenuFact menu && menu.Options.Count > 0)
             {
-                lines.Add($"Menu (choose <n>): {string.Join(" | ", menu.Select(opt => $"{opt.Number}. {opt.Label}"))}");
+                if (!string.IsNullOrWhiteSpace(menu.Text) && !lines.Contains(menu.Text, StringComparer.Ordinal))
+                {
+                    lines.Add(menu.Text);
+                }
+
+                lines.Add($"Menu (choose <n>): {string.Join(" | ", menu.Options.Select(opt => $"{opt.Number}. {opt.Label}"))}");
             }
 
             if (runner.Asking.AskPrompt() is AskFact ask)

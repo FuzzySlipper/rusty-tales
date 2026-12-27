@@ -612,7 +612,8 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     );
     if (combatants) lines.push(`Combatants: ${combatants}`);
     const decisionActions = Array.isArray(f.decision?.actions) ? f.decision.actions : [];
-    if (decisionActions.length > 0) {
+    const canEndTurn = Boolean(f.decision?.canEndTurn);
+    if (decisionActions.length > 0 || canEndTurn) {
       const localActionId = (raw: unknown): string => {
         const s = String(raw || "");
         const colon = s.indexOf(":");
@@ -634,7 +635,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
         if (aid) actionIdCounts.set(aid, (actionIdCounts.get(aid) ?? 0) + 1);
       }
 
-      const acts = uniqueActions
+      const formattedActions = uniqueActions
         .slice(0, 14)
         .map((a: any) => {
           const shortName = a.name || a.actionId || a.id;
@@ -673,9 +674,34 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
             ? `->[${formattedTargets.join(",")}${rawTargets.length > 6 ? ",..." : ""}]`
             : "";
           return `${shortName}${idTag}${targetsStr}`;
-        })
-        .join(" | ");
-      lines.push(`Available Actions (${f.decision?.actorId || active}): ${acts}`);
+        });
+      if (canEndTurn) {
+        const onlyMoveRemains = uniqueActions.length > 0 && uniqueActions.every((a: any) => Boolean(a.isMove));
+        formattedActions.push(
+          uniqueActions.length === 0
+            ? "End Turn [end] (no actions left — run `end`)"
+            : onlyMoveRemains
+              ? "End Turn [end] (attack budget spent — run `end` to finish turn)"
+              : "End Turn [end]",
+        );
+      }
+      lines.push(`Available Actions (${f.decision?.actorId || active}): ${formattedActions.join(" | ")}`);
+    }
+    const unavailableActions = Array.isArray(f.decision?.unavailableActions) ? f.decision.unavailableActions : [];
+    if (unavailableActions.length > 0) {
+      const seenSpells = new Set<string>();
+      const gatedSpells: string[] = [];
+      for (const u of unavailableActions) {
+        if (!u?.spellId || !u.reason || u.reason === "Not enough actions remaining") continue;
+        const label = String(u.name || u.spellId);
+        if (seenSpells.has(label)) continue;
+        seenSpells.add(label);
+        gatedSpells.push(`${label} (${u.reason})`);
+        if (gatedSpells.length >= 8) break;
+      }
+      if (gatedSpells.length > 0) {
+        lines.push(`Unavailable Spells: ${gatedSpells.join(" | ")}`);
+      }
     }
   } else {
     if (obs.terrainMap && Array.isArray(obs.terrainMap.rows)) {
@@ -901,6 +927,9 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     }
 
     if (Array.isArray(obs.menu) && obs.menu.length > 0) {
+      if (typeof obs.menuText === "string" && obs.menuText.trim()) {
+        lines.push(`Menu Prompt: ${obs.menuText.trim()}`);
+      }
       lines.push(`Menu: ${obs.menu.map((m: any) => `${m.number}. ${m.label}`).join(" | ")}`);
     }
     if (obs.ask) {

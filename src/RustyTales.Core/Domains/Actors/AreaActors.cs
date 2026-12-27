@@ -1005,8 +1005,18 @@ public sealed partial class AreaActors(CampaignRunner runner)
             return true;
         }
 
-        return InArea().Any(actor => AreaObjects.MatchesActorName(trimmed, actor.ShortName, actor.Name));
+        if (InArea().Any(actor => AreaObjects.MatchesActorName(trimmed, actor.ShortName, actor.Name)))
+        {
+            return true;
+        }
+
+        return FindPartyTalkTarget(trimmed) is not null;
     }
+
+    private Characters.Character? FindPartyTalkTarget(string trimmed) =>
+        State.Party.FirstOrDefault(member =>
+            AreaObjects.MatchesActorName(trimmed, member.Template?.Id ?? member.Id, member.Name)
+            || (!string.IsNullOrEmpty(member.Id) && AreaObjects.MatchesActorName(trimmed, member.Id, member.Name)));
 
     internal void Talk(string? target, DiceRoller dice, List<PlayFact> facts)
     {
@@ -1089,6 +1099,38 @@ public sealed partial class AreaActors(CampaignRunner runner)
                 return;
             }
             facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
+            return;
+        }
+
+        if (FindPartyTalkTarget(trimmed) is Characters.Character companion)
+        {
+            if (companion.HasVitals && Combat.DefeatedRule.Holds(runner.Rules, companion))
+            {
+                facts.Add(new RefusedFact($"{companion.Name} cannot speak right now."));
+                return;
+            }
+
+            if (Services.TalkOf(runner.Rules, companion) is Definition talkEvent)
+            {
+                runner.Asking.SetActiveSpeaker(
+                    companion.Id,
+                    companion.Name,
+                    companion.Id,
+                    companion.Faction ?? Characters.Attitudes.PartyFaction,
+                    companion.Party?.Id,
+                    State.Area,
+                    State.ElapsedSteps);
+                runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(talkEvent, dice, facts));
+                runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
+                return;
+            }
+
+            if (runner.AreaObjects.TryExecuteVerbNoun($"talk {trimmed}", dice, facts, reportNearMiss: true))
+            {
+                return;
+            }
+
+            facts.Add(new RefusedFact($"{companion.Name} has nothing to say."));
             return;
         }
 

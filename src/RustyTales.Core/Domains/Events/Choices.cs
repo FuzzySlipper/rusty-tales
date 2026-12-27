@@ -487,6 +487,41 @@ public sealed class Choices(CampaignRunner runner)
         }
     }
 
+    /// <summary>The waiting menu's prompt text and numbered options, or null when no menu waits.</summary>
+    public MenuFact? CurrentMenu()
+    {
+        if (runner.Advancement.CurrentMenu() is MenuFact advMenu)
+        {
+            return advMenu;
+        }
+
+        if (State.PendingCheck is Definition pendingCheck)
+        {
+            Definition check = Rules.Reference(pendingCheck, "$.check");
+            string prompt = pendingCheck.Json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                ? promptEl.GetString()!
+                : $"Who attempts {check.Name}?";
+            return new MenuFact(prompt, runner.SceneEvents.CheckMemberOptions(pendingCheck));
+        }
+
+        if (State.PendingPay is Definition pendingPay)
+        {
+            string prompt = pendingPay.Json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                ? promptEl.GetString()!
+                : "Who pays?";
+            return new MenuFact(prompt, runner.Payments.PayMemberOptions(pendingPay));
+        }
+
+        if (State.PendingMenu is Definition menu)
+        {
+            return new MenuFact(
+                menu.Json.GetProperty("text").GetString()!,
+                Offered(menu).Select(option => (option.Number, option.Label)).ToList());
+        }
+
+        return null;
+    }
+
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
     public IReadOnlyList<(int Number, string Label)> Options()
     {

@@ -579,11 +579,15 @@ internal static partial class SessionProjection
                                 ["y"] = plate.Y,
                                 ["pressed"] = plate.Pressed,
                             }).ToArray());
-                    JsonArray menu = new(runner.Choices.Options().Select(option => (JsonNode)new JsonObject
+                    MenuFact? currentMenu = runner.Choices.CurrentMenu();
+                    JsonArray menu = new((currentMenu?.Options ?? []).Select(option => (JsonNode)new JsonObject
                     {
                         ["number"] = option.Number,
                         ["label"] = option.Label,
                     }).ToArray());
+                    string? menuText = currentMenu is { Options.Count: > 0 } && !string.IsNullOrWhiteSpace(currentMenu.Text)
+                        ? currentMenu.Text
+                        : null;
                     JsonObject? ask = runner.Asking.AskPrompt() is AskFact askFact ? new JsonObject
                     {
                         ["text"] = askFact.Text,
@@ -719,7 +723,7 @@ internal static partial class SessionProjection
                             : null
                         : null;
                     return new SessionProjectionCache.WorldUiBundle(
-                        floorItems, pits, plates, menu, ask, prompt, interactions, objects, recipes, hud, campaignActions, codex, journal, picture, view2d, vignette, viewOptions, view);
+                        floorItems, pits, plates, menu, menuText, ask, prompt, interactions, objects, recipes, hud, campaignActions, codex, journal, picture, view2d, vignette, viewOptions, view);
                 },
                 clone);
 
@@ -727,6 +731,7 @@ internal static partial class SessionProjection
             Set("pits", worldUi.Pits);
             Set("plates", worldUi.Plates);
             Set("menu", worldUi.Menu);
+            Set("menuText", worldUi.MenuText);
             Set("ask", worldUi.Ask);
             Set("prompt", worldUi.Prompt);
             Set("lighting", lightingJson);

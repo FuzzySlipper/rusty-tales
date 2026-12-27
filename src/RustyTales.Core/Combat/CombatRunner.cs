@@ -651,6 +651,11 @@ public sealed partial class CombatRunner
                 continue;
             }
 
+            if (targets.Count > 0 && actor.Controller == CombatControlMode.Automatic && IsPureMoveAction(use.Action))
+            {
+                targets = targets.Where(target => CanTakeAutomaticMoveStep(actor, use, target)).ToList();
+            }
+
             if (targets.Count > 0)
             {
                 yield return (use, targets, spellCosts, portionCount);
@@ -707,6 +712,15 @@ public sealed partial class CombatRunner
             if (targets.Count == 0)
             {
                 continue;
+            }
+
+            if (!preview && !allCandidates && actor.Controller == CombatControlMode.Automatic && IsPureMoveAction(use.Action))
+            {
+                targets = targets.Where(target => CanTakeAutomaticMoveStep(actor, use, target)).ToList();
+                if (targets.Count == 0)
+                {
+                    continue;
+                }
             }
 
             int? portionCount = null;
