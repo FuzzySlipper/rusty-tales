@@ -157,6 +157,24 @@ public sealed class FlowsDomain : ITalesDomain
         ],
         """{ "op": "set_wind", "wind": [4, 0, 0] }""");
 
+    public static DefinitionType SetFlowsOp { get; } = new(
+        "set_flows",
+        "Starts, changes or stops smoke, water and fire sources, lets smoke/water/flames/oil covers loose, and updates outside wind in an area with \"flows\" from a script. Saved with the game.",
+        [
+            AreaField,
+            new("smoke", new ListKind(new ObjectKind([.. SmokeFields(placed: false), SecondsField])), false, "Smoke sources, as the set_smoke operation takes them."),
+            new("water", new ListKind(new ObjectKind([.. WaterFields(placed: false), SecondsField])), false, "Water sources, as the set_water operation takes them."),
+            new("fire", new ListKind(new ObjectKind([.. Fires.Fields(placed: false), SecondsField])), false, "Fire sources, as the set_fire operation takes them."),
+            new("puffs", new ListKind(PuffKind), false, "Smoke let in at once, as the puff_smoke operation takes it."),
+            new("pours", new ListKind(PourKind), false, "Water put in at once, as the pour_water operation takes it."),
+            new("flares", new ListKind(Fires.FlareKind), false, "Flames let loose at once, as the flare operation takes them."),
+            new("douses", new ListKind(Fires.DouseKind), false, "Fires put out at once, as the douse operation takes them."),
+            new("covers", new ListKind(Fires.CoverKind), false, "Unlit fuel spills laid onto solid surfaces, as the spill_fuel operation takes them."),
+            new("wind", PointKind, false, "Replacement outside wind vector [east, south, up] in m/s."),
+            new("reset_wind", new BooleanKind(), false, "If true, clears any runtime wind override and restores authored wind."),
+        ],
+        """{ "op": "set_flows", "wind": [4, 0, 0] }""");
+
     /// <summary>What sources and bursts the operations give, as one event for data without a script.</summary>
     public static DefinitionType SetFlowsEvent { get; } = new(
         "set_flows",
@@ -192,6 +210,7 @@ public sealed class FlowsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(PuffSmokeOp, (context, json) => Puff(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(SetWindOp, (context, json) => SetWind(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SetFlowsOp, (context, json) => ApplySetFlowsOp(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
         Fires.Register(domain);
         Blows.Register(domain);
         Drowning.Register(domain);
@@ -393,6 +412,42 @@ public sealed class FlowsDomain : ITalesDomain
         }
 
         state.Wind = FlowBox.Point(windEl);
+    }
+
+    private static void ApplySetFlowsOp(CampaignContext campaign, Definition area, JsonElement json, FlowNames names)
+    {
+        if (AreaFlows.Of(area) is null)
+        {
+            throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows\", so set_flows cannot run there.");
+        }
+
+        Each("smoke", item => SetSmoke(campaign, area, item, names));
+        Each("water", item => SetWater(campaign, area, item, names));
+        Each("fire", item => Fires.Set(campaign, area, item, names));
+        Each("puffs", item => Puff(campaign, area, item));
+        Each("pours", item => Pour(campaign, area, item));
+        Each("flares", item => Fires.Flare(campaign, area, item));
+        Each("douses", item => Fires.Douse(campaign, area, item));
+        Each("covers", item => Fires.Cover(campaign, area, item));
+        if (json.OptionalBoolean("reset_wind") == true)
+        {
+            StateOf(campaign.State).For(area).Wind = null;
+        }
+        else if (json.TryGetProperty("wind", out JsonElement windEl))
+        {
+            StateOf(campaign.State).For(area).Wind = FlowBox.Point(windEl);
+        }
+
+        void Each(string list, Action<JsonElement> apply)
+        {
+            if (json.TryGetProperty(list, out JsonElement items))
+            {
+                for (int i = 0; i < items.GetArrayLength(); i++)
+                {
+                    apply(items[i]);
+                }
+            }
+        }
     }
 
     private static void NeedsWater(Definition area)

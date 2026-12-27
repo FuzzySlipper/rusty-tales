@@ -305,14 +305,23 @@ internal sealed class VoxelCubeObjects : IDisposable
                 float horizRadius = MathF.Max(size.X, size.Z) * 0.5f;
                 Vector2 diff = new(center.X - engineFeet.X, center.Z - engineFeet.Z);
                 float reach = walkerRadius + horizRadius + 0.08f;
-                if (diff.LengthSquared() > reach * reach)
+                float diffLenSq = diff.LengthSquared();
+                if (diffLenSq > reach * reach)
                 {
                     continue;
                 }
 
-                Vector3 pushDir = diff.LengthSquared() > 1e-6f
-                    ? Vector3.Normalize(dir + new Vector3(diff.X, 0f, diff.Y) / diff.Length())
+                // Skip separating contacts (walking away from the object) so backing away never shoves it or produces NaN (#12995).
+                Vector2 dir2 = new(dir.X, dir.Z);
+                if (diffLenSq > 1e-6f && Vector2.Dot(dir2, diff) <= 0f)
+                {
+                    continue;
+                }
+
+                Vector3 combined = diffLenSq > 1e-6f
+                    ? dir + (new Vector3(diff.X, 0f, diff.Y) / MathF.Sqrt(diffLenSq))
                     : dir;
+                Vector3 pushDir = combined.LengthSquared() > 1e-6f ? Vector3.Normalize(combined) : dir;
                 Vector3 impulse = (pushDir * pushStrength) + new Vector3(0f, pushStrength * 0.08f, 0f);
                 _pendingActions.Add(new DynamicsAction(part.Dynamics, Vector3.Zero, Vector3.Zero, impulse, Vector3.Zero, Wake: true));
             }

@@ -14,12 +14,13 @@ public sealed class VoxelLeaf
 
     /// <param name="own">The door's own surface, which the leaf calls "main".</param>
     /// <param name="scale">How many of the area's voxels one of the kit's is across.</param>
-    public VoxelLeaf(VoxelPiece piece, VoxelStyle style, string own, int width, int height, int scale)
+    /// <param name="mainOverride">Optional visual surface override for the slab and <c>main</c> layers (for example when charred), preserving unrelated trim.</param>
+    public VoxelLeaf(VoxelPiece piece, VoxelStyle style, string own, int width, int height, int scale, string? mainOverride = null)
     {
         (Width, Height, Scale) = (width, height, scale);
         Half = 1 + piece.Proud;
         _cells = new VoxelBlock?[width * height * Depth];
-        Main = new VoxelBlock(style.Surface(VoxelKit.Main, own));
+        Main = new VoxelBlock(mainOverride ?? style.Surface(VoxelKit.Main, own));
         for (int row = 0; row < height; row++)
         {
             for (int column = 0; column < width; column++)
@@ -29,7 +30,12 @@ public sealed class VoxelLeaf
                 {
                     for (int n = Math.Max(-1, layer.From); n < layer.To; n++)
                     {
-                        Set(column, row, n, layer.Material is string material ? new VoxelBlock(style.Surface(material, own)) : null);
+                        string? surface = layer.Material is null
+                            ? null
+                            : mainOverride is not null && string.Equals(layer.Material, VoxelKit.Main, StringComparison.Ordinal)
+                                ? mainOverride
+                                : style.Surface(layer.Material, own);
+                        Set(column, row, n, surface is not null ? new VoxelBlock(surface) : null);
                     }
                 }
             }

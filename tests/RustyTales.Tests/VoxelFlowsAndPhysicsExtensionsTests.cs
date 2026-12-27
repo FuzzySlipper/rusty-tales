@@ -200,6 +200,9 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
             command("breeze", () => {
               op({ op: "set_wind", wind: [6, 2, 0] });
             });
+            command("gale", () => {
+              op({ op: "set_flows", wind: [4, 0, 0] });
+            });
             command("kick", () => {
               op({ op: "push_voxels", pos: [1.5, 1.0, 0.5], radius: 1.5, impulse: [12, 0, 2] });
             });
@@ -231,11 +234,13 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         facts = runner.Execute("flows", DeterministicRandom.Shared);
         Assert.Contains(facts.OfType<TextFact>(), t => t.Text.Contains("12 burning (45.5 kW, 1 hearths)", StringComparison.Ordinal));
 
-        // 4. spill_fuel, set_wind, and push_voxels update state; spill_fuel and set_wind persist across save/load.
+        // 4. spill_fuel, set_wind, set_flows, and push_voxels update state; spill_fuel and set_flows wind persist across save/load.
         runner.Execute("spill", DeterministicRandom.Shared);
         runner.Execute("breeze", DeterministicRandom.Shared);
-        runner.Execute("kick", DeterministicRandom.Shared);
         Assert.Equal((6.0, 2.0, 0.0), AreaAtmosphereResolver.WindIn(area, runner.State));
+        runner.Execute("gale", DeterministicRandom.Shared);
+        runner.Execute("kick", DeterministicRandom.Shared);
+        Assert.Equal((4.0, 0.0, 0.0), AreaAtmosphereResolver.WindIn(area, runner.State));
         Assert.Single(FlowsDomain.StateOf(runner.State.Domains).For(area).Covers);
         Assert.Single(runner.State.Features.VoxelImpulses);
 
@@ -246,7 +251,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         Assert.NotNull(loadedState);
         CampaignRunner loaded = new(set.Rules!, loadedState!);
         Definition loadedArea = loaded.State.Area;
-        Assert.Equal((6.0, 2.0, 0.0), AreaAtmosphereResolver.WindIn(loadedArea, loaded.State));
+        Assert.Equal((4.0, 0.0, 0.0), AreaAtmosphereResolver.WindIn(loadedArea, loaded.State));
         Assert.Single(FlowsDomain.StateOf(loaded.State.Domains).For(loadedArea).Covers);
     }
 
@@ -384,6 +389,14 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
                 // #12993: Authored unlit oil cover does not ignite by itself.
                 Assert.Equal(0, flows.Summary().BurningVoxels);
 
+                // R12987-1: Reading Summary() must be pure and never alter Fire(point) heat before the next simulation hearth update.
+                WorldPoint shielded = new(area.QualifiedId, 3.5, 2.5, 1.2);
+                FireAt beforeSummary = flows.Fire(shielded);
+                FlowSummary summaryRead = flows.Summary();
+                Assert.Equal(0, summaryRead.BurningVoxels);
+                FireAt afterSummary = flows.Fire(shielded);
+                Assert.Equal(beforeSummary, afterSummary);
+
                 // #12989: FireChange.Panel chars and then burns through a shut wooden door.
                 string doorKey = runner.State.EdgeKey(area, new AreaEdge(1, 0, Facing.East).Canonical);
                 ulong panelId = 1;
@@ -483,5 +496,223 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
                 runner.DisposeSpatial();
             });
         }
+    }
+
+    [Fact]
+    public void VoxelLeaf_CharredMainOverrideReplacesExplicitMainMaterialWhilePreservingTrim()
+    {
+        // R12989-1: style explicitly maps materials.main = "oak" and materials.trim = "iron".
+        // Applying mainOverride = "charred" must char both slab and main layers while keeping iron trim intact.
+        VoxelPiece piece = new(
+            "plank_door",
+            2,
+            2,
+            [
+                [new VoxelPieceLayer(0, 1, "main")],
+                [new VoxelPieceLayer(0, 1, "trim")],
+                [new VoxelPieceLayer(0, 1, "main")],
+                [new VoxelPieceLayer(0, 1, "trim")],
+            ]);
+        VoxelStyle style = new()
+        {
+            Id = "door_style",
+            Materials = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [VoxelKit.Main] = "oak",
+                ["trim"] = "iron",
+            },
+        };
+
+        VoxelLeaf uncharred = new(piece, style, "oak", width: 2, height: 2, scale: 1);
+        VoxelLeaf charred = new(piece, style, "oak", width: 2, height: 2, scale: 1, mainOverride: "charred");
+
+        Assert.Equal("oak", uncharred.Main.Sides);
+        Assert.Equal("charred", charred.Main.Sides);
+
+        Dictionary<VoxelBlock, uint> slots = new()
+        {
+            [new VoxelBlock("oak")] = 1,
+            [new VoxelBlock("charred")] = 2,
+            [new VoxelBlock("iron")] = 3,
+        };
+        uint[] before = uncharred.Slots(b => slots[b]);
+        uint[] after = charred.Slots(b => slots[b]);
+
+        Assert.Contains(1u, before);
+        Assert.DoesNotContain(2u, before);
+        Assert.Contains(3u, before);
+
+        Assert.DoesNotContain(1u, after);
+        Assert.Contains(2u, after);
+        Assert.Contains(3u, after);
+    }
+
+    [Fact]
+    public void OilCoverAmountAndPartialBurnout_PreserveUntouchedOilAndScaleDurationCorrectly()
+    {
+        // R12993-2: OilMatter burns 40 s per unit of amount, so a 10 s spill converts to 0.25 units (not 10.0).
+        Assert.Equal(0.25f, VoxelFire.OilCoverAmount(10.0), 3);
+        Assert.Equal(1.0f, VoxelFire.OilCoverAmount(40.0), 3);
+
+        // R12993-1: A nearby flare burnout (Fuel slot != Oil) must NOT delete an untouched oil spill,
+        // and burning off one voxel at the west end of a trail must preserve the untouched east remainder.
+        List<FuelCover> covers = [new FuelCover(new FlowBox(2.0, 1.0, 0.1, 2.0, 0.5, 0.2), 10.0)];
+        uint fuelSlot = ushort.MaxValue;
+        uint oilSlot = ushort.MaxValue - 1;
+
+        // Adjacent flare burnout (wrong slot) leaves oil trail untouched.
+        VoxelFire.ConsumeSpentOilCovers(
+            covers,
+            [new FireChange(default, default, default, default, new Vector3(1.1f, 0.1f, 1.0f), 0.125f, FireEvent.Bared, fuelSlot, true, false)],
+            voxel: 0.125f);
+        Assert.Single(covers);
+        Assert.Equal(2.0, covers[0].Box.Width, 3);
+
+        // Oil voxel at west edge [1.0, 1.125] burns off -> untouched east portion [1.125, 3.0] remains.
+        VoxelFire.ConsumeSpentOilCovers(
+            covers,
+            [new FireChange(default, default, default, default, new Vector3(1.0625f, 0.1f, 1.0f), 0.125f, FireEvent.Bared, oilSlot, true, false)],
+            voxel: 0.125f);
+        Assert.NotEmpty(covers);
+        Assert.Contains(covers, c => c.Box.X > 1.5 && c.Box.Width > 1.5);
+        Assert.DoesNotContain(covers, c => c.Box.X - (c.Box.Width * 0.5) < 1.12 && c.Box.Y - (c.Box.Depth * 0.5) <= 1.0 && c.Box.Y + (c.Box.Depth * 0.5) >= 1.0 && c.Box.X + (c.Box.Width * 0.5) <= 1.13);
+    }
+
+    [Fact]
+    public void WalkerPush_SkipsBackingAwayWithoutNaNAndPushesForwardOnApproach()
+    {
+        // R12995-1: Backing straight away from a loose crate must queue no action (never NaN);
+        // walking into it must queue a finite forward impulse.
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        string dir = scratch.Module(
+            "walk-push",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 140, 140, 140));
+        File.WriteAllText(Path.Combine(dir, "wood.cubeobject"), LightCrateCubeObject);
+        scratch.Write("walk-push/all.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "wood_crate", "media": "cube_object", "file": "wood.cubeobject" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "tex" }, "oak": { "texture": "tex", "density": 400 } } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
+                "stats": { "str": 12, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] } },
+              {
+                "type": "area", "id": "room", "name": "Room", "renderer": "voxels",
+                "clock": { "mode": "real_time" },
+                "continuous": { "bounds": { "min": [0, 0, 0], "max": [4, 3, 3] }, "push_objects": true },
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone", "resolution": 8, "ceiling": 16, "cell_size": 1, "breakable": false,
+                  "objects": [{ "id": "loose_box", "object": "wood_crate", "pos": [1.5, 1.5, 0.01], "loose": true }]
+                },
+                "map": ["+--+--+--+--+", "|           |", "+  +  +  +  +", "|           |", "+  +  +  +  +", "|           |", "+--+--+--+--+"],
+                "entries": { "start": { "at": [1, 1], "pos": [1.75, 1.5, 0], "facing": "east" } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"], "start": { "area": "room", "entry": "start" } }
+            ]
+            """);
+
+        List<string> containers = new[]
+        {
+            Path.Combine(repoModules, "classic"),
+            Path.Combine(repoModules, "placeholder-art"),
+            dir,
+        }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("walk-push", "1").Succeeded);
+
+            CampaignRunner runner = session.Runner!;
+            Definition area = runner.State.Area;
+            using SceneArt art = new(engine, library);
+            using VoxelAreaRenderer renderer = new(new SceneServices(engine, new SceneIds(), art));
+            AreaScene scene = GameAreaScene.Create(runner.Rules, session.Set!, runner, area, AreaViewMode.FirstPerson, dark: false, runner.Lighting.EvaluateLighting(area));
+            renderer.Show(scene, new SceneFacts([], []));
+            renderer.Step(0.05f);
+
+            // Walk straight EAST away from the crate at X=1.5 (feet move 1.75 -> 1.775, crate is directly west at -0.275).
+            ContinuousPoseState pose = ContinuousWorldDomain.Find(runner.State.Domains)!;
+            pose.X = 1.775;
+            renderer.Step(0.05f);
+            var afterAway = renderer.InspectCubeObjectForTests("loose_box");
+            Assert.NotNull(afterAway);
+            Assert.True(float.IsFinite(afterAway!.Value.Position.X) && float.IsFinite(afterAway.Value.LinearVelocity.X), "backing away must never produce NaN");
+            Assert.True(afterAway.Value.LinearVelocity.Length() < 0.05f, $"backing away should not shove crate (vel={afterAway.Value.LinearVelocity})");
+
+            // Now walk WEST into the crate (feet move 1.775 -> 1.65).
+            pose.X = 1.65;
+            renderer.Step(0.05f);
+            var afterApproach = renderer.InspectCubeObjectForTests("loose_box");
+            Assert.NotNull(afterApproach);
+            Assert.True(float.IsFinite(afterApproach!.Value.Position.X) && float.IsFinite(afterApproach.Value.LinearVelocity.X));
+            Assert.True(afterApproach.Value.LinearVelocity.X < -0.1f, $"approaching crate westward should push it west (vel={afterApproach.Value.LinearVelocity})");
+        });
+    }
+
+    [Fact]
+    public void SmokeDriftWindIn_SubtractsSceneWindAcrossAtmosphereOnlyCalmOverrideAndFlowsOnly()
+    {
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        string dir = scratch.Module(
+            "drift-wind",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 150, 150, 150));
+        scratch.Write("drift-wind/all.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "tex" } } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
+                "stats": { "str": 12, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] } },
+              {
+                "type": "area", "id": "atmo_only", "name": "Atmo Only", "renderer": "voxels",
+                "voxels": { "surfaces": "set", "walls": "stone", "floors": "stone", "resolution": 8, "ceiling": 16 },
+                "atmosphere": { "wind": { "vector": [4, 0, 0] } },
+                "flows": { "smoke": {} },
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "area", "id": "flows_only", "name": "Flows Only", "renderer": "voxels",
+                "voxels": { "surfaces": "set", "walls": "stone", "floors": "stone", "resolution": 8, "ceiling": 16 },
+                "flows": { "wind": [4, -1, 0], "smoke": {} },
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"], "start": { "area": "atmo_only", "entry": "start" } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(dir, [repoModules]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
+        CampaignRunner runner = StartRunner(set, 1);
+        Definition atmoOnly = set.Rules!.Find(DefinitionTypes.Area, "drift-wind:atmo_only", out _)!;
+        Definition flowsOnly = set.Rules.Find(DefinitionTypes.Area, "drift-wind:flows_only", out _)!;
+
+        // 1. Atmosphere-only: scene wind already supplies (4, 0), so supplemental SmokePresentation drift wind is (0, 0, 0).
+        Assert.Equal((4.0, 0.0, 0.0), AreaAtmosphereResolver.WindIn(atmoOnly, runner.State));
+        Assert.Equal((0.0, 0.0, 0.0), AreaAtmosphereResolver.SmokeDriftWindIn(atmoOnly, runner.State));
+
+        // 2. Calm override via set_wind [0, 0, 0]: supplemental drift wind cancels scene wind (-4, 0, 0) so net drift is 0.
+        FlowsDomain.StateOf(runner.State.Domains).For(atmoOnly).Wind = (0, 0, 0);
+        Assert.Equal((0.0, 0.0, 0.0), AreaAtmosphereResolver.WindIn(atmoOnly, runner.State));
+        Assert.Equal((-4.0, 0.0, 0.0), AreaAtmosphereResolver.SmokeDriftWindIn(atmoOnly, runner.State));
+
+        // 3. Flows-only: no scene wind, so supplemental drift wind carries the full flows wind (4, -1, 0).
+        Assert.Equal((4.0, -1.0, 0.0), AreaAtmosphereResolver.WindIn(flowsOnly, runner.State));
+        Assert.Equal((4.0, -1.0, 0.0), AreaAtmosphereResolver.SmokeDriftWindIn(flowsOnly, runner.State));
     }
 }

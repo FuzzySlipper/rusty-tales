@@ -81,7 +81,7 @@ public sealed partial class VoxelAreaRenderer
             return false;
         }
 
-        string surfaceName = LeafOf(door)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
+        string surfaceName = LeafOf(door, includeChar: false)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
         return _surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfaces)
             && surfaces.TryGetProperty(surfaceName, out System.Text.Json.JsonElement surface)
             && SurfaceMatter.Of(surface).Burns is not null;
@@ -328,7 +328,7 @@ public sealed partial class VoxelAreaRenderer
             return null;
         }
 
-        string surfaceName = LeafOf(door)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
+        string surfaceName = LeafOf(door, includeChar: false)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
         return _surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfaces)
             && surfaces.TryGetProperty(surfaceName, out System.Text.Json.JsonElement surface)
                 ? SurfaceMatter.Of(surface).Burns?.Chars

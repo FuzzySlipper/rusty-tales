@@ -93,6 +93,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private float _sinceListened = ListenSeconds;
     private float _rain;
     private Vector3 _wind;
+    private Vector3 _driftWind;
     private bool _weatherSent;
     private uint[] _clearSlots = [];
     private bool _reading = true;
@@ -210,6 +211,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>Current Engine wind vector sent to <see cref="IVoxelPlaceService.SetWeather"/> (diagnostics &amp; tests).</summary>
     internal Vector3 CurrentWindForTests => _wind;
 
+    /// <summary>Current supplemental Engine wind vector passed to <see cref="SmokePresentation.Update"/> (diagnostics &amp; tests).</summary>
+    internal Vector3 CurrentDriftWindForTests => _driftWind;
+
     /// <summary>
     /// Goes on with what falls in the area (and any standalone cube-object Dynamics world), or null where nothing does:
     /// it floats in the water, and blasts throw it and break what stands.
@@ -304,7 +308,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         if (_flows.Smoke is not null)
         {
-            _drift?.Update(seconds, _wind);
+            (double de, double ds, double du) = AreaAtmosphereResolver.SmokeDriftWindIn(_definition, _runner.State);
+            _driftWind = new Vector3((float)de, (float)du, (float)ds);
+            _drift?.Update(seconds, _driftWind);
             SmokeReadout smoke = _engine.Smoke.Read(_place);
             VoxelAreaRenderer.Costs["smoke.grams"] = smoke.Smoke;
             VoxelAreaRenderer.Costs["smoke.load"] = smoke.Load;
@@ -432,8 +438,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         FlowHearth[] hearths = [];
         if (_fire is not null)
         {
-            (burningVoxels, burningKw) = _fire.ReadSummary();
-            hearths = [.. _fire.Hearths.Select(h => new FlowHearth(h.At.X, h.At.Z, h.At.Y, h.Watts / WattsPerKilowatt))];
+            (burningVoxels, burningKw, IReadOnlyList<(Vector3 At, float Watts)> liveHearths) = _fire.ReadSummary();
+            hearths = [.. liveHearths.Select(h => new FlowHearth(h.At.X, h.At.Z, h.At.Y, h.Watts / WattsPerKilowatt))];
         }
 
         double smokeGrams = _flows.Smoke is null ? 0 : _engine.Smoke.Read(_place).Smoke;

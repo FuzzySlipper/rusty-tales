@@ -103,6 +103,9 @@ internal sealed class VoxelFire : IDisposable
 
     internal VoxelBodyReference[] RegisteredBodiesForTests() => [.. _registeredBodies];
 
+    /// <summary>Converts authored burn seconds to Engine <see cref="FireCover.Amount"/> for <see cref="OilMatter"/>.</summary>
+    internal static float OilCoverAmount(double seconds) => (float)(seconds / Math.Max(1e-3f, OilMatter.Seconds));
+
     /// <summary>Restores saved unlit oil covers and seeds authored <c>area.flows.fire.covers</c> once without igniting them.</summary>
     public void RestoreCovers(AreaFlowState kept, IReadOnlyList<FuelCover> authored)
     {
@@ -114,7 +117,7 @@ internal sealed class VoxelFire : IDisposable
 
         if (kept.UnlitCovers.Count > 0)
         {
-            FireCover[] restored = [.. kept.UnlitCovers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, (float)cover.Seconds))];
+            FireCover[] restored = [.. kept.UnlitCovers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, OilCoverAmount(cover.Seconds)))];
             _engine.Fire.Cover(new FireCoversRequest(_fire, restored));
         }
     }
@@ -160,7 +163,7 @@ internal sealed class VoxelFire : IDisposable
 
         if (kept.Covers.Count > 0)
         {
-            FireCover[] covers = [.. kept.Covers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, (float)cover.Seconds))];
+            FireCover[] covers = [.. kept.Covers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, OilCoverAmount(cover.Seconds)))];
             _engine.Fire.Cover(new FireCoversRequest(_fire, covers));
             kept.UnlitCovers.AddRange(kept.Covers);
             kept.Covers.Clear();
@@ -249,43 +252,85 @@ internal sealed class VoxelFire : IDisposable
         }
 
         _sinceChange = 0;
-        GatherHearths();
+        _hearths.Clear();
+        _hearths.AddRange(CollectHearths());
         ReadOnlyMemory<FireChange> changes = _engine.Fire.ReadChanges(_fire);
         if (kept is not null && kept.UnlitCovers.Count > 0 && !changes.IsEmpty)
         {
-            float margin = _voxel * 2f;
-            foreach (FireChange change in changes.Span)
-            {
-                if (change.Event is FireEvent.Bared or FireEvent.Burnt)
-                {
-                    kept.UnlitCovers.RemoveAll(cover =>
-                    {
-                        Vector3 mid = cover.Box.EngineMiddle();
-                        Vector3 half = cover.Box.EngineHalf() + new Vector3(margin);
-                        Vector3 d = Vector3.Abs(change.Position - mid);
-                        return d.X <= half.X && d.Y <= half.Y && d.Z <= half.Z;
-                    });
-                }
-            }
+            ConsumeSpentOilCovers(kept.UnlitCovers, changes.Span, _voxel);
         }
 
         return changes;
     }
 
-    /// <summary>Reads current burning voxel count and total fire power in kilowatts, refreshing hearths if needed.</summary>
-    public (int BurningVoxels, double BurningKilowatts) ReadSummary()
+    /// <summary>
+    /// Removes only the spent oil cells reported by <see cref="FireEvent.Bared"/> on <see cref="Oil"/> from
+    /// <paramref name="covers"/>, splitting partially burnt trails so untouched oil survives save/reload (#12993).
+    /// </summary>
+    internal static void ConsumeSpentOilCovers(List<FuelCover> covers, ReadOnlySpan<FireChange> changes, float voxel)
+    {
+        double minSide = voxel * 0.5;
+        foreach (FireChange change in changes)
+        {
+            if (change.Event != FireEvent.Bared || change.MaterialSlot != Oil)
+            {
+                continue;
+            }
+
+            // Engine (X east, Y up, Z south) -> Tales (X east, Y south, Z up).
+            double half = Math.Max(voxel, change.Size) * 0.5;
+            double sx0 = change.Position.X - half;
+            double sx1 = change.Position.X + half;
+            double sy0 = change.Position.Z - half;
+            double sy1 = change.Position.Z + half;
+            double sz0 = change.Position.Y - half;
+            double sz1 = change.Position.Y + half;
+
+            for (int i = covers.Count - 1; i >= 0; i--)
+            {
+                FuelCover cover = covers[i];
+                FlowBox b = cover.Box;
+                double bx0 = b.X - (b.Width * 0.5);
+                double bx1 = b.X + (b.Width * 0.5);
+                double by0 = b.Y - (b.Depth * 0.5);
+                double by1 = b.Y + (b.Depth * 0.5);
+                double bz0 = b.Z - (b.Height * 0.5);
+                double bz1 = b.Z + (b.Height * 0.5);
+
+                if (sz1 < bz0 - voxel || sz0 > bz1 + voxel
+                    || sx1 <= bx0 || sx0 >= bx1
+                    || sy1 <= by0 || sy0 >= by1)
+                {
+                    continue;
+                }
+
+                covers.RemoveAt(i);
+                double ix0 = Math.Max(bx0, sx0);
+                double ix1 = Math.Min(bx1, sx1);
+                AddIfSized(bx0, ix0, by0, by1);
+                AddIfSized(ix1, bx1, by0, by1);
+                AddIfSized(ix0, ix1, by0, Math.Max(by0, sy0));
+                AddIfSized(ix0, ix1, Math.Min(by1, sy1), by1);
+
+                void AddIfSized(double x0, double x1, double y0, double y1)
+                {
+                    double w = x1 - x0;
+                    double d = y1 - y0;
+                    if (w >= minSide && d >= minSide)
+                    {
+                        covers.Add(new FuelCover(new FlowBox((x0 + x1) * 0.5, (y0 + y1) * 0.5, b.Z, w, d, b.Height), cover.Seconds));
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Reads current burning voxel count, total fire power in kilowatts, and active hearths without mutating simulation state.</summary>
+    public (int BurningVoxels, double BurningKilowatts, IReadOnlyList<(Vector3 At, float Watts)> Hearths) ReadSummary()
     {
         FireReadout read = _engine.Fire.Read(_fire);
-        if (read.Burning > 0 && _hearths.Count == 0)
-        {
-            GatherHearths();
-        }
-        else if (read.Burning == 0 && _hearths.Count > 0)
-        {
-            _hearths.Clear();
-        }
-
-        return ((int)read.Burning, Math.Max(0, read.Watts) / WattsPerKilowatt);
+        IReadOnlyList<(Vector3 At, float Watts)> hearths = read.Burning > 0 ? CollectHearths() : [];
+        return ((int)read.Burning, Math.Max(0, read.Watts) / WattsPerKilowatt, hearths);
     }
 
     /// <summary>Reads spots where water or rain is currently boiling off hot surfaces into steam.</summary>
@@ -350,7 +395,7 @@ internal sealed class VoxelFire : IDisposable
         _fire.Dispose();
     }
 
-    private void GatherHearths()
+    private List<(Vector3 At, float Watts)> CollectHearths()
     {
         Dictionary<(int, int, int), (Vector3 Sum, float Watts)> cells = [];
         foreach (FireSpot spot in _engine.Fire.ReadBurning(_fire).Span)
@@ -361,8 +406,7 @@ internal sealed class VoxelFire : IDisposable
             cells[key] = (sum + (spot.Position * spot.Watts), watts + spot.Watts);
         }
 
-        _hearths.Clear();
-        _hearths.AddRange(cells.Values.Where(cell => cell.Watts > 0).Select(cell => (cell.Sum / cell.Watts, cell.Watts)));
+        return [.. cells.Values.Where(cell => cell.Watts > 0).Select(cell => (cell.Sum / cell.Watts, cell.Watts))];
     }
 
     /// <summary>The share of the light of what burns that no wall keeps from a point. The Engine adds it all up as if there were none.</summary>

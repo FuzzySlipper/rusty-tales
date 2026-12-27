@@ -69,6 +69,69 @@ public static class AreaAtmosphereResolver
         Resolve(area, campaign.Campaign, runtime: campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId)).Precipitation?.OptionalDouble("rain") ?? 0;
 
     /// <summary>
+    /// The scene wind applied to <c>CameraView.SetWind</c> from resolved <c>atmosphere.wind</c>:
+    /// unit direction (<c>DirEast</c>, <c>DirSouth</c>), <c>Strength</c>, <c>Gust</c>, and resulting horizontal velocity (<c>East</c>, <c>South</c>).
+    /// </summary>
+    public static (double DirEast, double DirSouth, double Strength, double Gust, double East, double South) SceneWindOf(JsonElement? windJson)
+    {
+        if (windJson is not JsonElement wind)
+        {
+            return (1, 0, 0, 0, 0, 0);
+        }
+
+        double dx = 1;
+        double dz = 0;
+        double vectorSpeed = 0;
+        if (wind.TryGetProperty("vector", out JsonElement vec) && vec.ValueKind == JsonValueKind.Array && vec.GetArrayLength() >= 2)
+        {
+            double vx = vec[0].GetDouble();
+            double vz = vec[1].GetDouble();
+            vectorSpeed = Math.Sqrt((vx * vx) + (vz * vz));
+            if (!wind.TryGetProperty("direction", out _))
+            {
+                dx = vx;
+                dz = vz;
+            }
+        }
+
+        if (wind.TryGetProperty("direction", out JsonElement dir) && dir.ValueKind == JsonValueKind.Array && dir.GetArrayLength() >= 2)
+        {
+            dx = dir[0].GetDouble();
+            dz = dir[1].GetDouble();
+        }
+
+        double len = Math.Sqrt((dx * dx) + (dz * dz));
+        if (len > 1e-6)
+        {
+            dx /= len;
+            dz /= len;
+        }
+        else
+        {
+            dx = 1;
+            dz = 0;
+        }
+
+        double strength = wind.OptionalDouble("strength")
+            ?? wind.OptionalDouble("speed")
+            ?? vectorSpeed;
+        double gust = wind.OptionalDouble("gust") ?? 0;
+        return (dx, dz, strength, gust, dx * strength, dz * strength);
+    }
+
+    /// <summary>
+    /// Supplemental wind vector [east, south, up] in m/s passed to Engine <c>SmokePresentation.Update</c> so exterior smoke
+    /// plumes follow <see cref="WindIn"/> once without double-counting the scene wind already sent to <c>CameraView.SetWind</c> (#12994).
+    /// </summary>
+    public static (double East, double South, double Up) SmokeDriftWindIn(Definition area, CampaignState campaign)
+    {
+        (double east, double south, double up) = WindIn(area, campaign);
+        JsonElement? atmoWind = Resolve(area, campaign.Campaign, runtime: campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId)).Wind;
+        (_, _, _, _, double sceneEast, double sceneSouth) = SceneWindOf(atmoWind);
+        return (east - sceneEast, south - sceneSouth, up);
+    }
+
+    /// <summary>
     /// The outside wind in <paramref name="area"/> now, in metres a second [east, south, up], combining runtime
     /// <c>set_wind</c>/<c>set_flows</c>, authored <c>area.flows.wind</c>, and <c>atmosphere.wind</c> (including <c>set_atmosphere</c>).
     /// </summary>

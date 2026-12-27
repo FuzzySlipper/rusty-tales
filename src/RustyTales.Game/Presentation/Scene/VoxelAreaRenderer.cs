@@ -80,7 +80,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
     /// <summary>The doors the kit draws, each leaf as it is made, and what they and the loose pieces are drawn in.</summary>
     private VoxelLeaves? _leaves;
-    private readonly Dictionary<(VoxelPiece Piece, VoxelStyle Style, string Own, int Width, int Height), VoxelLeaf> _leafCuts = [];
+    private readonly Dictionary<(VoxelPiece Piece, VoxelStyle Style, string Own, int Width, int Height, string? MainOverride), VoxelLeaf> _leafCuts = [];
     private VoxelBodyPresentation? _bodies;
     private VoxelBodyPresentationCreateRequest _bodyLook;
 
@@ -1059,7 +1059,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Gives the doors' voxels their slots, so that they are bound with the walls' before a door is hung.</summary>
     private void BindLeaves(GameAreaContext ctx)
     {
-        foreach (VoxelLeaf leaf in DoorsNow(ctx).Select(LeafOf).OfType<VoxelLeaf>().Distinct())
+        foreach (VoxelLeaf leaf in DoorsNow(ctx).Select(door => LeafOf(door)).OfType<VoxelLeaf>().Distinct())
         {
             _leaves ??= new VoxelLeaves(_engine, _voxels!.Resolution, Slot);
             leaf.Slots(Slot);
@@ -1599,7 +1599,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     }
 
     /// <summary>The leaf the kit draws for a door, or null for a flat one.</summary>
-    private VoxelLeaf? LeafOf(VoxelDoorSpec door)
+    private VoxelLeaf? LeafOf(VoxelDoorSpec door, bool includeChar = true)
     {
         if (_plan?.Dressing is not VoxelDressing dressing || dressing.LeafAt(door.Edge) is not (VoxelPiece piece, VoxelStyle style))
         {
@@ -1613,11 +1613,12 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             return null;
         }
 
-        string ownSurface = _charredDoors.GetValueOrDefault(door.EdgeKey) ?? door.Surface ?? _voxels.DoorSurface;
-        var key = (piece, style, ownSurface, width, height);
+        string ownSurface = door.Surface ?? _voxels.DoorSurface;
+        string? mainOverride = includeChar ? _charredDoors.GetValueOrDefault(door.EdgeKey) : null;
+        var key = (piece, style, ownSurface, width, height, mainOverride);
         return _leafCuts.TryGetValue(key, out VoxelLeaf? cut)
             ? cut
-            : _leafCuts[key] = new VoxelLeaf(piece, style, key.Item3, width, height, dressing.Scale);
+            : _leafCuts[key] = new VoxelLeaf(piece, style, ownSurface, width, height, dressing.Scale, mainOverride);
     }
 
     /// <summary>Applies newly appended signed-density brushes incrementally, or rebuilds cleanly after a reset.</summary>
@@ -2194,8 +2195,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>What a door is mostly made of.</summary>
-    private uint SlotOf(VoxelDoorSpec door) => Slot(LeafOf(door)?.Main ?? new VoxelBlock(door.Surface ?? _voxels!.DoorSurface));
+    /// <summary>What a door is mostly made of (base uncharred surface so VoxelPlace fire state is not reset on char).</summary>
+    private uint SlotOf(VoxelDoorSpec door) => Slot(LeafOf(door, includeChar: false)?.Main ?? new VoxelBlock(door.Surface ?? _voxels!.DoorSurface));
 
     private string NameOf(uint slot) => _slots.First(entry => entry.Value == slot).Key.Name;
 
