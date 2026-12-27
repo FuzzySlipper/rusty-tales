@@ -128,10 +128,8 @@ Round 3.
   Kara uses Melee attack (Longsword) on Cinder imp 2.
   Kara rolls Attack: 5 + 4 = 9 against 14: failure.  [1d20: 5 = 5]
   Kara rolls Save to end: 7 against 10: failure.  [1d20: 7 = 7]
-  Cinder imp 1 uses Skitter on Kara.
   Cinder imp 1 uses Ember on Kara.
   Cinder imp 1 rolls Attack: 20 + 3 = 23 against 11: critical.  [1d20: 20 = 20]
-  Cinder imp 2 uses Skitter on Kara.
   Cinder imp 2 uses Ember on Kara.
   Cinder imp 2 rolls Attack: 1 + 3 = 4 against 11: miss.  [1d20: 1 = 1]
 Round 4.
@@ -143,7 +141,6 @@ Round 4.
   Kara uses Aim on Kara.
   Kara is Focused for 1 round.
   Kara rolls Save to end: 4 against 10: failure.  [1d20: 4 = 4]
-  Cinder imp 1 uses Skitter on Kara.
   Cinder imp 1 uses Ember on Kara.
   Cinder imp 1 rolls Attack: 14 + 3 = 17 against 11: success.  [1d20: 14 = 14]
   Kara loses 6 hit points (-2 left).  [1d6: 6 = 6]
