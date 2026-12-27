@@ -523,4 +523,217 @@ public sealed class RagdollAndSeveredPartsTests
             }
         }
     }
+
+    [Fact]
+    public void WakingSettledRubbleRebindsRagdollCollision_WithNoFurtherBindsOnUnchangedFrames()
+    {
+        // Regression test for R12876-1: waking a lying rubble piece (e.g. via water lift or nearby blast without
+        // breaking more cubes) removes its static collision part from the shared spatial session and must propagate
+        // to RagdollController before the next active step or ragdoll spawn, with zero binds on unchanged frames.
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "wake-art",
+            """{ "format": 1, "id": "wake-art", "kind": "assets", "version": "0.1.0", "title": "Wake Art", "requires": [], "provenance": "Test fixture." }""",
+            ("art.json", """
+            [
+              { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
+              { "type": "surface_set", "id": "set", "surfaces": { "stone": { "texture": "stone_tex", "density": 1800 } } },
+              {
+                "type": "asset",
+                "id": "bot_model",
+                "media": "model",
+                "file": "models/sentinel.glb",
+                "figure": {
+                  "kind": "rigged_glb",
+                  "height": 0.9,
+                  "parts": { "torso": "spine" },
+                  "ragdoll": { "preset": "auto", "friction": 0.4, "restitution": 0.05 },
+                  "clips": { "idle": { "clip": "idle", "loop": true } }
+                }
+              }
+            ]
+            """));
+        File.WriteAllBytes(Path.Combine(artDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        Directory.CreateDirectory(Path.Combine(artDir, "models"));
+        File.Copy(SentinelGlb, Path.Combine(artDir, "models", "sentinel.glb"));
+
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "wake-rules",
+            """{ "format": 1, "id": "wake-rules", "kind": "ruleset", "version": "0.1.0", "title": "Wake Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "currency", "id": "coin", "name": "Coin" },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "character", "id": "sentinel", "name": "Sentinel", "vitals": { "tracks": { "hp": 10 } }, "combat": { "xp": 10 } },
+              { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 },
+              { "type": "body", "id": "bot_body", "name": "Sentinel", "faction": "enemy", "step_ms": 400 }
+            ]
+            """));
+
+        string campDir = WriteModuleFiles(
+            scratch,
+            "wake-camp",
+            """
+            {
+              "format": 1,
+              "id": "wake-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Wake Rubble Test",
+              "requires": [
+                { "id": "wake-rules", "version": "^0.1.0" },
+                { "id": "wake-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/wake.ts"] },
+              "provenance": "Test fixture."
+            }
+            """,
+            ("campaign.json", """
+            [
+              { "type": "figure", "id": "bot_fig", "body": "wake-rules:bot_body", "sprite": "wake-art:bot_model" },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "wake-rules:std", "levels": [{ "class": "wake-rules:hero", "gain": 20 }], "experience": 0 } },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Wake Rubble Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "hall", "entry": "start" },
+                "starting_party": ["vance"]
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "renderer": "voxels",
+                "clock": { "mode": "real_time" },
+                "continuous": { "body_radius": 0.25, "body_height": 1.0, "eye_height": 0.8, "walk_speed": 4 },
+                "voxels": {
+                  "surfaces": "wake-art:set", "walls": "stone", "floors": "stone", "ceilings": "stone",
+                  "resolution": 8, "ceiling": 12, "cell_size": 2, "eye_height": 1.0, "breakable": true
+                },
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "hall_tactics",
+                "area": "hall",
+                "factions": { "party": { "hostile_to": ["enemy"] }, "enemy": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "wake-rules:party_body", "party": true },
+                  { "id": "bot_1", "body": "wake-rules:bot_body", "pos": [1.5, 1.5, 0], "facing": "east", "members": [{ "character": "wake-rules:sentinel" }] },
+                  { "id": "bot_2", "body": "wake-rules:bot_body", "pos": [2.2, 1.5, 0], "facing": "west", "members": [{ "character": "wake-rules:sentinel" }] }
+                ]
+              }
+            ]
+            """),
+            ("scripts/wake.ts", """
+            command("rag-1", function () {
+              op({ op: "ragdoll_figure", target: "body:bot_1", mode: "limp" });
+            });
+            command("rag-2", function () {
+              op({ op: "ragdoll_figure", target: "body:bot_2", mode: "limp" });
+            });
+            """));
+
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", scratch.Root);
+        Assert.True(valCode == 0, valOut);
+
+        List<string> containers = new[] { rulesDir, artDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        GameSession? session = null;
+        SceneView? view = null;
+
+        try
+        {
+            // Seed two lying rubble pieces before initial Show so VoxelBreaks restores them as static lying colliders.
+            host.Call(engine =>
+            {
+                ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+                session = new GameSession(library);
+                TalesDebugModule debug = new(session, engine, () => { });
+                Assert.True(debug.Start("wake-camp", "11").Succeeded);
+
+                string areaId = session.Runner!.State.Area.QualifiedId;
+                ushort[] blockVoxels = Enumerable.Repeat((ushort)1, 2 * 2 * 2).ToArray();
+                session.Runner.State.Features.FallenPieces[areaId] =
+                [
+                    new FallenPiece(2, 2, 2, ["stone"], blockVoxels, (1.5f, 0.25f, 0.5f), (0f, 0.3826834f, 0f, 0.9238795f), (0, 0, 0), Falling: false, Breaks: 0),
+                    new FallenPiece(2, 2, 2, ["stone"], blockVoxels, (2.5f, 0.25f, 0.5f), (0f, 0.3826834f, 0f, 0.9238795f), (0, 0, 0), Falling: false, Breaks: 0),
+                ];
+
+                view = new SceneView(engine, library);
+                view.Show(session);
+                view.Tick();
+
+                VoxelAreaRenderer voxelRenderer = Assert.IsType<VoxelAreaRenderer>(view.AreaRendererForTests);
+                Assert.Equal(2, voxelRenderer.LyingRubbleCountForTests);
+                Assert.Equal(1, view.Ragdolls.CollisionBindCount);
+            });
+
+            // Case A: Wake rubble #1 with NO live ragdoll yet -> stays deferred (0 binds while idle), then rebinds on spawn!
+            // Case B: Wake rubble #2 with a LIVE ragdoll -> rebinds on the very next Tick/Step, then 0 binds on unchanged frames!
+            host.Call(engine =>
+            {
+                VoxelAreaRenderer voxelRenderer = Assert.IsType<VoxelAreaRenderer>(view!.AreaRendererForTests);
+                ulong revBeforeWake1 = voxelRenderer.CollisionRevision;
+
+                // Wake rubble #1 with no live ragdoll yet: CollisionRevision increments, no bind yet while idle.
+                voxelRenderer.WakeLyingRubbleForTests(new Vector3(1.5f, 0.25f, 0.5f), 0.5f);
+                Assert.Equal(1, voxelRenderer.LyingRubbleCountForTests);
+                Assert.True(voxelRenderer.CollisionRevision > revBeforeWake1, "Waking lying rubble must increment CollisionRevision.");
+                view.Advance(1, 1, 1.0 / 60.0, 1.0 / 60.0);
+                view.Tick();
+                Assert.Equal(1, view.Ragdolls.CollisionBindCount);
+
+                // Spawning ragdoll #1 flushes the pending dirty bind before CreateRagdoll!
+                session!.Execute(engine, "rag-1");
+                view.Show(session);
+                Assert.Equal(1, view.Ragdolls.ActiveRagdollCount);
+                Assert.Equal(2, view.Ragdolls.CollisionBindCount);
+
+                // Unchanged frames with a live ragdoll must NOT rebind again.
+                view.Advance(2, 1, 1.0 / 60.0, 1.0 / 60.0);
+                view.Tick();
+                Assert.Equal(2, view.Ragdolls.CollisionBindCount);
+
+                // Now wake rubble #2 while ragdoll #1 is LIVE: Tick detects CollisionRevision change and rebinds before Step!
+                ulong revBeforeWake2 = voxelRenderer.CollisionRevision;
+                voxelRenderer.WakeLyingRubbleForTests(new Vector3(2.5f, 0.25f, 0.5f), 0.5f);
+                Assert.Equal(0, voxelRenderer.LyingRubbleCountForTests);
+                Assert.True(voxelRenderer.CollisionRevision > revBeforeWake2);
+
+                view.Advance(3, 1, 1.0 / 60.0, 1.0 / 60.0);
+                view.Tick();
+                Assert.Equal(3, view.Ragdolls.CollisionBindCount);
+
+                // Subsequent unchanged frames must issue ZERO further binds.
+                view.Advance(4, 1, 1.0 / 60.0, 1.0 / 60.0);
+                view.Tick();
+                Assert.Equal(3, view.Ragdolls.CollisionBindCount);
+            });
+        }
+        finally
+        {
+            if (view is not null)
+            {
+                host.Call(_ => view.Dispose());
+            }
+        }
+    }
 }

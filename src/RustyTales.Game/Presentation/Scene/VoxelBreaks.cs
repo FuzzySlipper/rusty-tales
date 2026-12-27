@@ -126,6 +126,9 @@ internal sealed class VoxelBreaks : IDisposable
     /// <summary>Told where voxels fell away or came to rest, once the area's field has it.</summary>
     public required Action<IEnumerable<VoxelAddress>> Changed { get; init; }
 
+    /// <summary>Told whenever static collision in the shared spatial session changes (lying pieces added, woken, or settled; #12876).</summary>
+    public Action? CollisionChanged { get; init; }
+
     /// <summary>What the slots are of, for what pieces of them weigh.</summary>
     public required VoxelMatters Matters { get; init; }
 
@@ -245,6 +248,7 @@ internal sealed class VoxelBreaks : IDisposable
         if (_lying.Count > 0)
         {
             _collision.ApplyCollisionResidency(new SpatialCollisionResidency([], [], [], [.. _lying.Select(piece => piece.Part)]));
+            CollisionChanged?.Invoke();
         }
     }
 
@@ -710,6 +714,7 @@ internal sealed class VoxelBreaks : IDisposable
         _lying.Remove(piece);
         _collision.ApplyCollisionResidency(new SpatialCollisionResidency([], [], [], [piece.Part]));
         _collisionMoved = true;
+        CollisionChanged?.Invoke();
         DynamicsBody dynamics = _engine.VoxelBodies.Bind(Moving(piece.Body, Swept));
         _falling.Add(new Falling(piece.Body, dynamics, piece.Breaks));
     }
@@ -803,6 +808,7 @@ internal sealed class VoxelBreaks : IDisposable
         VoxelAreaRenderer.Costs["lying.triangles"] = triangles.Count;
         _lying.Add(new Lying(body, part, min, max, breaks));
         _collisionMoved = true;
+        CollisionChanged?.Invoke();
     }
 
     /// <summary>A box's sides by its corners (bit 0 east, bit 1 up, bit 2 south), wound to face outwards.</summary>
@@ -859,6 +865,7 @@ internal sealed class VoxelBreaks : IDisposable
         piece.Dynamics.Dispose();
         piece.Body.Dispose();
         _collisionMoved = true;
+        CollisionChanged?.Invoke();
     }
 
     private Vector3 MiddleOf(VoxelAddress[] piece)

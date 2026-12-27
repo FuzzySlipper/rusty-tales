@@ -182,6 +182,10 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     /// <summary>Total <c>BindWorldCollision</c> calls issued by <see cref="VoxelBreaks"/> (diagnostics &amp; tests, #12877).</summary>
     internal int BreaksCollisionBindCount => _breaks?.CollisionBindCount ?? 0;
 
+    internal int LyingRubbleCountForTests => _breaks?.LyingCount ?? 0;
+
+    internal void WakeLyingRubbleForTests(Vector3 at, float reach) => _breaks?.Wake(at, reach);
+
     /// <summary>Number of static voxel rebuilds performed for the current area (diagnostics &amp; tests).</summary>
     public int StaticVoxelBuildCount { get; private set; }
 
@@ -726,6 +730,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             NameOf = NameOf,
             SlotOf = name => Slot(VoxelBlock.Named(name)),
             Changed = Follow,
+            CollisionChanged = () => CollisionRevision++,
             Matters = SlotMatters,
             Standing = () => ctx.Runner.World.Occupants(ctx.Area.QualifiedId).Select(who => new Vector3((float)who.Pose.Point.X, (float)who.Pose.Point.Z, (float)who.Pose.Point.Y)),
         };
