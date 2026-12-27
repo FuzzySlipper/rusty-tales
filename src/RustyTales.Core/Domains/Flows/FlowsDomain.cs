@@ -101,6 +101,7 @@ public sealed class FlowsDomain : ITalesDomain
         ]), false, "How water slows and carries whoever stands in it, and what it does to whoever is under it for too long, the party and its foes alike."),
         Fires.Block,
         Blows.Block,
+        new("wind", PointKind, false, "Optional outside wind vector [east, south, up] in metres a second driving cross-ventilation draughts, smoke clearing and exterior smoke drift."),
     ]);
 
     /// <summary>The <c>flows</c> block of a generator's <c>emit</c>: the same sources, by the feature they stand on.</summary>
@@ -146,6 +147,16 @@ public sealed class FlowsDomain : ITalesDomain
         [.. PourKind.Fields, AreaField],
         """{ "op": "pour_water", "pos": [6.5, 4.5, 0.5], "litres": 200 }""");
 
+    public static DefinitionType SetWindOp { get; } = new(
+        "set_wind",
+        "Overrides an area's outside wind vector [east, south, up] in m/s for voxel flows, fire draughts, and exterior smoke drift, or resets it to the authored wind. Saved with the game.",
+        [
+            new("wind", PointKind, false, "Outside wind vector [east, south, up] in m/s (required unless reset is true)."),
+            new("reset", new BooleanKind(), false, "If true, clears the runtime wind override and restores authored wind."),
+            AreaField,
+        ],
+        """{ "op": "set_wind", "wind": [4, 0, 0] }""");
+
     /// <summary>What sources and bursts the operations give, as one event for data without a script.</summary>
     public static DefinitionType SetFlowsEvent { get; } = new(
         "set_flows",
@@ -159,6 +170,8 @@ public sealed class FlowsDomain : ITalesDomain
             new("pours", new ListKind(PourKind), false, "Water put in at once, as the pour_water operation takes it."),
             new("flares", new ListKind(Fires.FlareKind), false, "Flames let loose at once, as the flare operation takes them."),
             new("douses", new ListKind(Fires.DouseKind), false, "Fires put out at once, as the douse operation takes them."),
+            new("covers", new ListKind(Fires.CoverKind), false, "Unlit fuel spills laid onto solid surfaces, as the spill_fuel operation takes them."),
+            new("wind", PointKind, false, "Replacement outside wind vector [east, south, up] in m/s."),
             new("text", new TextKind(), false, "Narration emitted with it."),
             EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
         ],
@@ -178,6 +191,7 @@ public sealed class FlowsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SetWaterOp, (context, json) => SetWater(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
         domain.ScriptOperation(new ScriptOperation(PuffSmokeOp, (context, json) => Puff(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(PourWaterOp, (context, json) => Pour(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SetWindOp, (context, json) => SetWind(CampaignContext.Of(context), AreaOf(context, json), json)));
         Fires.Register(domain);
         Blows.Register(domain);
         Drowning.Register(domain);
@@ -359,6 +373,28 @@ public sealed class FlowsDomain : ITalesDomain
         }
     }
 
+    private static void SetWind(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        if (AreaFlows.Of(area) is null)
+        {
+            throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows\", so wind cannot be set on its flows.");
+        }
+
+        AreaFlowState state = StateOf(campaign.State).For(area);
+        if (json.OptionalBoolean("reset") == true)
+        {
+            state.Wind = null;
+            return;
+        }
+
+        if (!json.TryGetProperty("wind", out JsonElement windEl))
+        {
+            throw new ScriptValueException("set_wind requires \"wind\": [east, south, up] in m/s (or \"reset\": true).");
+        }
+
+        state.Wind = FlowBox.Point(windEl);
+    }
+
     private static void NeedsWater(Definition area)
     {
         if (AreaFlows.Of(area)?.Water is null)
@@ -389,6 +425,16 @@ public sealed class FlowsDomain : ITalesDomain
             Each("pours", (json, _) => Pour(campaign, area, json));
             Each("flares", (json, _) => Fires.Flare(campaign, area, json));
             Each("douses", (json, _) => Fires.Douse(campaign, area, json));
+            Each("covers", (json, _) => Fires.Cover(campaign, area, json));
+            if (flows.Json.TryGetProperty("wind", out JsonElement windEl))
+            {
+                if (AreaFlows.Of(area) is null)
+                {
+                    throw new ScriptValueException($"area '{area.QualifiedId}' has no \"flows\", so wind cannot be set on its flows.");
+                }
+
+                StateOf(campaign.State).For(area).Wind = FlowBox.Point(windEl);
+            }
         }
         catch (ScriptValueException problem)
         {
@@ -557,7 +603,9 @@ public sealed class FlowsDomain : ITalesDomain
                 const double eyes = 1.5;
                 AirAt air = flows.Air(feet with { Z = feet.Z + eyes });
                 WaterAt water = flows.Water(feet with { Z = feet.Z + 0.05 });
+                FlowSummary summary = flows.Summary();
                 text.AppendLine(CultureInfo.InvariantCulture, $"here: smoke {air.Smoke:0.###} g/m3, {air.Warmth:0.#} K over outside, water {water.Depth:0.##} deep and running {Math.Sqrt((water.FlowX * water.FlowX) + (water.FlowY * water.FlowY)):0.##} a second, fire {flows.Fire(feet with { Z = feet.Z + ChestHeight }).Heat:0.#} kW/m2");
+                text.AppendLine(CultureInfo.InvariantCulture, $"area: {summary.BurningVoxels} burning ({summary.BurningKilowatts:0.#} kW, {summary.Hearths.Count} hearths), smoke {summary.SmokeGrams:0.##} g, water {summary.WaterCubicMetres:0.##} m3 ({summary.WaterMovingCells} moving)");
             }
             else
             {

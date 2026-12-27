@@ -36,6 +36,12 @@ internal static class Fires
         new("litres", new NumberKind(), true, "How much water falls on it: 2 for each square unit put out burning boards."),
     ]);
 
+    internal static ObjectKind CoverKind { get; } = new(
+    [
+        .. Box,
+        new("seconds", new NumberKind(), false, $"How long the spilled fuel burns once lit. Defaults to {FuelCover.DefaultSeconds.ToString(CultureInfo.InvariantCulture)}."),
+    ]);
+
     /// <summary>The <c>fire</c> block of an area's flows.</summary>
     internal static Field Block { get; } = new(
         "fire",
@@ -48,7 +54,9 @@ internal static class Fires
                 new("operations", new ListKind(new OperationKind(TacticsTargeting.Reads, TacticsTargeting.Operations)), true, "Operations run on everyone who stands in that heat, each time."),
             ]), false, "What it does to whoever stands in its heat, the party and its foes alike. Without it, fire hurts nobody."),
             new("sources", new ListKind(new ObjectKind(Fields(placed: true))), false, "What keeps burning there from the start, and lights what it touches."),
+            new("covers", new ListKind(CoverKind), false, "Unlit fuel spills (oil/accelerant) lying on solid surfaces from the start; they stay inert until flame or heat ignites them."),
             FlowSound.Field("sound", "A loop heard wherever something burns there, and the louder the harder it burns: a crate crackles, a room roars. Its volume is that of a room on fire."),
+            FlowSound.Field("steam_sound", "A loop heard where water or rain boils off hot surfaces and flames into steam, the louder the more steam rises."),
         ]),
         false,
         "Fire. Present, even empty, when anything in the area may burn: the surfaces of its surface_set with \"burns\" do. Its smoke shows with flows.smoke, and flows.water puts it out.");
@@ -81,27 +89,48 @@ internal static class Fires
         [.. DouseKind.Fields, AreaField],
         """{ "op": "douse", "pos": [6.5, 4.5, 0.5], "size": [2, 2, 2], "litres": 40 }""");
 
+    internal static DefinitionType SpillFuelOp { get; } = new(
+        "spill_fuel",
+        "Spills unlit flammable fuel (oil/accelerant) onto solid voxels in a box without igniting it. It stays inert until a flame, torch, flare, or spreading fire reaches it, then flashes up rapidly. Saved with the game.",
+        [.. CoverKind.Fields, AreaField],
+        """{ "op": "spill_fuel", "pos": [6.5, 4.5, 0.2], "size": [1.5, 1.5, 0.5], "seconds": 12 }""");
+
     internal static void Register(DomainRegistration domain)
     {
         domain.ScriptOperation(new ScriptOperation(SetOp, (context, json) => Set(CampaignContext.Of(context), AreaOf(context, json), json, NamesOf(context))));
         domain.ScriptOperation(new ScriptOperation(FlareOp, (context, json) => Flare(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ScriptOperation(new ScriptOperation(DouseOp, (context, json) => Douse(CampaignContext.Of(context), AreaOf(context, json), json)));
+        domain.ScriptOperation(new ScriptOperation(SpillFuelOp, (context, json) => Cover(CampaignContext.Of(context), AreaOf(context, json), json)));
         domain.ClockStep(new ClockStep(ClockPhase.Events, "flows.fire", (context, tick) => Burn(CampaignContext.Of(context), tick)));
     }
 
     /// <summary>Reports what is wrong with the fire of an area's <paramref name="flows"/>.</summary>
     internal static void Check(JsonElement flows, Action<string, string> problem)
     {
-        if (!flows.TryGetProperty("fire", out JsonElement fire) || !fire.TryGetProperty("hurts", out JsonElement hurts))
+        if (!flows.TryGetProperty("fire", out JsonElement fire))
         {
             return;
         }
 
-        foreach (string field in (string[])["from", "every"])
+        if (fire.TryGetProperty("hurts", out JsonElement hurts))
         {
-            if (hurts.OptionalDouble(field) is <= 0)
+            foreach (string field in (string[])["from", "every"])
             {
-                problem($"$.flows.fire.hurts.{field}", $"{field} is above 0.");
+                if (hurts.OptionalDouble(field) is <= 0)
+                {
+                    problem($"$.flows.fire.hurts.{field}", $"{field} is above 0.");
+                }
+            }
+        }
+
+        if (fire.TryGetProperty("covers", out JsonElement covers))
+        {
+            for (int i = 0; i < covers.GetArrayLength(); i++)
+            {
+                if (covers[i].OptionalDouble("seconds") is <= 0)
+                {
+                    problem($"$.flows.fire.covers[{i}].seconds", "seconds is above 0.");
+                }
             }
         }
     }
@@ -124,6 +153,19 @@ internal static class Fires
             FlowBox box = AreaFlows.BoxOf(json, null);
             StateOf(campaign.State).For(area).Flares.Add(new FireBurst(box, json.OptionalDouble("heat") ?? FireBurst.DefaultHeat * box.Width * box.Depth * box.Height, json.OptionalDouble("seconds") ?? FireBurst.DefaultSeconds, SeedOf(campaign)));
         }
+    }
+
+    internal static void Cover(CampaignContext campaign, Definition area, JsonElement json)
+    {
+        NeedsFire(area);
+        FuelCover cover = FuelCover.Of(json);
+        if (cover.Seconds <= 0)
+        {
+            throw new ScriptValueException("spill_fuel $.seconds must be above 0.");
+        }
+
+        AreaFlowState state = StateOf(campaign.State).For(area);
+        state.Covers.Add(cover);
     }
 
     internal static void Douse(CampaignContext campaign, Definition area, JsonElement json)

@@ -89,6 +89,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
             float[] size = json.TryGetProperty("size", out JsonElement sizeJson) ? sizeJson.EnumerateArray().Select(side => side.GetSingle()).ToArray() : [1f, 1f];
             (int width, int height) = rules.ImageSizes[texture];
             SurfaceRelief? relief = SurfaceRelief.Of(surfaceSet.Json, json);
+            float alpha = json.TryGetProperty("alpha", out JsonElement alphaEl) ? Math.Clamp(alphaEl.GetSingle(), 0f, 1f) : 1f;
+            bool clear = (json.TryGetProperty("clear", out JsonElement clearEl) && clearEl.GetBoolean()) || alpha < 0.999f;
             surfaces.Add(new Surface(
                 entry.Name,
                 texture,
@@ -100,6 +102,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
                 (uint)width,
                 (uint)height,
                 Color(json, "color", Vector3.One),
+                alpha,
+                clear,
                 json.TryGetProperty("roughness", out JsonElement roughness) ? roughness.GetSingle() : 0.9f,
                 Color(json, "glow", Vector3.Zero),
                 (float)(size[0] / voxelMetres),
@@ -116,7 +120,7 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
             surfaces.Select(surface => new AuthoredCatalogDependencyInput(surface.MaterialId, surface.TextureId, AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash)).ToArray(),
             surfaces.Select(surface => new AuthoredMaterialInput(
                 surface.MaterialId, true, true, true, AuthoredStructuralClass.Solid,
-                new Color(surface.Tint.X, surface.Tint.Y, surface.Tint.Z, 1), true, surface.TextureId,
+                new Color(surface.Tint.X, surface.Tint.Y, surface.Tint.Z, surface.Alpha), true, surface.TextureId,
                 AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash, surface.Roughness,
                 new Color(1, 1, 1, 1), new Color(surface.Glow.X, surface.Glow.Y, surface.Glow.Z, 1), surface.Glow == Vector3.Zero ? 0 : 1,
                 AuthoredUvStrategy.Planar)).ToArray(),
@@ -130,7 +134,7 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
                 surface.MaterialId, CatalogVersion, AuthoredVoxelSurfaceMappingKind.Repeat, surface.TextureId,
                 AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash, string.Empty,
                 AssetVersionRequirementKind.Any, 0, false, string.Empty, string.Empty,
-                surface.RepeatX, surface.RepeatY, 0, 0, AuthoredVoxelAlphaModeKind.Opaque, 0)).ToArray()));
+                surface.RepeatX, surface.RepeatY, 0, 0, surface.Clear ? AuthoredVoxelAlphaModeKind.Blend : AuthoredVoxelAlphaModeKind.Opaque, 0)).ToArray()));
 
         Dictionary<string, Material> materials = new(StringComparer.Ordinal);
         try
@@ -140,7 +144,37 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
                 Material material;
                 if (surface.Tones is VoxelTones tones)
                 {
-                    material = engine.Graphics.CreateMaterial(tones.Material(art.VoxelTonesShader, surface.Resource, new Vector2(1 / surface.RepeatX, 1 / surface.RepeatY)));
+                    MaterialRequest req = tones.Material(art.VoxelTonesShader, surface.Resource, new Vector2(1 / surface.RepeatX, 1 / surface.RepeatY));
+                    if (surface.Clear)
+                    {
+                        req = req with
+                        {
+                            Color = new Color(1, 1, 1, surface.Alpha),
+                            AlphaMode = MaterialAlphaMode.Blend,
+                        };
+                    }
+
+                    material = engine.Graphics.CreateMaterial(req);
+                }
+                else if (surface.Clear)
+                {
+                    RenderResourceReference normRef = surface.NormalResource is RenderResource nr ? new(nr) : default;
+                    material = engine.Graphics.CreateMaterial(new MaterialRequest(
+                        new Color(surface.Tint.X, surface.Tint.Y, surface.Tint.Z, surface.Alpha),
+                        new RenderResourceReference(surface.Resource),
+                        surface.Roughness,
+                        new Color(1, 1, 1, 1),
+                        surface.Glow,
+                        surface.Glow == Vector3.Zero ? 0f : 1f,
+                        false,
+                        MaterialAlphaMode.Blend,
+                        0f,
+                        0f,
+                        normRef,
+                        surface.NormalScale) with
+                    {
+                        TextureScale = new Vector2(1f / surface.RepeatX, 1f / surface.RepeatY),
+                    });
                 }
                 else
                 {
@@ -206,6 +240,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         }
 
         Vector3 tint = Color(entry, "color", Vector3.One);
+        float alpha = entry.TryGetProperty("alpha", out JsonElement aEl) ? Math.Clamp(aEl.GetSingle(), 0f, 1f) : 1f;
+        bool clear = (entry.TryGetProperty("clear", out JsonElement cEl) && cEl.GetBoolean()) || alpha < 0.999f;
         float roughness = entry.TryGetProperty("roughness", out JsonElement rEl) ? rEl.GetSingle() : 0.85f;
         Vector3 glow = Color(entry, "glow", Vector3.Zero);
         float normalScale = entry.TryGetProperty("normal_scale", out JsonElement nsEl)
@@ -216,14 +252,14 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
 
         RenderResourceReference normalMap = normalResource is RenderResource nr ? new RenderResourceReference(nr) : default;
         MaterialRequest request = new(
-            new Color(tint.X, tint.Y, tint.Z, 1f),
+            new Color(tint.X, tint.Y, tint.Z, alpha),
             new RenderResourceReference(resource),
             roughness,
             new Color(1f, 1f, 1f, 1f),
             glow,
             glow == Vector3.Zero ? 0f : 1f,
             false,
-            MaterialAlphaMode.Opaque,
+            clear ? MaterialAlphaMode.Blend : MaterialAlphaMode.Opaque,
             0.5f,
             0f,
             normalMap,
@@ -268,6 +304,8 @@ internal sealed class VoxelSurfaceMaterials : IDisposable
         uint Width,
         uint Height,
         Vector3 Tint,
+        float Alpha,
+        bool Clear,
         float Roughness,
         Vector3 Glow,
         float RepeatX,

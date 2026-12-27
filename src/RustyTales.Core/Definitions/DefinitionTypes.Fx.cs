@@ -152,8 +152,10 @@ public static partial class DefinitionTypes
             [
                 new("direction", new ListKind(new NumberKind(), 2), false, "[x, z] wind direction vector (defaults to [1, 0])."),
                 new("strength", new NumberKind(), false, "Base wind strength (>= 0; defaults to 0)."),
+                new("speed", new NumberKind(), false, "Optional wind speed in m/s for voxel place weather (defaults to strength)."),
+                new("vector", new ListKind(new NumberKind(), 3), false, "Optional explicit 3D wind vector [east, south, up] in m/s for voxel place weather and smoke drift."),
                 new("gust", new NumberKind(), false, "Wind gust variation (>= 0; defaults to 0)."),
-            ]), false, "Global area wind driving sprites with wind_bend (Engine WindRequest)."),
+            ]), false, "Global area wind driving sprites with wind_bend (Engine WindRequest) and voxel flows/smoke drift."),
             new("precipitation", new ObjectKind(
             [
                 new("drops", new IntegerKind(), true, "Number of simultaneous falling drops/flakes (>= 0; 0 disables precipitation)."),

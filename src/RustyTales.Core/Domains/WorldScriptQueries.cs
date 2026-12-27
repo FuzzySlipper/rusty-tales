@@ -124,6 +124,28 @@ internal static class WorldScriptQueries
             new("heat", ExprType.Number, "Kilowatts a square metre it gives whoever stands there: 1 is a hot sun, 2.5 is borne for half a minute, 20 is in the flames."),
         ]);
 
+    public static ScriptRecord FlowHearthInfo { get; } = new(
+        "WorldFlowHearth",
+        "One active burning hearth in an area's flows.",
+        [
+            new("x", ExprType.Number, "World X coordinate (east)."),
+            new("y", ExprType.Number, "World Y coordinate (south)."),
+            new("z", ExprType.Number, "World Z coordinate (up)."),
+            new("kw", ExprType.Number, "Total fire power of this hearth in kilowatts."),
+        ]);
+
+    public static ScriptRecord FlowsSummaryInfo { get; } = new(
+        "WorldFlowsSummary",
+        "Area-wide summary of active fire, smoke, and water in an area's flows.",
+        [
+            new("burning_voxels", ExprType.Number, "Count of actively burning voxels and columns."),
+            new("burning_kw", ExprType.Number, "Total fire power across the area in kilowatts."),
+            new("smoke_grams", ExprType.Number, "Total smoke currently in the area's air in grams."),
+            new("water_m3", ExprType.Number, "Total standing and flowing water volume in cubic metres."),
+            new("water_moving_cells", ExprType.Number, "Number of water cells currently moving."),
+            ScriptField.RecordOf("hearths", FlowHearthInfo, "Active burning hearth centroids and power.", list: true),
+        ]);
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
@@ -154,6 +176,16 @@ internal static class WorldScriptQueries
             [new("pos", PointType), new("area", OptionalText)],
             ScriptField.RecordOf("fire", FireInfo, "The fire there."),
             (context, args) => FireAt(CampaignContext.Of(context), args),
+            OptionalCount: 1));
+
+        domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
+            Namespace,
+            "flows_summary",
+            "Returns an authoritative area-wide summary of active fire, smoke, and water (burning_voxels, burning_kw, smoke_grams, water_m3, water_moving_cells, hearths) for an area with \"flows\". Returns zeroes and an empty hearths list everywhere else and in headless play. area defaults to the party's.",
+            "const s = world.flows_summary(); if (s.burning_voxels === 0) say(\"Fire knocked down!\");",
+            [new("area", OptionalText)],
+            ScriptField.RecordOf("summary", FlowsSummaryInfo, "The area-wide flow summary."),
+            (context, args) => FlowsSummaryOf(CampaignContext.Of(context), args),
             OptionalCount: 1));
 
         domain.ScriptNamespaceQuery(new ScriptNamespaceQuery(
@@ -558,6 +590,25 @@ internal static class WorldScriptQueries
         Definition area = AreaOf(campaign, args[1], "world.fire_at");
         FireAt fire = Flows.FlowsDomain.In(campaign.Runner, area)?.Fire(PointOf(area, args[0], "world.fire_at's pos")) ?? default;
         return ScriptArg.Record(("burning", ScriptArg.Of(fire.Burning)), ("heat", ScriptArg.Of(Round(fire.Heat))));
+    }
+
+    private static ScriptArg FlowsSummaryOf(CampaignContext campaign, IReadOnlyList<JsonElement> args)
+    {
+        Definition area = AreaOf(campaign, args[0], "world.flows_summary");
+        FlowSummary summary = Flows.FlowsDomain.In(campaign.Runner, area)?.Summary() ?? FlowSummary.Empty;
+        return ScriptArg.Record(
+            ("burning_voxels", ScriptArg.Of(summary.BurningVoxels)),
+            ("burning_kw", ScriptArg.Of(Round(summary.BurningKilowatts))),
+            ("smoke_grams", ScriptArg.Of(Round(summary.SmokeGrams))),
+            ("water_m3", ScriptArg.Of(Round(summary.WaterCubicMetres))),
+            ("water_moving_cells", ScriptArg.Of(summary.WaterMovingCells)),
+            ("hearths", ScriptArg.Records(summary.Hearths.Select(h => (IReadOnlyList<(string Name, ScriptArg Value)>)
+            [
+                ("x", ScriptArg.Of(Round(h.X))),
+                ("y", ScriptArg.Of(Round(h.Y))),
+                ("z", ScriptArg.Of(Round(h.Z))),
+                ("kw", ScriptArg.Of(Round(h.Kilowatts))),
+            ]))));
     }
 
     private static ScriptArg SeenThrough(CampaignContext campaign, IReadOnlyList<JsonElement> args)

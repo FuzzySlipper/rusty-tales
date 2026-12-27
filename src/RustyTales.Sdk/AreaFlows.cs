@@ -17,6 +17,21 @@ public readonly record struct WaterAt(double Depth, double FlowX, double FlowY, 
 /// <param name="Heat">Kilowatts a square metre it gives whoever stands there: 1 is a hot sun, 2.5 hurts, 20 is in the flames.</param>
 public readonly record struct FireAt(bool Burning, double Heat);
 
+/// <summary>One active hearth of burning voxels, in world units (east, south, up) and kilowatts.</summary>
+public readonly record struct FlowHearth(double X, double Y, double Z, double Kilowatts);
+
+/// <summary>Area-wide summary of active fire, smoke and water in the area's rooms.</summary>
+public readonly record struct FlowSummary(
+    int BurningVoxels,
+    double BurningKilowatts,
+    double SmokeGrams,
+    double WaterCubicMetres,
+    int WaterMovingCells,
+    IReadOnlyList<FlowHearth> Hearths)
+{
+    public static FlowSummary Empty { get; } = new(0, 0, 0, 0, 0, []);
+}
+
 /// <summary>
 /// The smoke, water and fire of the area being played, from the host that runs them through its rooms. It only answers;
 /// who sees whom, how fast anyone wades and whom the fire hurts is decided by whoever asks. A game without such a host
@@ -35,6 +50,9 @@ public interface IAreaFlows
     WaterAt Water(WorldPoint at);
 
     FireAt Fire(WorldPoint at);
+
+    /// <summary>Area-wide summary of active burning voxels, fire power, smoke load, standing water and active hearths.</summary>
+    FlowSummary Summary() => FlowSummary.Empty;
 
     /// <summary>
     /// How far a current from <paramref name="from"/> runs to each of <paramref name="feet"/>, through water and what

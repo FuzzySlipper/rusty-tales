@@ -44,7 +44,14 @@ public sealed partial class VoxelAreaRenderer
                 _voxels!.Resolution,
                 SlotMatters,
                 _eye,
-                _ownsSession);
+                _ownsSession,
+                ClearSlots());
+        }
+
+        _flows.SetClearSlots(ClearSlots());
+        if (_cubeObjects is not null)
+        {
+            _cubeObjects.Water = _flows.WaterPlace;
         }
 
         _flows.Follow(_breaks, _cubeObjects?.World);
@@ -61,9 +68,24 @@ public sealed partial class VoxelAreaRenderer
         _flows!.ShutDoors(DoorsNow(ctx).Where(door => !door.IsOpen && !ctx.Runner.State.Features.BrokenDoors.Contains(door.EdgeKey)).Select(door =>
         {
             (Vector3 min, Vector3 max) = SlabOf(door);
-            uint slot = _breaks is not null && ctx.Runner.Doors.Breaks(ctx.Area, door.Edge, byBlast: true) ? SlotOf(door) : 0;
+            bool blastBreakable = _breaks is not null && ctx.Runner.Doors.Breaks(ctx.Area, door.Edge, byBlast: true);
+            bool fireBurnable = AreaFlows.Of(ctx.Area)?.Fire is not null && DoorBurns(door) && ctx.Runner.Doors.Breaks(ctx.Area, door.Edge, byBlast: true);
+            uint slot = (blastBreakable || fireBurnable) ? SlotOf(door) : 0;
             return (door.EdgeKey, min, max, slot);
         }));
+
+    private bool DoorBurns(VoxelDoorSpec door)
+    {
+        if (_surfaceSet is null)
+        {
+            return false;
+        }
+
+        string surfaceName = LeafOf(door)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
+        return _surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfaces)
+            && surfaces.TryGetProperty(surfaceName, out System.Text.Json.JsonElement surface)
+            && SurfaceMatter.Of(surface).Burns is not null;
+    }
 
     private void StepFlows(float seconds)
     {
@@ -148,7 +170,7 @@ public sealed partial class VoxelAreaRenderer
 
         if (terrainFire is { Count: > 0 })
         {
-            Burn(terrainFire.ToArray());
+            Burn(ctx, terrainFire.ToArray());
         }
 
         if (terrainBreaks is { Count: > 0 })
@@ -157,8 +179,8 @@ public sealed partial class VoxelAreaRenderer
         }
     }
 
-    /// <summary>Makes the voxels, and what fell of them, what the fire left.</summary>
-    private void Burn(ReadOnlyMemory<FireChange> changes)
+    /// <summary>Makes the voxels, shut doors, and what fell of them what the fire left.</summary>
+    private void Burn(GameAreaContext ctx, ReadOnlyMemory<FireChange> changes)
     {
         if (changes.IsEmpty)
         {
@@ -166,25 +188,38 @@ public sealed partial class VoxelAreaRenderer
         }
 
         long started = Stopwatch.GetTimestamp();
+        SlotMatters.Table.Crack(_engine.Impacts, changes);
         if (_breaks?.Burn(changes) == true)
         {
             CollisionRevision++;
             _runner!.VoxelsChanged();
         }
 
+        BurnDoors(ctx, changes);
+
         List<VoxelEdit> burnt = [];
+        List<VoxelDebrisHit> debris = [];
         changes.AddEdits(burnt);
-        List<VoxelEdit> edits = [.. burnt.Where(edit => Turn(edit.Address, edit.Kind == VoxelEditKind.Clear ? 0 : edit.MaterialSlot))];
+        changes.AddDebris(debris);
+        List<VoxelEdit> edits = [];
+        List<VoxelDebrisHit> hits = [];
+        for (int i = 0; i < burnt.Count; i++)
+        {
+            VoxelEdit edit = burnt[i];
+            if (Turn(edit.Address, edit.Kind == VoxelEditKind.Clear ? 0 : edit.MaterialSlot))
+            {
+                edits.Add(edit);
+                hits.Add(i < debris.Count ? debris[i] : (edit.Kind == VoxelEditKind.Clear ? VoxelDebrisHit.Burnt : VoxelDebrisHit.None));
+            }
+        }
+
         if (edits.Count > 0)
         {
-            VoxelDebrisHit[] hits = Array.ConvertAll(
-                edits.ToArray(),
-                edit => edit.Kind == VoxelEditKind.Clear ? VoxelDebrisHit.Burnt : VoxelDebrisHit.None);
             _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, edits.ToArray()) with
             {
                 Debris = new VoxelDebris(VoxelBreaks.MostDebris),
                 DebrisMatters = SlotMatters.Table.Debris,
-                DebrisHits = hits,
+                DebrisHits = hits.ToArray(),
             });
             CollisionRevision++;
             _cubeObjects?.SceneChanged();
@@ -195,6 +230,109 @@ public sealed partial class VoxelAreaRenderer
         }
 
         Worst("fire.change", started);
+    }
+
+    /// <summary>Chars and burns through shut wooden doors reported via <see cref="FireChange.Panel"/> (#12989).</summary>
+    private void BurnDoors(GameAreaContext ctx, ReadOnlyMemory<FireChange> changes)
+    {
+        if (_flows is null)
+        {
+            return;
+        }
+
+        List<VoxelDoorSpec>? doors = null;
+        bool doorsBroken = false;
+        foreach (FireChange change in changes.Span)
+        {
+            if (change.Panel.Id == 0 || change.Event is not (FireEvent.Charred or FireEvent.Burnt or FireEvent.Broke))
+            {
+                continue;
+            }
+
+            string? edgeKey = _flows.DoorOf(change.Panel.Id);
+            if (edgeKey is null)
+            {
+                continue;
+            }
+
+            doors ??= DoorsNow(ctx);
+            int idx = doors.FindIndex(door => string.Equals(door.EdgeKey, edgeKey, StringComparison.Ordinal));
+            if (idx < 0)
+            {
+                continue;
+            }
+
+            VoxelDoorSpec door = doors[idx];
+            if (change.Event == FireEvent.Charred)
+            {
+                string? charredSurface = change.MaterialSlot != 0 && _slots.ContainsValue(change.MaterialSlot)
+                    ? NameOf(change.MaterialSlot)
+                    : CharSurfaceOf(door);
+                if (charredSurface is not null && !string.Equals(_charredDoors.GetValueOrDefault(edgeKey), charredSurface, StringComparison.Ordinal))
+                {
+                    _charredDoors[edgeKey] = charredSurface;
+                    ctx.Runner.State.Features.PresentationRevision++;
+                }
+            }
+            else if (ctx.Runner.Doors.Break(ctx.Area, door.Edge, byBlast: true))
+            {
+                _charredDoors.Remove(edgeKey);
+                doorsBroken = true;
+                ctx.Runner.State.Features.PresentationRevision++;
+                if (_breaks is not null)
+                {
+                    List<VoxelEdit> stood = [];
+                    List<VoxelEdit> cleared = [];
+                    List<VoxelDebrisHit> debrisHits = [];
+                    VoxelDebrisHit hit = change.Event == FireEvent.Broke ? VoxelDebrisHit.Drops : VoxelDebrisHit.Burnt;
+                    StandDoor(_field!, door, (x, y, z, slot) =>
+                    {
+                        VoxelAddress addr = new(x, y, z);
+                        stood.Add(new VoxelEdit(VoxelEditKind.Set, addr, slot));
+                        cleared.Add(new VoxelEdit(VoxelEditKind.Clear, addr, 0));
+                        debrisHits.Add(hit);
+                    });
+                    if (stood.Count > 0)
+                    {
+                        _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, stood.ToArray()));
+                        foreach (VoxelEdit edit in cleared)
+                        {
+                            _field![(int)edit.Address.X, (int)edit.Address.Y, (int)edit.Address.Z] = 0;
+                        }
+
+                        _engine.Voxel.ApplyEdits(new VoxelEditTransaction(_session!, cleared.ToArray()) with
+                        {
+                            Debris = new VoxelDebris(VoxelBreaks.MostDebris),
+                            DebrisMatters = SlotMatters.Table.Debris,
+                            DebrisHits = debrisHits.ToArray(),
+                        });
+                        SoundCut(stood.Select(edit => (edit.Address, edit.MaterialSlot)));
+                    }
+                }
+            }
+        }
+
+        if (doorsBroken)
+        {
+            TellDoors(ctx);
+            CollisionRevision++;
+            _runner!.VoxelsChanged();
+            ShowEdits();
+        }
+    }
+
+    private string? CharSurfaceOf(VoxelDoorSpec door)
+    {
+        if (_surfaceSet is null)
+        {
+            return null;
+        }
+
+        string surfaceName = LeafOf(door)?.Main.Sides ?? door.Surface ?? _voxels!.DoorSurface;
+        return _surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfaces)
+            && surfaces.TryGetProperty(surfaceName, out System.Text.Json.JsonElement surface)
+                ? SurfaceMatter.Of(surface).Burns?.Chars
+                : null;
     }
 
     /// <summary>Takes away what blasts broke: some of it flies, the rest is dust.</summary>
@@ -248,7 +386,7 @@ public sealed partial class VoxelAreaRenderer
         }
 
         SoundCut(lumps.SelectMany(lump => lump.Voxels.Select(at => (at, lump.Slot))));
-        _flows!.Blasts!.Shatter(CollectionsMarshal.AsSpan(gone));
+        _flows!.Blasts?.Shatter(CollectionsMarshal.AsSpan(gone));
         List<VoxelLump> dustLumps = _breaks.Throw(lumps);
         CollisionRevision++;
         if (dustLumps.Count > 0)
@@ -313,7 +451,7 @@ public sealed partial class VoxelAreaRenderer
             VoxelLump lump = new([.. voxels], SlotOf(doors[at]), broken.Position, velocity);
             lumps.Add(lump);
             (Vector3 min, Vector3 max) = SlabOf(doors[at]);
-            _flows.Blasts!.Shatter(lump, (max - min) / 2);
+            _flows.Blasts?.Shatter(lump, (max - min) / 2);
         }
 
         ctx.Runner.State.Features.PresentationRevision++;

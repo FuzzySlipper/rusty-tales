@@ -96,6 +96,7 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
         "char" => Matters.Char,
         "cloth" => Matters.Cloth,
         "thatch" => Matters.Thatch,
+        "glass" => Matters.Glass,
         _ => sounding switch
         {
             "wood" => Matters.Boards(0),
@@ -115,6 +116,7 @@ internal sealed class VoxelMatters(Definition surfaceSet, Dictionary<VoxelBlock,
             "cloth" => FireMatters.Cloth(0),
             "thatch" => FireMatters.Thatch(0),
             "oil" => FireMatters.Oil(0),
+            "glass" => FireMatters.Glass(0),
             _ => FireMatters.Char(0),
         };
         return like with

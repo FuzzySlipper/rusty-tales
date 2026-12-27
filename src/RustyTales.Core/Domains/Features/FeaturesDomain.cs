@@ -757,6 +757,17 @@ public sealed record SeveredFigurePart(
     float Radius,
     float Mass);
 
+/// <summary>One world-space impulse applied to overlapping dynamic voxel bodies (.cubeobject furniture and rubble) via <c>push_voxels</c>.</summary>
+public readonly record struct VoxelImpulse(
+    string Area,
+    double X,
+    double Y,
+    double Z,
+    double Radius,
+    double ImpulseX,
+    double ImpulseY,
+    double ImpulseZ);
+
 public sealed class FeatureState
 {
     /// <summary>Active campaign-wide lighting override (for example Eclipse), persisted in saves.</summary>
@@ -930,6 +941,12 @@ public sealed class FeatureState
 
     /// <summary>The cuts since the host last took them, for doors and what lies loose in the targeted area. Saved when non-empty.</summary>
     public List<VoxelCarve> VoxelCarves { get; } = [];
+
+    /// <summary>Transient world-space impulses queued by <c>push_voxels</c> for overlapping cube objects and falling voxel rubble. Not saved.</summary>
+    public List<VoxelImpulse> VoxelImpulses { get; } = [];
+
+    /// <summary>Counts <c>push_voxels</c> impulses so <c>VoxelAreaRenderer</c> dispatches them on the next step.</summary>
+    public ulong VoxelImpulseRevision { get; set; }
 
     /// <summary>Saved ordered signed-density sculpting brushes per area qualified ID from <c>sculpt_voxels</c> and smooth <c>carve_voxels</c>.</summary>
     public Dictionary<string, List<VoxelDensityBrush>> VoxelDensityBrushes { get; } = new(StringComparer.Ordinal);

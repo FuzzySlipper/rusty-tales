@@ -68,6 +68,51 @@ public static class AreaAtmosphereResolver
     public static double RainIn(Definition area, CampaignState campaign) =>
         Resolve(area, campaign.Campaign, runtime: campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId)).Precipitation?.OptionalDouble("rain") ?? 0;
 
+    /// <summary>
+    /// The outside wind in <paramref name="area"/> now, in metres a second [east, south, up], combining runtime
+    /// <c>set_wind</c>/<c>set_flows</c>, authored <c>area.flows.wind</c>, and <c>atmosphere.wind</c> (including <c>set_atmosphere</c>).
+    /// </summary>
+    public static (double East, double South, double Up) WindIn(Definition area, CampaignState campaign)
+    {
+        if (Domains.Flows.FlowsDomain.StateOf(campaign.Domains).Areas.GetValueOrDefault(area.QualifiedId)?.Wind is (double fx, double fy, double fz))
+        {
+            return (fx, fy, fz);
+        }
+
+        if (Domains.Flows.AreaFlows.Of(area)?.Wind is (double ax, double ay, double az))
+        {
+            return (ax, ay, az);
+        }
+
+        if (Resolve(area, campaign.Campaign, runtime: campaign.Features.AtmosphereOverrides.GetValueOrDefault(area.QualifiedId)).Wind is JsonElement wind)
+        {
+            if (wind.TryGetProperty("vector", out JsonElement vec) && vec.ValueKind == JsonValueKind.Array && vec.GetArrayLength() == 3)
+            {
+                return (vec[0].GetDouble(), vec[1].GetDouble(), vec[2].GetDouble());
+            }
+
+            double speed = wind.OptionalDouble("speed") ?? wind.OptionalDouble("strength") ?? 0;
+            if (speed > 0)
+            {
+                double dx = 1;
+                double dz = 0;
+                if (wind.TryGetProperty("direction", out JsonElement dir) && dir.ValueKind == JsonValueKind.Array && dir.GetArrayLength() >= 2)
+                {
+                    dx = dir[0].GetDouble();
+                    dz = dir[1].GetDouble();
+                }
+
+                double len = Math.Sqrt((dx * dx) + (dz * dz));
+                if (len > 1e-6)
+                {
+                    return (dx / len * speed, dz / len * speed, 0);
+                }
+            }
+        }
+
+        return (0, 0, 0);
+    }
+
     private static ResolvedAreaAtmosphere ResolveAuthored(Definition area, Definition? campaign, AreaSky? sky)
     {
         bool hasArea = area.Json.TryGetProperty("atmosphere", out JsonElement areaAtmo) && areaAtmo.ValueKind == JsonValueKind.Object;

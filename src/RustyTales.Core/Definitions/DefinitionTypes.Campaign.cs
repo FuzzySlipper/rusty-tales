@@ -948,6 +948,7 @@ public static partial class DefinitionTypes
         new("step_stride", new NumberKind(), false, "Horizontal stride distance in world units for step-based movement (default 2.0)."),
         new("step_distance", new NumberKind(), false, "Horizontal post-collision travel distance in world units required to accrue one travel step for ElapsedSteps, periodic step_events, and wandering (default 1.0)."),
         new("step_mode", new EnumKind(["distance", "cell", "none"]), false, "How continuous travel accrues travel steps: \"distance\" (default, accumulates post-collision horizontal distance in increments of step_distance), \"cell\" (one step per crossed integer cell), or \"none\" (disable automatic travel step accounting)."),
+        new("push_objects", new BooleanKind(), false, "Whether continuous player movement gently pushes loose .cubeobject bodies on contact (default true)."),
         new("turn_step_degrees", new NumberKind(), false, "Yaw turn increment in degrees for step-based movement (default 22.5)."),
         new("fov", new NumberKind(), false, "Optional vertical camera field of view in degrees (30 to 130; defaults to campaign.camera.fov, 90 in fps mode, or 70 otherwise)."),
         new("sprint_scale", new NumberKind(), false, "Horizontal movement speed multiplier when holding sprint (default 1.6)."),

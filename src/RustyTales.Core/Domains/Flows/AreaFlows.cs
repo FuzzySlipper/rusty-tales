@@ -100,7 +100,8 @@ public readonly record struct Footing(double Speed, double AlongX, double AlongY
 /// <param name="From">Kilowatts a square metre.</param>
 /// <param name="EveryMs">Milliseconds from one time it hurts them to the next.</param>
 /// <param name="Sound">What is heard where something burns, or null.</param>
-public sealed record FireRules(double From, long EveryMs, FlowSound? Sound)
+/// <param name="SteamSound">What is heard where water or rain boils off hot surfaces into steam, or null.</param>
+public sealed record FireRules(double From, long EveryMs, FlowSound? Sound, FlowSound? SteamSound = null)
 {
     /// <summary>The operations it runs on them, in the area's definition.</summary>
     public const string OperationsPath = "$.flows.fire.hurts.operations";
@@ -180,8 +181,15 @@ public sealed class AreaFlows
             Fire = new FireRules(
                 hurts?.OptionalDouble("from") ?? DefaultFireHurts,
                 hurts is null ? 0 : (long)((hurts?.OptionalDouble("every") ?? DefaultFireEvery) * MillisecondsPerSecond),
-                FlowSound.Of(fire, "sound", Written(area, "$.flows.fire")));
+                FlowSound.Of(fire, "sound", Written(area, "$.flows.fire")),
+                FlowSound.Of(fire, "steam_sound", Written(area, "$.flows.fire")));
             FireSources = [.. Each(fire, "sources").Select((source, i) => FireOf(source, null, 0, Written(area, $"$.flows.fire.sources[{i}]")))];
+            FireCovers = [.. Each(fire, "covers").Select(FuelCover.Of)];
+        }
+
+        if (json.TryGetProperty("wind", out JsonElement wind) && wind.ValueKind == JsonValueKind.Array && wind.GetArrayLength() == 3)
+        {
+            Wind = FlowBox.Point(wind);
         }
 
         if (json.TryGetProperty("blasts", out JsonElement blasts))
@@ -226,6 +234,12 @@ public sealed class AreaFlows
     public IReadOnlyList<WaterEmitter> WaterSources { get; } = [];
 
     public IReadOnlyList<FireEmitter> FireSources { get; } = [];
+
+    /// <summary>Unlit fuel covers (oil/accelerant spills) lying there when the party first comes.</summary>
+    public IReadOnlyList<FuelCover> FireCovers { get; } = [];
+
+    /// <summary>Optional outside wind vector [east, south, up] in m/s for this area's flows.</summary>
+    public (double East, double South, double Up)? Wind { get; }
 
     /// <summary>Water that stands there when the party first comes.</summary>
     public IReadOnlyList<FlowBox> Fills { get; } = [];

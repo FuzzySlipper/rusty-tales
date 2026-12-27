@@ -37,7 +37,12 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private readonly Dictionary<VoxelBlock, uint> _slots = [];
     private VoxelMatters? _matters;
     private readonly Dictionary<string, SurfaceSurfaceConfig> _surfaceConfigs = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _clearSurfaces = new(StringComparer.Ordinal);
     private string? _configuredMaterialSurfacesKey;
+    private string? _configuredMaterialOcclusionKey;
+    private readonly Dictionary<string, string> _charredDoors = new(StringComparer.Ordinal);
+    private ulong _voxelImpulseRevision;
+    private Vector3? _lastWalkerPos;
     private VoxelField? _field;
     private readonly Dictionary<(int X, int Y, int Z), uint> _beforeEdits = [];
     private Dictionary<(int X, int Y, int Z), string?> _appliedVoxelEdits = [];
@@ -259,6 +264,12 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     internal Matter? SlotMatterForTests(VoxelBlock block) =>
         _slots.TryGetValue(block, out uint slot) ? SlotMatters[slot] : null;
 
+    internal int ConfiguredClearSlotCountForTests => ClearSlots().Length;
+
+    internal bool IsDoorCharredForTests(string edgeKey) => _charredDoors.ContainsKey(edgeKey);
+
+    internal Vector3 CurrentWindForTests => _flows?.CurrentWindForTests ?? Vector3.Zero;
+
     internal void ApplyFlowDamageForTests(ReadOnlyMemory<FireChange> burnt, ReadOnlyMemory<BlastBreak> broken)
     {
         if (_shown is not null)
@@ -310,6 +321,11 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             SyncCubeObjects(ctx, initialLoad: false);
         }
 
+        if (ctx.Runner.State.Features.VoxelImpulseRevision != _voxelImpulseRevision)
+        {
+            ApplyVoxelImpulses(ctx);
+        }
+
         RunFlows(ctx);
         ShowDoors(ctx, facts);
         ShowMeshes(ctx, facts);
@@ -338,8 +354,19 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     public void Step(float seconds)
     {
         _leaves?.Step(seconds);
+        if (_shown is not null)
+        {
+            if (_shown.Runner.State.Features.VoxelImpulseRevision != _voxelImpulseRevision)
+            {
+                ApplyVoxelImpulses(_shown);
+            }
+
+            PushLooseByWalker(_shown);
+        }
+
         StepFlows(seconds);
-        if (_breaks?.Step(seconds, hasExternalBodies: _cubeObjects is { BodyCount: > 0 }) == true)
+        IReadOnlyList<DynamicsAction>? sharedActions = _breaks is not null ? _cubeObjects?.TakePendingActions() : null;
+        if (_breaks?.Step(seconds, hasExternalBodies: _cubeObjects is { BodyCount: > 0 }, extraActions: sharedActions) == true)
         {
             CollisionRevision++;
             _runner!.VoxelsChanged();
@@ -433,7 +460,12 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _boundSlots = 0;
         _matters = null;
         _surfaceConfigs.Clear();
+        _clearSurfaces.Clear();
         _configuredMaterialSurfacesKey = null;
+        _configuredMaterialOcclusionKey = null;
+        _charredDoors.Clear();
+        _voxelImpulseRevision = 0;
+        _lastWalkerPos = null;
         _areaKey = null;
         _key = null;
         StaticVoxelBuildCount = 0;
@@ -490,11 +522,13 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _configuredMaterialSurfacesKey = null;
+        _configuredMaterialOcclusionKey = null;
     }
 
     private void ReadSurfaceConfigs(Definition surfaceSet)
     {
         _surfaceConfigs.Clear();
+        _clearSurfaces.Clear();
         if (!surfaceSet.Json.TryGetProperty("surfaces", out System.Text.Json.JsonElement surfacesEl))
         {
             return;
@@ -503,6 +537,13 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         foreach (System.Text.Json.JsonProperty entry in surfacesEl.EnumerateObject())
         {
             System.Text.Json.JsonElement json = entry.Value;
+            bool isClear = (json.TryGetProperty("clear", out System.Text.Json.JsonElement clearEl) && clearEl.GetBoolean())
+                || (json.TryGetProperty("alpha", out System.Text.Json.JsonElement alphaEl) && alphaEl.GetDouble() < 0.999);
+            if (isClear)
+            {
+                _clearSurfaces.Add(entry.Name);
+            }
+
             VoxelSurfaceMode? mode = json.TryGetProperty("surface_mode", out System.Text.Json.JsonElement modeEl)
                 ? ParseSurfaceMode(modeEl.GetString()!)
                 : null;
@@ -846,9 +887,59 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         if (_flows is not null)
         {
+            _cubeObjects.Water = _flows.WaterPlace;
             _flows.Follow(_breaks, _cubeObjects.World);
             _flows.SetFireBodies(_cubeObjects.BurnableBodies());
         }
+    }
+
+    private void ApplyVoxelImpulses(GameAreaContext ctx)
+    {
+        FeatureState features = ctx.Runner.State.Features;
+        _voxelImpulseRevision = features.VoxelImpulseRevision;
+        string areaId = ctx.Area.QualifiedId;
+        List<VoxelImpulse> pending = [.. features.VoxelImpulses.Where(imp => string.Equals(imp.Area, areaId, StringComparison.Ordinal))];
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        features.VoxelImpulses.RemoveAll(pending.Contains);
+        foreach (VoxelImpulse imp in pending)
+        {
+            Vector3 engineAt = new((float)imp.X, (float)imp.Z, (float)imp.Y);
+            Vector3 engineImpulse = new((float)imp.ImpulseX, (float)imp.ImpulseZ, (float)imp.ImpulseY);
+            _cubeObjects?.Push(engineAt, (float)imp.Radius, engineImpulse);
+            _breaks?.Push(engineAt, (float)imp.Radius, engineImpulse);
+        }
+    }
+
+    private void PushLooseByWalker(GameAreaContext ctx)
+    {
+        if (_cubeObjects is null || _cubeObjects.Count == 0 || !ContinuousAreaConfig.IsContinuous(ctx.Area))
+        {
+            _lastWalkerPos = null;
+            return;
+        }
+
+        ContinuousAreaConfig cfg = ContinuousAreaConfig.Read(ctx.Area);
+        if (!cfg.PushLooseObjects || ContinuousWorldDomain.Find(ctx.Runner.State.Domains) is not ContinuousPoseState pose)
+        {
+            _lastWalkerPos = null;
+            return;
+        }
+
+        Vector3 feet = new((float)pose.X, (float)pose.Z, (float)pose.Y);
+        if (_lastWalkerPos is Vector3 prev)
+        {
+            Vector3 delta = feet - prev;
+            if (delta.LengthSquared() is > 1e-6f and < 9f)
+            {
+                _cubeObjects.PushByWalker(feet, delta, (float)cfg.BodyRadius, (float)cfg.BodyHeight);
+            }
+        }
+
+        _lastWalkerPos = feet;
     }
 
     /// <summary>Builds the voxels of some blocks of cells anew, as <see cref="BuildAll"/> makes them, and leaves the rest.</summary>
@@ -1522,7 +1613,8 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             return null;
         }
 
-        var key = (piece, style, door.Surface ?? _voxels.DoorSurface, width, height);
+        string ownSurface = _charredDoors.GetValueOrDefault(door.EdgeKey) ?? door.Surface ?? _voxels.DoorSurface;
+        var key = (piece, style, ownSurface, width, height);
         return _leafCuts.TryGetValue(key, out VoxelLeaf? cut)
             ? cut
             : _leafCuts[key] = new VoxelLeaf(piece, style, key.Item3, width, height, dressing.Scale);
@@ -1631,6 +1723,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
         // A slot is given out to a block some voxel or density brush uses, and to each surface with a shape of its own.
         SyncMaterialSurfaces();
+        SyncMaterialOcclusion();
         SlotMatters.Follow();
         VoxelBlock[] used = [.. _slots.Keys];
         _boundSlots = used.Length;
@@ -1724,6 +1817,47 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         _configuredMaterialSurfacesKey = configKey;
         MaterialSurfaceConfigureCount++;
         _engine.Voxel.ConfigureMaterialSurfaces(new VoxelMaterialSurfaceRequest(_session, defaultMode, overrides.ToArray()));
+    }
+
+    /// <summary>Marks transparent/clear surfaces (such as glass windows) non-occluding in the voxel mesh and exposes water behind them (#12992).</summary>
+    private void SyncMaterialOcclusion()
+    {
+        if (_session is null || _clearSurfaces.Count == 0)
+        {
+            return;
+        }
+
+        foreach (string surface in _clearSurfaces)
+        {
+            Slot(new VoxelBlock(surface));
+        }
+
+        uint[] clearSlots = ClearSlots();
+        string occlusionKey = string.Join(',', clearSlots);
+        if (!string.Equals(occlusionKey, _configuredMaterialOcclusionKey, StringComparison.Ordinal))
+        {
+            _configuredMaterialOcclusionKey = occlusionKey;
+            VoxelMaterialOcclusion[] entries = Array.ConvertAll(clearSlots, slot => new VoxelMaterialOcclusion(slot, false));
+            _engine.Voxel.ConfigureMaterialOcclusion(new VoxelMaterialOcclusionRequest(_session, entries));
+        }
+
+        _flows?.SetClearSlots(clearSlots);
+    }
+
+    private uint[] ClearSlots()
+    {
+        if (_clearSurfaces.Count == 0)
+        {
+            return [];
+        }
+
+        return
+        [
+            .. _slots
+                .Where(entry => _clearSurfaces.Contains(VoxelMatters.SurfaceOf(entry.Key)))
+                .Select(entry => entry.Value)
+                .Order(),
+        ];
     }
 
     private static VoxelSurfaceMode ParseSurfaceMode(string mode) => mode switch
@@ -1885,7 +2019,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
             if (visible)
             {
-                string surfaceName = spec.Surface ?? _voxels.DoorSurface;
+                string surfaceName = _charredDoors.GetValueOrDefault(spec.EdgeKey) ?? spec.Surface ?? _voxels.DoorSurface;
                 if (EnsureDoorAppearance(ctx, surfaceName) is Appearance doorAppearance)
                 {
                     facts.Appearances.Add(new AppearanceFact(live.ObjectId, false, 0, target, doorAppearance, true, RenderLayer.Scene));

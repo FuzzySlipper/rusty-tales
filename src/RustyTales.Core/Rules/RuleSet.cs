@@ -323,12 +323,13 @@ public sealed class RuleSet : IDefinitionLookup
             return null;
         }
 
-        if (Media.MediaOf(asset) != "video")
+        string media = Media.MediaOf(asset);
+        if (media == "video")
         {
-            return asset;
+            return References.TryGetValue((asset, "$.fallback"), out Definition? fallback) ? fallback : null;
         }
 
-        return References.TryGetValue((asset, "$.fallback"), out Definition? fallback) ? fallback : null;
+        return media is "image" or "sheet" ? asset : null;
     }
 
     /// <summary>Compiled reusable 2D tileset definitions.</summary>

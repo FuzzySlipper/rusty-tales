@@ -36,8 +36,14 @@ internal sealed class VoxelFire : IDisposable
     /// <summary>The slot that burning fuel on the ground has, which no voxel is of.</summary>
     private const uint Fuel = ushort.MaxValue;
 
+    /// <summary>The slot that unlit spilled oil/accelerant has, which sits inert until flame or heat ignites it.</summary>
+    private const uint Oil = ushort.MaxValue - 1;
+
     /// <summary>What a flare leaves burning on the ground: it catches at once and burns a second for each of its amount.</summary>
     private static readonly FireMatter FuelMatter = FireMatters.Oil(Fuel) with { Skin = 8, Seconds = 1, Power = 500_000, Smoke = 0.1f };
+
+    /// <summary>Unlit oil cover: sits inert until flame, spark, or flare ignites it, then flashes up rapidly.</summary>
+    private static readonly FireMatter OilMatter = FireMatters.Oil(Oil);
 
     /// <summary>The joules in a cubic metre of the flames that light it: enough for that, and hardly any for the room.</summary>
     private const float LightJoules = 150_000;
@@ -76,7 +82,7 @@ internal sealed class VoxelFire : IDisposable
         (_engine, _runner, _area, _resolution, _voxel) = (engine, runner, area, resolution, 1f / resolution);
         _fire = engine.Fire.Create(new FireCreateRequest(session));
         engine.Fire.SetPlaces(_fire, place);
-        engine.Fire.SetMatters(_fire, FuelMatter);
+        engine.Fire.SetMatters(_fire, FuelMatter, OilMatter);
         _flames = new FirePresentation(engine, _fire, new FireLook { Session = session, VoxelSize = 1f / resolution });
     }
 
@@ -96,6 +102,22 @@ internal sealed class VoxelFire : IDisposable
     }
 
     internal VoxelBodyReference[] RegisteredBodiesForTests() => [.. _registeredBodies];
+
+    /// <summary>Restores saved unlit oil covers and seeds authored <c>area.flows.fire.covers</c> once without igniting them.</summary>
+    public void RestoreCovers(AreaFlowState kept, IReadOnlyList<FuelCover> authored)
+    {
+        if (!kept.CoversSeeded && authored.Count > 0)
+        {
+            kept.Covers.AddRange(authored);
+            kept.CoversSeeded = true;
+        }
+
+        if (kept.UnlitCovers.Count > 0)
+        {
+            FireCover[] restored = [.. kept.UnlitCovers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, (float)cover.Seconds))];
+            _engine.Fire.Cover(new FireCoversRequest(_fire, restored));
+        }
+    }
 
     /// <summary>Lights again what a save says burned, from above.</summary>
     public void Relight(IReadOnlyList<VoxelBox> burning)
@@ -134,6 +156,14 @@ internal sealed class VoxelFire : IDisposable
         {
             // A litre on a square metre is a millimetre deep.
             _engine.Fire.Wet(_fire, douse.Box.EngineMiddle(), douse.Box.EngineHalf(), (float)(douse.Litres / (douse.Box.Width * douse.Box.Depth)));
+        }
+
+        if (kept.Covers.Count > 0)
+        {
+            FireCover[] covers = [.. kept.Covers.Select(cover => new FireCover(cover.Box.EngineMiddle(), cover.Box.EngineHalf(), Oil, (float)cover.Seconds))];
+            _engine.Fire.Cover(new FireCoversRequest(_fire, covers));
+            kept.UnlitCovers.AddRange(kept.Covers);
+            kept.Covers.Clear();
         }
 
         kept.Flares.Clear();
@@ -210,7 +240,7 @@ internal sealed class VoxelFire : IDisposable
     }
 
     /// <summary>What it made of the voxels and of what fell since the last time, a few times a second.</summary>
-    public ReadOnlyMemory<FireChange> Changes(float seconds)
+    public ReadOnlyMemory<FireChange> Changes(float seconds, AreaFlowState? kept = null)
     {
         _sinceChange += seconds;
         if (_sinceChange < ChangeSeconds)
@@ -220,8 +250,46 @@ internal sealed class VoxelFire : IDisposable
 
         _sinceChange = 0;
         GatherHearths();
-        return _engine.Fire.ReadChanges(_fire);
+        ReadOnlyMemory<FireChange> changes = _engine.Fire.ReadChanges(_fire);
+        if (kept is not null && kept.UnlitCovers.Count > 0 && !changes.IsEmpty)
+        {
+            float margin = _voxel * 2f;
+            foreach (FireChange change in changes.Span)
+            {
+                if (change.Event is FireEvent.Bared or FireEvent.Burnt)
+                {
+                    kept.UnlitCovers.RemoveAll(cover =>
+                    {
+                        Vector3 mid = cover.Box.EngineMiddle();
+                        Vector3 half = cover.Box.EngineHalf() + new Vector3(margin);
+                        Vector3 d = Vector3.Abs(change.Position - mid);
+                        return d.X <= half.X && d.Y <= half.Y && d.Z <= half.Z;
+                    });
+                }
+            }
+        }
+
+        return changes;
     }
+
+    /// <summary>Reads current burning voxel count and total fire power in kilowatts, refreshing hearths if needed.</summary>
+    public (int BurningVoxels, double BurningKilowatts) ReadSummary()
+    {
+        FireReadout read = _engine.Fire.Read(_fire);
+        if (read.Burning > 0 && _hearths.Count == 0)
+        {
+            GatherHearths();
+        }
+        else if (read.Burning == 0 && _hearths.Count > 0)
+        {
+            _hearths.Clear();
+        }
+
+        return ((int)read.Burning, Math.Max(0, read.Watts) / WattsPerKilowatt);
+    }
+
+    /// <summary>Reads spots where water or rain is currently boiling off hot surfaces into steam.</summary>
+    public ReadOnlyMemory<FireSteam> Steaming() => _engine.Fire.ReadSteaming(_fire);
 
     /// <summary>How hot it is to stand at a point: in the flames, or in sight of them.</summary>
     public FireAt At(WorldPoint point)

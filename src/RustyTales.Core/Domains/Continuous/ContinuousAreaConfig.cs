@@ -102,7 +102,8 @@ public sealed record ContinuousAreaConfig(
     IReadOnlyList<string>? HotbarSlots = null,
     string? FpsViewmodel = null,
     double StepDistance = 1.0,
-    string StepMode = "distance")
+    string StepMode = "distance",
+    bool PushLooseObjects = true)
 {
     public double BodyCenterHeight => BodyHeight * 0.5;
 
@@ -457,6 +458,7 @@ public sealed record ContinuousAreaConfig(
         string stepMode = cont.TryGetProperty("step_mode", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.String
             ? smEl.GetString()!
             : "distance";
+        bool pushLooseObjects = !cont.TryGetProperty("push_objects", out JsonElement pushEl) || pushEl.GetBoolean();
 
         return new ContinuousAreaConfig(
             min, max, eyeHeight, bodyRadius, bodyHeight,
@@ -465,7 +467,7 @@ public sealed record ContinuousAreaConfig(
             flight, fall, surfaces, geometry, reticle,
             controls, fov, sprintScale, sprintSpeed, primaryAction, hotbar,
             groundAccel, groundBraking, groundFriction, hotbarSlots, fpsViewmodel,
-            stepDistance, stepMode);
+            stepDistance, stepMode, pushLooseObjects);
     }
 
     /// <summary>Resolves a continuous arrival <see cref="WorldPose"/> from an area's named entry.</summary>

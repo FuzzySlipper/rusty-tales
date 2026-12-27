@@ -310,13 +310,22 @@ public sealed class EnvironmentalFx : IDisposable
         {
             Vector2 dir = wind.TryGetProperty("direction", out JsonElement d)
                 ? new Vector2((float)d[0].GetDouble(), (float)d[1].GetDouble())
-                : Vector2.UnitX;
+                : wind.TryGetProperty("vector", out JsonElement vecDir) && vecDir.GetArrayLength() >= 2
+                    ? new Vector2((float)vecDir[0].GetDouble(), (float)vecDir[1].GetDouble())
+                    : Vector2.UnitX;
+            float vectorSpeed = wind.TryGetProperty("vector", out JsonElement vecSpd) && vecSpd.GetArrayLength() >= 2
+                ? new Vector2((float)vecSpd[0].GetDouble(), (float)vecSpd[1].GetDouble()).Length()
+                : 0f;
             if (dir.LengthSquared() < 1e-6f)
             {
                 dir = Vector2.UnitX;
             }
 
-            float strength = OptionalFloat(wind, "strength", 0f);
+            float strength = wind.TryGetProperty("strength", out JsonElement sEl)
+                ? (float)sEl.GetDouble()
+                : wind.TryGetProperty("speed", out JsonElement spEl)
+                    ? (float)spEl.GetDouble()
+                    : vectorSpeed;
             float gust = OptionalFloat(wind, "gust", 0f);
             _engine.CameraView.SetWind(new WindRequest(dir, strength, gust));
         }

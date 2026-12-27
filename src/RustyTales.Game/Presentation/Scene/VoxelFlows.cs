@@ -39,6 +39,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     /// <summary>The watts that 50 litres a second bring down with them from two metres up, which is as loud as falling water gets.</summary>
     private const float LoudFall = 1_000;
 
+    /// <summary>Grams of steam a second at which the steam hiss loop plays at full volume.</summary>
+    private const float LoudSteam = 500f;
+
     private const float WaterDensity = 1000f;
 
     /// <summary>At how many spots a current sparks, at the most, and how many sparks fly at each.</summary>
@@ -69,6 +72,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly VoxelPlace _place;
     private readonly WaterLook? _look;
     private readonly WaterPresentation? _spray;
+    private readonly SmokePresentation? _drift;
     private readonly RendererSettingsRequest? _before;
     private readonly EngineSources<SmokeEmitter> _smoking = new();
     private readonly EngineSources<WaterEmitter> _running = new();
@@ -76,6 +80,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private readonly SceneEye _eye;
     private readonly FlowNoise? _burning;
     private readonly FlowNoise? _falling;
+    private readonly FlowNoise? _steaming;
     private readonly VoxelMatters _matters;
     private readonly VoxelFire? _fire;
     private readonly int _resolution;
@@ -87,6 +92,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     private ulong _sparks;
     private float _sinceListened = ListenSeconds;
     private float _rain;
+    private Vector3 _wind;
+    private bool _weatherSent;
+    private uint[] _clearSlots = [];
     private bool _reading = true;
 
     /// <param name="size">The area's voxels across, up from <paramref name="lowest"/> and deep.</param>
@@ -102,9 +110,11 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         int resolution,
         VoxelMatters matters,
         SceneEye eye,
-        bool ownRooms)
+        bool ownRooms,
+        uint[]? clearSlots = null)
     {
         (_engine, _runner, _definition, Session, _matters, _eye, _resolution, _ownRooms) = (engine, runner, area, session, matters, eye, resolution, ownRooms);
+        _clearSlots = clearSlots is { Length: > 0 } ? [.. clearSlots] : [];
         _flows = AreaFlows.Of(area)!;
         _state = FlowsDomain.StateOf(runner.State.Domains);
         AreaFlowState kept = _state.For(area);
@@ -121,7 +131,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             }
 
             _look = new WaterLook(engine, water);
-            engine.PlaceWater.Present(_place, _look.Surface, _look.Falls);
+            engine.PlaceWater.Present(_place, _look.Surface, _look.Falls, _clearSlots);
             _spray = new WaterPresentation(engine, _place);
         }
 
@@ -131,7 +141,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             engine.RendererSettings.Set(_before.Value with { VolumetricFog = VolumetricFogQuality.High });
             engine.CameraView.SetVolumetricFog(new VolumetricFogRequest(0, Vector3.One, FogForward, 0, 0, FogReach, FogAmbient));
             engine.Smoke.SetPolicy(new SmokePolicyRequest(_place, (float)smoke.Settles));
-            engine.Smoke.Show(_place, FogRegion, new SmokeLook { Hides = (float)smoke.Hides, Albedo = Linear(smoke.Color) });
+            Vector3 smokeAlbedo = Linear(smoke.Color);
+            engine.Smoke.Show(_place, FogRegion, new SmokeLook { Hides = (float)smoke.Hides, Albedo = smokeAlbedo });
+            _drift = new SmokePresentation(engine, _place, new DriftLook { Colour = new Color(smokeAlbedo.X, smokeAlbedo.Y, smokeAlbedo.Z, 0.7f) });
             if (kept.Air is byte[] air)
             {
                 // Half of it went every so many seconds that nobody was there, and its warmth with it.
@@ -150,7 +162,9 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         _burning = _flows.Fire?.Sound is FlowSound crackle ? new FlowNoise("fire", crackle, LoudFire) : null;
         _falling = _flows.Water?.Falls is FlowSound splash ? new FlowNoise("fall", splash, LoudFall) : null;
+        _steaming = _flows.Fire?.SteamSound is FlowSound hiss ? new FlowNoise("steam", hiss, LoudSteam) : null;
         _fire = _flows.Fire is null ? null : new VoxelFire(engine, runner, Area, session, _place, resolution);
+        _fire?.RestoreCovers(kept, _flows.FireCovers);
         _state.Keep = Keep;
         runner.Flows = this;
         Step(0);
@@ -177,6 +191,24 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
     /// <summary>The voxels it runs through.</summary>
     public SpatialSession Session { get; }
+
+    /// <summary>The active <see cref="VoxelPlace"/> when water flows in this area, else null.</summary>
+    public VoxelPlace? WaterPlace => _flows.Water is null ? null : _place;
+
+    /// <summary>Updates the transparent/clear material slots so water behind glass draws its side surface.</summary>
+    public void SetClearSlots(uint[] clearSlots)
+    {
+        if (_flows.Water is null || _look is null || clearSlots.AsSpan().SequenceEqual(_clearSlots))
+        {
+            return;
+        }
+
+        _clearSlots = [.. clearSlots];
+        _engine.PlaceWater.Present(_place, _look.Surface, _look.Falls, _clearSlots);
+    }
+
+    /// <summary>Current Engine wind vector sent to <see cref="IVoxelPlaceService.SetWeather"/> (diagnostics &amp; tests).</summary>
+    internal Vector3 CurrentWindForTests => _wind;
 
     /// <summary>
     /// Goes on with what falls in the area (and any standalone cube-object Dynamics world), or null where nothing does:
@@ -229,11 +261,15 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         }
 
         float rain = (float)AreaAtmosphereResolver.RainIn(_definition, _runner.State);
-        if (rain != _rain)
+        (double we, double ws, double wu) = AreaAtmosphereResolver.WindIn(_definition, _runner.State);
+        Vector3 wind = new((float)we, (float)wu, (float)ws);
+        if ((_weatherSent && (rain != _rain || wind != _wind)) || (!_weatherSent && (rain != 0 || wind != Vector3.Zero)))
         {
             // A place that was never told of any weather is indoors all over.
             _rain = rain;
-            _engine.VoxelPlace.SetWeather(_place, Vector3.Zero, rain: rain);
+            _wind = wind;
+            _weatherSent = true;
+            _engine.VoxelPlace.SetWeather(_place, _wind, rain: _rain);
         }
 
         long now = _runner.State.Clock.ElapsedMs;
@@ -268,6 +304,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
         if (_flows.Smoke is not null)
         {
+            _drift?.Update(seconds, _wind);
             SmokeReadout smoke = _engine.Smoke.Read(_place);
             VoxelAreaRenderer.Costs["smoke.grams"] = smoke.Smoke;
             VoxelAreaRenderer.Costs["smoke.load"] = smoke.Load;
@@ -308,6 +345,13 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
                 _eye.Position));
         }
 
+        if (_steaming is not null && _fire is not null)
+        {
+            heard.AddRange(_steaming.Gather(
+                _fire.Steaming().ToArray().Select(steam => (steam.Position, steam.Steam)),
+                _eye.Position));
+        }
+
         return heard;
     }
 
@@ -321,10 +365,33 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     public string? DoorOf(ulong id) => _shut.NameOf(id);
 
     /// <summary>What the fire made of the voxels and of what fell since the last time.</summary>
-    public ReadOnlyMemory<FireChange> Burnt(float seconds) => _fire?.Changes(seconds) ?? default;
+    public ReadOnlyMemory<FireChange> Burnt(float seconds) => _fire?.Changes(seconds, _state.For(_definition)) ?? default;
 
-    /// <summary>What blasts broke since the last time.</summary>
-    public ReadOnlyMemory<BlastBreak> Broken() => _blasts?.Breaks() ?? default;
+    /// <summary>What blasts or hydrostatic water pressure broke since the last time.</summary>
+    public ReadOnlyMemory<BlastBreak> Broken()
+    {
+        ReadOnlyMemory<BlastBreak> blastBreaks = _blasts?.Breaks() ?? default;
+        ReadOnlyMemory<BlastBreak> waterBreaks = _flows.Water is null ? default : _engine.PlaceWater.ReadBreaks(_place);
+        if (!waterBreaks.IsEmpty)
+        {
+            _matters.Table.Crack(_engine.Impacts, waterBreaks);
+        }
+
+        if (blastBreaks.IsEmpty)
+        {
+            return waterBreaks;
+        }
+
+        if (waterBreaks.IsEmpty)
+        {
+            return blastBreaks;
+        }
+
+        BlastBreak[] combined = new BlastBreak[blastBreaks.Length + waterBreaks.Length];
+        blastBreaks.Span.CopyTo(combined);
+        waterBreaks.Span.CopyTo(combined.AsSpan(blastBreaks.Length));
+        return combined;
+    }
 
     /// <summary>What blasts are drawn and break with, or null in an area without any.</summary>
     public VoxelBlasts? Blasts => _blasts;
@@ -352,6 +419,35 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
     }
 
     FireAt IAreaFlows.Fire(WorldPoint at) => _fire?.At(at) ?? default;
+
+    public FlowSummary Summary()
+    {
+        if (Gone)
+        {
+            return FlowSummary.Empty;
+        }
+
+        int burningVoxels = 0;
+        double burningKw = 0;
+        FlowHearth[] hearths = [];
+        if (_fire is not null)
+        {
+            (burningVoxels, burningKw) = _fire.ReadSummary();
+            hearths = [.. _fire.Hearths.Select(h => new FlowHearth(h.At.X, h.At.Z, h.At.Y, h.Watts / WattsPerKilowatt))];
+        }
+
+        double smokeGrams = _flows.Smoke is null ? 0 : _engine.Smoke.Read(_place).Smoke;
+        double waterM3 = 0;
+        int waterMoving = 0;
+        if (_flows.Water is not null)
+        {
+            PlaceWaterReadout water = _engine.PlaceWater.Read(_place);
+            waterM3 = water.Volume;
+            waterMoving = (int)water.Moving;
+        }
+
+        return new FlowSummary(burningVoxels, burningKw, smokeGrams, waterM3, waterMoving, hearths);
+    }
 
     public IReadOnlyList<double?> Shock(WorldPoint from, double reach, IReadOnlyList<WorldPoint> feet)
     {
@@ -383,6 +479,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _engine.RendererSettings.Set(_engine.RendererSettings.Read().Requested with { VolumetricFog = before.VolumetricFog });
         }
 
+        _drift?.Dispose();
         _spray?.Dispose();
         _blasts?.Dispose();
         _fire?.Dispose();

@@ -86,6 +86,8 @@ internal sealed class VoxelBreaks : IDisposable
     private VoxelBodyPresentation? _look;
     private bool _collisionMoved = true;
     private float _owed;
+    private VoxelPlace? _boundWater;
+    private readonly List<DynamicsAction> _pendingActions = [];
 
     private sealed class Falling(VoxelBody body, DynamicsBody dynamics, int breaks)
     {
@@ -558,11 +560,66 @@ internal sealed class VoxelBreaks : IDisposable
         }
     }
 
-    /// <summary>Moves what is falling (and any external bodies sharing <see cref="World"/>). True when a piece came to rest and is voxels of the scene again.</summary>
-    public bool Step(float seconds, bool hasExternalBodies = false)
+    /// <summary>Wakes and applies a directional impulse to overlapping falling and resting rubble within <paramref name="radius"/> of <paramref name="engineAt"/>.</summary>
+    public int Push(Vector3 engineAt, float radius, Vector3 engineImpulse)
     {
+        if (radius <= 0 || engineImpulse.LengthSquared() < 1e-8f)
+        {
+            return 0;
+        }
+
+        Wake(engineAt, radius);
+        if (_falling.Count == 0)
+        {
+            return 0;
+        }
+
+        int pushed = 0;
+        foreach (Falling piece in _falling)
+        {
+            VoxelBodyReadout read = _engine.VoxelBodies.Read(piece.Body);
+            if (!read.State.Present)
+            {
+                continue;
+            }
+
+            DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(piece.Dynamics));
+            Vector3 size = new Vector3(read.Size.X, read.Size.Y, read.Size.Z) * (float)read.CellSize;
+            Vector3 center = dyn.Transform.Translation + Vector3.Transform(size * 0.5f, dyn.Transform.Rotation);
+            float bodyRadius = size.Length() * 0.5f;
+            float dist = Vector3.Distance(engineAt, center);
+            if (dist > radius + bodyRadius)
+            {
+                continue;
+            }
+
+            float falloff = radius > 1e-4f ? Math.Clamp(1f - (Math.Max(0f, dist - bodyRadius) / radius), 0.25f, 1f) : 1f;
+            Vector3 scaled = engineImpulse * falloff;
+            Vector3 lever = engineAt - center;
+            float leverLen = lever.Length();
+            if (leverLen > bodyRadius && leverLen > 1e-4f)
+            {
+                lever *= bodyRadius / leverLen;
+            }
+
+            Vector3 torque = Vector3.Cross(lever, scaled) * 0.35f;
+            _pendingActions.Add(new DynamicsAction(piece.Dynamics, Vector3.Zero, Vector3.Zero, scaled, torque, Wake: true));
+            pushed++;
+        }
+
+        return pushed;
+    }
+
+    /// <summary>Moves what is falling (and any external bodies sharing <see cref="World"/>). True when a piece came to rest and is voxels of the scene again.</summary>
+    public bool Step(float seconds, bool hasExternalBodies = false, IReadOnlyList<DynamicsAction>? extraActions = null)
+    {
+        if (extraActions is { Count: > 0 })
+        {
+            _pendingActions.AddRange(extraActions);
+        }
+
         Lift();
-        if (_falling.Count == 0 && !hasExternalBodies)
+        if (_falling.Count == 0 && !hasExternalBodies && _pendingActions.Count == 0)
         {
             _owed = 0;
             return false;
@@ -589,12 +646,17 @@ internal sealed class VoxelBreaks : IDisposable
             _stepsSinceBind = 0;
         }
 
-        if (Water is not null && _falling.Count > 0)
+        if (!ReferenceEquals(Water, _boundWater))
         {
-            _engine.Dynamics.SetWater(new DynamicsWaterRequest(_world, Water, _falling.Select(piece => piece.Dynamics).ToArray()));
+            _boundWater = Water;
+            _engine.Dynamics.SetWater(Water is not null
+                ? new DynamicsWaterRequest(_world, Water)
+                : new DynamicsWaterRequest(_world, ReadOnlyMemory<DynamicsWaterPlane>.Empty));
         }
 
-        Timed("fall.solve", () => _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, ReadOnlyMemory<DynamicsAction>.Empty)));
+        ReadOnlyMemory<DynamicsAction> actions = _pendingActions.Count > 0 ? _pendingActions.ToArray() : ReadOnlyMemory<DynamicsAction>.Empty;
+        _pendingActions.Clear();
+        Timed("fall.solve", () => _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, actions)));
         NoteSolve(VoxelAreaRenderer.Costs["fall.solve_ms"], steps);
         _stepsSinceBind += steps;
         if (_falling.Count == 0)

@@ -385,6 +385,11 @@ public sealed partial class RuleSetBuilder
                 Error(owner, rule, "$.atmosphere.wind.strength", "wind strength must be 0 or greater.");
             }
 
+            if (wind.TryGetProperty("speed", out JsonElement sp) && sp.GetDouble() < 0)
+            {
+                Error(owner, rule, "$.atmosphere.wind.speed", "wind speed must be 0 or greater.");
+            }
+
             if (wind.TryGetProperty("gust", out JsonElement g) && g.GetDouble() < 0)
             {
                 Error(owner, rule, "$.atmosphere.wind.gust", "wind gust must be 0 or greater.");

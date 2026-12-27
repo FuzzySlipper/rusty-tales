@@ -205,6 +205,17 @@ public static class PresentationCues
         ],
         """{ "op": "set_voxels", "edits": [{ "at": [12, 6, 8], "clear": true }] }""");
 
+    public static DefinitionType PushVoxelsOp { get; } = new(
+        "push_voxels",
+        "Wakes and applies a directional world-space impulse to overlapping .cubeobject furniture bodies and voxel rubble within radius of pos (for kicking chairs/crates out of doorways or high-pressure hose jets). Coordinates and impulse are in Tales world space [east, south, up].",
+        [
+            new("pos", new ListKind(new NumberKind(), 3), true, "Impulse center [x, y, z] in Tales world units (east, south, up)."),
+            new("radius", new NumberKind(), false, "Effect radius in world units (> 0; defaults to 1.5)."),
+            new("impulse", new ListKind(new NumberKind(), 3), true, "Linear impulse vector [ix, iy, iz] in N*s (Tales coordinates: east, south, up)."),
+            new("area", new ReferenceKind("area"), false, "Optional target area (defaults to the current area)."),
+        ],
+        """{ "op": "push_voxels", "pos": [4.5, 3.2, 0.5], "radius": 1.2, "impulse": [18, 0, 4] }""");
+
     public static void Register(DomainRegistration domain)
     {
         domain.ScriptOperation(new ScriptOperation(SetAtmosphereOp, ApplySetAtmosphere));
@@ -218,6 +229,7 @@ public static class PresentationCues
         domain.ScriptOperation(new ScriptOperation(CarveVoxelsOp, ApplyCarveVoxels));
         domain.ScriptOperation(new ScriptOperation(SculptVoxelsOp, ApplySculptVoxels));
         domain.ScriptOperation(new ScriptOperation(SetVoxelsOp, ApplySetVoxels));
+        domain.ScriptOperation(new ScriptOperation(PushVoxelsOp, ApplyPushVoxels));
         domain.ScriptOperation(new ScriptOperation(OperationTypes.SetAreaPresentation, ApplySetAreaPresentation));
         domain.ScriptOperation(new ScriptOperation(SurfaceSounds.StrikeOp, ApplyStrike));
     }
@@ -1431,5 +1443,39 @@ public static class PresentationCues
             features.VoxelEditRevision++;
             features.PresentationRevision++;
         }
+    }
+
+    private static void ApplyPushVoxels(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition area = Area(campaign, json);
+        if (!area.Json.TryGetProperty("voxels", out _))
+        {
+            throw new ScriptValueException($"push_voxels: area '{area.QualifiedId}' does not declare \"voxels\".");
+        }
+
+        JsonElement posEl = json.GetProperty("pos");
+        double px = posEl[0].GetDouble();
+        double py = posEl[1].GetDouble();
+        double pz = posEl[2].GetDouble();
+        double radius = json.TryGetProperty("radius", out JsonElement radEl) ? radEl.GetDouble() : 1.5;
+        if (!double.IsFinite(radius) || radius <= 0)
+        {
+            throw new ScriptValueException($"push_voxels $.radius must be > 0, not {radius}.");
+        }
+
+        JsonElement impEl = json.GetProperty("impulse");
+        double ix = impEl[0].GetDouble();
+        double iy = impEl[1].GetDouble();
+        double iz = impEl[2].GetDouble();
+        if (!double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(pz)
+            || !double.IsFinite(ix) || !double.IsFinite(iy) || !double.IsFinite(iz))
+        {
+            throw new ScriptValueException("push_voxels pos and impulse must be finite numbers.");
+        }
+
+        FeatureState features = campaign.Campaign.Features;
+        features.VoxelImpulses.Add(new VoxelImpulse(area.QualifiedId, px, py, pz, radius, ix, iy, iz));
+        features.VoxelImpulseRevision++;
     }
 }

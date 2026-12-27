@@ -29,6 +29,15 @@ public sealed record FireBurst(FlowBox Box, double Heat, double Seconds, ulong S
     public const double DefaultSeconds = 5;
 }
 
+/// <summary>Unlit flammable fuel (oil/accelerant) spilled over solid voxels in a box.</summary>
+public sealed record FuelCover(FlowBox Box, double Seconds)
+{
+    /// <summary>Default seconds spilled oil burns once ignited.</summary>
+    public const double DefaultSeconds = 10;
+
+    public static FuelCover Of(JsonElement json) => new(AreaFlows.BoxOf(json, null), json.OptionalDouble("seconds") ?? DefaultSeconds);
+}
+
 /// <summary>A charge that goes off.</summary>
 /// <param name="Event">The <c>blast</c> event it belongs to, which says what it does to whom.</param>
 /// <param name="By">The body it was, or null.</param>
@@ -115,6 +124,18 @@ public sealed class AreaFlowState
     /// <summary>Flames the host has not let loose yet. Not saved, as those under it are not.</summary>
     public List<FireBurst> Flares { get; } = [];
 
+    /// <summary>Unlit fuel covers queued for the host to apply (including cross-area spills). Saved.</summary>
+    public List<FuelCover> Covers { get; } = [];
+
+    /// <summary>Unlit fuel covers currently lying on voxels (not yet burned off), restored on reload. Saved.</summary>
+    public List<FuelCover> UnlitCovers { get; } = [];
+
+    /// <summary>Whether authored <c>area.flows.fire.covers</c> have been seeded into the area already. Saved.</summary>
+    public bool CoversSeeded { get; set; }
+
+    /// <summary>Runtime outside wind override [east, south, up] in m/s set by <c>set_wind</c>/<c>set_flows</c>, or null for authored. Saved.</summary>
+    public (double East, double South, double Up)? Wind { get; set; }
+
     /// <summary>Water the host has not put fires out with yet.</summary>
     public List<WaterPour> Douses { get; } = [];
 
@@ -137,7 +158,7 @@ public sealed class AreaFlowState
     public SortedDictionary<string, long> Under { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Whether a save has anything to keep of it.</summary>
-    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Standing is not null || Air is not null || Under.Count > 0;
+    public bool Changed => Smoke.Count > 0 || Water.Count > 0 || Fire.Count > 0 || Burning.Count > 0 || Pours.Count > 0 || Covers.Count > 0 || UnlitCovers.Count > 0 || CoversSeeded || Wind is not null || Standing is not null || Air is not null || Under.Count > 0;
 }
 
 public sealed class FlowState
@@ -243,6 +264,18 @@ public static class FlowSaves
                 writer.WriteEndArray();
             }
 
+            WriteCovers(writer, "covers", flows.Covers);
+            WriteCovers(writer, "unlit_covers", flows.UnlitCovers);
+            if (flows.CoversSeeded)
+            {
+                writer.WriteBoolean("covers_seeded", true);
+            }
+
+            if (flows.Wind is (double wx, double wy, double wz))
+            {
+                WritePoint(writer, "wind", wx, wy, wz);
+            }
+
             if (flows.Standing is byte[] standing)
             {
                 writer.WriteBase64String("standing", standing);
@@ -322,6 +355,24 @@ public static class FlowSaves
 
             flows.Burning = [.. Fitting(entry.Value, "burning", Fires.SavedBurningKind, path, context, SizeError).Select(BoxOf)];
             flows.Pours.AddRange(Fitting(entry.Value, "pours", FlowsDomain.PourKind, path, context).Select(WaterPour.Of));
+            flows.Covers.AddRange(Fitting(entry.Value, "covers", Fires.CoverKind, path, context).Select(FuelCover.Of));
+            flows.UnlitCovers.AddRange(Fitting(entry.Value, "unlit_covers", Fires.CoverKind, path, context).Select(FuelCover.Of));
+            if (entry.Value.TryGetProperty("covers_seeded", out JsonElement seededEl) && seededEl.ValueKind == JsonValueKind.True)
+            {
+                flows.CoversSeeded = true;
+            }
+
+            if (entry.Value.TryGetProperty("wind", out JsonElement windEl))
+            {
+                if (FlowFields.PointKind.ShapeError(windEl, "wind") is string windErr)
+                {
+                    context.Dropped($"{path}.wind", $"{windErr}.");
+                }
+                else
+                {
+                    flows.Wind = FlowBox.Point(windEl);
+                }
+            }
             flows.Standing = Cells(entry.Value, "standing", AreaFlowState.StandingCell, path, "The water that stood here is damaged, so it stands as the area says.", context);
             const string clear = "The smoke that hung here is damaged, so the air is clear.";
             if (Cells(entry.Value, "air", AreaFlowState.AirCell, path, clear, context) is byte[] air)
@@ -463,6 +514,25 @@ public static class FlowSaves
         {
             writer.WriteNumber("until_ms", until);
         }
+    }
+
+    private static void WriteCovers(Utf8JsonWriter writer, string field, IReadOnlyCollection<FuelCover> covers)
+    {
+        if (covers.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray(field);
+        foreach (FuelCover cover in covers)
+        {
+            writer.WriteStartObject();
+            WriteBox(writer, cover.Box);
+            writer.WriteNumber("seconds", cover.Seconds);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
     }
 
     private static void WriteBox(Utf8JsonWriter writer, FlowBox box)

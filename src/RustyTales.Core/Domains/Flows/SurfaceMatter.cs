@@ -22,7 +22,7 @@ public sealed record SurfaceBurns(string Like, double? Seconds, double? Catches,
 public sealed record SurfaceMatter(double? Stands, SurfaceBurns? Burns, bool Conducts)
 {
     /// <summary>What a surface may burn like.</summary>
-    public static IReadOnlyList<string> Burning { get; } = ["timber", "cloth", "thatch", "oil", "char"];
+    public static IReadOnlyList<string> Burning { get; } = ["timber", "cloth", "thatch", "oil", "char", "glass"];
 
     private static readonly SurfaceMatter Inert = new(null, null, false);
 
@@ -32,7 +32,7 @@ public sealed record SurfaceMatter(double? Stands, SurfaceBurns? Burns, bool Con
         new("stands", new NumberKind(), false, "The kilopascals over the air outside that a wall of it one voxel thick stands, in a breakable area with flows.blasts: a window 2.5, boards 8, brick 25, concrete 120. Twice as thick stands four times that, and what is over four voxels thick loses only its face. Weight counts too: the \"density\" of a hollow door or a thin panel is not that of steel. Without it no blast breaks it, nor floors and ceilings with it."),
         new("burns", new ObjectKind(
         [
-            new("like", new EnumKind(Burning), true, "What it burns like, where the other fields are left out: timber chars as it burns and goes on for minutes, cloth and thatch go up fast, oil burns off its ground, char glows."),
+            new("like", new EnumKind(Burning), true, "What it burns like, where the other fields are left out: timber chars as it burns and goes on for minutes, cloth and thatch go up fast, oil burns off its ground, char glows, glass does not burn but cracks from thermal stress (~120 K) and falls out piece by piece to vent air and smoke."),
             new("seconds", new NumberKind(), false, "How long a voxel of it burns."),
             new("catches", new NumberKind(), false, "How much hotter than the air it must be to catch, in kelvin: boards 330, cloth 260."),
             new("heat", new NumberKind(), false, "Kilowatts a square metre of it gives while it burns: boards 110, cloth 300."),

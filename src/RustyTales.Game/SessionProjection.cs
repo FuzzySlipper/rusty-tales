@@ -2965,12 +2965,14 @@ internal static partial class SessionProjection
     /// </summary>
     private static JsonObject? Picture(RuleSet rules, Definition asset, Func<Definition, string?> imageUrl)
     {
-        if (rules.PictureStill(asset) is not Definition still || imageUrl(still) is not string url)
+        if (rules.PictureStill(asset) is not Definition still
+            || imageUrl(still) is not string url
+            || !rules.ImageSizes.TryGetValue(still, out (int Width, int Height) imageSize))
         {
             return null;
         }
 
-        (int width, int height) = rules.ImageSizes[still];
+        (int width, int height) = imageSize;
         JsonArray? frame = Media.MediaOf(still) == "sheet" && still.Json.GetProperty("frame_size") is JsonElement size
             ? new JsonArray(size[0].GetInt32(), size[1].GetInt32())
             : null;

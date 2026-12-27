@@ -72,6 +72,8 @@ public sealed class VoxelDomain : ITalesDomain
                 new("size", new ListKind(new NumberKind(), 2), false, "[width, height] in metres one repeat of the texture covers. Defaults to [1, 1]."),
                 new("color", new TextKind(), false, "#rgb or #rrggbb the texture is multiplied by. Defaults to white."),
                 new("roughness", new NumberKind(), false, "From 0 (polished) to 1 (matte). Defaults to 0.9."),
+                new("alpha", new NumberKind(), false, "Optional opacity from 0 (fully transparent) to 1 (opaque; default 1). Values below 1 enable alpha-blended rendering and treat the surface as clear (non-occluding, water visible behind it)."),
+                new("clear", new BooleanKind(), false, "Whether the surface can be seen through, such as window glass (default false). Marks its voxel slots non-occluding (ConfigureMaterialOcclusion) and exposes water standing behind it (PlaceWater ClearSlots)."),
                 new("glow", new TextKind(), false, "#rgb or #rrggbb light the surface gives off itself, unlit by anything. Defaults to none."),
                 new("glow_strength", new NumberKind(), false, "How bright \"glow\" is, 1 as the screen shows the colour and more for what lights up. Defaults to 1. Only with \"tones\"."),
                 new("glow_picture", new BooleanKind(), false, "Whether the texture glows in its own colours, times \"glow\": a screen, a lamp's glass. Defaults to false. Only with \"tones\"."),
@@ -465,6 +467,11 @@ public sealed class VoxelDomain : ITalesDomain
             if (surface.Value.TryGetProperty("roughness", out JsonElement roughness) && roughness.GetDouble() is < 0 or > 1)
             {
                 report($"{path}.roughness", "roughness runs from 0 (polished) to 1 (matte).");
+            }
+
+            if (surface.Value.TryGetProperty("alpha", out JsonElement alpha) && alpha.GetDouble() is < 0 or > 1)
+            {
+                report($"{path}.alpha", "alpha runs from 0 (fully transparent) to 1 (opaque).");
             }
 
             foreach (string field in new[] { "normal_scale", "bump_strength" })

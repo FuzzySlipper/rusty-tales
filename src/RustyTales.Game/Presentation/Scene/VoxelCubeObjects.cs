@@ -24,6 +24,9 @@ internal sealed class VoxelCubeObjects : IDisposable
     private const float MostSecondsAtOnce = 0.1f;
     private const float Gravity = -14f;
     private const uint SmallestPiece = 27;
+    private const float WaterDensity = 1000f;
+    private const float BuoyancyCheckSeconds = 0.1f;
+    private const float FloatsAt = 0.35f;
 
     private readonly IEngineContext _engine;
     private readonly SpatialSession _session;
@@ -40,8 +43,12 @@ internal sealed class VoxelCubeObjects : IDisposable
     private readonly Dictionary<string, CubeObjectData?> _modelCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CubeObjectPictures?> _pictures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PicturedLook> _picturedLooks = new(StringComparer.Ordinal);
+    private readonly List<DynamicsAction> _pendingActions = [];
     private VoxelBodyPresentation? _look;
     private VoxelBodyPresentationCreateRequest _lookRequest;
+    private VoxelPlace? _water;
+    private VoxelPlace? _boundWater;
+    private float _sinceBuoyancyCheck;
     private bool _collisionBound;
     private float _owed;
     private ulong _nextLightOffset;
@@ -61,6 +68,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         VoxelBody body,
         DynamicsBody dynamics,
         int initialSolid,
+        float density,
         Vector3 initialPos,
         Quaternion initialRot,
         bool isExtraShard = false)
@@ -72,6 +80,8 @@ internal sealed class VoxelCubeObjects : IDisposable
         public DynamicsBody Dynamics { get; } = dynamics;
 
         public int InitialSolid { get; } = initialSolid;
+
+        public float Density { get; set; } = density;
 
         public Vector3 InitialPos { get; } = initialPos;
 
@@ -105,6 +115,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         int? authoredIndex,
         string sourceList,
         bool tellsBreak,
+        bool loose,
         bool breakable,
         bool dynamic,
         double cellSize,
@@ -122,6 +133,8 @@ internal sealed class VoxelCubeObjects : IDisposable
         public string SourceList { get; } = sourceList;
 
         public bool TellsBreak { get; } = tellsBreak;
+
+        public bool Loose { get; } = loose;
 
         public bool Breakable { get; } = breakable;
 
@@ -177,8 +190,134 @@ internal sealed class VoxelCubeObjects : IDisposable
     /// <summary>Active cube-object lamps currently lit.</summary>
     public int LitLampCount => _objects.Sum(o => o.Lamps.Count(l => l.Lit));
 
-    /// <summary>The Dynamics world cube objects live in (shared with <see cref="VoxelBreaks"/> when breakable, else owned).</summary>
+    /// <summary>The Dynamics world cube objects live in (shared with <see cref="VoxelBreaks.World"/> when breakable, else owned).</summary>
     public DynamicsWorld World => _world;
+
+    /// <summary>Active voxel place water for buoyancy and wake-on-flood, or null when the area has no flows.water.</summary>
+    public VoxelPlace? Water
+    {
+        get => _water;
+        set => _water = value;
+    }
+
+    /// <summary>Drains queued physics actions when sharing <see cref="VoxelBreaks.World"/> so they run on the shared step.</summary>
+    public IReadOnlyList<DynamicsAction> TakePendingActions()
+    {
+        if (_pendingActions.Count == 0)
+        {
+            return [];
+        }
+
+        DynamicsAction[] copy = _pendingActions.ToArray();
+        _pendingActions.Clear();
+        return copy;
+    }
+
+    /// <summary>Wakes and applies a directional impulse to overlapping cube-object bodies within <paramref name="radius"/> of <paramref name="engineAt"/>.</summary>
+    public int Push(Vector3 engineAt, float radius, Vector3 engineImpulse)
+    {
+        if (_objects.Count == 0 || radius <= 0 || engineImpulse.LengthSquared() < 1e-8f)
+        {
+            return 0;
+        }
+
+        int pushed = 0;
+        foreach (LiveObject obj in _objects)
+        {
+            foreach (LivePart part in obj.Parts)
+            {
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(part.Body);
+                if (!read.State.Present)
+                {
+                    continue;
+                }
+
+                DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(part.Dynamics));
+                Vector3 size = new Vector3(read.Size.X, read.Size.Y, read.Size.Z) * (float)read.CellSize;
+                Vector3 center = dyn.Transform.Translation + Vector3.Transform(size * 0.5f, dyn.Transform.Rotation);
+                float bodyRadius = size.Length() * 0.5f;
+                float dist = Vector3.Distance(engineAt, center);
+                if (dist > radius + bodyRadius)
+                {
+                    continue;
+                }
+
+                float falloff = radius > 1e-4f ? Math.Clamp(1f - (Math.Max(0f, dist - bodyRadius) / radius), 0.25f, 1f) : 1f;
+                Vector3 scaled = engineImpulse * falloff;
+                Vector3 lever = engineAt - center;
+                float leverLen = lever.Length();
+                if (leverLen > bodyRadius && leverLen > 1e-4f)
+                {
+                    lever *= bodyRadius / leverLen;
+                }
+
+                Vector3 torque = Vector3.Cross(lever, scaled) * 0.35f;
+                _pendingActions.Add(new DynamicsAction(part.Dynamics, Vector3.Zero, Vector3.Zero, scaled, torque, Wake: true));
+                pushed++;
+            }
+        }
+
+        return pushed;
+    }
+
+    /// <summary>Gently pushes loose cube-object bodies that overlap a moving continuous walker.</summary>
+    public void PushByWalker(Vector3 engineFeet, Vector3 engineMoveDelta, float walkerRadius, float walkerHeight)
+    {
+        if (_objects.Count == 0)
+        {
+            return;
+        }
+
+        Vector3 horizMove = new(engineMoveDelta.X, 0f, engineMoveDelta.Z);
+        float moveLen = horizMove.Length();
+        if (moveLen < 1e-4f)
+        {
+            return;
+        }
+
+        Vector3 dir = horizMove / moveLen;
+        float pushStrength = Math.Clamp(moveLen * 35f, 1.5f, 12f);
+        float walkerTop = engineFeet.Y + walkerHeight;
+        foreach (LiveObject obj in _objects)
+        {
+            if (!obj.Loose)
+            {
+                continue;
+            }
+
+            foreach (LivePart part in obj.Parts)
+            {
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(part.Body);
+                if (!read.State.Present)
+                {
+                    continue;
+                }
+
+                DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(part.Dynamics));
+                Vector3 size = new Vector3(read.Size.X, read.Size.Y, read.Size.Z) * (float)read.CellSize;
+                Vector3 center = dyn.Transform.Translation + Vector3.Transform(size * 0.5f, dyn.Transform.Rotation);
+                float halfY = size.Y * 0.5f;
+                if (center.Y + halfY < engineFeet.Y - 0.05f || center.Y - halfY > walkerTop)
+                {
+                    continue;
+                }
+
+                float horizRadius = MathF.Max(size.X, size.Z) * 0.5f;
+                Vector2 diff = new(center.X - engineFeet.X, center.Z - engineFeet.Z);
+                float reach = walkerRadius + horizRadius + 0.08f;
+                if (diff.LengthSquared() > reach * reach)
+                {
+                    continue;
+                }
+
+                Vector3 pushDir = diff.LengthSquared() > 1e-6f
+                    ? Vector3.Normalize(dir + new Vector3(diff.X, 0f, diff.Y) / diff.Length())
+                    : dir;
+                Vector3 impulse = (pushDir * pushStrength) + new Vector3(0f, pushStrength * 0.08f, 0f);
+                _pendingActions.Add(new DynamicsAction(part.Dynamics, Vector3.Zero, Vector3.Zero, impulse, Vector3.Zero, Wake: true));
+            }
+        }
+    }
 
     /// <summary>True when <paramref name="body"/> belongs to any live cube object (breakable or protected).</summary>
     public bool OwnsBody(VoxelBodyReference body) => body.Value != 0 && FindPart(body) is not null;
@@ -470,7 +609,7 @@ internal sealed class VoxelCubeObjects : IDisposable
     public bool Break(ReadOnlyMemory<BlastBreak> breaks, CampaignRunner runner, Definition area) =>
         ApplyBodyDamage(breaks, ReadOnlyMemory<FireChange>.Empty, runner, area);
 
-    /// <summary>Advances standalone physics (when not sharing <see cref="VoxelBreaks.World"/>), updates lamps, and reports newly broken objects.</summary>
+    /// <summary>Advances standalone physics (when not sharing <see cref="VoxelBreaks.World"/>), checks water buoyancy wake-on-flood, updates lamps, and reports newly broken objects.</summary>
     public void Step(float seconds, CampaignRunner runner, Definition area)
     {
         if (_objects.Count == 0)
@@ -478,8 +617,18 @@ internal sealed class VoxelCubeObjects : IDisposable
             return;
         }
 
+        LiftBuoyant(seconds);
+
         if (_ownsWorld)
         {
+            if (!ReferenceEquals(_water, _boundWater))
+            {
+                _boundWater = _water;
+                _engine.Dynamics.SetWater(_water is not null
+                    ? new DynamicsWaterRequest(_world, _water)
+                    : new DynamicsWaterRequest(_world, ReadOnlyMemory<DynamicsWaterPlane>.Empty));
+            }
+
             _owed += Math.Min(seconds, MostSecondsAtOnce);
             uint steps = (uint)(_owed / StepSeconds);
             if (steps > 0)
@@ -491,12 +640,61 @@ internal sealed class VoxelCubeObjects : IDisposable
                     _collisionBound = true;
                 }
 
-                _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, ReadOnlyMemory<DynamicsAction>.Empty));
+                ReadOnlyMemory<DynamicsAction> actions = _pendingActions.Count > 0 ? _pendingActions.ToArray() : ReadOnlyMemory<DynamicsAction>.Empty;
+                _pendingActions.Clear();
+                _engine.Dynamics.Step(new DynamicsStepRequest(_world, StepSeconds, steps, actions));
             }
         }
 
         UpdateLamps();
         CheckBroken(runner, area);
+    }
+
+    private void LiftBuoyant(float seconds)
+    {
+        if (_water is null)
+        {
+            _sinceBuoyancyCheck = 0;
+            return;
+        }
+
+        _sinceBuoyancyCheck += seconds;
+        if (_sinceBuoyancyCheck < BuoyancyCheckSeconds)
+        {
+            return;
+        }
+
+        _sinceBuoyancyCheck = 0;
+        foreach (LiveObject obj in _objects)
+        {
+            foreach (LivePart part in obj.Parts)
+            {
+                if (part.Density >= WaterDensity)
+                {
+                    continue;
+                }
+
+                DynamicsReadout dyn = _engine.Dynamics.Read(new DynamicsReadRequest(part.Dynamics));
+                if (!dyn.Sleeping)
+                {
+                    continue;
+                }
+
+                VoxelBodyReadout read = _engine.VoxelBodies.Read(part.Body);
+                if (!read.State.Present)
+                {
+                    continue;
+                }
+
+                Vector3 size = new Vector3(read.Size.X, read.Size.Y, read.Size.Z) * (float)read.CellSize;
+                Vector3 low = dyn.Transform.Translation + Vector3.Transform(size * 0.5f, dyn.Transform.Rotation);
+                low.Y -= MathF.Min(size.X, MathF.Min(size.Y, size.Z)) * FloatsAt;
+                if (_engine.PlaceWater.Sample(_water, low).Wet)
+                {
+                    _pendingActions.Add(new DynamicsAction(part.Dynamics, Vector3.Zero, Vector3.Zero, Vector3.Zero, Vector3.Zero, Wake: true));
+                }
+            }
+        }
     }
 
     /// <summary>Captures the runtime pose and modified cell runs of every live cube object for saving.</summary>
@@ -653,6 +851,7 @@ internal sealed class VoxelCubeObjects : IDisposable
             {
                 VoxelBody body;
                 int solid;
+                float density;
                 bool modified;
                 if (savedPart.Voxels is ushort[] vox && savedPart.Width > 0 && savedPart.Height > 0 && savedPart.Depth > 0)
                 {
@@ -667,6 +866,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                         continue;
                     }
 
+                    density = ComputeDensity(slots);
                     body = CreateBody(
                         new VoxelBodyCell((uint)savedPart.Width, (uint)savedPart.Height, (uint)savedPart.Depth),
                         cellSize,
@@ -690,6 +890,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                     }
 
                     solid = s;
+                    density = ComputeDensity(slots);
                     body = CreateBody(
                         new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
                         cellSize,
@@ -730,7 +931,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                     baselineRot = r;
                 }
 
-                parts.Add(new LivePart(savedPart.PartIndex, body, dyn, solid, baselinePos, baselineRot, isExtraShard) { Modified = modified });
+                parts.Add(new LivePart(savedPart.PartIndex, body, dyn, solid, density, baselinePos, baselineRot, isExtraShard) { Modified = modified });
             }
         }
         else
@@ -745,6 +946,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                 }
 
                 initialSolid += solid;
+                float density = ComputeDensity(slots);
                 Vector3 cornerOffset = new Vector3(bodyDef.CornerX, bodyDef.CornerY, bodyDef.CornerZ) * (float)cellSize;
                 Vector3 bodyPos = origin + Vector3.Transform(cornerOffset, rotation);
                 VoxelBody body = CreateBody(
@@ -756,7 +958,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                     states,
                     pictured);
                 DynamicsBody dyn = BindBody(body, asleep: !loose);
-                parts.Add(new LivePart(i, body, dyn, solid, bodyPos, rotation));
+                parts.Add(new LivePart(i, body, dyn, solid, density, bodyPos, rotation));
             }
         }
 
@@ -801,7 +1003,7 @@ internal sealed class VoxelCubeObjects : IDisposable
             lamps.Add(new LiveLamp(lampDef, lightId, light, descriptor, host, scaleFactor));
         }
 
-        LiveObject live = new(id, assetId, authoredIndex, sourceList, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), pictured, parts, lamps)
+        LiveObject live = new(id, assetId, authoredIndex, sourceList, tellsBreak, loose, breakable, dynamic, cellSize, Math.Max(1, initialSolid), pictured, parts, lamps)
         {
             BrokenReported = alreadyBroken || (saved?.Broken == true),
         };
@@ -888,6 +1090,10 @@ internal sealed class VoxelCubeObjects : IDisposable
             part.Dynamics.Dispose();
             part.Body.Dispose();
         }
+        else
+        {
+            part.Density = ComputeDensity(part.Body);
+        }
 
         foreach (VoxelBodyPiece piece in result.Pieces.Span)
         {
@@ -900,6 +1106,7 @@ internal sealed class VoxelCubeObjects : IDisposable
                 shardBody,
                 shardDyn,
                 (int)read.State.SolidCount,
+                ComputeDensity(shardBody),
                 read.Transform.Translation,
                 read.Transform.Rotation,
                 isExtraShard: true)
@@ -907,6 +1114,38 @@ internal sealed class VoxelCubeObjects : IDisposable
                 Modified = true,
             });
         }
+    }
+
+    private float ComputeDensity(ReadOnlySpan<uint> slots)
+    {
+        double total = 0;
+        int solid = 0;
+        foreach (uint slot in slots)
+        {
+            if (slot != 0)
+            {
+                total += _matters.DensityOf(slot);
+                solid++;
+            }
+        }
+
+        return solid > 0 ? (float)(total / solid) : VoxelDomain.DefaultDensity;
+    }
+
+    private float ComputeDensity(VoxelBody body)
+    {
+        double total = 0;
+        int solid = 0;
+        foreach (VoxelBodyCellValue cell in _engine.VoxelBodies.ReadCells(body).Span)
+        {
+            if (cell.MaterialSlot != 0)
+            {
+                total += _matters.DensityOf(cell.MaterialSlot);
+                solid++;
+            }
+        }
+
+        return solid > 0 ? (float)(total / solid) : VoxelDomain.DefaultDensity;
     }
 
     private (LiveObject Object, LivePart Part)? FindPart(VoxelBodyReference body)
