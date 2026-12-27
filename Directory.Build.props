@@ -16,7 +16,7 @@
   <PropertyGroup>
     <!-- The one Engine SDK/runtime pair pin. `rusty install` installs it;
          only `rusty update` changes it. -->
-    <RustyEnginePackageVersion>0.1.0-dev.689203ea9435</RustyEnginePackageVersion>
+    <RustyEnginePackageVersion>0.1.0-dev.7fb3d8e3282a</RustyEnginePackageVersion>
     <!-- The product `rusty dev` and `rusty build` use when given no project. -->
     <RustyEngineProject>src/RustyTales.Game/RustyTales.Game.csproj</RustyEngineProject>
     <!-- Every restore, plain dotnet included, takes exactly the pinned SDK from
