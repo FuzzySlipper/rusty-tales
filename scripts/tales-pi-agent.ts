@@ -30,6 +30,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
+  type PinStateMode,
   TRACE_SCHEMA_VERSION,
   type TraceHeaderRecord,
   type TraceSummaryRecord,
@@ -37,6 +38,7 @@ import {
   classifyWakeAction,
   detectThinkingSpiral,
   formatWakePrompt,
+  resolvePinMode,
 } from "./pi-tales-core.ts";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -72,6 +74,7 @@ interface RunnerOptions {
   compactTokens: number;
   hardCompactTokens: number;
   pinState: boolean;
+  pinMode: PinStateMode;
   pruneObserve: boolean;
   semanticCompact: boolean;
   vision: boolean;
@@ -121,7 +124,9 @@ Options:
   --trace-out <path.jsonl>      Write structured Slice 5 training/eval trace JSONL aligned 1:1 with SessionRecorder seqs
   --compact-tokens <n>          Soft compaction threshold (default: 36000)
   --hard-compact-tokens <n>     Hard LLM compaction safety valve (default: 60000)
-  --no-pin                      Disable Slice 2 pinned [LIVE GAME STATE]
+  --pin-mode <auto|tail|append|off>
+                                How to attach [LIVE GAME STATE] (default: auto — uses append for local/hybrid-SSM models to preserve KV cache, tail for cloud)
+  --no-pin                      Disable Slice 2 pinned [LIVE GAME STATE] (same as --pin-mode off)
   --no-prune                    Disable Slice 2 stale observe/journal pruning
   --no-semantic                 Disable Slice 2 semantic-boundary compaction nudges
   --vision                      Attach inline PNG bytes on \`tales_screenshot\` calls (for vision-capable models)
@@ -157,7 +162,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let traceOut = process.env.TALES_HARNESS_TRACE_FILE || "";
   let compactTokens = 36000;
   let hardCompactTokens = 60000;
-  let pinState = true;
+  let pinModeArg = process.env.TALES_HARNESS_PIN_MODE || "auto";
   let pruneObserve = true;
   let semanticCompact = true;
   let vision = process.env.TALES_PLAYTEST_VISION === "1";
@@ -236,8 +241,10 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       compactTokens = Number(takeValue(arg, i++));
     } else if (arg === "--hard-compact-tokens") {
       hardCompactTokens = Number(takeValue(arg, i++));
+    } else if (arg === "--pin-mode") {
+      pinModeArg = takeValue(arg, i++);
     } else if (arg === "--no-pin") {
-      pinState = false;
+      pinModeArg = "off";
     } else if (arg === "--no-prune") {
       pruneObserve = false;
     } else if (arg === "--no-semantic") {
@@ -270,6 +277,9 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     notesSession = seat ? `${base}-${seat}` : base;
   }
 
+  const pinMode = resolvePinMode(pinModeArg, model);
+  const pinState = pinMode !== "off";
+
   return {
     mode,
     seat: seat.trim(),
@@ -299,6 +309,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     compactTokens: Number.isFinite(compactTokens) && compactTokens > 0 ? Math.floor(compactTokens) : 36000,
     hardCompactTokens: Number.isFinite(hardCompactTokens) && hardCompactTokens > 0 ? Math.floor(hardCompactTokens) : 60000,
     pinState,
+    pinMode,
     pruneObserve,
     semanticCompact,
     vision,
@@ -654,9 +665,15 @@ function runTalesSync(talesBin: string, args: string[]): { ok: boolean; stdout: 
       timeout: 15000,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    return { ok: true, stdout, stderr: "" };
+    const pinMode = resolvePinMode(pinModeArg, model);
+  const pinState = pinMode !== "off";
+
+  return { ok: true, stdout, stderr: "" };
   } catch (err: any) {
-    return {
+    const pinMode = resolvePinMode(pinModeArg, model);
+  const pinState = pinMode !== "off";
+
+  return {
       ok: false,
       stdout: typeof err?.stdout === "string" ? err.stdout : "",
       stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message || err),
@@ -968,6 +985,9 @@ function queryLiveSessionMeta(
     }
   }
 
+  const pinMode = resolvePinMode(pinModeArg, model);
+  const pinState = pinMode !== "off";
+
   return { sessionId, logPath, campaign, seed, ended, peakProgress };
 }
 
@@ -1069,6 +1089,7 @@ async function main(): Promise<void> {
     TALES_PLAYTEST_COMPACT_TOKENS: String(opts.compactTokens),
     TALES_PLAYTEST_HARD_COMPACT_TOKENS: String(opts.hardCompactTokens),
     TALES_HARNESS_PIN_STATE: opts.pinState ? "1" : "0",
+    TALES_HARNESS_PIN_MODE: opts.pinMode,
     TALES_HARNESS_PRUNE_OBSERVE: opts.pruneObserve ? "1" : "0",
     TALES_HARNESS_SEMANTIC_COMPACT: opts.semanticCompact ? "1" : "0",
     TALES_PLAYTEST_VISION: opts.vision ? "1" : "0",
@@ -1089,7 +1110,7 @@ async function main(): Promise<void> {
     const startMeta = queryLiveSessionMeta(opts);
     const harnessFlags = [
       "pi-tales-harness",
-      opts.pinState ? "pin" : null,
+      opts.pinState ? `pin:${opts.pinMode}` : null,
       opts.pruneObserve ? "prune" : null,
       opts.semanticCompact ? "semantic" : null,
       opts.sirUrl ? "sir" : null,
@@ -1128,7 +1149,7 @@ async function main(): Promise<void> {
   try {
     await rpc.start(piArgs, piEnv, os.tmpdir());
     log(
-      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}${opts.porterUrl ? `, porter=${opts.porterModel || "auto"}@${opts.porterUrl}` : opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""}${opts.sirUrl ? `, sir=${opts.sirModel || "sir"}@${opts.sirUrl}` : ""})`,
+      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.thinking ? `, thinking=${opts.thinking}` : ""}, pin=${opts.pinMode}${opts.porterUrl ? `, porter=${opts.porterModel || "auto"}@${opts.porterUrl}` : opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""}${opts.sirUrl ? `, sir=${opts.sirModel || "sir"}@${opts.sirUrl}` : ""})`,
     );
 
     if (opts.mode === "solo") {

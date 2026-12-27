@@ -47,6 +47,7 @@ import {
   parsePlayOutput,
   planFogSafePath,
   planStaleObservePrunes,
+  resolvePinMode,
   runMoveStepLoop,
   shouldTriggerSirFallback,
   validateSirRewrite,
@@ -1214,7 +1215,7 @@ test("formatPinnedLiveState surfaces #11750 floorItems, object/tile/party system
     } },
   })!;
   assert.match(pinned, /Ending: House saved! All fires extinguished\./);
-  assert.match(pinned, /Heavy Curtain \[Burning\]\(curtain \[4,1\] adj; pour water_flask on curtain\)/);
+  assert.match(pinned, /Heavy Curtain \[Burning\]\(curtain \[4,1\] adj; verbs: pour water_flask on curtain\)/);
   assert.match(pinned, /Floor Items: Water Flask\(water_flask \[4,2\] here; use take\) \| Full Water Bucket\(water_bucket \[1,5\]\)/);
   assert.match(pinned, /Conditions: Warden:Choking \| \[4,1\]:Burning/);
 });
@@ -1649,7 +1650,7 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
   assert.doesNotMatch(pinned, /Hidden Breacher/);
   assert.match(pinned, /Projectiles: imp_fireball\(from=imp_1 d=5\.2u INCOMING!\)/);
   assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u\)/);
-  assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u in-reach; open\)/);
+  assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u in-reach; verbs: open\)/);
 });
 
 test("detectMovementOscillation and evaluateDelegateGuard catch 2-step and 4-step corridor bounce loops", () => {
@@ -1910,4 +1911,14 @@ test("shouldTriggerSirFallback skips reach/distance refusals and compactPacksObs
   assert.equal(compacted.packs.items[1].id, "ultima-base-rules:flour");
   assert.deepEqual(compacted.packs.items[1].cells, ["H2"]);
   assert.ok(JSON.stringify(compacted).length < JSON.stringify(rawObs).length * 0.25);
+});
+
+test("resolvePinMode picks append for local/hybrid-SSM models and tail for cloud models", () => {
+  assert.equal(resolvePinMode("auto", "lemonade-23/Muse-Glimmer-1.5-30B-Q8_0"), "append");
+  assert.equal(resolvePinMode("auto", "lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL"), "append");
+  assert.equal(resolvePinMode("auto", "deepseek/deepseek-flash"), "tail");
+  assert.equal(resolvePinMode("auto", "anthropic/claude-haiku-4-5"), "tail");
+  assert.equal(resolvePinMode("tail", "lemonade-23/Muse-Glimmer-1.5-30B-Q8_0"), "tail");
+  assert.equal(resolvePinMode("append", "deepseek/deepseek-flash"), "append");
+  assert.equal(resolvePinMode("off", "lemonade-23/Muse-Glimmer-1.5-30B-Q8_0"), "off");
 });

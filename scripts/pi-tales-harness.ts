@@ -87,6 +87,7 @@ import {
   parsePorterOpenAiResponse,
   planFogSafePath,
   planStaleObservePrunes,
+  resolvePinMode,
   runMoveStepLoop,
   shouldTriggerSirFallback,
   validateSirRewrite,
@@ -267,7 +268,23 @@ function createTalesBridge() {
 
 export default function talesHarness(pi: ExtensionAPI): void {
   const bridge = createTalesBridge();
-  const pinStateEnabled = process.env.TALES_HARNESS_PIN_STATE !== "0";
+  const pinMode =
+    process.env.TALES_HARNESS_PIN_STATE === "0"
+      ? "off"
+      : resolvePinMode(process.env.TALES_HARNESS_PIN_MODE || "tail");
+  const pinStateEnabled = pinMode !== "off";
+  let lastAppendedPinnedState: string | null = null;
+  function withAppendedLiveState(text: string): string {
+    if (pinMode !== "append") return text;
+    if (!cachedPinnedState) {
+      refreshPinnedLiveState();
+    }
+    if (!cachedPinnedState || cachedPinnedState === lastAppendedPinnedState) {
+      return text;
+    }
+    lastAppendedPinnedState = cachedPinnedState;
+    return text ? `${text}\n\n${cachedPinnedState}` : cachedPinnedState;
+  }
   const pruneObserveEnabled = process.env.TALES_HARNESS_PRUNE_OBSERVE !== "0";
   const planFile = (process.env.TALES_HARNESS_PLAN_FILE || "").trim();
   const interruptFile = (process.env.TALES_HARNESS_INTERRUPT_FILE || "").trim();
@@ -861,7 +878,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     const sections =
       lastScreen === "combat"
         ? "position,journal,hud,fight"
-        : "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+        : "position,journal,clock,tactics,world_interaction,terrainMap,localNav,map,actors,objects,openPlace,menu,ask,shop,tavern,temple,vault,training,travel_service,fight";
     let res = bridge.observe(sections);
     if (!res.ok || !res.observation) return null;
     // Keep real-time areas in Superhot active-time mode during solo/agent play (including right after spawn or load).
@@ -892,7 +909,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       if (parsed.ended) return extra;
       if (obs && parsed.screen === "play") {
         // Still surface open service details (shop stock/prices, etc.) inline when open.
-        for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
+        for (const service of ["shop", "tavern", "temple", "vault", "training", "travel_service"] as const) {
           if (obs.slices?.[service]) {
             extra.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
           }
@@ -934,7 +951,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     return extra;
   }
 
-  if (pinStateEnabled) {
+  if (pinMode === "tail") {
     pi.on("context", (event) => {
       if (!cachedPinnedState) {
         refreshPinnedLiveState();
@@ -1046,7 +1063,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         escalationLabel: escalationReason ?? (parsed.ended ? "ended" : null),
       });
       return {
-        content: [{ type: "text", text }],
+        content: [{ type: "text", text: withAppendedLiveState(text) }],
         details: {
           accepted: !parsed.refused,
           screen: parsed.screen,
@@ -1201,7 +1218,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       });
 
       return {
-        content: [{ type: "text", text: outText }],
+        content: [{ type: "text", text: withAppendedLiveState(outText) }],
         details: {
           completed: outcome.completed,
           attempted: outcome.attempted,
@@ -1425,7 +1442,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       });
 
       return {
-        content: [{ type: "text", text: outText }],
+        content: [{ type: "text", text: withAppendedLiveState(outText) }],
         details: {
           ok: true,
           completed: outcome.completed,
@@ -1482,7 +1499,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         payload = compactPacksObservation(payload);
       }
       return {
-        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+        content: [{ type: "text", text: withAppendedLiveState(JSON.stringify(payload, null, 2)) }],
         details: { ok: true, screen: res.observation?.screen ?? null },
       };
     },
@@ -1538,7 +1555,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       }
 
       return {
-        content: [{ type: "text", text: formatJournalSummary(journal) }],
+        content: [{ type: "text", text: withAppendedLiveState(formatJournalSummary(journal)) }],
         details: { ok: true, ended: Boolean(journal?.location?.ended) },
       };
     },
@@ -1669,7 +1686,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         escalationLabel: escalationReason,
       });
       return {
-        content: [{ type: "text", text: outText }],
+        content: [{ type: "text", text: withAppendedLiveState(outText) }],
         details: { ok: true, screen: res.result?.screen ?? null },
       };
     },
@@ -1820,7 +1837,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         });
       }
       return {
-        content: [{ type: "text", text: summaryText }],
+        content: [{ type: "text", text: withAppendedLiveState(summaryText) }],
         details: { ok: true, plan: planState },
       };
     },
@@ -2891,7 +2908,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
           escalationLabel: result.status === "done" ? "delegate_done" : result.reason,
         });
         return {
-          content: [{ type: "text", text: reportText }],
+          content: [{ type: "text", text: withAppendedLiveState(reportText) }],
           details: result,
         };
       },

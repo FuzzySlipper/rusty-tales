@@ -837,7 +837,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
         const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
         const dStr = typeof c.distance === "number" ? ` d=${c.distance.toFixed(1)}u` : "";
         const reachTag = c.in_reach === true ? " in-reach" : "";
-        return `${c.name || c.id}(${c.id}${dStr}${reachTag}; ${verbs})`;
+        return `${c.name || c.id}(${c.id}${dStr}${reachTag}; verbs: ${verbs})`;
       });
       lines.push(`World Interactions: ${wiParts.join(" | ")}`);
     }
@@ -854,7 +854,7 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
             .filter((v: any) => v.available !== false)
             .map((v: any) => v.command)
             .join(", ");
-          return `${o.name}${condTag}(${o.id} [${o.x},${o.y}] adj; ${cmds || "look"})`;
+          return `${o.name}${condTag}(${o.id} [${o.x},${o.y}] adj; verbs: ${cmds || "look"})`;
         }
         return `${o.name}${condTag}(${o.id} [${o.x},${o.y}] d=${o.distance}${o.adjacent ? " adj" : ""})`;
       });
@@ -931,6 +931,27 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
 
   lines.push("[/LIVE GAME STATE]");
   return lines.join("\n");
+}
+
+export type PinStateMode = "tail" | "append" | "off";
+
+/**
+ * Picks how `[LIVE GAME STATE]` is attached across turns:
+ * - `"tail"`: transiently injects onto the final message each turn (best for cloud Transformers).
+ * - `"append"`: appends persistently onto tool results so earlier messages never mutate
+ *   (avoids recurrent-state KV-cache checkpoint rollbacks on local hybrid-SSM models like Qwen4/Glimmer).
+ * - `"off"`: disables pinned live state.
+ */
+export function resolvePinMode(requested?: string | null, modelSpec?: string | null): PinStateMode {
+  const req = (requested || "").trim().toLowerCase();
+  if (req === "off" || req === "0" || req === "false" || req === "none") return "off";
+  if (req === "tail") return "tail";
+  if (req === "append") return "append";
+  const model = (modelSpec || "").trim();
+  if (/^lemonade-|\b(?:glimmer|qwen4|qwen3\.5|nemotron|lfm2\.5|jamba|mamba|minimax)\b/i.test(model)) {
+    return "append";
+  }
+  return "tail";
 }
 
 /**
