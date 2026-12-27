@@ -677,11 +677,16 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
         });
       if (canEndTurn) {
         const onlyMoveRemains = uniqueActions.length > 0 && uniqueActions.every((a: any) => Boolean(a.isMove));
+        const unavailableList = Array.isArray(f.decision?.unavailableActions) ? f.decision.unavailableActions : [];
+        const budgetExhausted = unavailableList.length > 0
+          && unavailableList.every((u: any) => u?.reason === "Not enough actions remaining");
         formattedActions.push(
           uniqueActions.length === 0
             ? "End Turn [end] (no actions left — run `end`)"
             : onlyMoveRemains
-              ? "End Turn [end] (attack budget spent — run `end` to finish turn)"
+              ? budgetExhausted
+                ? "End Turn [end] (action budget spent — run `end` to finish turn)"
+                : "End Turn [end] (move to reposition or run `end` to finish turn)"
               : "End Turn [end]",
         );
       }

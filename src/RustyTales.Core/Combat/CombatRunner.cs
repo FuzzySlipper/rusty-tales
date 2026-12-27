@@ -651,7 +651,7 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            if (targets.Count > 0 && actor.Controller == CombatControlMode.Automatic && IsPureMoveAction(use.Action))
+            if (targets.Count > 0 && actor.Controller == CombatControlMode.Automatic && IsNonEscapeSingleMoveAction(use.Action))
             {
                 targets = targets.Where(target => CanTakeAutomaticMoveStep(actor, use, target)).ToList();
             }
@@ -714,7 +714,7 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            if (!preview && !allCandidates && actor.Controller == CombatControlMode.Automatic && IsPureMoveAction(use.Action))
+            if (!preview && !allCandidates && actor.Controller == CombatControlMode.Automatic && IsNonEscapeSingleMoveAction(use.Action))
             {
                 targets = targets.Where(target => CanTakeAutomaticMoveStep(actor, use, target)).ToList();
                 if (targets.Count == 0)

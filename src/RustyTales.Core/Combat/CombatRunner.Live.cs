@@ -1499,36 +1499,105 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        if (!TryMovementSpec(use, actor, target, preview: true, out _, out _, out decimal allowed, out decimal within, out decimal? beyond, out bool away)
-            || allowed <= 0)
+        if (FindMoveOperation(use.Action.Json) is not JsonElement operation)
         {
             return false;
         }
 
-        if (!away && _field.Distance(start, goalCell) <= within && _field.CanSee(start, goalCell))
+        string? movePath = FindMovePath(use.Action.Json);
+        if (string.IsNullOrEmpty(movePath) || !operation.TryGetProperty("distance", out _))
         {
             return false;
         }
 
-        if (away && beyond is decimal far && _field.Distance(start, goalCell) >= far)
+        Scope scope = new(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy);
+        decimal? previewAllowed;
+        try
+        {
+            previewAllowed = PreviewNumber(use.Action, $"{movePath}.distance", scope);
+        }
+        catch (RuleFailure)
+        {
+            return false;
+        }
+
+        if (previewAllowed is decimal knownAllowed && knownAllowed <= 0)
+        {
+            return false;
+        }
+
+        bool away = operation.TryGetProperty("toward", out JsonElement toward) && toward.GetString() == "away";
+        if (away)
+        {
+            if (operation.TryGetProperty("beyond", out _))
+            {
+                decimal? previewBeyond;
+                try
+                {
+                    previewBeyond = PreviewNumber(use.Action, $"{movePath}.beyond", scope);
+                }
+                catch (RuleFailure)
+                {
+                    return false;
+                }
+
+                if (previewBeyond is decimal knownBeyond && _field.Distance(start, goalCell) >= knownBeyond)
+                {
+                    return false;
+                }
+            }
+
+            HashSet<Cell> awayBlocked = BlockedCells(actor);
+            Cell? awayStep = StepAway(start, goalCell, awayBlocked);
+            if (awayStep is not Cell step)
+            {
+                return false;
+            }
+
+            return previewAllowed is null || _field.Cost(step) <= previewAllowed.Value;
+        }
+
+        decimal? previewWithin = 1m;
+        if (operation.TryGetProperty("within", out _))
+        {
+            try
+            {
+                previewWithin = PreviewNumber(use.Action, $"{movePath}.within", scope);
+            }
+            catch (RuleFailure)
+            {
+                return false;
+            }
+        }
+
+        // Preserve dice-based within thresholds for committed evaluation without rolling during inspection.
+        if (previewWithin is not decimal knownWithin)
+        {
+            return true;
+        }
+
+        if (_field.Distance(start, goalCell) <= knownWithin && _field.CanSee(start, goalCell))
         {
             return false;
         }
 
         HashSet<Cell> blocked = BlockedCells(actor);
-        Cell? firstStep = away
-            ? StepAway(start, goalCell, blocked)
-            : StepToward(start, CostsToReach(actor, start, goalCell, within, blocked));
-        return firstStep is Cell step && _field.Cost(step) <= allowed;
+        Cell? firstStep = StepToward(start, CostsToReach(actor, start, goalCell, knownWithin, blocked));
+        if (firstStep is not Cell towardStep)
+        {
+            return false;
+        }
+
+        return previewAllowed is null || _field.Cost(towardStep) <= previewAllowed.Value;
     }
 
     private static bool ActionHasMove(Definition action) => ContainsOperation(action.Json, "move");
 
     /// <summary>
-    /// True for dedicated tactical movement actions (Stride, Close, Move, etc.) whose
-    /// sole effect is moving without a check, escape-only flee, damage, or healing.
+    /// True for single-operation tactical movement actions without a check, outcomes, save, or
+    /// edge escape (including both toward-target moves and non-escape retreats).
     /// </summary>
-    private static bool IsPureMoveAction(Definition action)
+    private static bool IsNonEscapeSingleMoveAction(Definition action)
     {
         if (!ActionHasMove(action)
             || action.Json.TryGetProperty("check", out _)
@@ -1554,6 +1623,21 @@ public sealed partial class CombatRunner
             return false;
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// True for dedicated tactical movement actions (Stride, Close, Move, etc.) whose
+    /// sole effect is moving without a check, escape-only flee, damage, or healing.
+    /// </summary>
+    private static bool IsPureMoveAction(Definition action)
+    {
+        if (!IsNonEscapeSingleMoveAction(action))
+        {
+            return false;
+        }
+
+        JsonElement op = action.Json.GetProperty("always")[0];
         // Keep away-only withdraw/flee actions distinct from general movement.
         if (op.TryGetProperty("toward", out JsonElement toward) && toward.GetString() == "away")
         {

@@ -450,9 +450,10 @@ public sealed class UltimaPlaytestPolishTests
             Assert.Contains("10", spark.Reason, StringComparison.Ordinal);
 
             // Hero spends Strike (attack budget), leaving only Move + CanEndTurn.
-            // TalesDebugModule.Play should hint that `end` finishes the turn.
+            // TalesDebugModule.Play should report action budget spent and hint `end`.
             var afterStrike = debug.Play("strike orc");
             Assert.True(afterStrike.Succeeded, afterStrike.Message);
+            Assert.Contains("action budget spent", afterStrike.Message, StringComparison.Ordinal);
             Assert.Contains("run `end` to finish the turn", afterStrike.Message, StringComparison.Ordinal);
 
             // End hero's turn: automatic Orc is already adjacent (distance 1 <= within 1),
@@ -461,6 +462,275 @@ public sealed class UltimaPlaytestPolishTests
             Assert.True(afterEnd.Succeeded, afterEnd.Message);
             Assert.Contains("Orc uses Strike on Stranger.", afterEnd.Message, StringComparison.Ordinal);
             Assert.DoesNotContain("Orc uses Move on Stranger.", afterEnd.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void AutomaticMoves_SkipBlockedAwayRetreatsAndKeepDiceBasedAdvancesAndNeutralOpeningHint()
+    {
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "mv-art",
+            """{ "format": 1, "id": "mv-art", "kind": "assets", "version": "0.1.0", "title": "Move Art", "requires": [], "provenance": "Test fixture." }""");
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "mv-rules",
+            """{ "format": 1, "id": "mv-rules", "kind": "ruleset", "version": "0.1.0", "title": "Move Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              {
+                "type": "action",
+                "id": "dice_move",
+                "name": "Dice Move",
+                "target": "enemy",
+                "cost": { "move": 1 },
+                "always": [{ "op": "move", "distance": "1d6", "within": "1" }]
+              },
+              {
+                "type": "action",
+                "id": "retreat",
+                "name": "Retreat",
+                "target": "enemy",
+                "cost": { "action": 1 },
+                "always": [{ "op": "move", "distance": "2", "toward": "away", "beyond": "2" }]
+              },
+              {
+                "type": "action",
+                "id": "strike",
+                "name": "Strike",
+                "target": "enemy",
+                "range": "1",
+                "cost": { "action": 1 },
+                "always": [{ "op": "damage", "amount": "2" }]
+              },
+              {
+                "type": "combat",
+                "id": "corridor_dice",
+                "name": "Corridor Dice",
+                "round_seconds": 6,
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "never",
+                "initiative": "10",
+                "initiative_by": "side",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "field": { "width": 3, "height": 1, "metric": "manhattan" },
+                "budget": [
+                  { "id": "action", "per_turn": "1" },
+                  { "id": "move", "per_turn": "1" }
+                ],
+                "actions": [{ "action": "dice_move" }]
+              },
+              {
+                "type": "combat",
+                "id": "corridor_away",
+                "name": "Corridor Away",
+                "round_seconds": 6,
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "never",
+                "initiative": "10",
+                "initiative_by": "side",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "field": { "width": 2, "height": 1, "metric": "manhattan" },
+                "budget": [
+                  { "id": "action", "per_turn": "1" }
+                ],
+                "actions": []
+              },
+              {
+                "type": "character-creation",
+                "id": "std",
+                "name": "Std",
+                "attributes": ["str"],
+                "method": "roll",
+                "attribute_roll": "10"
+              },
+              {
+                "type": "class",
+                "id": "fighter",
+                "name": "Fighter",
+                "actions": [{ "action": "strike" }],
+                "levels": [{ "xp": 0, "hp": "20" }]
+              },
+              {
+                "type": "character",
+                "id": "dice_orc",
+                "name": "Dice Orc",
+                "vitals": { "tracks": { "hp": 20 } },
+                "combat": { "actions": [{ "action": "strike" }] }
+              },
+              {
+                "type": "character",
+                "id": "cornered_goblin",
+                "name": "Cornered Goblin",
+                "vitals": { "tracks": { "hp": 20 } },
+                "combat": { "actions": [{ "action": "retreat" }, { "action": "strike" }] }
+              }
+            ]
+            """));
+        string campDir = WriteModuleFiles(
+            scratch,
+            "mv-camp",
+            """{ "format": 1, "id": "mv-camp", "kind": "campaign", "version": "0.1.0", "title": "Move Camp", "requires": [{ "id": "mv-rules", "version": "^0.1.0" }, { "id": "mv-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Stranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "mv-rules:std", "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "encounter",
+                "id": "dice_enc",
+                "name": "Dice Orc Ambush",
+                "members": [{ "character": "mv-rules:dice_orc", "count": 1 }]
+              },
+              {
+                "type": "encounter",
+                "id": "away_enc",
+                "name": "Cornered Goblin",
+                "members": [{ "character": "mv-rules:cornered_goblin", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "start_dice",
+                "kind": "combat",
+                "encounter": "dice_enc",
+                "combat": "mv-rules:corridor_dice"
+              },
+              {
+                "type": "event",
+                "id": "start_away",
+                "kind": "combat",
+                "encounter": "away_enc",
+                "combat": "mv-rules:corridor_away"
+              },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Move Test",
+                "party": { "min": 1, "max": 1 },
+                "intro": "start_dice",
+                "start": { "area": "arena", "entry": "start" },
+                "starting_party": ["hero"]
+              }
+            ]
+            """));
+        string awayCampDir = WriteModuleFiles(
+            scratch,
+            "away-camp",
+            """{ "format": 1, "id": "away-camp", "kind": "campaign", "version": "0.1.0", "title": "Away Camp", "requires": [{ "id": "mv-rules", "version": "^0.1.0" }, { "id": "mv-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Stranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "mv-rules:std", "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "encounter",
+                "id": "away_enc",
+                "name": "Cornered Goblin",
+                "members": [{ "character": "mv-rules:cornered_goblin", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "start_away",
+                "kind": "combat",
+                "encounter": "away_enc",
+                "combat": "mv-rules:corridor_away"
+              },
+              {
+                "type": "area",
+                "id": "arena",
+                "name": "Arena",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Away Test",
+                "party": { "min": 1, "max": 1 },
+                "intro": "start_away",
+                "start": { "area": "arena", "entry": "start" },
+                "starting_party": ["hero"]
+              }
+            ]
+            """));
+
+        List<string> containers = new[] { artDir, rulesDir, campDir, awayCampDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("mv-camp", "1").Succeeded);
+            Assert.Equal(Screen.Combat, session.Screen);
+
+            // R13009-3: Hero starts 2 cells away with range-1 Strike out of range and full action budget.
+            // Opening turn hint must NOT claim the action/attack budget is spent!
+            var openingStatus = debug.Play("status");
+            Assert.True(openingStatus.Succeeded, openingStatus.Message);
+            Assert.DoesNotContain("budget spent", openingStatus.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("move to reposition or run `end` to finish the turn", openingStatus.Message, StringComparison.Ordinal);
+
+            // R13009-2: End hero turn -> Dice Orc (distance "1d6", within "1") is 2 cells away at (2,0)
+            // and MUST advance to (1,0) and Strike rather than being filtered out!
+            var afterTurn1 = debug.Play("end");
+            Assert.True(afterTurn1.Succeeded, afterTurn1.Message);
+            Assert.Contains("Dice Orc uses Dice Move on Stranger.", afterTurn1.Message, StringComparison.Ordinal);
+            Assert.Contains("Dice Orc moves 1 cell to (1, 0).", afterTurn1.Message, StringComparison.Ordinal);
+            Assert.Contains("Dice Orc uses Strike on Stranger.", afterTurn1.Message, StringComparison.Ordinal);
+
+            // Round 2: Dice Orc is now adjacent at (1,0) -> skips Dice Move and only Strikes!
+            var afterTurn2 = debug.Play("end");
+            Assert.True(afterTurn2.Succeeded, afterTurn2.Message);
+            Assert.Contains("Dice Orc uses Strike on Stranger.", afterTurn2.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("Dice Orc uses Dice Move on Stranger.", afterTurn2.Message, StringComparison.Ordinal);
+
+            // R13009-1: Cornered Goblin in a 2x1 corridor has Retreat (toward: away, beyond: 2) listed
+            // BEFORE Strike, with its back against the corridor wall at (1,0). It must skip blocked
+            // Retreat and execute Strike instead!
+            GameSession awaySession = new(library);
+            TalesDebugModule awayDebug = new(awaySession, engine, () => { });
+            Assert.True(awayDebug.Start("away-camp", "1").Succeeded);
+            Assert.Equal(Screen.Combat, awaySession.Screen);
+
+            var goblinTurn = awayDebug.Play("end");
+            Assert.True(goblinTurn.Succeeded, goblinTurn.Message);
+            Assert.Contains("Cornered Goblin uses Strike on Stranger.", goblinTurn.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("Cornered Goblin uses Retreat on Stranger.", goblinTurn.Message, StringComparison.Ordinal);
         });
     }
 

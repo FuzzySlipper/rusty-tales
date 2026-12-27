@@ -965,10 +965,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 && decision.CanEndTurn
                 && decision.Actions.All(action => action.IsMoveAction))
             {
-                string remaining = decision.Actions.Count == 0
-                    ? "no actions remain"
-                    : "only movement remains (attack budget spent)";
-                lines.Add($"Turn hint: {remaining} for {decision.ActorId}; run `end` to finish the turn.");
+                bool budgetExhausted = decision.UnavailableActions is { Count: > 0 }
+                    && decision.UnavailableActions.All(u => string.Equals(u.Reason, "Not enough actions remaining", StringComparison.Ordinal));
+                string hint = decision.Actions.Count == 0
+                    ? $"no actions remain for {decision.ActorId}; run `end` to finish the turn."
+                    : budgetExhausted
+                        ? $"only movement remains (action budget spent) for {decision.ActorId}; run `end` to finish the turn."
+                        : $"only movement is currently legal for {decision.ActorId}; move to reposition or run `end` to finish the turn.";
+                lines.Add($"Turn hint: {hint}");
             }
         }
         else if (_session.Runner is CampaignRunner runner)
