@@ -77,6 +77,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
     private VoxelLeaves? _leaves;
     private readonly Dictionary<(VoxelPiece Piece, VoxelStyle Style, string Own, int Width, int Height), VoxelLeaf> _leafCuts = [];
     private VoxelBodyPresentation? _bodies;
+    private VoxelBodyPresentationCreateRequest _bodyLook;
 
     /// <summary>The state's record of what fell, which this area was built with; another one (a load, a reset) builds it anew.</summary>
     private Dictionary<(int X, int Y, int Z), string?>? _falls;
@@ -236,6 +237,9 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
 
     /// <summary>Total active Engine voxel bodies owned by placed/spawned cube objects (diagnostics &amp; tests, #12802).</summary>
     public int ActiveCubeObjectBodyCount => _cubeObjects?.BodyCount ?? 0;
+
+    /// <summary>Looks with pictures laid on them that placed/spawned cube objects are drawn in (diagnostics &amp; tests).</summary>
+    public int ActiveCubeObjectPicturedLookCount => _cubeObjects?.PicturedLookCount ?? 0;
 
     /// <summary>Active lit lamps belonging to placed/spawned cube objects (diagnostics &amp; tests, #12802).</summary>
     public int ActiveCubeObjectLitLampCount => _cubeObjects?.LitLampCount ?? 0;
@@ -837,7 +841,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
         else if (_bodies is not null)
         {
-            _cubeObjects.Show(_bodies);
+            _cubeObjects.Show(_bodies, _bodyLook);
         }
 
         if (_flows is not null)
@@ -1639,7 +1643,7 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             .ToArray();
         if (_breaks is not null || _leaves is not null || _cubeObjects is not null)
         {
-            VoxelBodyPresentationCreateRequest look = new VoxelBodyPresentationCreateRequest(materials) with
+            _bodyLook = new VoxelBodyPresentationCreateRequest(materials) with
             {
                 FaceMaterials = faces,
                 Drawing = VoxelBodyDrawing.Automatic,
@@ -1647,16 +1651,16 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
             };
             if (_bodies is null)
             {
-                _bodies = _engine.VoxelBodies.CreatePresentation(look);
+                _bodies = _engine.VoxelBodies.CreatePresentation(_bodyLook);
             }
             else
             {
-                _engine.VoxelBodies.UpdatePresentation(new VoxelBodyPresentationUpdateRequest(_bodies, look));
+                _engine.VoxelBodies.UpdatePresentation(new VoxelBodyPresentationUpdateRequest(_bodies, _bodyLook));
             }
 
             _breaks?.Show(_bodies);
             _leaves?.Show(_bodies);
-            _cubeObjects?.Show(_bodies);
+            _cubeObjects?.Show(_bodies, _bodyLook);
         }
 
         SyncSounds();

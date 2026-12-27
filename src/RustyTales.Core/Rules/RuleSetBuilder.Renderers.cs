@@ -242,9 +242,25 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        if (Campaigns.CubeObjectFile.Read(bytes, out string? problem) is null)
+        if (Campaigns.CubeObjectFile.Read(bytes, out string? problem) is not Campaigns.CubeObjectData model)
         {
             Error(asset, "asset.cube_object", "$.file", $"'{file}' {problem}");
+            return;
+        }
+
+        HashSet<string> shown = model.Pictures.Select(picture => picture.Shows).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> named = asset.Json.TryGetProperty("pictures", out JsonElement pictures) && pictures.ValueKind == JsonValueKind.Object
+            ? pictures.EnumerateObject().Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal)
+            : [];
+        foreach (string name in shown.Except(named))
+        {
+            Error(asset, "asset.cube_object", "$.pictures", $"'{file}' shows a picture '{name}': name its image, \"pictures\": {{ \"{name}\": \"<image asset>\" }}.");
+        }
+
+        foreach (string name in named.Except(shown))
+        {
+            string has = shown.Count == 0 ? "has no pictures" : $"has only {string.Join(", ", shown.Order(StringComparer.Ordinal).Select(known => $"'{known}'"))}";
+            Error(asset, "asset.cube_object", $"$.pictures.{name}", $"'{file}' {has}, so '{name}' is not one of them.");
         }
     }
 

@@ -271,6 +271,10 @@ public static partial class DefinitionTypes
                 "image or sheet only: optional dynamic portrait variants keyed by state or condition ID (such as \"hurt\", \"critical\", \"dead\", \"speaking\", \"guarding\", \"poisoned\"). Resolved automatically from live campaign and combat state with fallback to this base portrait."),
             new("wardrobe_portraits", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
                 "image or sheet only: optional wardrobe-synced base portrait overrides keyed by \"param=choice\" (for example { \"outfit=scale_mail\": \"art:knight_scale\", \"head=braided\": \"art:knight_braided\" })."),
+            new("pictures", new MapKind(new TextKind(), new ReferenceKind("asset", "cube_picture")), false,
+                "cube_object only: the image each picture of the model shows, by the name its voxel model gives it (\"shows\", or the picture's own name), for example { \"wine\": \"wine_label\" }. "
+                + "Needed for every picture in the file. Each is stretched over its cubes, which keep their part of it when the object breaks. Give the images \"sampling\": \"linear\" unless they are pixel art, and fill transparent areas: they are drawn opaque. "
+                + "For the same object with other pictures, add a second asset with the same file and its own pictures."),
         ],
         """
         {

@@ -20,6 +20,7 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
     private sealed class Palette(
         Definition surfaceSet,
         VoxelSurfaceMaterials materials,
+        VoxelBodyPresentationCreateRequest look,
         VoxelBodyPresentation presentation,
         IReadOnlyDictionary<string, uint> slots) : IDisposable
     {
@@ -27,12 +28,22 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
 
         public VoxelSurfaceMaterials Materials { get; } = materials;
 
+        public VoxelBodyPresentationCreateRequest Look { get; } = look;
+
         public VoxelBodyPresentation Presentation { get; } = presentation;
+
+        /// <summary>This palette with an asset's pictures laid on it, by asset and the slots of its surfaces.</summary>
+        public Dictionary<string, VoxelBodyPresentation> Pictured { get; } = new(StringComparer.Ordinal);
 
         public IReadOnlyDictionary<string, uint> Slots { get; } = slots;
 
         public void Dispose()
         {
+            foreach (VoxelBodyPresentation pictured in Pictured.Values)
+            {
+                pictured.Dispose();
+            }
+
             Presentation.Dispose();
             Materials.Dispose();
         }
@@ -40,6 +51,7 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
 
     private readonly Dictionary<string, Palette?> _palettes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CubeObjectData?> _models = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CubeObjectPictures?> _pictures = new(StringComparer.Ordinal);
 
     /// <summary>Creates an <see cref="IFigure"/> backed by <see cref="VoxelBody"/> parts from a <c>.cubeobject</c> asset.</summary>
     public CubeObjectFigure? CreateFigure(
@@ -84,6 +96,7 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
             surfaceSlots[i] = palette.Slots.GetValueOrDefault(name, 0u);
         }
 
+        VoxelBodyPresentation presentation = PresentationOf(palette, rules, set, asset, model, surfaceSlots);
         double cellSize = model.CellSize / Math.Max(0.001, areaCellSize) * Math.Max(0.01f, scale);
         List<(VoxelBody Body, Vector3 LocalCorner)> bodies = [];
         float maxY = 0.05f;
@@ -104,30 +117,17 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
                     maxY = topY;
                 }
 
-                bool hasStates = states.Any(s => s != 0);
-                VoxelBodyCreateRequest req = hasStates
-                    ? new VoxelBodyCreateRequest(
-                        new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
-                        cellSize,
-                        new Transform(corner, Quaternion.Identity, Vector3.One),
-                        slots,
-                        states,
-                        default,
-                        default,
-                        default,
-                        default,
-                        default,
-                        default)
-                    : new VoxelBodyCreateRequest(
-                        new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
-                        cellSize,
-                        Vector3.Zero,
-                        slots) with
-                    {
-                        Transform = new Transform(corner, Quaternion.Identity, Vector3.One),
-                    };
-                VoxelBody body = engine.VoxelBodies.Create(req);
-                engine.VoxelBodies.Show(new VoxelBodyShowRequest(palette.Presentation, body) with { Visible = false });
+                VoxelBody body = engine.VoxelBodies.Create(new VoxelBodyCreateRequest(
+                    new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
+                    cellSize,
+                    Vector3.Zero,
+                    slots) with
+                {
+                    Transform = new Transform(corner, Quaternion.Identity, Vector3.One),
+                    States = states.Any(s => s != 0) ? states : default(ReadOnlyMemory<uint>),
+                    TextureOrigin = new VoxelAddress(bodyDef.CornerX, bodyDef.CornerY, bodyDef.CornerZ),
+                });
+                engine.VoxelBodies.Show(new VoxelBodyShowRequest(presentation, body) with { Visible = false });
                 bodies.Add((body, corner));
             }
         }
@@ -146,7 +146,30 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
             return null;
         }
 
-        return new CubeObjectFigure(engine.VoxelBodies, palette.Presentation, bodies, maxY);
+        return new CubeObjectFigure(engine.VoxelBodies, presentation, bodies, maxY);
+    }
+
+    /// <summary>The palette's own look, or that with the asset's pictures laid on it.</summary>
+    private VoxelBodyPresentation PresentationOf(Palette palette, RuleSet rules, ModuleSet set, Definition asset, CubeObjectData model, uint[] surfaceSlots)
+    {
+        string assetKey = $"{asset.QualifiedId}@{SceneArtExtensions.SourceOf(set, asset).CacheKey}";
+        if (!_pictures.TryGetValue(assetKey, out CubeObjectPictures? pictures))
+        {
+            _pictures[assetKey] = pictures = CubeObjectPictures.Create(engine, art, rules, set, asset, model);
+        }
+
+        if (pictures is null)
+        {
+            return palette.Presentation;
+        }
+
+        string key = $"{assetKey}@{string.Join(',', surfaceSlots)}";
+        if (!palette.Pictured.TryGetValue(key, out VoxelBodyPresentation? presentation))
+        {
+            palette.Pictured[key] = presentation = engine.VoxelBodies.CreatePresentation(pictures.On(palette.Look, surfaceSlots));
+        }
+
+        return presentation;
     }
 
     public void Dispose()
@@ -157,6 +180,12 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
         }
 
         _palettes.Clear();
+        foreach (CubeObjectPictures? pictures in _pictures.Values)
+        {
+            pictures?.Dispose();
+        }
+
+        _pictures.Clear();
         _models.Clear();
     }
 
@@ -187,11 +216,11 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
             bindings.Add(new VoxelSceneMaterialBinding(slot, mats[entry.Name]));
         }
 
-        VoxelBodyPresentation presentation = engine.VoxelBodies.CreatePresentation(new VoxelBodyPresentationCreateRequest(bindings.ToArray()) with
+        VoxelBodyPresentationCreateRequest look = new VoxelBodyPresentationCreateRequest(bindings.ToArray()) with
         {
             Drawing = VoxelBodyDrawing.Automatic,
-        });
-        Palette palette = new(surfaceSet, mats, presentation, slots);
+        };
+        Palette palette = new(surfaceSet, mats, look, engine.VoxelBodies.CreatePresentation(look), slots);
         _palettes[key] = palette;
         return palette;
     }

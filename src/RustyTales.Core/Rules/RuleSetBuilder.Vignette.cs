@@ -180,6 +180,10 @@ public sealed partial class RuleSetBuilder
     private void CheckAssetPortraitMaps(Definition asset)
     {
         bool isVisualStill = Media.MediaOf(asset) is "image" or "sheet";
+        if (Media.MediaOf(asset) != "cube_object" && asset.Json.TryGetProperty("pictures", out _))
+        {
+            Error(asset, "asset.cube_object", "$.pictures", "Only a cube object asset (media: \"cube_object\") may declare \"pictures\".");
+        }
 
         if (asset.Json.TryGetProperty("portrait_states", out JsonElement states) && states.ValueKind == JsonValueKind.Object)
         {

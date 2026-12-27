@@ -392,6 +392,15 @@ public static class VoxelRuns
                         writer.WriteNumberValue(part.Height);
                         writer.WriteNumberValue(part.Depth);
                         writer.WriteEndArray();
+                        if (part.Origin != default)
+                        {
+                            writer.WriteStartArray("origin");
+                            writer.WriteNumberValue(part.Origin.X);
+                            writer.WriteNumberValue(part.Origin.Y);
+                            writer.WriteNumberValue(part.Origin.Z);
+                            writer.WriteEndArray();
+                        }
+
                         writer.WriteStartArray("surfaces");
                         foreach (string s in part.Surfaces)
                         {
@@ -441,6 +450,7 @@ public static class VoxelRuns
                         float[] vel = pEl.TryGetProperty("velocity", out JsonElement vEl) ? [.. vEl.EnumerateArray().Select(n => n.GetSingle())] : [0, 0, 0];
                         float[] spin = pEl.TryGetProperty("spin", out JsonElement spEl) ? [.. spEl.EnumerateArray().Select(n => n.GetSingle())] : [0, 0, 0];
                         int w = 0, h = 0, d = 0;
+                        int[] origin = pEl.TryGetProperty("origin", out JsonElement orEl) ? [.. orEl.EnumerateArray().Select(n => n.GetInt32())] : [0, 0, 0];
                         IReadOnlyList<string> surfaces = [];
                         ushort[]? voxels = null;
                         ushort[]? states = null;
@@ -468,7 +478,10 @@ public static class VoxelRuns
                             d,
                             surfaces,
                             voxels,
-                            states));
+                            states)
+                        {
+                            Origin = (origin[0], origin[1], origin[2]),
+                        });
                     }
                 }
 
@@ -549,7 +562,11 @@ public sealed record SavedVoxelObjectPart(
     int Depth,
     IReadOnlyList<string> Surfaces,
     ushort[]? Voxels,
-    ushort[]? States);
+    ushort[]? States)
+{
+    /// <summary>With <see cref="Voxels"/>: the cube of the model that this part's first cell is, which its textures and pictures count from.</summary>
+    public (int X, int Y, int Z) Origin { get; init; }
+}
 
 /// <summary>Saved physical/broken state of a placed or dynamically spawned cube object in an area.</summary>
 public sealed record SavedVoxelObject(string Id, bool Broken, IReadOnlyList<SavedVoxelObjectPart> Parts);

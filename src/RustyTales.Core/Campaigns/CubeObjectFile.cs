@@ -37,6 +37,51 @@ public sealed record CubeObjectLampData(
     float AngleDegrees,
     IReadOnlyList<uint> Looks);
 
+/// <summary>A side of a cube object as it is drawn: north is away from whoever looks at its front (south).</summary>
+public enum CubeObjectSide
+{
+    North,
+    East,
+    South,
+    West,
+    Top,
+    Under,
+}
+
+/// <summary>One picture laid over a side of some of the cubes inside a packed <c>.cubeobject</c> file.</summary>
+/// <param name="Name">The place it has on the model, such as <c>label</c>.</param>
+/// <param name="Shows">The name the asset's <c>pictures</c> gives an image to, such as <c>wine</c>.</param>
+/// <param name="From">The first cube of the box it covers (x east, y up, z south), from the object's origin.</param>
+/// <param name="To">The cube past the last of that box.</param>
+/// <param name="Turn">On the top or under it: the quarter turns of a cube that shows it the right way round.</param>
+/// <param name="Looks">The looks of its cubes, from 1. No other cube has one of them.</param>
+public sealed record CubeObjectPicture(
+    string Name,
+    string Shows,
+    CubeObjectSide Side,
+    (int X, int Y, int Z) From,
+    (int X, int Y, int Z) To,
+    int? Turn,
+    IReadOnlyList<uint> Looks);
+
+/// <summary>
+/// How the cubes of one surface and variant show a picture: a material on <paramref name="Side"/> of them whose texture
+/// is scaled and then moved by these, so that one repeat of it covers the picture's whole box.
+/// </summary>
+/// <param name="Picture">0-based index into <see cref="CubeObjectData.Pictures"/>.</param>
+/// <param name="Surface">0-based index into <see cref="CubeObjectData.Surfaces"/>.</param>
+/// <param name="Variant">The variant those cubes have for this picture alone.</param>
+/// <param name="Side">The side of an unturned cube, which a cell's quarter turns carry round.</param>
+public readonly record struct CubeObjectPictureFit(
+    int Picture,
+    ushort Surface,
+    uint Variant,
+    CubeObjectSide Side,
+    float ScaleX,
+    float ScaleY,
+    float OffsetX,
+    float OffsetY);
+
 /// <summary>A parsed, validated packed <c>.cubeobject</c> model produced by <c>rusty asset cube-objects</c>.</summary>
 public sealed record CubeObjectData(
     string Id,
@@ -46,8 +91,88 @@ public sealed record CubeObjectData(
     IReadOnlyList<CubeObjectLook> Looks,
     IReadOnlyList<float> Glues,
     IReadOnlyList<CubeObjectBodyData> Bodies,
-    IReadOnlyList<CubeObjectLampData> Lamps)
+    IReadOnlyList<CubeObjectLampData> Lamps,
+    IReadOnlyList<CubeObjectPicture> Pictures)
 {
+    /// <summary>
+    /// How each picture lies on its cubes. A cell counts its texture in cubes from the object's origin, along the axes its
+    /// side has once its own quarter turns are taken off, so a body must have its corner as its texture origin.
+    /// </summary>
+    public IReadOnlyList<CubeObjectPictureFit> PictureFits()
+    {
+        List<CubeObjectPictureFit> fits = [];
+        for (int number = 0; number < Pictures.Count; number++)
+        {
+            CubeObjectPicture picture = Pictures[number];
+            foreach (uint lookNumber in picture.Looks)
+            {
+                CubeObjectLook look = Looks[(int)lookNumber - 1];
+                int turns = look.State & 3;
+                (int firstU, int firstV) = TexturePoint(picture.Side, picture.From, turns);
+                (int lastU, int lastV) = TexturePoint(picture.Side, picture.To, turns);
+
+                // A cube with a picture on its top and one under it stands for the first; it shows the other from its far corner.
+                bool backwards = picture.Turn is int turn && turn != turns;
+                (float scaleX, float offsetX) = Laid(firstU, lastU, backwards);
+                (float scaleY, float offsetY) = Laid(firstV, lastV, backwards);
+                CubeObjectPictureFit fit = new(
+                    number, look.Surface, (uint)(look.State >> 2), Unturned(picture.Side, turns), scaleX, scaleY, offsetX, offsetY);
+                if (!fits.Contains(fit))
+                {
+                    fits.Add(fit);
+                }
+            }
+        }
+
+        return fits;
+    }
+
+    /// <summary>The side of an unturned cube that shows toward <paramref name="side"/> once it is turned so many quarters, clockwise from above.</summary>
+    private static CubeObjectSide Unturned(CubeObjectSide side, int turns)
+    {
+        for (int turn = 0; turn < turns; turn++)
+        {
+            side = side switch
+            {
+                CubeObjectSide.East => CubeObjectSide.South,
+                CubeObjectSide.South => CubeObjectSide.West,
+                CubeObjectSide.West => CubeObjectSide.North,
+                CubeObjectSide.North => CubeObjectSide.East,
+                _ => side,
+            };
+        }
+
+        return side;
+    }
+
+    /// <summary>Where on its texture, in cubes, a cell turned so many quarters has a corner of the grid.</summary>
+    internal static (int U, int V) TexturePoint(CubeObjectSide side, (int X, int Y, int Z) at, int turns)
+    {
+        for (int turn = 0; turn < turns; turn++)
+        {
+            at = (-at.Z, at.Y, at.X);
+        }
+
+        return Unturned(side, turns) switch
+        {
+            CubeObjectSide.East => (-at.Z, -at.Y),
+            CubeObjectSide.West => (at.Z, -at.Y),
+            CubeObjectSide.South => (at.X, -at.Y),
+            CubeObjectSide.North => (-at.X, -at.Y),
+            CubeObjectSide.Top => (-at.Z, at.X),
+            _ => (-at.Z, -at.X),
+        };
+    }
+
+    private static (float Scale, float Offset) Laid(int first, int last, bool backwards)
+    {
+        float low = Math.Min(first, last);
+        float length = Math.Abs(last - first);
+        return backwards
+            ? (-1f / length, (low + length) / length)
+            : (1f / length, -low / length);
+    }
+
     /// <summary>
     /// Expands <paramref name="body"/>'s run-length encoded cells into parallel <c>slots</c> and <c>states</c> arrays
     /// in Engine voxel body order (X fastest, then Y, then Z), mapping each model surface through <paramref name="surfaceSlots"/>.
@@ -352,8 +477,101 @@ public static class CubeObjectFile
                 }
             }
 
+            List<CubeObjectPicture> pictures = [];
+            if (root.TryGetProperty("pictures", out JsonElement picturesEl))
+            {
+                if (picturesEl.ValueKind != JsonValueKind.Array)
+                {
+                    problem = "\"pictures\" must be an array.";
+                    return null;
+                }
+
+                foreach (JsonElement pictureEl in picturesEl.EnumerateArray())
+                {
+                    if (ReadPicture(pictureEl, looks.Count, out problem) is not CubeObjectPicture picture)
+                    {
+                        return null;
+                    }
+
+                    pictures.Add(picture);
+                }
+            }
+
             problem = null;
-            return new CubeObjectData(id, cellSize, stands, surfaces, looks, glues, bodies, lamps);
+            return new CubeObjectData(id, cellSize, stands, surfaces, looks, glues, bodies, lamps, pictures);
         }
     }
+
+    private static CubeObjectPicture? ReadPicture(JsonElement json, int lookCount, out string? problem)
+    {
+        if (json.ValueKind != JsonValueKind.Object
+            || !json.TryGetProperty("name", out JsonElement nameEl) || nameEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(nameEl.GetString())
+            || !json.TryGetProperty("shows", out JsonElement showsEl) || showsEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(showsEl.GetString()))
+        {
+            problem = "contains a picture without a \"name\" and what it \"shows\".";
+            return null;
+        }
+
+        string name = nameEl.GetString()!;
+        CubeObjectSide? side = json.TryGetProperty("side", out JsonElement sideEl) && sideEl.ValueKind == JsonValueKind.String
+            ? sideEl.GetString() switch
+            {
+                "north" => CubeObjectSide.North,
+                "east" => CubeObjectSide.East,
+                "south" => CubeObjectSide.South,
+                "west" => CubeObjectSide.West,
+                "top" => CubeObjectSide.Top,
+                "under" => CubeObjectSide.Under,
+                _ => null,
+            }
+            : null;
+        if (side is null)
+        {
+            problem = $"picture '{name}' has an invalid \"side\" (expected \"north\", \"east\", \"south\", \"west\", \"top\" or \"under\").";
+            return null;
+        }
+
+        if (Corner(json, "from") is not { } from || Corner(json, "to") is not { } to || to.X <= from.X || to.Y <= from.Y || to.Z <= from.Z)
+        {
+            problem = $"picture '{name}' has an invalid box (\"from\" and \"to\" are [x, y, z] integers, with \"to\" past \"from\" on each axis).";
+            return null;
+        }
+
+        int? turn = null;
+        if (json.TryGetProperty("turn", out JsonElement turnEl))
+        {
+            if (turnEl.ValueKind != JsonValueKind.Number || !turnEl.TryGetInt32(out int quarters) || quarters is < 0 or > 3)
+            {
+                problem = $"picture '{name}' has an invalid \"turn\" (quarter turns from 0 to 3).";
+                return null;
+            }
+
+            turn = quarters;
+        }
+
+        List<uint> looks = [];
+        if (json.TryGetProperty("looks", out JsonElement looksEl) && looksEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement lookEl in looksEl.EnumerateArray())
+            {
+                if (lookEl.ValueKind != JsonValueKind.Number || !lookEl.TryGetUInt32(out uint look) || look == 0 || look > lookCount)
+                {
+                    problem = $"picture '{name}' names a look the file does not have.";
+                    return null;
+                }
+
+                looks.Add(look);
+            }
+        }
+
+        problem = null;
+        return new CubeObjectPicture(name, showsEl.GetString()!, side.Value, from, to, turn, looks);
+    }
+
+    private static (int X, int Y, int Z)? Corner(JsonElement json, string field) =>
+        json.TryGetProperty(field, out JsonElement at) && at.ValueKind == JsonValueKind.Array && at.GetArrayLength() == 3
+            && at.EnumerateArray().All(number => number.ValueKind == JsonValueKind.Number)
+            && at[0].TryGetInt32(out int x) && at[1].TryGetInt32(out int y) && at[2].TryGetInt32(out int z)
+            ? (x, y, z)
+            : null;
 }

@@ -172,6 +172,25 @@ Keep architectural shell in `voxel_kit`/`voxel_tileset` and room contents in **`
 
 In classic RPG grid dungeons, you often want **dungeon walls indestructible** (`area.voxels.breakable: false`) while still letting players smash wooden crates, barrels, and tables. `.cubeobject` props (`breakable: true`) automatically carry their own breakable/burnable material slots and physics world even when `area.voxels.breakable` is `false`.
 
+### Pictures on `.cubeobject` props
+
+A label, a poster or a dial is one picture laid over chosen cubes. The voxel model has the place for it (`pictures`, set in the Voxel Lab), and the asset names the image for each:
+
+```json
+[
+  { "type": "asset", "id": "wine_label", "media": "image", "file": "objects/wine.png", "sampling": "linear" },
+  { "type": "asset", "id": "case", "media": "cube_object", "file": "objects/case.cubeobject", "pictures": { "wine": "wine_label" } },
+  { "type": "asset", "id": "cider_case", "media": "cube_object", "file": "objects/case.cubeobject", "pictures": { "wine": "cider_label" } }
+]
+```
+
+- The keys are what the model calls its pictures: `shows`, or the picture's own name. `tales module validate` names each one that has no image.
+- They show wherever the asset does: props, `voxels.objects`, `spawn_voxel_object`, pickups and figures.
+- Each cube keeps its part of the picture when the object is shot, breaks, or is saved and loaded.
+- For the same object with another label, add another asset with the same `file`, as `cider_case` above.
+- Pictures are drawn opaque, so fill what is transparent. Use `"sampling": "linear"` unless the image is pixel art.
+- Asset Studio's prop-set export writes the images and these definitions.
+
 ### Naming props cleanly
 
 - Every `shapes` prop with `on_break` is keyed by explicit `id` (or by `(x, y)` + `#ceiling` when `anchor: "ceiling"`). Give an explicit `id` whenever you place multiple breakable props in the same cell.

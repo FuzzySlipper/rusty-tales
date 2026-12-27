@@ -14,7 +14,7 @@ namespace RustyTales.Presentation.Scene;
 /// <c>area.voxels.objects</c> or spawned at runtime via <c>spawn_voxel_object</c>) in a voxel area (#12802).
 /// Each object is built from its packed <c>.cubeobject</c> bytes in the module bundle, mapped to the area's
 /// <c>surface_set</c> (with optional per-placement <c>materials</c> remap), drawn in the area's
-/// <see cref="VoxelBodyPresentation"/>, simulated in <see cref="DynamicsWorld"/> (asleep until touched/hit
+/// <see cref="VoxelBodyPresentation"/> (or that look with the asset's <c>pictures</c> laid on it), simulated in <see cref="DynamicsWorld"/> (asleep until touched/hit
 /// unless <c>loose</c>), broken by shots, blasts, fire, and knocks with Engine <see cref="VoxelDebris"/>,
 /// and persisted across saves and area transitions.
 /// </summary>
@@ -38,10 +38,23 @@ internal sealed class VoxelCubeObjects : IDisposable
     private readonly bool _ownsWorld;
     private readonly List<LiveObject> _objects = [];
     private readonly Dictionary<string, CubeObjectData?> _modelCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CubeObjectPictures?> _pictures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PicturedLook> _picturedLooks = new(StringComparer.Ordinal);
     private VoxelBodyPresentation? _look;
+    private VoxelBodyPresentationCreateRequest _lookRequest;
     private bool _collisionBound;
     private float _owed;
     private ulong _nextLightOffset;
+
+    /// <summary>The area's look with one asset's pictures laid on the slots a placement gives its surfaces, shared by all objects that have both.</summary>
+    private sealed class PicturedLook(CubeObjectPictures pictures, uint[] surfaceSlots)
+    {
+        public CubeObjectPictures Pictures { get; } = pictures;
+
+        public uint[] SurfaceSlots { get; } = surfaceSlots;
+
+        public VoxelBodyPresentation? Presentation { get; set; }
+    }
 
     private sealed class LivePart(
         uint partIndex,
@@ -96,6 +109,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         bool dynamic,
         double cellSize,
         int initialSolid,
+        PicturedLook? pictured,
         List<LivePart> parts,
         List<LiveLamp> lamps)
     {
@@ -116,6 +130,8 @@ internal sealed class VoxelCubeObjects : IDisposable
         public double CellSize { get; } = cellSize;
 
         public int InitialSolid { get; } = initialSolid;
+
+        public PicturedLook? Pictured { get; } = pictured;
 
         public List<LivePart> Parts { get; } = parts;
 
@@ -154,6 +170,9 @@ internal sealed class VoxelCubeObjects : IDisposable
 
     /// <summary>Total number of live voxel bodies belonging to placed cube objects.</summary>
     public int BodyCount => _objects.Sum(o => o.Parts.Count);
+
+    /// <summary>Looks with pictures laid on them that placed cube objects are drawn in.</summary>
+    public int PicturedLookCount => _picturedLooks.Values.Count(look => look.Presentation is not null);
 
     /// <summary>Active cube-object lamps currently lit.</summary>
     public int LitLampCount => _objects.Sum(o => o.Lamps.Count(l => l.Lit));
@@ -235,9 +254,21 @@ internal sealed class VoxelCubeObjects : IDisposable
         }
     }
 
-    /// <summary>Draws all live cube object bodies in <paramref name="look"/>.</summary>
-    public void Show(VoxelBodyPresentation look)
+    /// <summary>Draws all live cube object bodies in <paramref name="look"/>, made or last updated with <paramref name="request"/>.</summary>
+    public void Show(VoxelBodyPresentation look, VoxelBodyPresentationCreateRequest request)
     {
+        if (!_lookRequest.Equals(request))
+        {
+            _lookRequest = request;
+            foreach (PicturedLook pictured in _picturedLooks.Values)
+            {
+                if (pictured.Presentation is VoxelBodyPresentation presentation)
+                {
+                    _engine.VoxelBodies.UpdatePresentation(new VoxelBodyPresentationUpdateRequest(presentation, pictured.Pictures.On(request, pictured.SurfaceSlots)));
+                }
+            }
+        }
+
         if (ReferenceEquals(_look, look))
         {
             return;
@@ -248,7 +279,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         {
             foreach (LivePart part in obj.Parts)
             {
-                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(look, part.Body));
+                ShowBody(part.Body, obj.Pictured);
             }
         }
     }
@@ -535,7 +566,10 @@ internal sealed class VoxelCubeObjects : IDisposable
                     d,
                     surfaces,
                     voxels,
-                    states));
+                    states)
+                {
+                    Origin = voxels is null ? default : ((int)read.TextureOrigin.X, (int)read.TextureOrigin.Y, (int)read.TextureOrigin.Z),
+                });
             }
 
             if (anyMovedOrChanged || parts.Count == 0)
@@ -555,6 +589,18 @@ internal sealed class VoxelCubeObjects : IDisposable
         }
 
         _objects.Clear();
+        foreach (PicturedLook pictured in _picturedLooks.Values)
+        {
+            pictured.Presentation?.Dispose();
+        }
+
+        _picturedLooks.Clear();
+        foreach (CubeObjectPictures? pictures in _pictures.Values)
+        {
+            pictures?.Dispose();
+        }
+
+        _pictures.Clear();
         if (_ownsWorld)
         {
             _world.Dispose();
@@ -586,6 +632,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         }
 
         uint[] surfaceSlots = ResolveSurfaceSlots(model, materials, breakable);
+        PicturedLook? pictured = PicturedLookOf(rules, set, assetId, model, surfaceSlots);
         double cellSize = model.CellSize / Math.Max(0.001, _voxels.CellSize) * Math.Max(0.01, scale);
         Vector3 origin = new((float)talesPos.X, (float)talesPos.Z, (float)talesPos.Y);
         Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(-yawDegrees * Math.PI / 180.0));
@@ -627,8 +674,10 @@ internal sealed class VoxelCubeObjects : IDisposable
                             new Vector3(savedPart.Position.X, savedPart.Position.Y, savedPart.Position.Z),
                             new Quaternion(savedPart.Rotation.X, savedPart.Rotation.Y, savedPart.Rotation.Z, savedPart.Rotation.W),
                             Vector3.One),
+                        new VoxelAddress(savedPart.Origin.X, savedPart.Origin.Y, savedPart.Origin.Z),
                         slots,
-                        states);
+                        states,
+                        pictured);
                     modified = true;
                 }
                 else if (savedPart.PartIndex < model.Bodies.Count)
@@ -648,8 +697,10 @@ internal sealed class VoxelCubeObjects : IDisposable
                             new Vector3(savedPart.Position.X, savedPart.Position.Y, savedPart.Position.Z),
                             new Quaternion(savedPart.Rotation.X, savedPart.Rotation.Y, savedPart.Rotation.Z, savedPart.Rotation.W),
                             Vector3.One),
+                        new VoxelAddress(bodyDef.CornerX, bodyDef.CornerY, bodyDef.CornerZ),
                         slots,
-                        states);
+                        states,
+                        pictured);
                     modified = false;
                 }
                 else
@@ -700,8 +751,10 @@ internal sealed class VoxelCubeObjects : IDisposable
                     new VoxelBodyCell(bodyDef.SizeX, bodyDef.SizeY, bodyDef.SizeZ),
                     cellSize,
                     new Transform(bodyPos, rotation, Vector3.One),
+                    new VoxelAddress(bodyDef.CornerX, bodyDef.CornerY, bodyDef.CornerZ),
                     slots,
-                    states);
+                    states,
+                    pictured);
                 DynamicsBody dyn = BindBody(body, asleep: !loose);
                 parts.Add(new LivePart(i, body, dyn, solid, bodyPos, rotation));
             }
@@ -748,26 +801,66 @@ internal sealed class VoxelCubeObjects : IDisposable
             lamps.Add(new LiveLamp(lampDef, lightId, light, descriptor, host, scaleFactor));
         }
 
-        LiveObject live = new(id, assetId, authoredIndex, sourceList, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), parts, lamps)
+        LiveObject live = new(id, assetId, authoredIndex, sourceList, tellsBreak, breakable, dynamic, cellSize, Math.Max(1, initialSolid), pictured, parts, lamps)
         {
             BrokenReported = alreadyBroken || (saved?.Broken == true),
         };
         _objects.Add(live);
     }
 
-    private VoxelBody CreateBody(VoxelBodyCell size, double cellSize, Transform transform, uint[] slots, uint[] states)
+    /// <summary>A body whose textures count from <paramref name="textureOrigin"/>, the cube of the model its first cell is.</summary>
+    private VoxelBody CreateBody(VoxelBodyCell size, double cellSize, Transform transform, VoxelAddress textureOrigin, uint[] slots, uint[] states, PicturedLook? pictured)
     {
-        bool hasStates = states.Any(s => s != 0);
-        VoxelBodyCreateRequest req = hasStates
-            ? new VoxelBodyCreateRequest(size, cellSize, transform, slots, states, default, default, default, default, default, default)
-            : new VoxelBodyCreateRequest(size, cellSize, Vector3.Zero, slots) with { Transform = transform };
-        VoxelBody body = _engine.VoxelBodies.Create(req);
-        if (_look is not null)
+        VoxelBody body = _engine.VoxelBodies.Create(new VoxelBodyCreateRequest(size, cellSize, Vector3.Zero, slots) with
         {
-            _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, body));
+            Transform = transform,
+            States = states.Any(s => s != 0) ? states : default(ReadOnlyMemory<uint>),
+            TextureOrigin = textureOrigin,
+        });
+        ShowBody(body, pictured);
+        return body;
+    }
+
+    /// <summary>Draws a body in the area's look, with its object's pictures on it if it has any.</summary>
+    private void ShowBody(VoxelBody body, PicturedLook? pictured)
+    {
+        if (_look is null)
+        {
+            return;
         }
 
-        return body;
+        VoxelBodyPresentation look = _look;
+        if (pictured is not null)
+        {
+            pictured.Presentation ??= _engine.VoxelBodies.CreatePresentation(pictured.Pictures.On(_lookRequest, pictured.SurfaceSlots));
+            look = pictured.Presentation;
+        }
+
+        _engine.VoxelBodies.Show(new VoxelBodyShowRequest(look, body));
+    }
+
+    private PicturedLook? PicturedLookOf(RuleSet rules, ModuleSet set, string assetId, CubeObjectData model, uint[] surfaceSlots)
+    {
+        if (!_pictures.TryGetValue(assetId, out CubeObjectPictures? pictures))
+        {
+            pictures = rules.Find(DefinitionTypes.Asset, assetId, out _) is Definition asset
+                ? CubeObjectPictures.Create(_engine, _art, rules, set, asset, model)
+                : null;
+            _pictures[assetId] = pictures;
+        }
+
+        if (pictures is null)
+        {
+            return null;
+        }
+
+        string key = $"{assetId}@{string.Join(',', surfaceSlots)}";
+        if (!_picturedLooks.TryGetValue(key, out PicturedLook? look))
+        {
+            _picturedLooks[key] = look = new PicturedLook(pictures, surfaceSlots);
+        }
+
+        return look;
     }
 
     private DynamicsBody BindBody(VoxelBody body, bool asleep, Vector3 linearVelocity = default, Vector3 angularVelocity = default)
@@ -800,11 +893,7 @@ internal sealed class VoxelCubeObjects : IDisposable
         {
             VoxelBody shardBody = _engine.VoxelBodies.Take(piece.Body);
             DynamicsBody shardDyn = _engine.VoxelBodies.TakeDynamicsBody(piece.Body);
-            if (_look is not null)
-            {
-                _engine.VoxelBodies.Show(new VoxelBodyShowRequest(_look, shardBody));
-            }
-
+            ShowBody(shardBody, obj.Pictured);
             VoxelBodyReadout read = _engine.VoxelBodies.Read(shardBody);
             obj.Parts.Add(new LivePart(
                 part.PartIndex,

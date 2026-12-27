@@ -65,6 +65,7 @@ public static class Media
         new("font", "A custom UI typeface loaded by a skin (body_font, heading_font, mono_font).", "TrueType (.ttf), OpenType (.otf), WOFF (.woff), or WOFF2 (.woff2) font"),
         new("mesh", "A static 3D binary glTF (.glb) prop or item mesh placed in the world (for example item.world_mesh or figure.world_mesh).", "a static mesh asset (media: \"mesh\") or model asset (.glb)"),
         new("cube_object", "A small-cube 3D voxel object (.cubeobject, packed by rusty asset cube-objects from a Voxel Lab model) placed as breakable furniture, an explosive barrel, or a pickup.", "a cube object asset (media: \"cube_object\")"),
+        new("cube_picture", "A picture laid over chosen cubes of a cube object: a label, a poster, a dial (a cube_object asset's pictures).", "an image, drawn whole (no frames, no animation)"),
     ];
 
     public static Slot? FindSlot(string name) => Slots.FirstOrDefault(slot => slot.Name == name);
@@ -178,6 +179,8 @@ public static class Media
                 return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a terrain's height or ground map is an image.";
             case "plant":
                 return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a terrain's vegetation is an image standing upright.";
+            case "cube_picture":
+                return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a cube object's picture is an image drawn whole over its cubes.";
             case "border":
                 return media == "image" ? null : $"{asset.QualifiedId} is a {media}, but a border is an image cut into nine.";
             case "figure":
