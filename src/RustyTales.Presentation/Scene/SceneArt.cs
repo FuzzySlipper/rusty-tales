@@ -22,6 +22,7 @@ public sealed class SceneArt : IDisposable
     private readonly Dictionary<string, RenderResource> _repeating = [];
     private VdtmShader? _vdtmShader;
     private RenderResource? _voxelTonesShader;
+    private RenderResource? _foliageCardsShader;
 
     public SceneArt(IEngineContext engine, IModuleReader library)
     {
@@ -38,6 +39,9 @@ public sealed class SceneArt : IDisposable
 
     /// <summary>The product's <c>voxel_tones.wgsl</c> shader, which gives every voxel of a surface its own tone, opened on first use.</summary>
     public RenderResource VoxelTonesShader => _voxelTonesShader ??= _engine.Graphics.OpenResource(new RenderResourceRequest("voxel_tones.wgsl")).Handle;
+
+    /// <summary>The product's <c>foliage_cards.wgsl</c> shader, which dissolves grazing edge-on foliage cards via texel-locked 4×4 Bayer dither, opened on first use.</summary>
+    public RenderResource FoliageCardsShader => _foliageCardsShader ??= _engine.Graphics.OpenResource(new RenderResourceRequest("foliage_cards.wgsl")).Handle;
 
     /// <summary>The image asset's texture and plain material, or null when its module is no longer there.</summary>
     public Art? ArtFor(ISceneResources resources, IDefinition asset)
@@ -276,6 +280,8 @@ public sealed class SceneArt : IDisposable
         _vdtmShader = null;
         _voxelTonesShader?.Dispose();
         _voxelTonesShader = null;
+        _foliageCardsShader?.Dispose();
+        _foliageCardsShader = null;
     }
 
     /// <summary>An opened image asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>

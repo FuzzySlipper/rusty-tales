@@ -32,6 +32,17 @@ public sealed partial class RuleSetBuilder
             CheckPrefabMeshFile(prefab, "$.mesh", baseMeshEl.GetString()!);
         }
 
+        if (json.TryGetProperty("materials", out JsonElement matsEl) && matsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in matsEl.EnumerateObject())
+            {
+                Domains.MeshKitDomain.CheckMaterialSpec(
+                    entry.Value,
+                    $"$.materials.{entry.Name}",
+                    (path, message) => Error(prefab, "prefab.material", path, message));
+            }
+        }
+
         if (json.TryGetProperty("light", out JsonElement baseLight))
         {
             CheckPrefabLight(prefab, "$.light", baseLight);

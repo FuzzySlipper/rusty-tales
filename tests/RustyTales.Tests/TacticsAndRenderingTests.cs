@@ -1,6 +1,10 @@
-using RustyTales.Core.Characters;
+using System.Numerics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -8,6 +12,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 
@@ -535,5 +540,130 @@ public sealed class TacticsAndRenderingTests
         Assert.Equal("triplanar", terrain.Grounds[1].Projection);
         Assert.Equal(6.0, terrain.Grounds[1].TriplanarSharpness);
         Assert.Equal(1.5, terrain.Grounds[1].BumpStrength);
+    }
+
+    [Fact]
+    public void PrefabFoliageGrazingDissolve_SchemaAndValidationChecks()
+    {
+        // Schema discovers grazing_fade and grazing_texels on shared prefab/mesh_kit material specs.
+        Assert.Contains(MeshKitDomain.MaterialSpecFieldKind.Fields, f => f.Name == "grazing_fade");
+        Assert.Contains(MeshKitDomain.MaterialSpecFieldKind.Fields, f => f.Name == "grazing_texels");
+
+        using TempModules scratch = new();
+        string artDir = scratch.Module("grazing-art", "assets");
+        scratch.Write("grazing-art/prefabs.json", """
+            [
+              {
+                "type": "prefab",
+                "id": "valid_tree",
+                "light": { "color": "#88cc66", "intensity": 0.2, "range": 2.0 },
+                "materials": {
+                  "default_leaves": { "foliage_lighting": true, "alpha_mode": "mask" },
+                  "tuned_leaves": { "foliage_lighting": true, "grazing_fade": [0.18, 0.42], "grazing_texels": 32 },
+                  "opt_out_leaves": { "foliage_lighting": true, "grazing_fade": [0, 0] }
+                }
+              }
+            ]
+            """);
+
+        ModuleSet valid = ModuleLoader.Load(artDir, [scratch.Root]);
+        Assert.True(valid.IsValid, string.Join(Environment.NewLine, valid.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+
+        string badDir = scratch.Module("grazing-bad", "assets");
+        scratch.Write("grazing-bad/prefabs.json", """
+            [
+              {
+                "type": "prefab",
+                "id": "bad_tree",
+                "light": { "color": "#88cc66", "intensity": 0.2, "range": 2.0 },
+                "materials": {
+                  "inverted": { "foliage_lighting": true, "grazing_fade": [0.6, 0.3] },
+                  "equal": { "foliage_lighting": true, "grazing_fade": [0.4, 0.4] },
+                  "zero_texels": { "foliage_lighting": true, "grazing_texels": 0 }
+                }
+              }
+            ]
+            """);
+
+        ModuleSet invalid = ModuleLoader.Load(badDir, [scratch.Root]);
+        Assert.False(invalid.IsValid);
+        Assert.Contains(invalid.Diagnostics, d => d.JsonPath == "$[0].materials.inverted.grazing_fade");
+        Assert.Contains(invalid.Diagnostics, d => d.JsonPath == "$[0].materials.equal.grazing_fade");
+        Assert.Contains(invalid.Diagnostics, d => d.JsonPath == "$[0].materials.zero_texels.grazing_texels");
+    }
+
+    [Fact]
+    public void PrefabFoliageGrazingDissolve_CompilesShaderAndBindsMaterialParametersOnEngine()
+    {
+        byte[] shaderBytes = File.ReadAllBytes(Path.Combine(Rules.RepositoryRoot, "modules", "foliage_cards.wgsl"));
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
+        {
+            Content = new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["foliage_cards.wgsl"] = shaderBytes,
+            },
+        });
+
+        host.Call(engine =>
+        {
+            using RenderResource shader = engine.Graphics.OpenResource(new RenderResourceRequest("foliage_cards.wgsl")).Handle;
+            Color white = new(1f, 1f, 1f, 1f);
+
+            using JsonDocument defaultDoc = JsonDocument.Parse("""
+                {
+                  "alpha_mode": "mask",
+                  "foliage_lighting": true,
+                  "wind_bend": 0.015,
+                  "wind_flutter": 0.14
+                }
+                """);
+            MaterialRequest defaultReq = PrefabRenderer.BuildPrefabMaterialRequest(
+                defaultDoc.RootElement, white, default, default, () => shader);
+            Assert.True(defaultReq.DoubleSided);
+            Assert.Equal(MaterialAlphaMode.Mask, defaultReq.AlphaMode);
+            Assert.Equal(0.28f, defaultReq.EmissionIntensity, 3);
+            Assert.Equal(0.015f, defaultReq.WindBend, 4);
+            Assert.Equal(0.14f, defaultReq.WindFlutter, 4);
+            Assert.NotEqual(default(MaterialShader), defaultReq.Shader);
+            Assert.Equal(new Vector4(MeshKitDomain.DefaultGrazingFadeLow, MeshKitDomain.DefaultGrazingFadeHigh, MeshKitDomain.DefaultGrazingTexels, 0.5f), defaultReq.Shader.Parameter0);
+            using Material createdDefault = engine.Graphics.CreateMaterial(defaultReq);
+
+            using JsonDocument tunedDoc = JsonDocument.Parse("""
+                {
+                  "alpha_mode": "mask",
+                  "alpha_cutoff": 0.35,
+                  "foliage_lighting": true,
+                  "grazing_fade": [0.18, 0.42],
+                  "grazing_texels": 32
+                }
+                """);
+            MaterialRequest tunedReq = PrefabRenderer.BuildPrefabMaterialRequest(
+                tunedDoc.RootElement, white, default, default, () => shader);
+            Assert.NotEqual(default(MaterialShader), tunedReq.Shader);
+            Assert.Equal(new Vector4(0.18f, 0.42f, 32f, 0.35f), tunedReq.Shader.Parameter0);
+            using Material createdTuned = engine.Graphics.CreateMaterial(tunedReq);
+
+            using JsonDocument optOutDoc = JsonDocument.Parse("""
+                {
+                  "alpha_mode": "mask",
+                  "foliage_lighting": true,
+                  "grazing_fade": [0, 0]
+                }
+                """);
+            MaterialRequest optOutReq = PrefabRenderer.BuildPrefabMaterialRequest(
+                optOutDoc.RootElement, white, default, default, () => shader);
+            Assert.True(optOutReq.DoubleSided);
+            Assert.Equal(0.28f, optOutReq.EmissionIntensity, 3);
+            Assert.Equal(default(MaterialShader), optOutReq.Shader);
+
+            using JsonDocument plainDoc = JsonDocument.Parse("""
+                {
+                  "roughness": 0.85
+                }
+                """);
+            MaterialRequest plainReq = PrefabRenderer.BuildPrefabMaterialRequest(
+                plainDoc.RootElement, white, default, default, () => shader);
+            Assert.Equal(default(MaterialShader), plainReq.Shader);
+        });
     }
 }

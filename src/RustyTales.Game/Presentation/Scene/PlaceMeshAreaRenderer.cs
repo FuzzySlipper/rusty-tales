@@ -358,6 +358,11 @@ public sealed class PlaceMeshOverlay : IDisposable
             _ => MaterialAlphaMode.Opaque,
         };
 
+        float alphaCutoff = Math.Clamp(def.AlphaCutoff, 0f, 1f);
+        MaterialShader shader = def.GrazingFadeHigh > 0f
+            ? new MaterialShader(_art.FoliageCardsShader, new Vector4(def.GrazingFadeLow, def.GrazingFadeHigh, def.GrazingTexels, alphaCutoff))
+            : default;
+
         return _engine.Graphics.CreateMaterial(new MaterialRequest(
             baseColor,
             texture is null ? default : new RenderResourceReference(texture),
@@ -367,9 +372,10 @@ public sealed class PlaceMeshOverlay : IDisposable
             emissionIntensity,
             def.DoubleSided,
             alphaMode,
-            Math.Clamp(def.AlphaCutoff, 0f, 1f)) with
+            alphaCutoff) with
         {
             EmissionMap = emissionMap,
+            Shader = shader,
         });
     }
 

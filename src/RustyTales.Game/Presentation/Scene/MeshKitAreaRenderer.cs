@@ -238,6 +238,9 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
             MaterialAlphaMode alphaMode = ParseAlphaMode(spec.AlphaMode);
             Color tint = new(rgb.X, rgb.Y, rgb.Z, 1f);
             Color baseColor = texture.Value != 0 ? new Color(1, 1, 1, 1) : tint;
+            MaterialShader shader = spec.GrazingFadeHigh > 0f
+                ? new MaterialShader(_art.FoliageCardsShader, new Vector4(spec.GrazingFadeLow, spec.GrazingFadeHigh, spec.GrazingTexels, spec.AlphaCutoff))
+                : default;
 
             return _engine.Graphics.CreateMaterial(new MaterialRequest(
                 baseColor,
@@ -256,6 +259,7 @@ public sealed class MeshKitAreaRenderer : IAreaRenderer
                 EmissionMap = emissionMap,
                 WindBend = spec.WindBend,
                 WindFlutter = spec.WindFlutter,
+                Shader = shader,
             });
         }
 

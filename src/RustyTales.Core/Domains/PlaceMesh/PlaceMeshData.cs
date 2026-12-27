@@ -23,7 +23,10 @@ public sealed record PlaceMeshMaterialDef(
     float UvScaleU,
     float UvScaleV,
     bool FoliageLighting = false,
-    float AmbientLift = 0f);
+    float AmbientLift = 0f,
+    float GrazingFadeLow = 0f,
+    float GrazingFadeHigh = 0f,
+    float GrazingTexels = MeshKitDomain.DefaultGrazingTexels);
 
 /// <summary>Material index range inside one compiled place-mesh part.</summary>
 public readonly record struct CompiledPlaceMeshGroup(int MaterialIndex, uint Start, uint Count);
@@ -691,6 +694,7 @@ public sealed class CompiledPlaceMesh
             float ambientLift = m.TryGetProperty("ambient_lift", out JsonElement alEl)
                 ? Math.Clamp((float)alEl.GetDouble(), 0f, 1f)
                 : (foliageLighting ? 0.28f : 0f);
+            (float grazingLo, float grazingHi, float grazingTexels) = MeshKitDomain.ReadGrazingDissolve(m, foliageLighting);
             float uvU = 1f;
             float uvV = 1f;
             if (m.TryGetProperty("uv_scale", out JsonElement uvEl) && uvEl.GetArrayLength() >= 2)
@@ -701,7 +705,8 @@ public sealed class CompiledPlaceMesh
 
             list.Add(new PlaceMeshMaterialDef(
                 i, id, texPath, color, roughness, alphaMode, alphaCutoff,
-                emissive || emissiveColor is not null, emissiveColor, emissiveIntensity, doubleSided, uvU, uvV, foliageLighting, ambientLift));
+                emissive || emissiveColor is not null, emissiveColor, emissiveIntensity, doubleSided, uvU, uvV,
+                foliageLighting, ambientLift, grazingLo, grazingHi, grazingTexels));
             i++;
         }
 

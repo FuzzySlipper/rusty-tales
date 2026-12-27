@@ -22,6 +22,15 @@ public sealed class MeshKitDomain : ITalesDomain
     /// <summary>The area renderer kind.</summary>
     public const string Kind = "mesh_kit";
 
+    /// <summary>Default lower |N·V| threshold where grazing foliage cards dissolve completely.</summary>
+    public const float DefaultGrazingFadeLow = 0.24f;
+
+    /// <summary>Default upper |N·V| threshold where grazing foliage cards reach full solidity.</summary>
+    public const float DefaultGrazingFadeHigh = 0.50f;
+
+    /// <summary>Default texels per card along U/V for the texel-locked 4×4 Bayer dissolve grid.</summary>
+    public const float DefaultGrazingTexels = 64f;
+
     /// <summary>Shared PBR surface-material specification used by <c>mesh_kit.materials</c> and <c>prefab.materials</c>.</summary>
     public static ObjectKind MaterialSpecFieldKind { get; } = new(
     [
@@ -35,11 +44,106 @@ public sealed class MeshKitDomain : ITalesDomain
         new("alpha_mode", new EnumKind(AreaMeshKit.AlphaModes), false, "Alpha blending mode: \"opaque\" (default), \"mask\" or \"blend\"."),
         new("alpha_cutoff", new NumberKind(), false, "Alpha mask threshold in [0, 1] when alpha_mode is \"mask\". Defaults to 0.5."),
         new("double_sided", new BooleanKind(), false, "Whether both faces of each triangle render (defaults to false, or true when foliage_lighting is enabled)."),
-        new("foliage_lighting", new BooleanKind(), false, "Enables two-sided foliage card shading (defaults double_sided to true and ambient_lift to 0.28) so crossed alpha-masked leaves keep crisp albedo stippling on shaded sides."),
+        new("foliage_lighting", new BooleanKind(), false, "Enables two-sided foliage card shading (defaults double_sided to true, ambient_lift to 0.28, and grazing_fade to [0.24, 0.50] at 64 texels) so crossed alpha-masked leaves keep crisp albedo stippling on shaded sides and dissolve edge-on cards cleanly."),
         new("ambient_lift", new NumberKind(), false, "Albedo-modulated sky/bounce ambient lift in [0, 1] (applied through the material's base texture as an emission map so shaded undersides never crush to black or wash out)."),
         new("wind_bend", new NumberKind(), false, "Optional wind sway amplitude per metre of height above origin (>= 0; defaults to 0)."),
         new("wind_flutter", new NumberKind(), false, "Optional leaf/tip wind flutter amplitude in metres (>= 0; defaults to 0)."),
+        new("grazing_fade", new ListKind(new NumberKind(), 2), false, "Optional [lo, hi] geometric-angle |N·V| thresholds for texel-locked 4×4 Bayer grazing-angle card dissolve (0 <= lo < hi <= 1, or [0, 0] to disable). Defaults to [0.24, 0.50] when foliage_lighting is true."),
+        new("grazing_texels", new NumberKind(), false, "Optional texture pixels per card along U/V for the texel-locked 4×4 Bayer grazing dissolve grid (> 0; defaults to 64)."),
     ]);
+
+    /// <summary>Reads the resolved grazing-angle Bayer dissolve parameters from a material spec.</summary>
+    public static (float Lo, float Hi, float Texels) ReadGrazingDissolve(JsonElement spec, bool foliageLighting)
+    {
+        float lo = foliageLighting ? DefaultGrazingFadeLow : 0f;
+        float hi = foliageLighting ? DefaultGrazingFadeHigh : 0f;
+        if (spec.TryGetProperty("grazing_fade", out JsonElement gfEl)
+            && gfEl.ValueKind == JsonValueKind.Array
+            && gfEl.GetArrayLength() >= 2)
+        {
+            lo = Math.Clamp((float)gfEl[0].GetDouble(), 0f, 1f);
+            hi = Math.Clamp((float)gfEl[1].GetDouble(), 0f, 1f);
+            if (hi <= lo)
+            {
+                lo = 0f;
+                hi = 0f;
+            }
+        }
+
+        float texels = spec.TryGetProperty("grazing_texels", out JsonElement gtEl)
+            ? Math.Max(1f, (float)gtEl.GetDouble())
+            : DefaultGrazingTexels;
+        return (lo, hi, texels);
+    }
+
+    /// <summary>Validates grazing-angle dissolve fields (<c>grazing_fade</c>, <c>grazing_texels</c>) on a material spec.</summary>
+    public static void CheckGrazingFields(JsonElement m, string path, Action<string, string> report)
+    {
+        if (m.TryGetProperty("grazing_fade", out JsonElement gfEl) && gfEl.ValueKind == JsonValueKind.Array && gfEl.GetArrayLength() == 2)
+        {
+            double lo = gfEl[0].GetDouble();
+            double hi = gfEl[1].GetDouble();
+            bool disabled = lo == 0 && hi == 0;
+            if (!disabled && (lo < 0 || hi > 1 || lo >= hi))
+            {
+                report($"{path}.grazing_fade", "grazing_fade must be [0, 0] to disable or [lo, hi] with 0 <= lo < hi <= 1.");
+            }
+        }
+
+        if (m.TryGetProperty("grazing_texels", out JsonElement gtEl) && gtEl.GetDouble() <= 0)
+        {
+            report($"{path}.grazing_texels", "grazing_texels must be above 0.");
+        }
+    }
+
+    /// <summary>Validates all numeric and colour fields of a shared <see cref="MaterialSpecFieldKind"/> entry.</summary>
+    public static void CheckMaterialSpec(JsonElement m, string path, Action<string, string> report)
+    {
+        foreach (string colorField in new[] { "color", "glow" })
+        {
+            if (m.TryGetProperty(colorField, out JsonElement color) && !IsColor(color.GetString()!))
+            {
+                report($"{path}.{colorField}", $"'{color.GetString()}' is not a colour; write #rgb or #rrggbb.");
+            }
+        }
+
+        if (m.TryGetProperty("roughness", out JsonElement roughness) && roughness.GetDouble() is < 0 or > 1)
+        {
+            report($"{path}.roughness", "roughness runs from 0 (polished) to 1 (matte).");
+        }
+
+        if (m.TryGetProperty("metalness", out JsonElement metalness) && metalness.GetDouble() is < 0 or > 1)
+        {
+            report($"{path}.metalness", "metalness runs from 0 to 1.");
+        }
+
+        if (m.TryGetProperty("normal_scale", out JsonElement normalScale) && normalScale.GetDouble() < 0)
+        {
+            report($"{path}.normal_scale", "normal_scale must be 0 or above.");
+        }
+
+        if (m.TryGetProperty("alpha_cutoff", out JsonElement alphaCutoff) && alphaCutoff.GetDouble() is < 0 or > 1)
+        {
+            report($"{path}.alpha_cutoff", "alpha_cutoff runs from 0 to 1.");
+        }
+
+        if (m.TryGetProperty("ambient_lift", out JsonElement ambientLift) && ambientLift.GetDouble() is < 0 or > 1)
+        {
+            report($"{path}.ambient_lift", "ambient_lift runs from 0 to 1.");
+        }
+
+        if (m.TryGetProperty("wind_bend", out JsonElement windBend) && windBend.GetDouble() < 0)
+        {
+            report($"{path}.wind_bend", "wind_bend must be 0 or above.");
+        }
+
+        if (m.TryGetProperty("wind_flutter", out JsonElement windFlutter) && windFlutter.GetDouble() < 0)
+        {
+            report($"{path}.wind_flutter", "wind_flutter must be 0 or above.");
+        }
+
+        CheckGrazingFields(m, path, report);
+    }
 
     public static ObjectKind PieceLightFieldKind { get; } = new(
     [
@@ -187,35 +291,7 @@ public sealed class MeshKitDomain : ITalesDomain
             foreach (JsonProperty entry in materialsJson.EnumerateObject())
             {
                 materials.Add(entry.Name);
-                string path = $"$.materials.{entry.Name}";
-                JsonElement m = entry.Value;
-                foreach (string colorField in new[] { "color", "glow" })
-                {
-                    if (m.TryGetProperty(colorField, out JsonElement color) && !IsColor(color.GetString()!))
-                    {
-                        report($"{path}.{colorField}", $"'{color.GetString()}' is not a colour; write #rgb or #rrggbb.");
-                    }
-                }
-
-                if (m.TryGetProperty("roughness", out JsonElement roughness) && roughness.GetDouble() is < 0 or > 1)
-                {
-                    report($"{path}.roughness", "roughness runs from 0 (polished) to 1 (matte).");
-                }
-
-                if (m.TryGetProperty("metalness", out JsonElement metalness) && metalness.GetDouble() is < 0 or > 1)
-                {
-                    report($"{path}.metalness", "metalness runs from 0 to 1.");
-                }
-
-                if (m.TryGetProperty("normal_scale", out JsonElement normalScale) && normalScale.GetDouble() < 0)
-                {
-                    report($"{path}.normal_scale", "normal_scale must be 0 or above.");
-                }
-
-                if (m.TryGetProperty("alpha_cutoff", out JsonElement alphaCutoff) && alphaCutoff.GetDouble() is < 0 or > 1)
-                {
-                    report($"{path}.alpha_cutoff", "alpha_cutoff runs from 0 to 1.");
-                }
+                CheckMaterialSpec(entry.Value, $"$.materials.{entry.Name}", report);
             }
         }
 

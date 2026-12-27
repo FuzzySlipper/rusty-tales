@@ -379,7 +379,7 @@ internal sealed class SceneView : IDisposable
                 runner.State.Music = music;
             }
         };
-        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor);
+        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor, () => _art.FoliageCardsShader);
         _attachmentHost = new AttachmentHost(engine, library, _fx, _art.TextureFor);
         _combatChoreography = new CombatChoreography(
             engine,

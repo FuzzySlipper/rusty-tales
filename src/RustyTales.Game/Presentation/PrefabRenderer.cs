@@ -28,6 +28,8 @@ public sealed class PrefabRenderer : IDisposable
     private readonly Func<ModuleSet, Definition, RenderResource?> _textureFor;
     private readonly Func<ModuleSet, Definition, RenderResource?> _repeatingTextureFor;
     private readonly Func<ModuleSet, Definition, RenderResource?> _linearRepeatingTextureFor;
+    private readonly Func<RenderResource>? _foliageCardsShaderFor;
+    private RenderResource? _ownedFoliageCardsShader;
 
     private readonly Dictionary<int, LivePrefab> _live = [];
     private readonly List<(ulong ObjectId, Transform From, Transform To, double Duration, string Easing)> _pendingTweens = [];
@@ -58,7 +60,8 @@ public sealed class PrefabRenderer : IDisposable
         Func<RuleSet, ModuleSet, Definition, SpriteArt?> spriteArtFor,
         Func<ModuleSet, Definition, RenderResource?> textureFor,
         Func<ModuleSet, Definition, RenderResource?>? repeatingTextureFor = null,
-        Func<ModuleSet, Definition, RenderResource?>? linearRepeatingTextureFor = null)
+        Func<ModuleSet, Definition, RenderResource?>? linearRepeatingTextureFor = null,
+        Func<RenderResource>? foliageCardsShaderFor = null)
     {
         _engine = engine;
         // Prefab visuals and their fx go round these rings as states change.
@@ -73,6 +76,7 @@ public sealed class PrefabRenderer : IDisposable
         _textureFor = textureFor;
         _repeatingTextureFor = repeatingTextureFor ?? textureFor;
         _linearRepeatingTextureFor = linearRepeatingTextureFor ?? repeatingTextureFor ?? textureFor;
+        _foliageCardsShaderFor = foliageCardsShaderFor;
     }
 
     public int ActiveInstanceCount => _live.Count;
@@ -401,6 +405,8 @@ public sealed class PrefabRenderer : IDisposable
     {
         Clear();
         ReleaseRetired();
+        _ownedFoliageCardsShader?.Dispose();
+        _ownedFoliageCardsShader = null;
     }
 
     private LivePrefab BuildInstance(RuleSet rules, ModuleSet set, ResolvedCellPrefab resolved, bool overhead, string sig)
@@ -557,78 +563,99 @@ public sealed class PrefabRenderer : IDisposable
                 normalMap = norm;
             }
 
-            Vector3 rgb = spec.TryGetProperty("color", out JsonElement colorEl) && AreaMaterials.TryParseHexColor(colorEl.GetString(), out Vector3 parsedColor)
-                ? parsedColor
-                : Vector3.One;
-            Vector3 glow = spec.TryGetProperty("glow", out JsonElement glowEl) && AreaMaterials.TryParseHexColor(glowEl.GetString(), out Vector3 parsedGlow)
-                ? parsedGlow
-                : Vector3.Zero;
-            float roughness = spec.TryGetProperty("roughness", out JsonElement rEl) ? Math.Clamp((float)rEl.GetDouble(), 0f, 1f) : 0.9f;
-            float metalness = spec.TryGetProperty("metalness", out JsonElement mEl) ? Math.Clamp((float)mEl.GetDouble(), 0f, 1f) : 0f;
-            float normalScale = spec.TryGetProperty("normal_scale", out JsonElement nsEl) ? Math.Max(0f, (float)nsEl.GetDouble()) : 1f;
-            float alphaCutoff = spec.TryGetProperty("alpha_cutoff", out JsonElement acEl) ? Math.Clamp((float)acEl.GetDouble(), 0f, 1f) : 0.5f;
-            string alphaModeStr = spec.TryGetProperty("alpha_mode", out JsonElement amEl) ? amEl.GetString() ?? "opaque" : "opaque";
-            MaterialAlphaMode alphaMode = alphaModeStr switch
-            {
-                "mask" => MaterialAlphaMode.Mask,
-                "blend" => MaterialAlphaMode.Blend,
-                _ => MaterialAlphaMode.Opaque,
-            };
-            bool foliageLighting = spec.TryGetProperty("foliage_lighting", out JsonElement flEl) && flEl.GetBoolean();
-            bool doubleSided = spec.TryGetProperty("double_sided", out JsonElement dsEl) ? dsEl.GetBoolean() : foliageLighting;
-            float ambientLift = spec.TryGetProperty("ambient_lift", out JsonElement alEl)
-                ? Math.Clamp((float)alEl.GetDouble(), 0f, 1f)
-                : (foliageLighting ? 0.28f : 0f);
-            float windBend = spec.TryGetProperty("wind_bend", out JsonElement wbEl) ? Math.Max(0f, (float)wbEl.GetDouble()) : 0f;
-            float windFlutter = spec.TryGetProperty("wind_flutter", out JsonElement wfEl) ? Math.Max(0f, (float)wfEl.GetDouble()) : 0f;
-
-            Color factor = new(rgb.X * prefabTint.R, rgb.Y * prefabTint.G, rgb.Z * prefabTint.B, prefabTint.A);
-            Color baseColor = texture.Value != 0 ? new Color(1f, 1f, 1f, 1f) : factor;
-            Color matTint = texture.Value != 0 ? factor : new Color(1f, 1f, 1f, 1f);
-
-            // Albedo-modulated ambient lift uses the base texture as EmissionMap so shaded foliage undersides
-            // retain crisp VGA leaf stippling instead of crushing to black or washing out with flat glow.
-            Vector3 emissionColor = glow;
-            float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
-            RenderResourceReference emissionMap = default;
-            if (ambientLift > 0f)
-            {
-                Vector3 liftColor = new(factor.R, factor.G, factor.B);
-                if (glow == Vector3.Zero)
-                {
-                    emissionColor = liftColor;
-                    emissionIntensity = ambientLift;
-                    emissionMap = texture;
-                }
-                else
-                {
-                    emissionColor = glow + (liftColor * ambientLift);
-                    emissionIntensity = 1f;
-                }
-            }
-
-            MaterialRequest request = new MaterialRequest(
-                baseColor,
-                texture,
-                roughness,
-                matTint,
-                emissionColor,
-                emissionIntensity,
-                doubleSided,
-                alphaMode,
-                alphaCutoff,
-                metalness,
-                normalMap,
-                normalScale) with
-            {
-                EmissionMap = emissionMap,
-                WindBend = windBend,
-                WindFlutter = windFlutter,
-            };
+            MaterialRequest request = BuildPrefabMaterialRequest(spec, prefabTint, texture, normalMap, GetFoliageCardsShader);
 
             Material mat = _engine.Graphics.CreateMaterial(request);
             handles.Add(mat);
             return (mat, normalMap.Value != 0);
+        };
+    }
+
+    private RenderResource GetFoliageCardsShader() =>
+        _foliageCardsShaderFor is not null
+            ? _foliageCardsShaderFor()
+            : (_ownedFoliageCardsShader ??= _engine.Graphics.OpenResource(new RenderResourceRequest("foliage_cards.wgsl")).Handle);
+
+    internal static MaterialRequest BuildPrefabMaterialRequest(
+        JsonElement spec,
+        Color prefabTint,
+        RenderResourceReference texture,
+        RenderResourceReference normalMap,
+        Func<RenderResource>? foliageCardsShader)
+    {
+        Vector3 rgb = spec.TryGetProperty("color", out JsonElement colorEl) && AreaMaterials.TryParseHexColor(colorEl.GetString(), out Vector3 parsedColor)
+            ? parsedColor
+            : Vector3.One;
+        Vector3 glow = spec.TryGetProperty("glow", out JsonElement glowEl) && AreaMaterials.TryParseHexColor(glowEl.GetString(), out Vector3 parsedGlow)
+            ? parsedGlow
+            : Vector3.Zero;
+        float roughness = spec.TryGetProperty("roughness", out JsonElement rEl) ? Math.Clamp((float)rEl.GetDouble(), 0f, 1f) : 0.9f;
+        float metalness = spec.TryGetProperty("metalness", out JsonElement mEl) ? Math.Clamp((float)mEl.GetDouble(), 0f, 1f) : 0f;
+        float normalScale = spec.TryGetProperty("normal_scale", out JsonElement nsEl) ? Math.Max(0f, (float)nsEl.GetDouble()) : 1f;
+        float alphaCutoff = spec.TryGetProperty("alpha_cutoff", out JsonElement acEl) ? Math.Clamp((float)acEl.GetDouble(), 0f, 1f) : 0.5f;
+        string alphaModeStr = spec.TryGetProperty("alpha_mode", out JsonElement amEl) ? amEl.GetString() ?? "opaque" : "opaque";
+        MaterialAlphaMode alphaMode = alphaModeStr switch
+        {
+            "mask" => MaterialAlphaMode.Mask,
+            "blend" => MaterialAlphaMode.Blend,
+            _ => MaterialAlphaMode.Opaque,
+        };
+        bool foliageLighting = spec.TryGetProperty("foliage_lighting", out JsonElement flEl) && flEl.GetBoolean();
+        bool doubleSided = spec.TryGetProperty("double_sided", out JsonElement dsEl) ? dsEl.GetBoolean() : foliageLighting;
+        float ambientLift = spec.TryGetProperty("ambient_lift", out JsonElement alEl)
+            ? Math.Clamp((float)alEl.GetDouble(), 0f, 1f)
+            : (foliageLighting ? 0.28f : 0f);
+        float windBend = spec.TryGetProperty("wind_bend", out JsonElement wbEl) ? Math.Max(0f, (float)wbEl.GetDouble()) : 0f;
+        float windFlutter = spec.TryGetProperty("wind_flutter", out JsonElement wfEl) ? Math.Max(0f, (float)wfEl.GetDouble()) : 0f;
+        (float grazingLo, float grazingHi, float grazingTexels) = MeshKitDomain.ReadGrazingDissolve(spec, foliageLighting);
+
+        Color factor = new(rgb.X * prefabTint.R, rgb.Y * prefabTint.G, rgb.Z * prefabTint.B, prefabTint.A);
+        Color baseColor = texture.Value != 0 ? new Color(1f, 1f, 1f, 1f) : factor;
+        Color matTint = texture.Value != 0 ? factor : new Color(1f, 1f, 1f, 1f);
+
+        // Albedo-modulated ambient lift uses the base texture as EmissionMap so shaded foliage undersides
+        // retain crisp VGA leaf stippling instead of crushing to black or washing out with flat glow.
+        Vector3 emissionColor = glow;
+        float emissionIntensity = glow == Vector3.Zero ? 0f : 1f;
+        RenderResourceReference emissionMap = default;
+        if (ambientLift > 0f)
+        {
+            Vector3 liftColor = new(factor.R, factor.G, factor.B);
+            if (glow == Vector3.Zero)
+            {
+                emissionColor = liftColor;
+                emissionIntensity = ambientLift;
+                emissionMap = texture;
+            }
+            else
+            {
+                emissionColor = glow + (liftColor * ambientLift);
+                emissionIntensity = 1f;
+            }
+        }
+
+        MaterialShader shader = grazingHi > 0f && foliageCardsShader is not null
+            ? new MaterialShader(foliageCardsShader(), new Vector4(grazingLo, grazingHi, grazingTexels, alphaCutoff))
+            : default;
+
+        return new MaterialRequest(
+            baseColor,
+            texture,
+            roughness,
+            matTint,
+            emissionColor,
+            emissionIntensity,
+            doubleSided,
+            alphaMode,
+            alphaCutoff,
+            metalness,
+            normalMap,
+            normalScale) with
+        {
+            EmissionMap = emissionMap,
+            WindBend = windBend,
+            WindFlutter = windFlutter,
+            Shader = shader,
         };
     }
 
