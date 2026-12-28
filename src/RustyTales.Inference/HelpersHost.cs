@@ -57,6 +57,7 @@ public sealed class HelpersHost : IDisposable
 {
     private readonly HttpMessageHandler? _testHandler;
     private readonly string _configPath;
+    private readonly OsirisRulingCache _osirisCache;
     private HelpersConfig _config;
     private LlamaServerSidecar? _sidecar;
     private LocalInferenceClient? _client;
@@ -71,6 +72,7 @@ public sealed class HelpersHost : IDisposable
     {
         _configPath = configPath ?? HelpersConfigStore.DefaultConfigPath();
         _config = (config ?? new HelpersConfig()).Clone();
+        _osirisCache = new OsirisRulingCache(_config.OsirisAuditLogPath);
         _testHandler = testHandler;
     }
 
@@ -105,6 +107,8 @@ public sealed class HelpersHost : IDisposable
 
     public string? LastError => _lastError;
 
+    public OsirisRulingCache OsirisCache => _osirisCache;
+
     public void ApplyConfig(HelpersConfig next)
     {
         ArgumentNullException.ThrowIfNull(next);
@@ -113,6 +117,7 @@ public sealed class HelpersHost : IDisposable
         StopSidecar();
         DisposeClient();
         _config = next.Clone();
+        _osirisCache.AuditLogPath = _config.OsirisAuditLogPath;
         _lastError = null;
     }
 
@@ -238,6 +243,101 @@ public sealed class HelpersHost : IDisposable
 
         return await SpecialistRouter.ResolveOsirisAsync(client, _config.Osiris, request, ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Full closed-vocabulary 3-way Osiris adjudication backed by the state-conditioned
+    /// <see cref="OsirisCache"/> and structured audit log (#13094 / #13095 / #13096).
+    /// </summary>
+    public async Task<OsirisAdjudication> AdjudicateOsirisAsync(
+        OsirisAdjudicationRequest request,
+        CancellationToken ct = default)
+    {
+        string stateKey = OsirisRulingCache.ComputeStateKey(request);
+        if (!IsOsirisActive)
+        {
+            return new OsirisAdjudication(OsirisVerdict.None, OsirisDecisionPath.Fallback, stateKey, 0.0, 0.0, []);
+        }
+
+        if (_osirisCache.TryGet(stateKey, out OsirisAdjudication? cached) && cached is not null)
+        {
+            _osirisCache.Record(BuildAuditRecord(request, cached));
+            return cached;
+        }
+
+        LocalInferenceClient? client = await EnsureClientAsync(ct).ConfigureAwait(false);
+        if (client is null)
+        {
+            OsirisAdjudication offline = new(
+                OsirisVerdict.None,
+                OsirisDecisionPath.Fallback,
+                stateKey,
+                0.0,
+                0.0,
+                [],
+                Error: _lastError);
+            _osirisCache.Record(BuildAuditRecord(request, offline));
+            return offline;
+        }
+
+        OsirisAdjudication ruling = await OsirisAdjudicator.AdjudicateAsync(
+            client,
+            _config.Osiris,
+            request,
+            stateKey,
+            ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(ruling.Error))
+        {
+            _lastError = ruling.Error;
+        }
+
+        _osirisCache.Store(stateKey, ruling);
+        _osirisCache.Record(BuildAuditRecord(request, ruling));
+        return ruling;
+    }
+
+    public OsirisAdjudication AdjudicateOsirisSync(OsirisAdjudicationRequest request) =>
+        AdjudicateOsirisAsync(request).GetAwaiter().GetResult();
+
+    public void RecordFastRuleAudit(
+        string moduleId,
+        string verb,
+        string rawInput,
+        string stateKey,
+        OsirisVerdict verdict = OsirisVerdict.Matched,
+        double latencyMs = 0.0,
+        string? reason = null)
+    {
+        _osirisCache.Record(new OsirisAuditRecord(
+            DateTimeOffset.UtcNow.ToString("O"),
+            moduleId,
+            verb,
+            rawInput,
+            OsirisDecisionPath.FastRule,
+            verdict,
+            stateKey,
+            latencyMs,
+            1.0,
+            "local",
+            verdict == OsirisVerdict.Matched ? 1 : 0,
+            Reason: reason));
+    }
+
+    private static OsirisAuditRecord BuildAuditRecord(OsirisAdjudicationRequest request, OsirisAdjudication ruling) =>
+        new(
+            DateTimeOffset.UtcNow.ToString("O"),
+            request.ModuleId,
+            request.Verb,
+            request.RawInput,
+            ruling.Path,
+            ruling.Verdict,
+            ruling.StateKey,
+            ruling.LatencyMs,
+            ruling.Confidence,
+            ruling.BlastRadius,
+            ruling.Operations.Count,
+            ruling.MissingConcepts,
+            ruling.InvalidReason ?? ruling.NarrationText,
+            ruling.Error);
 
     public async Task<PorterDecision> SuggestPorterAsync(PorterRequest request, CancellationToken ct = default)
     {

@@ -241,6 +241,13 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             return null;
         }
 
+        string stateKey = WorldInteractionState.Key(area.QualifiedId, id);
+        if (runner.State.Features.ObjectStates.TryGetValue(stateKey, out WorldObjectState? existingObjState)
+            && existingObjState.Removed)
+        {
+            return null;
+        }
+
         if (!autoCollect && item.TryGetProperty("when", out _) && !WorldInteraction.EvalInteractableWhen(runner, area, $"{path}.when"))
         {
             return null;
@@ -319,7 +326,15 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
         ConditionSet conds = state.Conditions.TryGetValue(stateKey, out ConditionSet? existingConds)
             ? existingConds
             : new ConditionSet();
+        runner.State.Features.ObjectStates.TryGetValue(stateKey, out WorldObjectState? existingObjState);
+        WorldObjectState objState = existingObjState ?? new WorldObjectState();
         HashSet<string> tags = SystemicDefinitions.ReadTags(item);
+        if (item.TryGetProperty("material", out JsonElement matEl) && matEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(matEl.GetString()))
+        {
+            tags.Add(matEl.GetString()!.Trim());
+        }
+
         string placeKey = InteractablePlace(area.QualifiedId, id);
         int cellX = (int)Math.Floor(px);
         int cellY = (int)Math.Floor(py);
@@ -332,6 +347,8 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             DisplayToken = id,
             DefinitionId = stateKey,
             LocalId = id,
+            ObjectState = objState,
+            ObjectJson = item.Clone(),
             Tags = tags,
             Conditions = conds,
             AreaId = area.QualifiedId,
@@ -349,6 +366,18 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
                 else
                 {
                     state.Conditions.Remove(stateKey);
+                }
+            },
+            CommitObjectState = () =>
+            {
+                if (objState.Removed || objState.Values.Count > 0 || objState.Locked.HasValue || objState.Lit.HasValue
+                    || !string.IsNullOrWhiteSpace(objState.TransformedTo) || objState.ActiveConditions.Count > 0)
+                {
+                    runner.State.Features.ObjectStates[stateKey] = objState;
+                }
+                else
+                {
+                    runner.State.Features.ObjectStates.Remove(stateKey);
                 }
             },
         };

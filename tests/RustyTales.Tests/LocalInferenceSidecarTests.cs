@@ -525,7 +525,8 @@ public sealed class LocalInferenceSidecarTests
                 // Start with helpers explicitly disabled -> parser miss refuses with zero HTTP requests.
                 session.ReplaceHelpers(new HelpersHost(new HelpersConfig { Mode = "disabled" }, testHandler: handler));
                 TalesDebugModule debug = new(session, engine, () => { });
-                Assert.True(debug.Start("sample-crypt", "42").Succeeded);
+                var startRes = debug.Start("sample-crypt", "42");
+                Assert.True(startRes.Succeeded, startRes.Message);
 
                 int yStart = session.Runner!.State.Y;
                 using (JsonDocument cmd = JsonDocument.Parse("""{ "action": "play", "command": "stroll onward" }"""))

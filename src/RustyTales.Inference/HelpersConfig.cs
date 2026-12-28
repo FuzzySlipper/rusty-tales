@@ -167,6 +167,9 @@ public sealed class HelpersConfig
     [JsonPropertyName("bundled")]
     public BundledSidecarConfig Bundled { get; set; } = new();
 
+    [JsonPropertyName("osiris_audit_log")]
+    public string? OsirisAuditLogPath { get; set; }
+
     [JsonIgnore]
     public HelpersMode ParsedMode => ParseMode(Mode);
 
@@ -211,6 +214,7 @@ public sealed class HelpersConfig
         Porter = Porter.Clone(),
         Remote = Remote.Clone(),
         Bundled = Bundled.Clone(),
+        OsirisAuditLogPath = OsirisAuditLogPath,
     };
 
     public HelpersRoleConfig Role(string name) => name.Trim().ToLowerInvariant() switch

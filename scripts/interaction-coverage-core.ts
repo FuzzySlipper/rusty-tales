@@ -13,6 +13,9 @@ export type VocabEntity = {
   name: string;
   kind: "item" | "object" | "actor";
   tags: string[];
+  material?: string;
+  sealed?: boolean;
+  contents?: string[];
   description?: string;
   at?: [number, number];
   defaultConditions?: string[];
@@ -78,14 +81,31 @@ export type ModuleVocabulary = {
   interactions: AuthoredInteraction[];
 };
 
+export type FlowsSummaryContext = {
+  burning_voxels?: number;
+  burning_kw?: number;
+  smoke_grams?: number;
+  water_m3?: number;
+  local_note?: string;
+};
+
 export type InteractionTuple = {
   moduleId: string;
   verb: string;
   subjectId: string | null;
   subjectCond: string | null;
+  subjectState?: Record<string, string> | null;
+  subjectSealed?: boolean | null;
   targetId: string;
   targetKind: "item" | "object" | "actor";
   targetCond: string | null;
+  targetConditions?: string[] | null;
+  targetMaterial?: string | null;
+  targetState?: Record<string, string> | null;
+  targetSealed?: boolean | null;
+  targetContents?: string[] | null;
+  worldExceptions?: string[] | null;
+  flowsSummary?: FlowsSummaryContext | null;
 };
 
 export type ClosedInteractionOp = {
@@ -170,6 +190,9 @@ export const MODEL_B_SYSTEM_PROMPT = [
   "",
   "CRITICAL DISCIPLINE:",
   "- NEVER invent stimuli, conditions, items, or operations outside [CLOSED VOCABULARY].",
+  "- Respect physical exposure: a `sealed=true` container protects its contents from external ignition/pouring until opened or broken, whereas an exposed surface condition (e.g. `cond=oiled` on water) or `sealed=false` container IS directly reachable and ignitable even if the underlying base material is water or glass.",
+  "- Pouring or coating a substance onto a surface (e.g. pouring oil onto water or a rusty hinge) IS a valid `matched` state change when a matching surface condition (such as `oiled` or `lubricated`) exists in [CLOSED VOCABULARY] — emit `apply_condition` rather than refusing.",
+  "- Respect explicit `WORLD_EXCEPTIONS` when a fantasy or module rule overrides everyday physics (for example `volatile_spirit` making a liquid flammable).",
   "- Be grounded and restrained: do NOT escalate mundane mistakes into cartoonish explosions or spreading fire unless heat/fuel/flammable physics genuinely justify it.",
   "- Use `to: \"adjacent\"` or `to: \"cell\"` ONLY when a physical effect genuinely radiates or spills onto neighboring objects/tiles (e.g. splashing water, fanning flames, venting smoke, intense furnace spill).",
   "",
@@ -276,15 +299,47 @@ export function scanModuleVocabulary(moduleId: string, dirs: string[]): ModuleVo
           for (const o of d.objects || []) {
             if (!o || !o.id) continue;
             const id = stripModulePrefix(o.id);
+            const tags = Array.isArray(o.tags) ? o.tags.map(String) : [];
+            if (typeof o.material === "string" && o.material.trim() && !tags.includes(o.material.trim())) {
+              tags.push(o.material.trim());
+            }
             objMap.set(id, {
               id,
               name: o.name || id,
               kind: "object",
-              tags: Array.isArray(o.tags) ? o.tags.map(String) : [],
+              tags,
+              material: typeof o.material === "string" ? o.material.trim() : undefined,
+              sealed: typeof o.sealed === "boolean" ? o.sealed : undefined,
+              contents: Array.isArray(o.contents) ? o.contents.map((c: any) => stripModulePrefix(String(c))) : undefined,
               description: o.description,
               at: Array.isArray(o.at) && o.at.length >= 2 ? [Number(o.at[0]), Number(o.at[1])] : undefined,
               defaultConditions: Array.isArray(o.conditions)
                 ? o.conditions.map((c: any) => stripModulePrefix(c))
+                : undefined,
+              areaId,
+            });
+          }
+          for (const inter of d.interactables || []) {
+            if (!inter || !inter.id) continue;
+            const id = stripModulePrefix(inter.id);
+            const tags = Array.isArray(inter.tags) ? inter.tags.map(String) : [];
+            if (typeof inter.material === "string" && inter.material.trim() && !tags.includes(inter.material.trim())) {
+              tags.push(inter.material.trim());
+            }
+            objMap.set(id, {
+              id,
+              name: inter.name || id,
+              kind: "object",
+              tags,
+              material: typeof inter.material === "string" ? inter.material.trim() : undefined,
+              sealed: typeof inter.sealed === "boolean" ? inter.sealed : undefined,
+              contents: Array.isArray(inter.contents)
+                ? inter.contents.map((c: any) => stripModulePrefix(String(c)))
+                : undefined,
+              description: inter.description || inter.text,
+              at: Array.isArray(inter.pos) && inter.pos.length >= 2 ? [Number(inter.pos[0]), Number(inter.pos[1])] : undefined,
+              defaultConditions: Array.isArray(inter.conditions)
+                ? inter.conditions.map((c: any) => stripModulePrefix(c))
                 : undefined,
               areaId,
             });
@@ -689,9 +744,19 @@ export function formatClosedVocabularyBlock(vocab: ModuleVocabulary): string {
   return lines.join("\n");
 }
 
-export function formatEntityMaterialReactions(vocab: ModuleVocabulary, entity: VocabEntity | null): string | null {
-  if (!entity || !entity.tags.length || !vocab.materials.length) return null;
+export function formatEntityMaterialReactions(
+  vocab: ModuleVocabulary,
+  entity: VocabEntity | null,
+  extraConditions?: string[],
+  materialOverride?: string,
+): string | null {
+  if (!entity || !vocab.materials.length) return null;
   const tagSet = new Set(entity.tags);
+  if (materialOverride || entity.material) tagSet.add(materialOverride || entity.material!);
+  for (const c of extraConditions ?? []) {
+    if (c) tagSet.add(stripModulePrefix(c));
+  }
+  if (tagSet.size === 0) return null;
   const matched = vocab.materials.filter((m) => tagSet.has(m.tag) && m.catches.length > 0);
   if (matched.length === 0) return null;
   return matched
@@ -704,30 +769,102 @@ export function formatEntityMaterialReactions(vocab: ModuleVocabulary, entity: V
     .join(" | ");
 }
 
+/**
+ * Canonical state-conditioned cache key mirroring `OsirisRulingCache.ComputeStateKey` in C# (#13096).
+ * Changes in target conditions, sealed/exposure, state, contents, or world exceptions automatically miss.
+ */
+export function computeOsirisStateKey(vocab: ModuleVocabulary, tuple: InteractionTuple): string {
+  const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+  const joinSorted = (xs: Array<string | null | undefined>) => {
+    const clean = [...new Set(xs.map((x) => norm(x)).filter(Boolean))].sort();
+    return clean.length > 0 ? clean.join(",") : "-";
+  };
+  const stateStr = (st: Record<string, string> | null | undefined) => {
+    if (!st) return "";
+    const entries = Object.entries(st).sort(([a], [b]) => a.localeCompare(b));
+    return entries.length > 0 ? `;st=${entries.map(([k, v]) => `${norm(k)}=${norm(v)}`).join(",")}` : "";
+  };
+
+  const subj = findEntity(vocab, tuple.subjectId, "item");
+  const targ = findEntity(vocab, tuple.targetId, tuple.targetKind);
+  const targConds = [
+    ...(tuple.targetConditions ?? []),
+    ...(tuple.targetCond ? [tuple.targetCond] : []),
+  ].map((c) => stripModulePrefix(c));
+  const targMat = tuple.targetMaterial ?? targ?.material ?? null;
+  const targSealed = tuple.targetSealed ?? targ?.sealed ?? (targ?.tags.includes("sealed") ? true : null);
+  const targContents = targSealed === true ? [] : (tuple.targetContents ?? targ?.contents ?? []);
+
+  const subjKey = subj
+    ? `item:${norm(subj.id)};tags=${joinSorted(subj.tags)};cond=${joinSorted([tuple.subjectCond])};sealed=${tuple.subjectSealed === true ? "1" : tuple.subjectSealed === false ? "0" : "-"}${stateStr(tuple.subjectState)}`
+    : "none";
+  const targKey = [
+    `${norm(tuple.targetKind)}:${norm(tuple.targetId)}`,
+    targMat ? `;mat=${norm(targMat)}` : "",
+    `;tags=${joinSorted(targ?.tags ?? [])}`,
+    `;cond=${joinSorted(targConds)}`,
+    `;sealed=${targSealed === true ? "1" : targSealed === false ? "0" : "-"}`,
+    stateStr(tuple.targetState),
+    targContents.length > 0 ? `;in=${joinSorted(targContents)}` : "",
+  ].join("");
+  const wexc = tuple.worldExceptions && tuple.worldExceptions.length > 0
+    ? `|wexc=${joinSorted(tuple.worldExceptions)}`
+    : "";
+  return `mod=${norm(tuple.moduleId)}|verb=${norm(tuple.verb)}|subj=${subjKey}|targ=${targKey}${wexc}`;
+}
+
 export function formatModelBUserPrompt(vocab: ModuleVocabulary, tuple: InteractionTuple): string {
   const subj = findEntity(vocab, tuple.subjectId, "item");
   const targ = findEntity(vocab, tuple.targetId, tuple.targetKind);
   const nearby = targ ? findNearbyEntities(vocab, targ, 2) : [];
 
-  const lines: string[] = [formatClosedVocabularyBlock(vocab), "", "[INTERACTION]"];
+  const lines: string[] = [formatClosedVocabularyBlock(vocab)];
+  if (tuple.worldExceptions && tuple.worldExceptions.length > 0) {
+    lines.push(`WORLD_EXCEPTIONS: ${tuple.worldExceptions.join(", ")}`);
+  }
+  lines.push("", "[INTERACTION]");
   lines.push(`VERB: ${tuple.verb}`);
   if (subj) {
+    const sSealed = tuple.subjectSealed ?? subj.sealed;
+    const sSealedTag = typeof sSealed === "boolean" ? ` sealed=${sSealed}` : "";
     lines.push(
-      `SUBJECT: item ${subj.id} "${subj.name}" tags=[${subj.tags.join(",")}] cond=${tuple.subjectCond || "none"}${subj.description ? ` desc="${subj.description}"` : ""}`,
+      `SUBJECT: item ${subj.id} "${subj.name}" tags=[${subj.tags.join(",")}] cond=${tuple.subjectCond || "none"}${sSealedTag}${subj.description ? ` desc="${subj.description}"` : ""}`,
     );
     const subjMat = formatEntityMaterialReactions(vocab, subj);
     if (subjMat) lines.push(`SUBJECT_MATERIAL_REACTIONS: ${subjMat}`);
   } else {
     lines.push("SUBJECT: none (bare-handed / unary)");
   }
+
+  const allTargetConds = [
+    ...new Set([
+      ...(tuple.targetConditions ?? []),
+      ...(tuple.targetCond ? [tuple.targetCond] : []),
+    ].map((c) => stripModulePrefix(c)).filter(Boolean)),
+  ];
+  const condStr = allTargetConds.length > 0 ? allTargetConds.join(",") : "none";
+  const tMat = tuple.targetMaterial ?? targ?.material;
+  const tSealed = tuple.targetSealed ?? targ?.sealed ?? (targ?.tags.includes("sealed") ? true : undefined);
+  const tContents = tSealed === true ? undefined : (tuple.targetContents ?? targ?.contents);
+  const tStateEntries = tuple.targetState ? Object.entries(tuple.targetState) : [];
+  const tMeta = [
+    tMat ? `material=${tMat}` : "",
+    typeof tSealed === "boolean" ? `sealed=${tSealed}` : "",
+    tStateEntries.length > 0 ? `state={${tStateEntries.map(([k, v]) => `${k}=${v}`).join(",")}}` : "",
+    tContents && tContents.length > 0 ? `contents=[${tContents.join(",")}]` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   if (targ) {
+    const effectiveTargTags = tSealed === false ? targ.tags.filter((t) => t.toLowerCase() !== "sealed") : targ.tags;
     lines.push(
-      `TARGET: ${targ.kind} ${targ.id} "${targ.name}" tags=[${targ.tags.join(",")}] cond=${tuple.targetCond || "none"}${targ.description ? ` desc="${targ.description}"` : ""}`,
+      `TARGET: ${targ.kind} ${targ.id} "${targ.name}" tags=[${effectiveTargTags.join(",")}] cond=${condStr}${tMeta ? ` ${tMeta}` : ""}${targ.description ? ` desc="${targ.description}"` : ""}`,
     );
-    const targMat = formatEntityMaterialReactions(vocab, targ);
+    const targMat = formatEntityMaterialReactions(vocab, targ, allTargetConds, tMat);
     if (targMat) lines.push(`TARGET_MATERIAL_REACTIONS: ${targMat}`);
   } else {
-    lines.push(`TARGET: ${tuple.targetKind} ${tuple.targetId} cond=${tuple.targetCond || "none"}`);
+    lines.push(`TARGET: ${tuple.targetKind} ${tuple.targetId} cond=${condStr}${tMeta ? ` ${tMeta}` : ""}`);
   }
   if (nearby.length > 0) {
     lines.push(
@@ -735,6 +872,19 @@ export function formatModelBUserPrompt(vocab: ModuleVocabulary, tuple: Interacti
         .map((n) => `${n.kind}:${n.id}"${n.name}"[${n.tags.join(",")}]`)
         .join(" | ")}`,
     );
+  }
+  if (tuple.flowsSummary) {
+    const f = tuple.flowsSummary;
+    const fParts = [
+      typeof f.burning_voxels === "number" ? `burning=${f.burning_voxels}vox` : "",
+      typeof f.burning_kw === "number" ? `(${f.burning_kw}kW)` : "",
+      typeof f.smoke_grams === "number" ? `smoke=${f.smoke_grams}g` : "",
+      typeof f.water_m3 === "number" ? `water=${f.water_m3}m3` : "",
+      f.local_note || "",
+    ].filter(Boolean);
+    if (fParts.length > 0) {
+      lines.push(`LOCAL_FLOWS: ${fParts.join(" ")}`);
+    }
   }
   lines.push("[/INTERACTION]");
   return lines.join("\n");

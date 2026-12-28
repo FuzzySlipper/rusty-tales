@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   buildCrystallizedRule,
   classifyBlastRadius,
+  computeOsirisStateKey,
   findMatchingAuthoredRule,
   formatModelBUserPrompt,
   scanModuleVocabulary,
@@ -223,4 +224,102 @@ test("buildCrystallizedRule produces valid Tales interaction schema and SQLite C
       }
     }
   });
+});
+
+test("#13095/#13096 scanModuleVocabulary reads 3D interactables and computeOsirisStateKey invalidates on state/sealed/world_exception changes", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tales-osiris-3d-"));
+  try {
+    fs.writeFileSync(
+      path.join(dir, "defs.json"),
+      JSON.stringify([
+        { type: "stimulus", id: "heat", name: "Heat", description: "Thermal ignition" },
+        { type: "condition", id: "oiled", name: "Oiled", description: "Flammable oil slick" },
+        { type: "item", id: "matches", name: "Matches", tags: ["ignition"] },
+        {
+          type: "area",
+          id: "burn_lab",
+          interactables: [
+            { id: "water_basin", name: "Water Basin", material: "water", tags: ["water", "basin"], pos: [2.5, 2.0, 0.5] },
+            { id: "sealed_oil_flask", name: "Sealed Oil Flask", material: "glass", sealed: true, contents: ["oil"], tags: ["glass", "sealed"], pos: [3.0, 2.0, 0.5] },
+          ],
+        },
+      ]),
+    );
+
+    const vocab = scanModuleVocabulary("osiris-3d", [dir]);
+    assert.ok(vocab.objects.some((o) => o.id === "water_basin" && o.material === "water"));
+    assert.ok(vocab.objects.some((o) => o.id === "sealed_oil_flask" && o.sealed === true));
+
+    const bareKey = computeOsirisStateKey(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "water_basin",
+      targetKind: "object",
+      targetCond: null,
+    });
+    const oiledKey = computeOsirisStateKey(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "water_basin",
+      targetKind: "object",
+      targetCond: "oiled",
+      targetConditions: ["oiled"],
+    });
+    const fantasyKey = computeOsirisStateKey(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "water_basin",
+      targetKind: "object",
+      targetCond: null,
+      worldExceptions: ["volatile_spirit"],
+    });
+    assert.notEqual(bareKey, oiledKey);
+    assert.notEqual(bareKey, fantasyKey);
+
+    const sealedKey = computeOsirisStateKey(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "sealed_oil_flask",
+      targetKind: "object",
+      targetCond: null,
+      targetSealed: true,
+    });
+    const brokenKey = computeOsirisStateKey(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "sealed_oil_flask",
+      targetKind: "object",
+      targetCond: null,
+      targetSealed: false,
+    });
+    assert.notEqual(sealedKey, brokenKey);
+
+    const prompt = formatModelBUserPrompt(vocab, {
+      moduleId: "osiris-3d",
+      verb: "light",
+      subjectId: "matches",
+      subjectCond: null,
+      targetId: "sealed_oil_flask",
+      targetKind: "object",
+      targetCond: null,
+      targetSealed: true,
+      worldExceptions: ["volatile_spirit"],
+      flowsSummary: { burning_voxels: 4, burning_kw: 12.5, smoke_grams: 3.2, water_m3: 0.4 },
+    });
+    assert.match(prompt, /WORLD_EXCEPTIONS: volatile_spirit/);
+    assert.match(prompt, /material=glass sealed=true/);
+    assert.match(prompt, /LOCAL_FLOWS: burning=4vox \(12\.5kW\) smoke=3\.2g water=0\.4m3/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

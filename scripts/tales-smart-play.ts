@@ -28,6 +28,7 @@ import {
   type ModelBOutput,
   type ModuleVocabulary,
   buildCrystallizedRule,
+  computeOsirisStateKey,
   findEntity,
   formatModelBUserPrompt,
   scanModuleVocabulary,
@@ -50,7 +51,7 @@ const DEFAULT_MODEL_B = process.env.TALES_MODEL_B || "osiris";
 const DEFAULT_DB = ".runtime/interaction-coverage/live-router.sqlite";
 
 const OBSERVE_SECTIONS =
-  "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,systemic,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
+  "screen,status,endedText,position,hud,menu,ask,actors,objects,floorItems,systemic,world_interaction,party,packs,inventory,shop,tavern,temple,vault,training,fight,terrainMap";
 
 type SmartPlayArgs = {
   instance?: string;
@@ -65,6 +66,7 @@ type SmartPlayArgs = {
   vocabDirs: string[];
   moduleId: string;
   dbPath: string;
+  auditLogPath?: string;
   applySafe: boolean;
   scriptPath?: string;
   cmds: string[];
@@ -154,6 +156,7 @@ function parseArgs(argv: string[]): SmartPlayArgs {
     vocabDirs,
     moduleId: map.get("module-id") || campaign || "live-session",
     dbPath: map.get("db") || DEFAULT_DB,
+    auditLogPath: map.get("audit-log") || process.env.TALES_OSIRIS_AUDIT_LOG || undefined,
     applySafe,
     scriptPath: map.get("script"),
     cmds,
@@ -365,17 +368,33 @@ function logToCoverageDb(
 
 export type SmartTurnReceipt = {
   input: string;
-  tier: "deterministic" | "model_a_command" | "model_a_clarify" | "model_b" | "error";
+  tier: "deterministic" | "model_a_command" | "model_a_clarify" | "model_b" | "model_b_cache" | "error";
   modelALatencyMs?: number;
   modelBLatencyMs?: number;
   modelAOutput?: RouterOutput;
   modelBOutput?: ModelBOutput;
+  stateKey?: string;
   executedCmds?: string[];
   accepted?: boolean;
   appliedLiveOps?: string[];
   coverageRowId?: number | null;
   display: string;
 };
+
+const runtimeOsirisCache = new Map<string, ModelBOutput>();
+
+function appendOsirisAudit(
+  auditLogPath: string | undefined,
+  record: Record<string, unknown>,
+): void {
+  if (!auditLogPath) return;
+  try {
+    fs.mkdirSync(path.dirname(path.resolve(auditLogPath)), { recursive: true });
+    fs.appendFileSync(auditLogPath, `${JSON.stringify({ ts: new Date().toISOString(), ...record })}\n`, "utf8");
+  } catch {
+    // ignore audit I/O failures
+  }
+}
 
 async function handleTurn(
   input: string,
@@ -386,8 +405,18 @@ async function handleTurn(
   const trimmed = input.trim();
 
   // Tier 0: Deterministic Tales CLI pass-through first (0 ms LLM overhead!)
+  const t0 = performance.now();
   const direct = host.play(trimmed);
   if (direct.accepted) {
+    appendOsirisAudit(args.auditLogPath, {
+      module_id: args.moduleId,
+      verb: trimmed.split(/\s+/)[0]?.toLowerCase() || "",
+      raw_input: trimmed,
+      path: "fast_rule",
+      verdict: "matched",
+      state_key: `fast:${trimmed.toLowerCase()}`,
+      latency_ms: Number((performance.now() - t0).toFixed(2)),
+    });
     return {
       input: trimmed,
       tier: "deterministic",
@@ -469,13 +498,47 @@ async function handleTurn(
     };
   }
 
-  // Pick up live active conditions on the target object if visible in observe()
-  let liveTargetCond: string | null = null;
+  // Pick up live conditions, state, sealed, material, and 3D flows context from observe()
+  const liveConditions: string[] = [];
+  let liveState: Record<string, string> | null = null;
+  let liveSealed: boolean | null = targ.sealed ?? null;
+  let liveMaterial: string | null = targ.material ?? null;
+
   const liveObj = (obs.objects || []).find((o: any) => o && o.id === targ.id);
-  if (liveObj && Array.isArray(liveObj.conditions) && liveObj.conditions.length > 0) {
-    const rawC = String(liveObj.conditions[0]?.id || liveObj.conditions[0]?.name || "");
-    liveTargetCond = rawC.includes(":") ? rawC.split(":")[1] : rawC;
+  if (liveObj && Array.isArray(liveObj.conditions)) {
+    for (const c of liveObj.conditions) {
+      const rawC = String(c?.id || c?.name || c || "");
+      if (rawC) liveConditions.push(rawC.includes(":") ? rawC.split(":")[1] : rawC);
+    }
   }
+
+  const wiCandidates: any[] = Array.isArray(obs.slices?.world_interaction?.candidates)
+    ? obs.slices.world_interaction.candidates
+    : [];
+  const liveWi = wiCandidates.find((c: any) => c && c.id === targ.id);
+  if (liveWi) {
+    if (Array.isArray(liveWi.conditions)) {
+      for (const c of liveWi.conditions) {
+        const rawC = String(c || "");
+        if (rawC) liveConditions.push(rawC.includes(":") ? rawC.split(":")[1] : rawC);
+      }
+    }
+    if (liveWi.state && typeof liveWi.state === "object") {
+      liveState = {};
+      for (const [k, v] of Object.entries(liveWi.state)) {
+        liveState[k] = String(v);
+      }
+    }
+    if (typeof liveWi.sealed === "boolean") liveSealed = liveWi.sealed;
+    if (typeof liveWi.material === "string" && liveWi.material.trim()) liveMaterial = liveWi.material.trim();
+  }
+
+  const dedupConds = [...new Set(liveConditions)];
+  const worldExceptions = targ.tags.filter((t) => t === "volatile_spirit" || t.startsWith("world_exception:"));
+  const flowsSummary =
+    obs.slices?.world_interaction?.flows_summary && typeof obs.slices.world_interaction.flows_summary === "object"
+      ? obs.slices.world_interaction.flows_summary
+      : null;
 
   const tuple: InteractionTuple = {
     moduleId: vocab.moduleId,
@@ -484,77 +547,142 @@ async function handleTurn(
     subjectCond: null,
     targetId: targ.id,
     targetKind: targ.kind,
-    targetCond: liveTargetCond,
+    targetCond: dedupConds[0] ?? null,
+    targetConditions: dedupConds,
+    targetMaterial: liveMaterial,
+    targetState: liveState,
+    targetSealed: liveSealed,
+    targetContents: liveSealed === true ? null : (targ.contents ?? null),
+    worldExceptions: worldExceptions.length > 0 ? worldExceptions : null,
+    flowsSummary,
   };
 
-  const promptB = formatModelBUserPrompt(vocab, tuple);
-  const resB = await callLocalModel(args.baseUrl, args.modelB, MODEL_B_SYSTEM_PROMPT, promptB, 180);
-  const validatedB = validateModelBOutput(resB.text, vocab);
+  const stateKey = computeOsirisStateKey(vocab, tuple);
+  const cachedB = runtimeOsirisCache.get(stateKey);
+  let outB: ModelBOutput;
+  let modelBLatencyMs = 0;
+  let fromCache = false;
 
-  if (!validatedB.ok) {
-    return {
-      input: trimmed,
-      tier: "error",
-      modelALatencyMs: resA.latencyMs,
-      modelBLatencyMs: resB.latencyMs,
-      modelAOutput: outA,
-      display: `[Model B vocab reject (${resB.latencyMs}ms): ${validatedB.error}] raw=${resB.text.slice(0, 160)}`,
-    };
+  if (cachedB) {
+    outB = cachedB;
+    fromCache = true;
+  } else {
+    const promptB = formatModelBUserPrompt(vocab, tuple);
+    const resB = await callLocalModel(args.baseUrl, args.modelB, MODEL_B_SYSTEM_PROMPT, promptB, 200);
+    modelBLatencyMs = resB.latencyMs;
+    const validatedB = validateModelBOutput(resB.text, vocab);
+
+    if (!validatedB.ok) {
+      appendOsirisAudit(args.auditLogPath, {
+        module_id: vocab.moduleId,
+        verb: tuple.verb,
+        raw_input: trimmed,
+        path: "osiris",
+        verdict: "none",
+        state_key: stateKey,
+        latency_ms: modelBLatencyMs,
+        error: validatedB.error,
+      });
+      return {
+        input: trimmed,
+        tier: "error",
+        modelALatencyMs: resA.latencyMs,
+        modelBLatencyMs,
+        modelAOutput: outA,
+        stateKey,
+        display: `[Model B vocab reject (${modelBLatencyMs}ms): ${validatedB.error}] raw=${resB.text.slice(0, 160)}`,
+      };
+    }
+
+    outB = validatedB.value;
+    runtimeOsirisCache.set(stateKey, outB);
   }
 
-  const outB = validatedB.value;
+  appendOsirisAudit(args.auditLogPath, {
+    module_id: vocab.moduleId,
+    verb: tuple.verb,
+    raw_input: trimmed,
+    path: fromCache ? "cache" : "osiris",
+    verdict: outB.verdict,
+    state_key: stateKey,
+    latency_ms: modelBLatencyMs,
+    blast_radius: outB.verdict === "matched" ? outB.blast_radius : "none",
+    ops_count: outB.verdict === "matched" ? outB.operations.length : 0,
+    missing_concepts: outB.verdict === "missing_vocabulary" ? outB.missing_concepts : undefined,
+    reason: outB.verdict === "invalid" ? outB.reason : outB.verdict === "matched" ? outB.text : outB.suggested_effect,
+  });
+
   const rowId = logToCoverageDb(args.dbPath, vocab, tuple, outB, args.modelB);
   const appliedLiveOps: string[] = [];
+  const tierTag = fromCache ? "model_b_cache" : "model_b";
+  const pathNote = fromCache ? "cache 0ms" : `${modelBLatencyMs}ms`;
 
   if (outB.verdict === "matched") {
-    if (args.applySafe && outB.blast_radius === "local") {
-      for (const op of outB.operations) {
-        if (op.op === "deliver_stimulus" && op.to === "target" && op.stimulus) {
-          const cmd = `tales.deliver ${op.stimulus} ${op.amount ?? 1} ${targ.id}`;
-          const dbg = host.debugCmd(cmd);
-          if (dbg.ok) appliedLiveOps.push(`${cmd} -> ${dbg.output.trim()}`);
+    if (args.applySafe && (outB.blast_radius === "local" || outB.blast_radius === "adjacent_spread")) {
+      const payload = JSON.stringify({
+        verb: tuple.verb,
+        subject: tuple.subjectId,
+        target: targ.id,
+        consume_subject: Boolean(outB.consume_subject),
+        text: outB.text,
+        operations: outB.operations,
+      });
+      const escaped = payload.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const dbg = host.debugCmd(`tales.apply_ops "${escaped}"`);
+      if (dbg.ok) {
+        appliedLiveOps.push(`tales.apply_ops -> ${dbg.output.trim()}`);
+      } else {
+        for (const op of outB.operations) {
+          if (op.op === "deliver_stimulus" && op.to === "target" && op.stimulus) {
+            const cmd = `tales.deliver ${op.stimulus} ${op.amount ?? 1} ${targ.id}`;
+            const d2 = host.debugCmd(cmd);
+            if (d2.ok) appliedLiveOps.push(`${cmd} -> ${d2.output.trim()}`);
+          }
         }
       }
     }
     const opsSummary = outB.operations
-      .map((o) => `${o.op}(${o.stimulus || o.condition || o.item || ""}${o.amount ? `:${o.amount}` : ""} -> ${o.to})`)
+      .map((o) => `${o.op}(${o.stimulus || o.condition || o.item || o.key || ""}${o.amount ? `:${o.amount}` : ""} -> ${o.to})`)
       .join(", ");
     const liveNote = appliedLiveOps.length > 0 ? `\n  [applied live] ${appliedLiveOps.join(" ; ")}` : "";
     return {
       input: trimmed,
-      tier: "model_b",
+      tier: tierTag,
       modelALatencyMs: resA.latencyMs,
-      modelBLatencyMs: resB.latencyMs,
+      modelBLatencyMs,
       modelAOutput: outA,
       modelBOutput: outB,
+      stateKey,
       appliedLiveOps,
       coverageRowId: rowId,
-      display: `[Model A (${resA.latencyMs}ms) -> Model B matched/${outB.blast_radius} (${resB.latencyMs}ms), logged #${rowId}]\n  ops: ${opsSummary}\n  "${outB.text}"${liveNote}`,
+      display: `[Model A (${resA.latencyMs}ms) -> Model B matched/${outB.blast_radius} (${pathNote}), logged #${rowId}]\n  ops: ${opsSummary}\n  "${outB.text}"${liveNote}`,
     };
   }
 
   if (outB.verdict === "missing_vocabulary") {
     return {
       input: trimmed,
-      tier: "model_b",
+      tier: tierTag,
       modelALatencyMs: resA.latencyMs,
-      modelBLatencyMs: resB.latencyMs,
+      modelBLatencyMs,
       modelAOutput: outA,
       modelBOutput: outB,
+      stateKey,
       coverageRowId: rowId,
-      display: `[Model A (${resA.latencyMs}ms) -> Model B missing_vocabulary (${resB.latencyMs}ms), logged #${rowId}]\n  needs: [${outB.missing_concepts.join(", ")}] — ${outB.suggested_effect}`,
+      display: `[Model A (${resA.latencyMs}ms) -> Model B missing_vocabulary (${pathNote}), logged #${rowId}]\n  needs: [${outB.missing_concepts.join(", ")}] — ${outB.suggested_effect}`,
     };
   }
 
   return {
     input: trimmed,
-    tier: "model_b",
+    tier: tierTag,
     modelALatencyMs: resA.latencyMs,
-    modelBLatencyMs: resB.latencyMs,
+    modelBLatencyMs,
     modelAOutput: outA,
     modelBOutput: outB,
+    stateKey,
     coverageRowId: rowId,
-    display: `[Model A (${resA.latencyMs}ms) -> Model B invalid (${resB.latencyMs}ms)] ${outB.reason}`,
+    display: `[Model A (${resA.latencyMs}ms) -> Model B invalid (${pathNote})] ${outB.reason}`,
   };
 }
 

@@ -2082,6 +2082,27 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success($"Delivered {amount} {stimulus} to {target} ({facts.Count} fact(s)).");
     }
 
+    [DebugCommand("tales.apply_ops", Description = "Dev/debug: apply validated closed-vocabulary systemic ops JSON to a 2D or 3D entity.")]
+    public DebugCommandResult ApplyOps(string jsonPayload)
+    {
+        if (_session.Runner is not CampaignRunner runner)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "No active campaign session.");
+        }
+
+        List<PlayFact> facts = RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.ApplyOpsDebugJson(
+            runner,
+            jsonPayload,
+            RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        _publish();
+        if (facts.OfType<RefusedFact>().FirstOrDefault() is RefusedFact refused)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, refused.Reason);
+        }
+
+        return DebugCommandResult.Success($"Applied systemic ops ({facts.Count} fact(s)).");
+    }
+
     [DebugCommand("tales.quit", Description = "Return to the title screen.")]
     public DebugCommandResult Quit()
     {

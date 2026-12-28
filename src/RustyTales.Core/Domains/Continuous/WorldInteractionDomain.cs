@@ -106,6 +106,10 @@ public sealed class WorldInteractionDomain : ITalesDomain
         new("scene", new ReferenceKind("event"), false, "Optional lowered scene run when activated or talked to."),
         new("automap_landmark", new BooleanKind(), false, "Whether this interactable appears as a landmark on the continuous automap once explored (default true for non-secrets)."),
         new("wall_mount", VoxelDomain.WallMountFieldKind, false, "Optional wall-support metadata ({ at, wall_cell, face }) recorded for wall-mounted props/switches so removing the backing wall raises voxel.support_lost."),
+        new("material", new TextKind(), false, "Optional primary physical material name or tag (for example \"water\", \"wood\", \"glass\", \"iron\") exposed to systemic interactions and Osiris."),
+        new("sealed", new BooleanKind(), false, "Optional physical exposure flag: true when contents are sealed off from external ignition/pouring until opened or broken."),
+        new("contents", new ListKind(new TextKind()), false, "Optional contained substance or item identifiers (exposed to systemic interactions when not sealed)."),
+        new("world_exceptions", new ListKind(new TextKind()), false, "Optional module/fantasy physics exception tags (for example \"volatile_spirit\") that override everyday material expectations."),
     ]));
 
     public string Id => "world_interaction";
@@ -150,15 +154,28 @@ public sealed class WorldInteractionDomain : ITalesDomain
         WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(campaign.Runner);
         JsonObject root = new()
         {
-            ["focused"] = eval.Focused is null ? null : SummaryJson(eval.Focused),
-            ["context"] = eval.Context is null ? null : SummaryJson(eval.Context),
+            ["focused"] = eval.Focused is null ? null : SummaryJson(campaign.Runner, eval.Focused),
+            ["context"] = eval.Context is null ? null : SummaryJson(campaign.Runner, eval.Context),
             ["reason"] = eval.ContextReason,
-            ["candidates"] = new JsonArray(eval.Candidates.Select(c => (JsonNode)SummaryJson(c)).ToArray()),
+            ["candidates"] = new JsonArray(eval.Candidates.Select(c => (JsonNode)SummaryJson(campaign.Runner, c)).ToArray()),
         };
+        if (Flows.FlowsDomain.In(campaign.Runner, campaign.Runner.State.Area) is IAreaFlows areaFlows)
+        {
+            FlowSummary flowSum = areaFlows.Summary();
+            root["flows_summary"] = new JsonObject
+            {
+                ["burning_voxels"] = flowSum.BurningVoxels,
+                ["burning_kw"] = Math.Round(flowSum.BurningKilowatts, 2),
+                ["smoke_grams"] = Math.Round(flowSum.SmokeGrams, 2),
+                ["water_m3"] = Math.Round(flowSum.WaterCubicMetres, 3),
+                ["water_moving_cells"] = flowSum.WaterMovingCells,
+            };
+        }
+
         return root;
     }
 
-    private static JsonObject SummaryJson(WorldTargetSummary s)
+    private static JsonObject SummaryJson(CampaignRunner runner, WorldTargetSummary s)
     {
         JsonObject obj = new()
         {
@@ -183,6 +200,45 @@ public sealed class WorldInteractionDomain : ITalesDomain
         if (!string.IsNullOrWhiteSpace(s.Place))
         {
             obj["place"] = s.Place;
+            if (Systemic.StimulusEngine.Resolve(runner, s.Place, allowDice: false) is Systemic.ResolvedEntity ent)
+            {
+                if (ent.Tags.Count > 0)
+                {
+                    obj["tags"] = new JsonArray(ent.Tags.OrderBy(t => t, StringComparer.Ordinal).Select(t => (JsonNode)t).ToArray());
+                }
+
+                if (ent.Conditions.Count > 0)
+                {
+                    JsonArray condArr = new();
+                    foreach (Conditions.ActiveCondition c in ent.Conditions.Entries)
+                    {
+                        condArr.Add(c.Condition.QualifiedId);
+                    }
+
+                    obj["conditions"] = condArr;
+                }
+
+                if (ent.ObjectState is { Values.Count: > 0 } os)
+                {
+                    JsonObject stObj = new();
+                    foreach ((string k, string v) in os.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                    {
+                        stObj[k] = v;
+                    }
+
+                    obj["state"] = stObj;
+                }
+
+                if (Systemic.OsirisSystemicBridge.ReadMaterial(ent) is string mat)
+                {
+                    obj["material"] = mat;
+                }
+
+                if (Systemic.OsirisSystemicBridge.ReadSealed(ent) is bool sealedFlag)
+                {
+                    obj["sealed"] = sealedFlag;
+                }
+            }
         }
 
         return obj;

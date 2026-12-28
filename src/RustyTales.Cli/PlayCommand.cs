@@ -347,8 +347,11 @@ internal static class PlayCommand
                         }
                         else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
                         {
-                            string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
-                            facts.Add(new TextFact($"Sir: '{unmapped.Verb}' isn't available here ({reason})."));
+                            if (!TryResolveUnmappedWithOsiris(helpersHost, runner, effectiveCommand, unmapped, random, ref facts))
+                            {
+                                string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
+                                facts.Add(new TextFact($"Sir: '{unmapped.Verb}' isn't available here ({reason})."));
+                            }
                         }
                     }
 
@@ -810,6 +813,90 @@ internal static class PlayCommand
         }
 
         return line;
+    }
+
+    private static bool TryResolveUnmappedWithOsiris(
+        HelpersHost helpers,
+        CampaignRunner runner,
+        string rawInput,
+        SirUnmappedIntent unmapped,
+        ITalesRandom random,
+        ref List<PlayFact> facts)
+    {
+        if (!helpers.IsOsirisActive)
+        {
+            return false;
+        }
+
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
+            RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
+                runner,
+                unmapped.Verb,
+                unmapped.Item,
+                unmapped.Target);
+        if (snap is null)
+        {
+            return false;
+        }
+
+        static OsirisEntitySnapshot MapEntity(RustyTales.Core.Domains.Systemic.SystemicEntitySnapshot e) =>
+            new(e.Id, e.Name, e.Kind, e.Tags, e.Conditions, e.Material, e.State, e.Sealed, e.Contents, e.Description);
+
+        OsirisAdjudicationRequest req = new(
+            snap.ModuleId,
+            snap.Verb,
+            rawInput,
+            snap.Subject is null ? null : MapEntity(snap.Subject),
+            MapEntity(snap.Target),
+            snap.NearbyEntities.Select(MapEntity).ToList(),
+            snap.Stimuli.Select(s => new OsirisVocabStimulus(s.Id, s.Name, s.Description)).ToList(),
+            snap.Conditions.Select(c => new OsirisVocabCondition(c.Id, c.Name, c.Description)).ToList(),
+            snap.Materials.Select(m => new OsirisVocabMaterial(m.Id, m.Tag, m.Reactions)).ToList(),
+            snap.ItemIds,
+            snap.WorldExceptionTags,
+            snap.Flows is null
+                ? null
+                : new OsirisFlowsContext(
+                    snap.Flows.BurningVoxels,
+                    snap.Flows.BurningKw,
+                    snap.Flows.SmokeGrams,
+                    snap.Flows.WaterCubicMetres,
+                    snap.Flows.LocalNote));
+
+        OsirisAdjudication ruling = helpers.AdjudicateOsirisSync(req);
+        if (ruling.Verdict == OsirisVerdict.Matched && ruling.Operations.Count > 0)
+        {
+            List<RustyTales.Core.Domains.Systemic.SystemicClosedOp> ops = ruling.Operations
+                .Select(o => new RustyTales.Core.Domains.Systemic.SystemicClosedOp(
+                    o.Op, o.To, o.Stimulus, o.Amount, o.Condition, o.Item, o.Count, o.Key, o.Value, o.Text))
+                .ToList();
+            string pathTag = ruling.Path == OsirisDecisionPath.Cache ? "cache" : "osiris";
+            facts = RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.ApplyClosedOps(
+                runner,
+                snap,
+                ops,
+                ruling.ConsumeSubject,
+                ruling.NarrationText,
+                random,
+                $"osiris:{pathTag}");
+            return true;
+        }
+
+        if (ruling.Verdict == OsirisVerdict.Invalid && !string.IsNullOrWhiteSpace(ruling.InvalidReason))
+        {
+            facts = [new RefusedFact(ruling.InvalidReason)];
+            return true;
+        }
+
+        if (ruling.Verdict == OsirisVerdict.MissingVocabulary)
+        {
+            string concepts = ruling.MissingConcepts is { Count: > 0 } ? string.Join(", ", ruling.MissingConcepts) : "unknown";
+            string effect = string.IsNullOrWhiteSpace(ruling.SuggestedEffect) ? "unrepresented interaction" : ruling.SuggestedEffect;
+            facts.Add(new TextFact($"Osiris [missing_vocabulary]: needs [{concepts}] — {effect}"));
+            return true;
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> ReadAll(TextReader reader)

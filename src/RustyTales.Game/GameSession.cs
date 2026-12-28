@@ -121,7 +121,7 @@ internal sealed class GameSession(ModuleLibrary library)
     internal SessionProjectionCache ProjectionCache { get; } = new();
 
     /// <summary>Opt-in local specialist inference sidecar host (Sir, Osiris, Porter); disabled by default (#11887).</summary>
-    public HelpersHost Helpers { get; private set; } = HelpersHost.LoadFromDisk();
+    public HelpersHost Helpers { get; internal set; } = HelpersHost.LoadFromDisk();
 
     /// <summary>Medium-confidence canonical command suggested by Sir awaiting player confirmation, or null.</summary>
     public string? PendingSirSuggestion { get; private set; }
@@ -2575,8 +2575,11 @@ internal sealed class GameSession(ModuleLibrary library)
                 }
                 else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
                 {
-                    string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
-                    Notes.Add($"Sir: '{unmapped.Verb}' isn't available here ({reason}).");
+                    if (!TryResolveUnmappedWithOsiris(runner, trimmed, unmapped, ref facts))
+                    {
+                        string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
+                        Notes.Add($"Sir: '{unmapped.Verb}' isn't available here ({reason}).");
+                    }
                 }
             }
 
@@ -2603,6 +2606,96 @@ internal sealed class GameSession(ModuleLibrary library)
             Notes.Add(LastRefusal);
             return null;
         }
+    }
+
+    private bool TryResolveUnmappedWithOsiris(
+        CampaignRunner runner,
+        string rawInput,
+        SirUnmappedIntent unmapped,
+        ref List<PlayFact> facts)
+    {
+        if (!Helpers.IsOsirisActive)
+        {
+            return false;
+        }
+
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
+            RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
+                runner,
+                unmapped.Verb,
+                unmapped.Item,
+                unmapped.Target);
+        if (snap is null)
+        {
+            return false;
+        }
+
+        OsirisAdjudicationRequest req = ToOsirisRequest(rawInput, snap);
+        OsirisAdjudication ruling = Helpers.AdjudicateOsirisSync(req);
+        if (ruling.Verdict == OsirisVerdict.Matched && ruling.Operations.Count > 0)
+        {
+            List<RustyTales.Core.Domains.Systemic.SystemicClosedOp> ops = ruling.Operations
+                .Select(o => new RustyTales.Core.Domains.Systemic.SystemicClosedOp(
+                    o.Op, o.To, o.Stimulus, o.Amount, o.Condition, o.Item, o.Count, o.Key, o.Value, o.Text))
+                .ToList();
+            string pathTag = ruling.Path == OsirisDecisionPath.Cache ? "cache" : "osiris";
+            facts = RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.ApplyClosedOps(
+                runner,
+                snap,
+                ops,
+                ruling.ConsumeSubject,
+                ruling.NarrationText,
+                DeterministicRandom.Shared,
+                $"osiris:{pathTag}");
+            Notes.Add($"Osiris [{pathTag}]: {ruling.NarrationText}");
+            return true;
+        }
+
+        if (ruling.Verdict == OsirisVerdict.Invalid && !string.IsNullOrWhiteSpace(ruling.InvalidReason))
+        {
+            facts = [new RefusedFact(ruling.InvalidReason)];
+            Notes.Add($"Osiris: {ruling.InvalidReason}");
+            return true;
+        }
+
+        if (ruling.Verdict == OsirisVerdict.MissingVocabulary)
+        {
+            string concepts = ruling.MissingConcepts is { Count: > 0 } ? string.Join(", ", ruling.MissingConcepts) : "unknown";
+            string effect = string.IsNullOrWhiteSpace(ruling.SuggestedEffect) ? "unrepresented interaction" : ruling.SuggestedEffect;
+            Notes.Add($"Osiris [missing_vocabulary]: needs [{concepts}] — {effect}");
+            return true;
+        }
+
+        return false;
+    }
+
+    private static OsirisAdjudicationRequest ToOsirisRequest(
+        string rawInput,
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot snap)
+    {
+        static OsirisEntitySnapshot MapEntity(RustyTales.Core.Domains.Systemic.SystemicEntitySnapshot e) =>
+            new(e.Id, e.Name, e.Kind, e.Tags, e.Conditions, e.Material, e.State, e.Sealed, e.Contents, e.Description);
+
+        return new OsirisAdjudicationRequest(
+            snap.ModuleId,
+            snap.Verb,
+            rawInput,
+            snap.Subject is null ? null : MapEntity(snap.Subject),
+            MapEntity(snap.Target),
+            snap.NearbyEntities.Select(MapEntity).ToList(),
+            snap.Stimuli.Select(s => new OsirisVocabStimulus(s.Id, s.Name, s.Description)).ToList(),
+            snap.Conditions.Select(c => new OsirisVocabCondition(c.Id, c.Name, c.Description)).ToList(),
+            snap.Materials.Select(m => new OsirisVocabMaterial(m.Id, m.Tag, m.Reactions)).ToList(),
+            snap.ItemIds,
+            snap.WorldExceptionTags,
+            snap.Flows is null
+                ? null
+                : new OsirisFlowsContext(
+                    snap.Flows.BurningVoxels,
+                    snap.Flows.BurningKw,
+                    snap.Flows.SmokeGrams,
+                    snap.Flows.WaterCubicMetres,
+                    snap.Flows.LocalNote));
     }
 
     private bool _passedTime;
