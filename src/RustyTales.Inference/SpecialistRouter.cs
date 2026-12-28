@@ -292,6 +292,11 @@ public static partial class SpecialistRouter
             return (false, "vertical_cardinal_guess");
         }
 
+        if (!RawWantsTransitionRegex().IsMatch(raw) && cmds.Any(c => DestructiveOrTransitionCmdRegex().IsMatch(c.Trim())))
+        {
+            return (false, "unsafe_transition_rewrite");
+        }
+
         return (true, null);
     }
 
@@ -538,4 +543,10 @@ public static partial class SpecialistRouter
 
     [GeneratedRegex(@"^(?:go\s+)?(?:up|down|u|d|upstairs|downstairs)$", RegexOptions.IgnoreCase)]
     private static partial Regex VerticalOnlyRegex();
+
+    [GeneratedRegex(@"^(?:act\s+)?(?:next[-_]call|dispatch|abandon|quit|exit|load|restart|reset|new[-_]game|surrender|retire|forfeit)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DestructiveOrTransitionCmdRegex();
+
+    [GeneratedRegex(@"\b(?:next|call|dispatch|abandon|quit|exit|load|restart|reset|new\s+game|surrender|retire|forfeit|skip\s+call|end\s+call|finish\s+call|leave\s+call)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RawWantsTransitionRegex();
 }

@@ -16,6 +16,7 @@ export interface ParsedPlayOutput {
   hasMenu: boolean;
   hasAsk: boolean;
   combatEnded: boolean;
+  combatDamage: boolean;
   hazardDamage: boolean;
   lines: string[];
 }
@@ -25,6 +26,7 @@ export type MoveStopReason =
   | "refused"
   | "area_transition"
   | "combat_started"
+  | "combat_damage"
   | "modal_prompt"
   | "hazard_damage"
   | "human_interrupt"
@@ -113,7 +115,11 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
   let areaTransition = false;
   let hasMenu = false;
   let hasAsk = false;
-  let hazardDamage = false;
+  let hasDamageTakenLine = false;
+  let hasHostilesNearby = false;
+  let hasCombatAttackProse = false;
+  let hasExplicitHazardText = false;
+  let hasGenericDamageText = false;
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -132,15 +138,40 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
     if (/^The adventure ends\./i.test(trimmed)) {
       ended = true;
     }
+    if (/^Damage taken:/i.test(trimmed)) {
+      hasDamageTakenLine = true;
+      if (/\[Hostiles nearby:/i.test(trimmed)) {
+        hasHostilesNearby = true;
+      }
+    }
     if (
-      /^Damage taken:/i.test(trimmed) ||
-      /\b(takes?\s+\d+\s+(?:hp\s+)?damage|loses?\s+\d+\s+hp|suffers?\s+\d+\s+damage|triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|poisoned\s+by)\b/i.test(
+      /'s\s+[^:\n]+:\s*(?:commit|effect)\b/i.test(trimmed) ||
+      /\bstrikes\s+.+\bat\s+\[/i.test(trimmed) ||
+      /\brolls\s+[^:\n]+:\s*hit\b/i.test(trimmed)
+    ) {
+      hasCombatAttackProse = true;
+    }
+    if (
+      /\b(triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|poisoned\s+by|spike\s+trap|lava|acid|swamp\s+damage)\b/i.test(
         trimmed,
       )
     ) {
-      hazardDamage = true;
+      hasExplicitHazardText = true;
+    }
+    if (
+      /\b(takes?\s+\d+\s+(?:hp\s+)?damage|loses?\s+\d+\s+(?:hp|health|hit\s+points)|suffers?\s+\d+\s+damage)\b/i.test(
+        trimmed,
+      )
+    ) {
+      hasGenericDamageText = true;
     }
   }
+
+  const combatDamage =
+    hasDamageTakenLine && (hasCombatAttackProse || (hasHostilesNearby && !hasExplicitHazardText));
+  const hazardDamage =
+    !combatDamage &&
+    (hasDamageTakenLine || hasExplicitHazardText || (hasGenericDamageText && !hasCombatAttackProse));
 
   return {
     screen,
@@ -154,6 +185,7 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
     hasMenu,
     hasAsk,
     combatEnded,
+    combatDamage,
     hazardDamage,
     lines,
   };
@@ -225,8 +257,12 @@ export function runMoveStepLoop(
       break;
     }
 
-    const isCombatDamage = parsed.lines.some((line) => /^Damage taken:/i.test(line.trim()));
-    if (isCombatDamage || (stopOnHazard && parsed.hazardDamage)) {
+    if (parsed.combatDamage) {
+      stoppedReason = "combat_damage";
+      break;
+    }
+
+    if (stopOnHazard && parsed.hazardDamage) {
       stoppedReason = "hazard_damage";
       break;
     }
@@ -852,10 +888,25 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
     const tacActions: any[] = Array.isArray(obs.slices?.tactics?.actions) ? obs.slices?.tactics.actions : [];
     const readyTacActions = tacActions.filter((a: any) => a?.available && (a.ready_count ?? 1) > 0);
     if (readyTacActions.length > 0) {
-      const aParts = readyTacActions.map(
-        (a: any) => `${a.name}(${a.id}${typeof a.range === "number" ? ` range=${a.range}u` : ""})`,
-      );
-      lines.push(`Ready Tactical Actions: ${aParts.join(" | ")}`);
+      const aParts = readyTacActions.map((a: any) => {
+        const meta: string[] = [String(a.id)];
+        if (typeof a.range === "number") meta.push(`range=${a.range}u`);
+        const actorsList: string[] =
+          Array.isArray(a.ready_actors) && a.ready_actors.length > 0
+            ? a.ready_actors
+            : Array.isArray(a.eligible_actors) && a.eligible_actors.length > 0
+              ? a.eligible_actors
+              : [];
+        if (actorsList.length > 0) {
+          const actorTag =
+            actorsList.length <= 4
+              ? actorsList.join(",")
+              : `${actorsList.slice(0, 3).join(",")}+${actorsList.length - 3}`;
+          meta.push(`actors=${actorTag}`);
+        }
+        return `${a.name}(${meta.join(" ")})`;
+      });
+      lines.push(`Ready Tactical Actions: ${aParts.join(" | ")} [use: act <id> <actor|all> [at <body>]]`);
     }
 
     const wiCandidates: any[] = (Array.isArray(obs.slices?.world_interaction?.candidates)
@@ -1538,7 +1589,7 @@ export function planFogSafePath(
   if (targetCell.kind === "unrevealed") {
     return emptyFail(
       "unrevealed",
-      `Target [${rawTargetX}, ${rawTargetY}] is unrevealed (fog of war). Explore toward it with \`tales_move_steps\` first.`,
+      `Target [${rawTargetX}, ${rawTargetY}] is unrevealed (fog of war; frontier coordinates mark fog cells, not revealed tiles). Explore toward it with \`tales_move_steps\` first.`,
     );
   }
 
@@ -1802,6 +1853,7 @@ export interface DelegateGuardInput {
   initialArea: string | null;
   interrupted: boolean;
   lastHazardDamage: boolean;
+  lastCombatDamage?: boolean;
   recentMoveTiles?: readonly string[];
 }
 
@@ -1901,6 +1953,14 @@ export function evaluateDelegateGuard(input: DelegateGuardInput): DelegateGuardO
   if (input.stopOn.has("combat") && screen === "combat") {
     const enc = obs?.fight?.encounter || "combat encounter";
     return { triggered: true, reason: "combat", detail: `Entered ${enc}.` };
+  }
+
+  if (input.stopOn.has("combat") && input.lastCombatDamage) {
+    return {
+      triggered: true,
+      reason: "combat",
+      detail: "Party took incoming combat damage while moving.",
+    };
   }
 
   if (input.stopOn.has("npc_dialogue") && obs?.ask) {
@@ -4372,7 +4432,7 @@ export function shouldTriggerSirFallback(command: string, refused: boolean, outp
   if (isWallBumpText(output, cmd)) return false;
   if (/^(?:save|load)\b/i.test(cmd)) return false;
   if (
-    /\b(?:not enough|insufficient|cannot afford|can't afford|on cooldown|already (?:open|unlocked|equipped|searched|dead|full|active)|out of (?:ammo|charges|uses|mana|mp|ap|stamina|reach|range)|too far away|move closer|move adjacent|not adjacent|not in reach)\b/i.test(
+    /\b(?:not enough|insufficient|cannot afford|can't afford|doesn't have (?:enough |the )?experience|don't have (?:enough |the )?experience|needs? more experience|isn't yours to order|not yours to order|on cooldown|already (?:open|unlocked|equipped|searched|dead|full|active)|out of (?:ammo|charges|uses|mana|mp|ap|stamina|reach|range)|too far away|move closer|move adjacent|not adjacent|not in reach)\b/i.test(
       output,
     )
   ) {
@@ -4417,6 +4477,21 @@ export function validateSirRewrite(
   const isBareVertical = /^(?:up|down|u|d|ascend|descend)$/i.test(rawLower);
   if (isBareVertical && safeCmds.every((c) => isMovementOnlyCommand(c))) {
     return { ok: false, reason: "vertical_cardinal_guess_blocked" };
+  }
+
+  const rawWantsTransition =
+    /\b(?:next|call|dispatch|abandon|quit|exit|load|restart|reset|new\s+game|surrender|retire|forfeit|skip\s+call|end\s+call|finish\s+call|leave\s+call)\b/i.test(
+      raw,
+    );
+  if (
+    !rawWantsTransition &&
+    safeCmds.some((c) =>
+      /^(?:act\s+)?(?:next[-_]call|dispatch|abandon|quit|exit|load|restart|reset|new[-_]game|surrender|retire|forfeit)\b/i.test(
+        c,
+      ),
+    )
+  ) {
+    return { ok: false, reason: "unsafe_transition_rewrite" };
   }
 
   return { ok: true, cmds: safeCmds };

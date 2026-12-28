@@ -34,6 +34,14 @@ SIR_SYSTEM_PROMPT = "\n".join([
 RE_NO_INPUT = re.compile(r"^(?:choose\s+)?(?:no|nope|nah|decline|refuse|deny)$", re.IGNORECASE)
 RE_YES_INPUT = re.compile(r"^(?:choose\s+)?(?:yes|yep|yeah|accept|agree|confirm)$", re.IGNORECASE)
 RE_VERTICAL_ONLY = re.compile(r"^(?:go\s+)?(?:up|down|u|d|upstairs|downstairs)$", re.IGNORECASE)
+RE_DESTRUCTIVE_TRANSITION_CMD = re.compile(
+    r"^(?:act\s+)?(?:next[-_]call|dispatch|abandon|quit|exit|load|restart|reset|new[-_]game|surrender|retire|forfeit)\b",
+    re.IGNORECASE,
+)
+RE_RAW_WANTS_TRANSITION = re.compile(
+    r"\b(?:next|call|dispatch|abandon|quit|exit|load|restart|reset|new\s+game|surrender|retire|forfeit|skip\s+call|end\s+call|finish\s+call|leave\s+call)\b",
+    re.IGNORECASE,
+)
 CARDINALS = {"north", "south", "east", "west", "n", "s", "e", "w"}
 
 
@@ -55,6 +63,8 @@ def validate_sir_rewrite(raw_command: str, cmds: list[str]) -> tuple[bool, str |
         return False, "polarity_flip_yes_to_no"
     if RE_VERTICAL_ONLY.match(raw) and all(c.lower() in CARDINALS for c in cleaned):
         return False, "vertical_cardinal_guess"
+    if not RE_RAW_WANTS_TRANSITION.search(raw) and any(RE_DESTRUCTIVE_TRANSITION_CMD.match(c) for c in cleaned):
+        return False, "unsafe_transition_rewrite"
 
     return True, None
 

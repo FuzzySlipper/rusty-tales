@@ -116,6 +116,13 @@ class SirHarvesterTests(unittest.TestCase):
         ok3, reason3 = sir_harvester.validate_sir_rewrite("leave town", ["act leave_town"])
         self.assertTrue(ok3, f"Unexpected reject: {reason3}")
 
+        ok4, reason4 = sir_harvester.validate_sir_rewrite("tick 1", ["next-call"])
+        self.assertFalse(ok4)
+        self.assertEqual(reason4, "unsafe_transition_rewrite")
+
+        ok5, reason5 = sir_harvester.validate_sir_rewrite("start next call", ["next-call"])
+        self.assertTrue(ok5, f"Unexpected reject: {reason5}")
+
     def test_harvest_live_sir_log(self) -> None:
         room = "[ROOM STATE]\nSCREEN: play | AREA: Britain (britain)\nCAMPAIGN_ACTIONS: act leave_town(\"Leave Town\")\n[/ROOM STATE]"
         records = [

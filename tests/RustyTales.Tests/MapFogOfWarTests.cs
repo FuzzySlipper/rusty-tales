@@ -263,6 +263,7 @@ public sealed class MapFogOfWarTests
         LocalNavFrontier eastFrontier = Assert.Single(initialNav.Frontiers, f => f.FirstStep == "east");
         Assert.Equal(2, eastFrontier.Distance);
         Assert.Equal((2, 0), (eastFrontier.FrontierX, eastFrontier.FrontierY));
+        Assert.Contains("Frontiers (to fog): east (2 steps to fog [2,0])", initialNav.FormatSummary(), StringComparison.Ordinal);
 
         // 2. Casting Light expands torch_radius to 4: (2,0) becomes visible, while (3,0) beyond closed door remains unseen!
         runner.Execute("cast 1 light", DeterministicRandom.Shared);

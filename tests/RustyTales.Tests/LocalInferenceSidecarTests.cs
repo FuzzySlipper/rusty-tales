@@ -239,6 +239,16 @@ public sealed class LocalInferenceSidecarTests
         Assert.Equal(SirOutcome.None, vertical.Outcome);
         Assert.Equal("vertical_cardinal_guess", vertical.Error);
 
+        // Destructive/area-transition guard: block `tick 1 -> next-call`, allow explicit transition requests.
+        nextReply = """{"kind":"command","cmds":["next-call"]}""";
+        SirDecision badTransition = await SpecialistRouter.RouteSirAsync(client, role, "tick 1", ctx);
+        Assert.Equal(SirOutcome.None, badTransition.Outcome);
+        Assert.Equal("unsafe_transition_rewrite", badTransition.Error);
+
+        SirDecision explicitTransition = await SpecialistRouter.RouteSirAsync(client, role, "start next call", ctx);
+        Assert.Equal(SirOutcome.AutoExecute, explicitTransition.Outcome);
+        Assert.Equal("next-call", explicitTransition.CanonicalCommand);
+
         // Low confidence (~0.30) -> None.
         nextReply = """{"kind":"command","cmds":["look"]}""";
         nextLogprob = -1.20;

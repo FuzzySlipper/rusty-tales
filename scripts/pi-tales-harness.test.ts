@@ -1220,7 +1220,7 @@ test("formatPinnedLiveState surfaces #11750 floorItems, object/tile/party system
   assert.match(pinned, /Conditions: Warden:Choking \| \[4,1\]:Burning/);
 });
 
-test("runMoveStepLoop stops immediately on inline on-map Damage taken even if stopOnHazard is false", () => {
+test("runMoveStepLoop stops immediately on inline on-map combat Damage taken as combat_damage even if stopOnHazard is false", () => {
   const outputs = [
     "Play: enroth [10, 10] east",
     "Play: enroth [11, 10] east\nDamage taken: Roderick -6 HP (24/30). [Hostiles nearby: Goblin (3u)]",
@@ -1236,8 +1236,41 @@ test("runMoveStepLoop stops immediately on inline on-map Damage taken even if st
     { stopOnHazard: false },
   );
   assert.equal(outcome.completed, 2);
-  assert.equal(outcome.stoppedReason, "hazard_damage");
-  assert.equal(outcome.lastParsed?.hazardDamage, true);
+  assert.equal(outcome.stoppedReason, "combat_damage");
+  assert.equal(outcome.lastParsed?.combatDamage, true);
+  assert.equal(outcome.lastParsed?.hazardDamage, false);
+
+  // Real-time enemy gunfire near explosive drums must report combat_damage (not hazard_damage).
+  const gunfire = parsePlayOutput(
+    [
+      "Play: hangar [48, 38] west",
+      "Former Breacher's Scattergun Blast: commit (41780-41780 ms).",
+      "Former Breacher's Scattergun Blast: effect (41780-41840 ms).",
+      "Former Breacher strikes Marine of UAC Marine at [48, 38] at 41780 ms.",
+      "Former Breacher rolls Hostile Fire Check (member 0): 15 + 5 + 0 = 20, needs 11: hit.",
+      "Marine loses 9 health (ballistic, 91 left).",
+      "Damage taken: Marine -9 HP (91/100). [Hostiles nearby: Hazard Drum #3 (3u), Former Breacher (12u)]",
+    ].join("\n"),
+  );
+  assert.equal(gunfire.combatDamage, true);
+  assert.equal(gunfire.hazardDamage, false);
+
+  // Player shooting an enemy without taking damage must trigger neither combatDamage nor hazardDamage.
+  const outgoing = parsePlayOutput(
+    [
+      "Play: hangar [48, 38] west",
+      "Marine's Pistol Shot: effect (42000-42060 ms).",
+      "Marine strikes Former Breacher at [36, 38] at 42000 ms.",
+      "Former Breacher loses 12 health (ballistic, 18 left).",
+    ].join("\n"),
+  );
+  assert.equal(outgoing.combatDamage, false);
+  assert.equal(outgoing.hazardDamage, false);
+
+  // Environmental Damage taken without hostiles/attack prose remains hazard_damage.
+  const fireTick = parsePlayOutput("Play: burn_lab [5, 4] north\nDamage taken: Firefighter -5 HP (95/100).");
+  assert.equal(fireTick.combatDamage, false);
+  assert.equal(fireTick.hazardDamage, true);
 });
 
 test("Delegate v3 upgrades: explicit HP%, save/look stripping, multi-turn history, 2-turn done, and low-max-HP augmentation", () => {
@@ -1649,7 +1682,24 @@ test("buildPorterPlayCandidates and formatPinnedLiveState support real-time Supe
   assert.match(pinned, /Visible Tactical Bodies:.*Imp #1\(imp_1, HOSTILE ahead d=8\.5u hp=60\/60 \[imp_fireball:windup\]\)/);
   assert.doesNotMatch(pinned, /Hidden Breacher/);
   assert.match(pinned, /Projectiles: imp_fireball\(from=imp_1 d=5\.2u INCOMING!\)/);
-  assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u\)/);
+  assert.match(pinned, /Ready Tactical Actions: Fire Pistol\(fire_pistol range=24u actors=Marine\) \[use: act <id> <actor\|all> \[at <body>\]\]/);
+  const pinnedWithActors = formatPinnedLiveState(
+    {
+      ...doomObs,
+      slices: {
+        ...doomObs.slices,
+        tactics: {
+          ...doomObs.slices.tactics,
+          actions: [
+            { id: "xeen_sword_slash", name: "Sword Slash", available: true, ready_count: 2, ready_actors: ["Arturius", "Bram"], range: 1.5 },
+          ],
+        },
+      },
+    },
+    null,
+    null,
+  )!;
+  assert.match(pinnedWithActors, /Ready Tactical Actions: Sword Slash\(xeen_sword_slash range=1\.5u actors=Arturius,Bram\) \[use: act <id> <actor\|all> \[at <body>\]\]/);
   assert.match(pinned, /World Interactions: Blast Door\(door_north d=2\.1u in-reach; verbs: open\)/);
 });
 
@@ -1723,12 +1773,18 @@ test("validateSirRewrite blocks polarity flips and bare vertical-to-cardinal gue
   assert.deepEqual(validateSirRewrite("up", ["east"]), { ok: false, reason: "vertical_cardinal_guess_blocked" });
   assert.deepEqual(validateSirRewrite("down", ["south"]), { ok: false, reason: "vertical_cardinal_guess_blocked" });
   assert.deepEqual(validateSirRewrite("bye", ["bye"]), { ok: false, reason: "noop_or_blocked" });
+  assert.deepEqual(validateSirRewrite("tick 1", ["next-call"]), { ok: false, reason: "unsafe_transition_rewrite" });
+  assert.deepEqual(validateSirRewrite("wait", ["dispatch"]), { ok: false, reason: "unsafe_transition_rewrite" });
+  assert.deepEqual(validateSirRewrite("look", ["quit"]), { ok: false, reason: "unsafe_transition_rewrite" });
+  assert.deepEqual(validateSirRewrite("status", ["load slot-1"]), { ok: false, reason: "unsafe_transition_rewrite" });
 
   assert.deepEqual(validateSirRewrite("no", ["ask no"]), { ok: true, cmds: ["ask no"] });
   assert.deepEqual(validateSirRewrite("yes", ["ask yes"]), { ok: true, cmds: ["ask yes"] });
   assert.deepEqual(validateSirRewrite("up", ["act climb_to_lord_british"]), { ok: true, cmds: ["act climb_to_lord_british"] });
   assert.deepEqual(validateSirRewrite("up", ["climb lcb_1_ladder_3_3"]), { ok: true, cmds: ["climb lcb_1_ladder_3_3"] });
   assert.deepEqual(validateSirRewrite("leave town", ["act leave_town"]), { ok: true, cmds: ["act leave_town"] });
+  assert.deepEqual(validateSirRewrite("start next call", ["next-call"]), { ok: true, cmds: ["next-call"] });
+  assert.deepEqual(validateSirRewrite("dispatch to fire", ["dispatch"]), { ok: true, cmds: ["dispatch"] });
 });
 
 test("formatParserRoomContext surfaces campaignActions with act <id> syntax", () => {
@@ -1864,6 +1920,18 @@ test("shouldTriggerSirFallback skips reach/distance refusals and compactPacksObs
   );
   assert.equal(
     shouldTriggerSirFallback("open chest", true, "Can't: That target is out of reach."),
+    false,
+  );
+  assert.equal(
+    shouldTriggerSirFallback("train Arturius", true, "Can't: Arturius doesn't have the experience for another level."),
+    false,
+  );
+  assert.equal(
+    shouldTriggerSirFallback(
+      "act fire_pistol breacher_5",
+      true,
+      "Can't: Former Breacher isn't yours to order. Try: act fire_pistol <actor|all> at breacher_5",
+    ),
     false,
   );
 

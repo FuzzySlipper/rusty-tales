@@ -98,6 +98,23 @@ public sealed class TacticsActsTests
     }
 
     [Fact]
+    public void ActNamingHostileBodyEmitsTargetingSyntaxHint()
+    {
+        using TempModules scratch = new();
+        CampaignTests.Copy(TacticsMovementTests.Fixtures, scratch.Root);
+        File.WriteAllText(Path.Combine(scratch.Root, "hint.script"), """
+            interact
+            interact
+            interact
+            act javelin ghoul
+            """);
+
+        string transcript = CliTranscript.Run(scratch.Root, [.. Play, "--seed", "1", "--script", "hint.script"]);
+
+        Assert.Contains("isn't yours to order. Try: act javelin <actor|all> at ghoul", transcript, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OperationsThatFellTheLastMemberOutsideATacticalAreaDefeatTheParty()
     {
         // A native command runs lethal operations on the only member in a plain grid hall: with

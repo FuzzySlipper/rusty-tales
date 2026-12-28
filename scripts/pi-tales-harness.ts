@@ -752,6 +752,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
     accepted: boolean,
     commands: string[],
     lastHazardDamage: boolean,
+    lastCombatDamage = false,
   ): { guardNotice: string | null; escalationReason: string | null } {
     if (!delegateMode || delegateFinished) return { guardNotice: null, escalationReason: null };
     delegateSteps += Math.max(0, stepsDelta);
@@ -782,6 +783,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       initialArea: delegateInitialArea,
       interrupted,
       lastHazardDamage,
+      lastCombatDamage,
     });
 
     if (guard.triggered && guard.reason) {
@@ -1048,6 +1050,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         !parsed.refused,
         effectiveCommands,
         parsed.hazardDamage,
+        parsed.combatDamage,
       );
       if (guardNotice) delta.push(guardNotice);
       const text = delta.length > 0 ? `${effectiveOutput}\n\n${delta.join("\n")}` : effectiveOutput;
@@ -1186,6 +1189,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         outcome.stoppedReason !== "refused",
         outcome.steps.map((s) => s.direction),
         outcome.stoppedReason === "hazard_damage" || Boolean(outcome.lastParsed?.hazardDamage),
+        outcome.stoppedReason === "combat_damage" || Boolean(outcome.lastParsed?.combatDamage),
       );
       if (guardNotice) {
         lines.push("");
@@ -1204,7 +1208,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         outcomeDelta: outText,
         escalationLabel:
           escalationReason ??
-          (outcome.stoppedReason === "combat_started"
+          (outcome.stoppedReason === "combat_started" || outcome.stoppedReason === "combat_damage"
             ? "combat"
             : outcome.stoppedReason === "area_transition"
               ? "area_transition"
@@ -1410,6 +1414,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         outcome.stoppedReason !== "refused",
         outcome.steps.map((s) => s.direction),
         outcome.stoppedReason === "hazard_damage" || Boolean(outcome.lastParsed?.hazardDamage),
+        outcome.stoppedReason === "combat_damage" || Boolean(outcome.lastParsed?.combatDamage),
       );
       if (guardNotice) {
         lines.push("");
@@ -1428,7 +1433,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         outcomeDelta: outText,
         escalationLabel:
           escalationReason ??
-          (outcome.stoppedReason === "combat_started"
+          (outcome.stoppedReason === "combat_started" || outcome.stoppedReason === "combat_damage"
             ? "combat"
             : outcome.stoppedReason === "area_transition"
               ? "area_transition"

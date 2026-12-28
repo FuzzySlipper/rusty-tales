@@ -171,8 +171,8 @@ public sealed record PlayerLocalNav(
         {
             string fStr = string.Join(
                 ", ",
-                Frontiers.Select(f => $"{f.FirstStep} ({f.Distance} step{(f.Distance == 1 ? "" : "s")} to [{f.FrontierX},{f.FrontierY}])"));
-            lines.Add($"Frontiers (revealed): {fStr}");
+                Frontiers.Select(f => $"{f.FirstStep} ({f.Distance} step{(f.Distance == 1 ? "" : "s")} to fog [{f.FrontierX},{f.FrontierY}])"));
+            lines.Add($"Frontiers (to fog): {fStr}");
         }
 
         if (Landmarks.Count > 0)

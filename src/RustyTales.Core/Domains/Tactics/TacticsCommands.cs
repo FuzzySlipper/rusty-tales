@@ -352,6 +352,11 @@ internal static partial class TacticsCommands
             {
                 why = Act(context, world, actor, payload);
             }
+            else if (payload.Actor is not null && payload.At is null && why is not null
+                && why.EndsWith("isn't yours to order.", StringComparison.Ordinal))
+            {
+                why = $"{why} Try: act {payload.Action} <actor|all> at {payload.Actor}";
+            }
 
             if (why is not null)
             {
