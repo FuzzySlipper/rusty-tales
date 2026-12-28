@@ -21,6 +21,7 @@ import {
   classifyWakeAction,
   compactFightObservation,
   compactPacksObservation,
+  compactShopSlice,
   computeEvalMetrics,
   computeRelativeBearing,
   detectMovementOscillation,
@@ -41,6 +42,7 @@ import {
   formatPorterCombatHandoff,
   formatPlanSummary,
   formatWakePrompt,
+  getCombatActRedirectHint,
   inferSyntheticEscalationFromPinnedState,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
@@ -2074,5 +2076,64 @@ test("#13052 World Interactions include bearing and [x,y] coordinates, Sir sees 
   assert.match(
     sirCtx,
     /WORLD_INTERACTIONS: airlock_east:"Airlock Switch"\(d=11\.0u verbs:use\) \| door_ahead:"Bulkhead Door"\(d=1\.8u in-reach verbs:open\)/,
+  );
+});
+
+test("compactShopSlice groups duplicate carried stacks and getCombatActRedirectHint redirects combat move_step", () => {
+  const carried: any[] = [];
+  for (let i = 1; i <= 3; i++) {
+    carried.push({
+      number: i,
+      id: "ultima-base-rules:sulfurous_ash",
+      name: "Sulfurous Ash",
+      price: 2.5,
+      sellable: true,
+      count: 1,
+      description: null,
+      tags: ["reagent"],
+      effects: [],
+      state: {},
+    });
+  }
+  for (let i = 16; i <= 35; i++) {
+    carried.push({
+      number: i,
+      id: "ultima-base-rules:food",
+      name: "Food",
+      price: 0.5,
+      sellable: true,
+      count: 1,
+      description: null,
+      tags: [],
+      effects: [],
+      state: {},
+    });
+  }
+  const rawShop = {
+    text: "Windsor Weaponry displays wares for sale.",
+    balances: { "ultima-base-rules:gold": 200 },
+    stock: [{ number: 1, id: "ultima-base-rules:staff", name: "Staff", price: 20, effects: ["damage 1d6"], description: null, tags: [] }],
+    carried,
+    canIdentify: false,
+    canSteal: true,
+  };
+  const compact = compactShopSlice(rawShop);
+  assert.equal(compact.carried.length, 2);
+  assert.deepEqual(compact.carried[0], { sell: "1-3", id: "ultima-base-rules:sulfurous_ash", name: "Sulfurous Ash", count: 3, price: 2.5 });
+  assert.deepEqual(compact.carried[1], { sell: "16-35", id: "ultima-base-rules:food", name: "Food", count: 20, price: 0.5 });
+  assert.deepEqual(compact.services, ["steal"]);
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(rawShop).length * 0.2);
+
+  assert.match(
+    getCombatActRedirectHint({ action: "combat-action", actor: "u4-bench.avatar_ranger", choice: "move_step", x: 2, y: 5 })!,
+    /tales_play\("move 2,5"\)/,
+  );
+  assert.match(
+    getCombatActRedirectHint({ action: "combat-action", actor: "side-1-member-1", choice: "move_step" })!,
+    /tales_play\("move <x>,<y>"\)/,
+  );
+  assert.equal(
+    getCombatActRedirectHint({ action: "combat-action", actor: "side-1-member-1", choice: "attack", targets: ["side-2-member-1"] }),
+    null,
   );
 });

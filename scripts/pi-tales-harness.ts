@@ -80,6 +80,7 @@ import {
   formatPlanInline,
   formatPlanSummary,
   formatPorterCombatHandoff,
+  getCombatActRedirectHint,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   isMovementOnlyCommand,
@@ -1635,7 +1636,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
     description:
       "Dispatch a structured `tales.command.v1` JSON payload via `tales live act` (e.g. " +
       "`{\"action\":\"combat-action\",\"actor\":\"side-1-member-1\",\"choice\":\"...\",\"targets\":[\"side-2-member-1\"]}`, " +
-      "`{\"action\":\"combat-end-turn\",\"actor\":\"side-1-member-1\"}`, `{\"action\":\"continue\"}`).",
+      "`{\"action\":\"combat-end-turn\",\"actor\":\"side-1-member-1\"}`, `{\"action\":\"continue\"}`). " +
+      "For turn-based combat grid movement, use `tales_play(\"move <x>,<y>\")` instead of `tales_act`.",
     parameters: Type.Object({
       payload: Type.Record(Type.String(), Type.Any(), {
         description: "Structured `tales.command.v1` JSON object containing an `action` field.",
@@ -1650,6 +1652,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
           isError: true,
           content: [{ type: "text", text: "Provide a JSON object payload with an `action` field." }],
           details: { ok: false },
+        };
+      }
+      const redirectHint = getCombatActRedirectHint(params.payload);
+      if (redirectHint) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: redirectHint }],
+          details: { ok: false, reason: "use_tales_play_move" },
         };
       }
       const traceBefore = captureTraceBefore(true);

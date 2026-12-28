@@ -465,7 +465,8 @@ export function formatInReachSummary(obs: any): string[] {
   for (const service of ["shop", "tavern", "temple", "vault", "training", "travel_service"] as const) {
     if (obs.slices?.[service]) {
       surfacedPlaces.add(service);
-      lines.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
+      const payload = service === "shop" ? compactShopSlice(obs.slices[service]) : obs.slices[service];
+      lines.push(`Active ${service}: ${JSON.stringify(payload)}`);
     }
   }
   if (typeof obs.openPlace === "string" && obs.openPlace.trim() && !surfacedPlaces.has(obs.openPlace.trim())) {
@@ -473,6 +474,154 @@ export function formatInReachSummary(obs: any): string[] {
   }
 
   return lines;
+}
+
+/**
+ * Formats an ascending list of 1-based slot numbers compactly (`16-35`, `1-3,7`).
+ */
+function formatSlotRanges(nums: number[]): string {
+  const sorted = [...new Set(nums.filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+  if (sorted.length === 0) return "";
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(start === prev ? String(start) : `${start}-${prev}`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(start === prev ? String(start) : `${start}-${prev}`);
+  return ranges.join(",");
+}
+
+/**
+ * Compacts an `obs.slices.shop` object by stripping null/default metadata from `stock`
+ * and grouping duplicate `carried` sellable stacks (e.g. 20 identical Food slots -> one
+ * entry with `sellSlots: "16-35"`, `count: 20`) while preserving every `buy`/`sell` slot index.
+ */
+export function compactShopSlice(shop: any): any {
+  if (!shop || typeof shop !== "object") return shop;
+  const out: Record<string, unknown> = {};
+  if (typeof shop.name === "string" && shop.name) out.name = shop.name;
+  if (typeof shop.text === "string" && shop.text) out.text = shop.text;
+  if (shop.balances && typeof shop.balances === "object") out.balances = shop.balances;
+  if (typeof shop.merchantCash === "number") out.merchantCash = shop.merchantCash;
+
+  const flags: string[] = [];
+  if (shop.canIdentify) flags.push("identify");
+  if (shop.canUncurse) flags.push("uncurse");
+  if (shop.canRepair) flags.push("repair");
+  if (shop.canSteal) flags.push("steal");
+  if (flags.length > 0) out.services = flags;
+
+  const compactOffer = (item: any) => {
+    if (!item || typeof item !== "object") return item;
+    const row: Record<string, unknown> = {};
+    if (typeof item.number === "number") row.n = item.number;
+    if (item.id) row.id = item.id;
+    if (item.name) row.name = item.name;
+    if (typeof item.price === "number") row.price = item.price;
+    if (typeof item.count === "number" && item.count > 1) row.count = item.count;
+    if (typeof item.remaining === "number") row.remaining = item.remaining;
+    if (Array.isArray(item.effects) && item.effects.length > 0) row.effects = item.effects;
+    return row;
+  };
+
+  if (Array.isArray(shop.stock)) {
+    out.stock = shop.stock.map(compactOffer);
+  } else if (Array.isArray(shop.items)) {
+    out.items = shop.items.map(compactOffer);
+  }
+
+  if (Array.isArray(shop.carried)) {
+    const groups = new Map<
+      string,
+      {
+        nums: number[];
+        id?: string;
+        name: string;
+        price?: number;
+        count: number;
+        holder?: string;
+        sellable: boolean;
+        refusalReason?: string;
+        identified?: boolean;
+        cursed?: boolean;
+      }
+    >();
+    for (const item of shop.carried) {
+      if (!item || typeof item !== "object") continue;
+      const id = typeof item.id === "string" ? item.id : "";
+      const name = String(item.name || id || "item");
+      const price = typeof item.price === "number" ? item.price : undefined;
+      const holder = typeof item.holder === "string" && item.holder ? item.holder : undefined;
+      const sellable = item.sellable !== false;
+      const refusalReason = typeof item.refusalReason === "string" && item.refusalReason ? item.refusalReason : undefined;
+      const identified = item.identified === false ? false : undefined;
+      const cursed = item.cursed === true ? true : undefined;
+      const key = `${id}|${name}|${price ?? ""}|${holder ?? ""}|${sellable}|${refusalReason ?? ""}|${identified ?? ""}|${cursed ?? ""}`;
+      const existing = groups.get(key);
+      const qty = typeof item.count === "number" && item.count > 0 ? item.count : 1;
+      if (existing) {
+        if (typeof item.number === "number") existing.nums.push(item.number);
+        existing.count += qty;
+      } else {
+        groups.set(key, {
+          nums: typeof item.number === "number" ? [item.number] : [],
+          id: id || undefined,
+          name,
+          price,
+          count: qty,
+          holder,
+          sellable,
+          refusalReason,
+          identified,
+          cursed,
+        });
+      }
+    }
+    out.carried = [...groups.values()].map((g) => {
+      const row: Record<string, unknown> = {};
+      const slots = formatSlotRanges(g.nums);
+      if (slots) row.sell = slots;
+      if (g.id) row.id = g.id;
+      row.name = g.name;
+      if (g.count > 1) row.count = g.count;
+      if (g.price !== undefined) row.price = g.price;
+      if (g.holder) row.holder = g.holder;
+      if (!g.sellable) row.sellable = false;
+      if (g.refusalReason) row.refusalReason = g.refusalReason;
+      if (g.identified === false) row.identified = false;
+      if (g.cursed) row.cursed = true;
+      return row;
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Returns an actionable redirect message when a caller attempts to dispatch turn-based
+ * combat grid movement (`move_step` or `x`/`y` coordinates) through `tales_act` instead
+ * of `tales_play("move <x>,<y>")`.
+ */
+export function getCombatActRedirectHint(payload: Record<string, unknown> | null | undefined): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const action = typeof payload.action === "string" ? payload.action.trim().toLowerCase() : "";
+  const choice = typeof payload.choice === "string" ? payload.choice.trim().toLowerCase() : "";
+  const hasXY = typeof payload.x === "number" && typeof payload.y === "number";
+  if (action === "combat-action" && (choice === "move_step" || choice === "move" || hasXY)) {
+    const example = hasXY ? `tales_play("move ${payload.x},${payload.y}")` : `tales_play("move <x>,<y>")`;
+    return (
+      `Combat grid movement cannot be dispatched through \`tales_act\` (\`choice: "${choice || "move_step"}"\`). ` +
+      `Use ${example} instead.`
+    );
+  }
+  return null;
 }
 
 export function formatAreaTransitionContext(obs: any): string[] {
