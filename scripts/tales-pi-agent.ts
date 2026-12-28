@@ -665,15 +665,9 @@ function runTalesSync(talesBin: string, args: string[]): { ok: boolean; stdout: 
       timeout: 15000,
       stdio: ["pipe", "pipe", "pipe"],
     });
-    const pinMode = resolvePinMode(pinModeArg, model);
-  const pinState = pinMode !== "off";
-
-  return { ok: true, stdout, stderr: "" };
+    return { ok: true, stdout, stderr: "" };
   } catch (err: any) {
-    const pinMode = resolvePinMode(pinModeArg, model);
-  const pinState = pinMode !== "off";
-
-  return {
+    return {
       ok: false,
       stdout: typeof err?.stdout === "string" ? err.stdout : "",
       stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message || err),
@@ -984,9 +978,6 @@ function queryLiveSessionMeta(
       // ignore
     }
   }
-
-  const pinMode = resolvePinMode(pinModeArg, model);
-  const pinState = pinMode !== "off";
 
   return { sessionId, logPath, campaign, seed, ended, peakProgress };
 }
