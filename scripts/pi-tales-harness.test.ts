@@ -1274,6 +1274,13 @@ test("runMoveStepLoop stops immediately on inline on-map combat Damage taken as 
   const fireTick = parsePlayOutput("Play: burn_lab [5, 4] north\nDamage taken: Firefighter -5 HP (95/100).");
   assert.equal(fireTick.combatDamage, false);
   assert.equal(fireTick.hazardDamage, true);
+
+  // Enemy names containing 'Acid' or 'Lava' (e.g. 'Acid Skitter', 'Volatile Acid Pod') must NOT trigger hazardDamage.
+  const acidSkitter = parsePlayOutput(
+    "Play: phobos_sector_1 [31, 21] north\nAcid Skitter waits for [53, 39] at 82350 ms: Volatile Acid Pod holds [53, 39].",
+  );
+  assert.equal(acidSkitter.combatDamage, false);
+  assert.equal(acidSkitter.hazardDamage, false);
 });
 
 test("Delegate v3 upgrades: explicit HP%, save/look stripping, multi-turn history, 2-turn done, and low-max-HP augmentation", () => {

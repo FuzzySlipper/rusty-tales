@@ -295,7 +295,7 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
       hasCombatAttackProse = true;
     }
     if (
-      /\b(triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|poisoned\s+by|spike\s+trap|lava|acid|swamp\s+damage)\b/i.test(
+      /\b(triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|steps?\s+(?:into|in)\s+(?:lava|acid|fire)|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|seared\s+by|poisoned\s+by|spike\s+trap|(?:lava|acid|swamp|fire)\s+damage)\b/i.test(
         trimmed,
       )
     ) {
