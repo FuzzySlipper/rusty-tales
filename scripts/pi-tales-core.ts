@@ -82,6 +82,149 @@ export function isDisallowedCheatCommand(command: string): boolean {
   return trimmed.startsWith("tales.") || trimmed.startsWith("cmd ");
 }
 
+/**
+ * Formats an error thrown by `execFileSync` (e.g. `ETIMEDOUT`, killed by signal, ENOENT)
+ * when `err.stderr` is empty so timeout and spawn diagnostics are never discarded.
+ */
+export function formatExecCatchStderr(err: any, timeoutMs?: number): string {
+  const rawStderr = typeof err?.stderr === "string" ? err.stderr.trim() : "";
+  if (rawStderr) return rawStderr;
+
+  const code = typeof err?.code === "string" ? err.code.trim() : "";
+  const signal = typeof err?.signal === "string" ? err.signal.trim() : "";
+  const message = typeof err?.message === "string" ? err.message.trim() : "";
+
+  if (code === "ETIMEDOUT" || (err?.killed === true && signal === "SIGTERM")) {
+    const dur = typeof timeoutMs === "number" && timeoutMs > 0 ? ` after ${timeoutMs}ms` : "";
+    const detail = [code || signal, message].filter(Boolean).join(": ");
+    return detail ? `tales CLI timed out${dur} (${detail})` : `tales CLI timed out${dur}`;
+  }
+  if (signal) {
+    return message ? `tales CLI killed by ${signal}: ${message}` : `tales CLI killed by ${signal}`;
+  }
+  if (code && message && !message.includes(code)) {
+    return `${code}: ${message}`;
+  }
+  if (message) return message;
+  if (code) return code;
+  return String(err ?? "");
+}
+
+/**
+ * Extracts a human-readable error message from a failed `tales` CLI execution,
+ * preferring structured `json.message` / `json.diagnostics` (e.g. `LiveCommand.Fail`)
+ * before falling back to stderr, stdout, or exit code.
+ */
+export function extractTalesExecError(
+  res: { exitCode: number; stdout?: string; stderr?: string; json?: any },
+  label: string,
+): string {
+  const msg = typeof res.json?.message === "string" ? res.json.message.trim() : "";
+  if (msg) return msg;
+
+  const diagnostics = Array.isArray(res.json?.diagnostics) ? res.json.diagnostics : [];
+  if (diagnostics.length > 0) {
+    const parts = diagnostics
+      .map((d: any) => {
+        if (!d || typeof d !== "object") return typeof d === "string" ? d.trim() : "";
+        const dMsg = typeof d.message === "string" ? d.message.trim() : "";
+        const rule = typeof d.rule === "string" ? d.rule.trim() : "";
+        if (!dMsg) return "";
+        return rule ? `[${rule}] ${dMsg}` : dMsg;
+      })
+      .filter(Boolean);
+    if (parts.length > 0) return parts.join("; ");
+  }
+
+  const jsonErr = typeof res.json?.error === "string" ? res.json.error.trim() : "";
+  if (jsonErr) return jsonErr;
+
+  const stderr = typeof res.stderr === "string" ? res.stderr.trim() : "";
+  if (stderr) return stderr;
+
+  const stdout = typeof res.stdout === "string" ? res.stdout.trim() : "";
+  if (stdout) return stdout;
+
+  return `${label} failed (${res.exitCode})`;
+}
+
+function facingToYawDeg(facing: unknown): number | null {
+  if (typeof facing !== "string") return null;
+  switch (facing.trim().toLowerCase()) {
+    case "north":
+    case "n":
+      return 0;
+    case "east":
+    case "e":
+      return 90;
+    case "south":
+    case "s":
+      return 180;
+    case "west":
+    case "w":
+      return -90;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Computes relative bearing (`here` | `ahead` | `right` | `left` | `behind`) matching
+ * `TacticsDomain.RelativeBearing` using 2D positions and player yaw/facing, with a
+ * graceful fallback to `yawDelta` when coordinates are omitted.
+ */
+export function computeRelativeBearing(
+  targetPos: unknown,
+  playerPos: { x?: unknown; y?: unknown; yaw?: unknown; facing?: unknown } | null | undefined,
+  yawDeltaFallback?: unknown,
+): string | null {
+  const tx = Array.isArray(targetPos) && typeof targetPos[0] === "number" && Number.isFinite(targetPos[0])
+    ? targetPos[0]
+    : null;
+  const ty = Array.isArray(targetPos) && typeof targetPos[1] === "number" && Number.isFinite(targetPos[1])
+    ? targetPos[1]
+    : null;
+  const px = typeof playerPos?.x === "number" && Number.isFinite(playerPos.x) ? playerPos.x : null;
+  const py = typeof playerPos?.y === "number" && Number.isFinite(playerPos.y) ? playerPos.y : null;
+
+  if (tx !== null && ty !== null && px !== null && py !== null) {
+    const dx = tx - px;
+    const dy = ty - py;
+    if (dx * dx + dy * dy < 0.01) return "here";
+    const yawDeg =
+      typeof playerPos?.yaw === "number" && Number.isFinite(playerPos.yaw)
+        ? playerPos.yaw
+        : facingToYawDeg(playerPos?.facing);
+    if (yawDeg !== null) {
+      const rad = (yawDeg * Math.PI) / 180;
+      const fwdX = Math.sin(rad);
+      const fwdY = -Math.cos(rad);
+      const rightX = Math.cos(rad);
+      const rightY = Math.sin(rad);
+      const fwd = dx * fwdX + dy * fwdY;
+      const right = dx * rightX + dy * rightY;
+      if (Math.abs(fwd) >= Math.abs(right)) {
+        return fwd >= 0 ? "ahead" : "behind";
+      }
+      return right >= 0 ? "right" : "left";
+    }
+  }
+
+  if (typeof yawDeltaFallback === "number" && Number.isFinite(yawDeltaFallback)) {
+    const abs = Math.abs(yawDeltaFallback);
+    if (abs <= 45) return "ahead";
+    if (abs >= 135) return "behind";
+    return yawDeltaFallback < 0 ? "left" : "off-axis";
+  }
+
+  return null;
+}
+
+function formatCompactCoord(n: number): string {
+  const rounded = Math.round(n * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 export function parsePlayOutput(rawText: string): ParsedPlayOutput {
   const lines = (rawText || "")
     .replace(/\r\n/g, "\n")
@@ -582,10 +725,10 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
   }
 
   if (obs.clock && typeof obs.clock === "object" && obs.clock.mode === "real_time") {
-    const sh = obs.clock.superhot ? "ON" : "OFF";
-    const paused = obs.clock.paused ? " paused" : "";
-    const elapsed = typeof obs.clock.elapsedMs === "number" ? ` elapsed=${obs.clock.elapsedMs}ms` : "";
-    lines.push(`Clock: real_time (superhot=${sh}${paused}${elapsed})`);
+    const sh = obs.clock.superhot ? "on" : "off";
+    const paused = obs.clock.paused ? " (paused)" : "";
+    const elapsed = typeof obs.clock.elapsedMs === "number" ? ` | elapsed=${obs.clock.elapsedMs}ms` : "";
+    lines.push(`Clock: real_time | superhot=${sh}${paused}${elapsed}`);
   }
 
   if (ended && typeof obs.endedText === "string" && obs.endedText.trim()) {
@@ -814,12 +957,6 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Map:\n${obs.map.trim()}`);
     }
 
-    if (obs.clock && obs.clock.mode === "real_time") {
-      lines.push(
-        `Clock: real_time | superhot=${obs.clock.superhot ? "on" : "off"}${obs.clock.paused ? " (paused)" : ""}`,
-      );
-    }
-
     if (typeof obs.localNav?.summary === "string" && obs.localNav.summary.trim()) {
       lines.push(obs.localNav.summary.trim());
     }
@@ -917,9 +1054,15 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       const wiParts = wiCandidates.slice(0, 6).map((c: any) => {
         const defaultVerb = c.kind === "door" ? "open" : c.kind === "character" ? "talk" : c.kind === "corpse" ? "search" : "use";
         const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
+        const posTag =
+          Array.isArray(c.pos) && typeof c.pos[0] === "number" && typeof c.pos[1] === "number"
+            ? ` [${formatCompactCoord(c.pos[0])},${formatCompactCoord(c.pos[1])}]`
+            : "";
+        const bearing = computeRelativeBearing(c.pos, pos, c.yaw_delta);
+        const bearTag = bearing ? ` ${bearing}` : "";
         const dStr = typeof c.distance === "number" ? ` d=${c.distance.toFixed(1)}u` : "";
         const reachTag = c.in_reach === true ? " in-reach" : "";
-        return `${c.name || c.id}(${c.id}${dStr}${reachTag}; verbs: ${verbs})`;
+        return `${c.name || c.id}(${c.id}${posTag}${bearTag}${dStr}${reachTag}; verbs: ${verbs})`;
       });
       lines.push(`World Interactions: ${wiParts.join(" | ")}`);
     }

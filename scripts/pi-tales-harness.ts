@@ -70,8 +70,10 @@ import {
   detectSemanticBoundary,
   evaluateDelegateGuard,
   extractLowestPartyHpPct,
+  extractTalesExecError,
   formatAreaTransitionContext,
   formatDelegateReport,
+  formatExecCatchStderr,
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
@@ -117,12 +119,15 @@ function createTalesBridge() {
     return [];
   }
 
+  const rawCliTimeoutMs = Number(process.env.TALES_CLI_TIMEOUT_MS || "45000");
+  const cliTimeoutMs = Number.isFinite(rawCliTimeoutMs) && rawCliTimeoutMs >= 1000 ? rawCliTimeoutMs : 45000;
+
   function execTales(args: string[], stdin?: string): TalesExecResult {
     try {
       const stdout = execFileSync(talesBin, args, {
         encoding: "utf8",
         input: stdin,
-        timeout: 30000,
+        timeout: cliTimeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -137,7 +142,7 @@ function createTalesBridge() {
       return { ok: true, exitCode: 0, stdout, stderr: "", json };
     } catch (err: any) {
       const stdout = typeof err?.stdout === "string" ? err.stdout : "";
-      const stderr = typeof err?.stderr === "string" ? err.stderr : String(err?.message || err);
+      const stderr = formatExecCatchStderr(err, cliTimeoutMs);
       const exitCode = typeof err?.status === "number" ? err.status : 1;
       let json: any;
       if (args.includes("--json") && stdout.trim()) {
@@ -157,7 +162,7 @@ function createTalesBridge() {
       : ["live", "play", command, ...targetFlags(), "--json"];
     const res = execTales(args);
     if (!res.ok) {
-      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales live play failed (${res.exitCode})`;
+      const errText = extractTalesExecError(res, "tales live play");
       return { ok: false, output: errText, error: errText };
     }
     const output = typeof res.json?.output === "string" ? res.json.output : res.stdout.trim();
@@ -171,7 +176,7 @@ function createTalesBridge() {
       : ["live", "observe", ...sectionArgs, ...targetFlags(), "--json"];
     const res = execTales(args);
     if (!res.ok) {
-      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales live observe failed (${res.exitCode})`;
+      const errText = extractTalesExecError(res, "tales live observe");
       return { ok: false, error: errText };
     }
     const obs = res.json?.observation ?? res.json;
@@ -185,7 +190,7 @@ function createTalesBridge() {
       : ["live", "act", "--stdin", ...targetFlags(), "--json"];
     const res = execTales(args, jsonStr);
     if (!res.ok) {
-      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales live act failed (${res.exitCode})`;
+      const errText = extractTalesExecError(res, "tales live act");
       return { ok: false, error: errText };
     }
     const result = res.json?.result ?? res.json;
@@ -206,7 +211,7 @@ function createTalesBridge() {
       : ["live", "play", `say ${message}`, ...targetFlags(), "--json"];
     const res = execTales(args);
     if (!res.ok) {
-      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales say failed (${res.exitCode})`;
+      const errText = extractTalesExecError(res, "tales say");
       return { ok: false, output: errText, error: errText };
     }
     const output = typeof res.json?.output === "string"
@@ -257,7 +262,7 @@ function createTalesBridge() {
       "--json",
     ]);
     if (!res.ok) {
-      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales live screenshot failed (${res.exitCode})`;
+      const errText = extractTalesExecError(res, "tales live screenshot");
       return { ok: false, error: errText };
     }
     return { ok: true, path: res.json?.path || outPath, bytes: Number(res.json?.bytes || 0) };

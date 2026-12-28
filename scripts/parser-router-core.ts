@@ -427,6 +427,25 @@ export function formatParserRoomContext(obs: any): string {
       }
     }
 
+    // Continuous 3D world_interaction candidates (doors, switches, pickups, characters)
+    const wiCandidates = Array.isArray(obs.slices?.world_interaction?.candidates)
+      ? obs.slices.world_interaction.candidates.filter(
+          (c: any) => c && c.in_sight !== false && !(c.kind === "door" && c.opened === true),
+        )
+      : [];
+    if (wiCandidates.length > 0) {
+      const wiParts = wiCandidates.slice(0, 8).map((c: any) => {
+        const defaultVerb =
+          c.kind === "door" ? "open" : c.kind === "character" ? "talk" : c.kind === "corpse" ? "search" : "use";
+        const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
+        const dist = typeof c.distance === "number" ? `d=${c.distance.toFixed(1)}u` : "";
+        const reach = c.in_reach === true ? "in-reach" : "";
+        const meta = [dist, reach, `verbs:${verbs}`].filter(Boolean).join(" ");
+        return `${c.id}:"${c.name || c.id}"(${meta})`;
+      });
+      lines.push(`WORLD_INTERACTIONS: ${wiParts.join(" | ")}`);
+    }
+
     // Custom module script commands (registered after built-in `help [command]` / `help [command|all]`)
     if (typeof obs.commands === "string" && obs.commands.trim()) {
       const match = /help\s*\[[^\]]+\]\s*,/.exec(obs.commands);

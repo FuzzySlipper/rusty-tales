@@ -37,6 +37,7 @@ import {
   type WakeEvent,
   classifyWakeAction,
   detectThinkingSpiral,
+  formatExecCatchStderr,
   formatWakePrompt,
   resolvePinMode,
 } from "./pi-tales-core.ts";
@@ -659,10 +660,11 @@ class PiRpcSession {
 }
 
 function runTalesSync(talesBin: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
+  const timeoutMs = 30000;
   try {
     const stdout = execFileSync(talesBin, args, {
       encoding: "utf8",
-      timeout: 15000,
+      timeout: timeoutMs,
       stdio: ["pipe", "pipe", "pipe"],
     });
     return { ok: true, stdout, stderr: "" };
@@ -670,7 +672,7 @@ function runTalesSync(talesBin: string, args: string[]): { ok: boolean; stdout: 
     return {
       ok: false,
       stdout: typeof err?.stdout === "string" ? err.stdout : "",
-      stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message || err),
+      stderr: formatExecCatchStderr(err, timeoutMs),
     };
   }
 }

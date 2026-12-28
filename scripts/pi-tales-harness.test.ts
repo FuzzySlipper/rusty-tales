@@ -22,15 +22,18 @@ import {
   compactFightObservation,
   compactPacksObservation,
   computeEvalMetrics,
+  computeRelativeBearing,
   detectMovementOscillation,
   detectSemanticBoundary,
   detectThinkingSpiral,
   evaluateDelegateGuard,
   exportTraceToSftExamples,
   extractLowestPartyHpPct,
+  extractTalesExecError,
   formatAreaTransitionContext,
   formatBenchmarkTable,
   formatDelegateReport,
+  formatExecCatchStderr,
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
@@ -1989,4 +1992,80 @@ test("resolvePinMode picks append for local/hybrid-SSM models and tail for cloud
   assert.equal(resolvePinMode("tail", "lemonade-23/Muse-Glimmer-1.5-30B-Q8_0"), "tail");
   assert.equal(resolvePinMode("append", "deepseek/deepseek-flash"), "append");
   assert.equal(resolvePinMode("off", "lemonade-23/Muse-Glimmer-1.5-30B-Q8_0"), "off");
+});
+
+test("#13052 formatExecCatchStderr and extractTalesExecError surface timeouts and structured diagnostics", () => {
+  // Empty string stderr on ETIMEDOUT must NOT discard err.code / err.message.
+  const timeoutStderr = formatExecCatchStderr(
+    { stderr: "", code: "ETIMEDOUT", signal: "SIGTERM", killed: true, message: "spawnSync tales ETIMEDOUT" },
+    45000,
+  );
+  assert.match(timeoutStderr, /timed out after 45000ms/i);
+  assert.match(timeoutStderr, /ETIMEDOUT/);
+
+  // Non-empty stderr is preserved as-is.
+  assert.equal(
+    formatExecCatchStderr({ stderr: "  connection refused\n", code: "ECONNREFUSED", message: "fail" }, 45000),
+    "connection refused",
+  );
+
+  // Structured LiveCommand.Fail diagnostics are extracted cleanly.
+  assert.equal(
+    extractTalesExecError(
+      {
+        exitCode: 2,
+        stdout: '{"ok":false,"diagnostics":[{"rule":"live-debug","message":"host did not respond in 15s"}]}',
+        stderr: "",
+        json: { ok: false, diagnostics: [{ rule: "live-debug", message: "host did not respond in 15s" }] },
+      },
+      "tales live play",
+    ),
+    "[live-debug] host did not respond in 15s",
+  );
+
+  // Falls back cleanly to stderr (timeout message) when json is absent.
+  assert.match(
+    extractTalesExecError({ exitCode: 1, stdout: "", stderr: timeoutStderr }, "tales live play"),
+    /timed out after 45000ms/i,
+  );
+});
+
+test("#13052 World Interactions include bearing and [x,y] coordinates, Sir sees WORLD_INTERACTIONS, and Clock is not duplicated", () => {
+  const player = { x: 10, y: 20, yaw: 0, facing: "north" };
+  assert.equal(computeRelativeBearing([10, 15, 0], player), "ahead");
+  assert.equal(computeRelativeBearing([15, 20, 0], player), "right");
+  assert.equal(computeRelativeBearing([5, 20, 0], player), "left");
+  assert.equal(computeRelativeBearing([10, 26, 0], player), "behind");
+  assert.equal(computeRelativeBearing([10, 20, 0], player), "here");
+  // Fallback from yaw_delta when pos is absent.
+  assert.equal(computeRelativeBearing(undefined, player, 12), "ahead");
+  assert.equal(computeRelativeBearing(undefined, player, 165), "behind");
+
+  const obs = {
+    screen: "play",
+    clock: { mode: "real_time", superhot: true, elapsedMs: 1200 },
+    position: { area: "rust-sector:s1", name: "Sector 1", x: 10, y: 20, yaw: 0, facing: "north", continuous: true },
+    slices: {
+      world_interaction: {
+        candidates: [
+          { id: "airlock_east", name: "Airlock Switch", kind: "switch", pos: [21, 20, 1], distance: 11.0, yaw_delta: 90, in_sight: true, in_reach: false },
+          { id: "door_ahead", name: "Bulkhead Door", kind: "door", pos: [10, 18.2, 1], distance: 1.8, yaw_delta: 0, in_sight: true, in_reach: true, opened: false },
+          { id: "far_valve", name: "Steam Valve", kind: "fixture", distance: 6.5, yaw_delta: 170, in_sight: true, in_reach: false },
+        ],
+      },
+    },
+  };
+  const pinned = formatPinnedLiveState(obs, null, null)!;
+  assert.equal(pinned.match(/^Clock:/gm)?.length, 1, "Clock line must appear only once");
+  assert.match(pinned, /Clock: real_time \| superhot=on \| elapsed=1200ms/);
+  assert.match(
+    pinned,
+    /World Interactions: Airlock Switch\(airlock_east \[21,20\] right d=11\.0u; verbs: use\) \| Bulkhead Door\(door_ahead \[10,18\.2\] ahead d=1\.8u in-reach; verbs: open\) \| Steam Valve\(far_valve behind d=6\.5u; verbs: use\)/,
+  );
+
+  const sirCtx = formatParserRoomContext(obs);
+  assert.match(
+    sirCtx,
+    /WORLD_INTERACTIONS: airlock_east:"Airlock Switch"\(d=11\.0u verbs:use\) \| door_ahead:"Bulkhead Door"\(d=1\.8u in-reach verbs:open\)/,
+  );
 });
