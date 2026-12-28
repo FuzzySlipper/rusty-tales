@@ -19,7 +19,6 @@ seed 1
   Can't: Ada is busy: Slash windup until 300 ms.
 > wait 200ms
   Rat steps from [1, 1] to [2, 1] (0-300 ms).
-  Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
 > ready
   Readiness at 200 ms:
   Ada (party): Slash windup until 300 ms, done at 800 ms
@@ -74,7 +73,6 @@ seed 1
   Brom's Parry: recovery (1100-1300 ms).
   Brom finishes Parry at 1300 ms.
   Rat steps from [1, 1] to [2, 1] (1800-2100 ms).
-  Skeleton waits for [2, 1] at 1800 ms: Rat is taking [2, 1].
 > ready
   Readiness at 2000 ms:
   Ada (party): idle
@@ -99,7 +97,6 @@ seed 1
   Ada's Slash: effect (3350-3450 ms).
   Ada's Slash: recovery (3450-3800 ms).
   Rat steps from [1, 1] to [2, 1] (3600-3900 ms).
-  Skeleton waits for [2, 1] at 3600 ms: Rat is taking [2, 1].
   Ada finishes Slash at 3800 ms.
   Rat reaches [2, 1] at 3900 ms.
   Rat steps from [2, 1] to [1, 1] (3900-4200 ms).

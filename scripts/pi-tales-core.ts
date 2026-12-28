@@ -1195,12 +1195,31 @@ export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState 
       lines.push(`Ready Tactical Actions: ${aParts.join(" | ")} [use: act <id> <actor|all> [at <body>]]`);
     }
 
-    const wiCandidates: any[] = (Array.isArray(obs.slices?.world_interaction?.candidates)
+    const rawWiCandidates: any[] = (Array.isArray(obs.slices?.world_interaction?.candidates)
       ? obs.slices?.world_interaction.candidates
       : []
-    ).filter((c: any) => c && c.in_sight !== false && !(c.kind === "door" && c.opened === true));
+    ).filter(
+      (c: any) =>
+        c
+        && c.in_sight !== false
+        && !(c.kind === "door" && c.opened === true)
+        && !(c.kind === "door" && c.in_reach !== true && typeof c.distance === "number" && c.distance > 6.0),
+    );
+    const wiCandidates: any[] =
+      rawWiCandidates.length <= 6
+        ? rawWiCandidates
+        : [...rawWiCandidates]
+            .sort((a: any, b: any) => {
+              const aTier = a.in_reach === true ? 0 : a.kind === "door" ? 2 : 1;
+              const bTier = b.in_reach === true ? 0 : b.kind === "door" ? 2 : 1;
+              if (aTier !== bTier) return aTier - bTier;
+              const aDist = typeof a.distance === "number" ? a.distance : Number.POSITIVE_INFINITY;
+              const bDist = typeof b.distance === "number" ? b.distance : Number.POSITIVE_INFINITY;
+              return aDist - bDist;
+            })
+            .slice(0, 6);
     if (wiCandidates.length > 0) {
-      const wiParts = wiCandidates.slice(0, 6).map((c: any) => {
+      const wiParts = wiCandidates.map((c: any) => {
         const defaultVerb = c.kind === "door" ? "open" : c.kind === "character" ? "talk" : c.kind === "corpse" ? "search" : "use";
         const verbs = Array.isArray(c.verbs) ? c.verbs.join("/") : (c.verb || defaultVerb);
         const posTag =

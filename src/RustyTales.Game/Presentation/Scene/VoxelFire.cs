@@ -39,11 +39,19 @@ internal sealed class VoxelFire : IDisposable
     /// <summary>The slot that unlit spilled oil/accelerant has, which sits inert until flame or heat ignites it.</summary>
     private const uint Oil = ushort.MaxValue - 1;
 
-    /// <summary>What a flare leaves burning on the ground: it catches at once and burns a second for each of its amount.</summary>
-    private static readonly FireMatter FuelMatter = FireMatters.Oil(Fuel) with { Skin = 8, Seconds = 1, Power = 500_000, Smoke = 0.1f };
+    /// <summary>
+    /// What a flare or save-load relight leaves burning on the ground: catches at once, burns a second for each
+    /// unit of amount, and holds enough water (0.5 kg/m²) that <c>douse</c> can wet and extinguish it (#13069),
+    /// unlike waterproof <see cref="OilMatter"/>.
+    /// </summary>
+    private static readonly FireMatter FuelMatter = FireMatters.Oil(Fuel) with { Skin = 8, Seconds = 1, Power = 500_000, Smoke = 0.1f, Holds = 0.5f };
 
-    /// <summary>Unlit oil cover: sits inert until flame, spark, or flare ignites it, then flashes up rapidly.</summary>
+    /// <summary>Unlit oil cover: sits inert until flame, spark, or flare ignites it, then flashes up rapidly (waterproof Class-B oil, Holds=0).</summary>
     private static readonly FireMatter OilMatter = FireMatters.Oil(Oil);
+
+    internal static FireMatter FuelMatterForTests => FuelMatter;
+
+    internal static FireMatter OilMatterForTests => OilMatter;
 
     /// <summary>The joules in a cubic metre of the flames that light it: enough for that, and hardly any for the room.</summary>
     private const float LightJoules = 150_000;

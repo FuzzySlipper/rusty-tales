@@ -997,4 +997,342 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.Equal(0u, engine.GameplayTime.Read().AdvanceRemainingSteps);
         });
     }
+
+    [Fact]
+    public void TacticsOffScreenBlockedPatrol_SuppressesUnseenBodyBlockedFactInPlayerLogWithoutLeakingCoords()
+    {
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "blk-art",
+            """{ "format": 1, "id": "blk-art", "kind": "assets", "version": "0.1.0", "title": "Blk Art", "requires": [], "provenance": "Test fixture." }""");
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "blk-rules",
+            """{ "format": 1, "id": "blk-rules", "kind": "ruleset", "version": "0.1.0", "title": "Blk Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
+              { "type": "character", "id": "guard", "name": "Guard", "vitals": { "tracks": { "hp": 10 } } },
+              { "type": "body", "id": "large_guard", "name": "Heavy Guard", "faction": "foes", "size": 1, "step_ms": 200, "actions": [] }
+            ]
+            """));
+        string campDir = WriteModuleFiles(
+            scratch,
+            "blk-camp",
+            """{ "format": 1, "id": "blk-camp", "kind": "campaign", "version": "0.1.0", "title": "Blk Camp", "requires": [{ "id": "blk-rules", "version": "^0.1.0" }, { "id": "blk-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "blk-rules:std", "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "vault",
+                "name": "Vault",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+--+--+--+",
+                  "|     |           |",
+                  "+--+--+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "vault",
+                "area": "vault",
+                "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "blk-rules:hero_body", "party": true },
+                  {
+                    "id": "blocker",
+                    "body": "blk-rules:large_guard",
+                    "name": "Hidden Blocker",
+                    "members": [{ "id": "b1", "character": "blk-rules:guard" }],
+                    "at": [4, 0],
+                    "facing": "west"
+                  },
+                  {
+                    "id": "blocked_patrol",
+                    "body": "blk-rules:large_guard",
+                    "name": "Hidden Patroller",
+                    "members": [{ "id": "b2", "character": "blk-rules:guard" }],
+                    "at": [3, 0],
+                    "facing": "east",
+                    "route": [[3, 0], [4, 0]]
+                  }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Hidden Blocked Patrol Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "vault", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+
+        List<string> containers = new[] { artDir, rulesDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("blk-camp", "1").Succeeded);
+            Assert.False(session.VerboseJournal);
+
+            // Hidden Patroller at [3,0] tries to enter [4,0] held by Hidden Blocker behind the wall at x=2.
+            // Player-facing output must suppress BodyBlockedFact and never leak [4, 0] or the hidden body names.
+            var waited = debug.Play("wait 400ms");
+            Assert.True(waited.Succeeded, waited.Message);
+            Assert.DoesNotContain("waits for", waited.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("Hidden Patroller", waited.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("[4, 0]", waited.Message, StringComparison.Ordinal);
+        });
+
+        // Deterministic core facts still carry BodyBlockedFact with VisibleToParty == false (and JSON/verbose consumers retain it).
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> rawFacts = runner.Advance(400, DeterministicRandom.Shared);
+        BodyBlockedFact hiddenBlocked = Assert.IsType<BodyBlockedFact>(rawFacts.First(f => f is BodyBlockedFact { Body: "blocked_patrol" }));
+        Assert.False(hiddenBlocked.VisibleToParty);
+        Assert.Equal((4, 0), (hiddenBlocked.X, hiddenBlocked.Y));
+    }
+
+    [Fact]
+    public void WorldInteraction_TrimsFarOutOfReachDoorsAndPrioritizesNearbyInteractables()
+    {
+        using TempModules scratch = new();
+        WriteModuleFiles(
+            scratch,
+            "wi-art",
+            """{ "format": 1, "id": "wi-art", "kind": "assets", "version": "0.1.0", "title": "WI Art", "requires": [], "provenance": "Test fixture." }""");
+        WriteModuleFiles(
+            scratch,
+            "wi-rules",
+            """{ "format": 1, "id": "wi-rules", "kind": "ruleset", "version": "0.1.0", "title": "WI Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
+            ]
+            """));
+        string border = "+" + string.Concat(Enumerable.Repeat("--+", 12));
+        string lane = "|" + new string(' ', (12 * 3) - 1) + "|";
+        string campDir = WriteModuleFiles(
+            scratch,
+            "wi-camp",
+            """{ "format": 1, "id": "wi-camp", "kind": "campaign", "version": "0.1.0", "title": "WI Camp", "requires": [{ "id": "wi-rules", "version": "^0.1.0" }, { "id": "wi-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", $$"""
+            [
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "wi-rules:std", "levels": [{ "class": "wi-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Long Hall",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "walk_speed": 4,
+                  "body_radius": 0.25,
+                  "body_height": 1.7,
+                  "eye_height": 1.5,
+                  "reticle": { "scan_radius": 15, "reach": 2.2 }
+                },
+                "map": [
+                  "{{border}}",
+                  "{{lane}}",
+                  "{{border}}"
+                ],
+                "interactables": [
+                  { "id": "far_door", "name": "Far Bulkhead", "kind": "door", "pos": [10.5, 0.5, 1.0], "reach": 2.0 },
+                  { "id": "mid_door", "name": "Mid Door", "kind": "door", "pos": [4.5, 0.5, 1.0], "reach": 2.0 },
+                  { "id": "near_switch", "name": "Wall Switch", "kind": "lever", "pos": [5.2, 0.5, 1.0], "reach": 2.0 },
+                  { "id": "close_door", "name": "Close Door", "kind": "door", "pos": [1.8, 0.5, 1.0], "reach": 2.2 }
+                ],
+                "entries": { "start": { "at": [0, 0], "pos": [0.5, 0.5, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "WI Trim Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "hall", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+            CampaignRunner runner = new(rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+            runner.Begin(DeterministicRandom.Shared);
+
+            WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(runner);
+            List<string> ids = eval.Candidates.Select(c => c.Id).ToList();
+
+            // Far out-of-reach door (> 6u) is trimmed; in-reach door and nearby switch appear ahead of out-of-reach mid_door.
+            Assert.DoesNotContain("far_door", ids);
+            Assert.Contains("close_door", ids);
+            Assert.Contains("near_switch", ids);
+            Assert.Contains("mid_door", ids);
+            Assert.True(ids.IndexOf("close_door") < ids.IndexOf("near_switch"));
+            Assert.True(ids.IndexOf("near_switch") < ids.IndexOf("mid_door"));
+        });
+    }
+
+    [Fact]
+    public void Continuous3dStride_SidestepsSmallBarrelAndNamesBlockingBodyWhenTrapped()
+    {
+        using TempModules scratch = new();
+        WriteModuleFiles(
+            scratch,
+            "obs-art",
+            """{ "format": 1, "id": "obs-art", "kind": "assets", "version": "0.1.0", "title": "Obs Art", "requires": [], "provenance": "Test fixture." }""");
+        WriteModuleFiles(
+            scratch,
+            "obs-rules",
+            """{ "format": 1, "id": "obs-rules", "kind": "ruleset", "version": "0.1.0", "title": "Obs Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
+              { "type": "character", "id": "ally", "name": "Scout Mira", "vitals": { "tracks": { "hp": 10 } } },
+              { "type": "body", "id": "ally_body", "name": "Scout Mira", "faction": "party", "step_ms": 200, "radius": 0.35, "actions": [] }
+            ]
+            """));
+        string campDir = WriteModuleFiles(
+            scratch,
+            "obs-camp",
+            """{ "format": 1, "id": "obs-camp", "kind": "campaign", "version": "0.1.0", "title": "Obs Camp", "requires": [{ "id": "obs-rules", "version": "^0.1.0" }, { "id": "obs-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "obs-rules:std", "levels": [{ "class": "obs-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "courtyard",
+                "name": "Courtyard",
+                "clock": { "mode": "real_time" },
+                "continuous": {
+                  "walk_speed": 4,
+                  "strafe_speed": 4,
+                  "body_radius": 0.25,
+                  "body_height": 1.7,
+                  "eye_height": 1.5,
+                  "geometry": {
+                    "floor_z": 0.0,
+                    "boxes": [
+                      { "min": [1.3, 1.35, 0.0], "max": [1.6, 1.65, 1.0] },
+                      { "min": [3.5, 0.0, 0.0], "max": [3.8, 3.0, 2.0] }
+                    ]
+                  }
+                },
+                "entries": { "start": { "at": [1, 1], "pos": [1.0, 1.5, 0.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "tactics",
+                "id": "courtyard",
+                "area": "courtyard",
+                "bodies": [
+                  { "id": "party", "body": "obs-rules:hero_body", "party": true },
+                  { "id": "scout_mira", "body": "obs-rules:ally_body", "name": "Scout Mira", "members": [{ "id": "m1", "character": "obs-rules:ally" }], "at": [3, 1], "pos": [3.5, 1.5, 0.0], "facing": "west" }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Obstacle Sidestep Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "courtyard", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+            CampaignRunner runner = new(rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+            runner.Begin(DeterministicRandom.Shared);
+
+            // 1. Small barrel box at [1.3..1.6, 1.35..1.65] directly ahead of [1.0, 1.5]:
+            //    `east` sidesteps around the small obstacle and advances east instead of refusing.
+            ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+            IReadOnlyList<PlayFact> eastFacts = runner.Execute("east", DeterministicRandom.Shared);
+            Assert.Empty(eastFacts.OfType<RefusedFact>());
+            Assert.True(pose.X > 1.45, $"Expected cardinal `east` to slide past small barrel, ended at [{pose.X:F2}, {pose.Y:F2}]");
+
+            // 2. Pressed up against the full-width wall at x=3.5 with Scout Mira right in front:
+            //    cannot sidestep past the solid wall, and the refusal names the blocking body and suggests goto/sidestep.
+            pose.X = 3.22;
+            pose.Y = 1.5;
+            pose.Yaw = 90;
+            IReadOnlyList<PlayFact> blockedFacts = runner.Execute("east", DeterministicRandom.Shared);
+            RefusedFact refused = Assert.Single(blockedFacts.OfType<RefusedFact>());
+            Assert.Contains("Scout Mira", refused.Reason, StringComparison.Ordinal);
+            Assert.Contains("goto", refused.Reason, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void VoxelFire_FuelMatterHoldsWaterWhileOilMatterStaysWaterproof()
+    {
+        FireMatter fuel = RustyTales.Presentation.Scene.VoxelFire.FuelMatterForTests;
+        FireMatter oil = RustyTales.Presentation.Scene.VoxelFire.OilMatterForTests;
+
+        // #13069: flare/relight kindling holds water so `douse` can extinguish it; explicit Class-B oil stays waterproof.
+        Assert.InRange(fuel.Holds, 0.4f, 0.6f);
+        Assert.Equal(0.0f, oil.Holds);
+    }
 }

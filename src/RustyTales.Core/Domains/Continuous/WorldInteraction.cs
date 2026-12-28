@@ -267,9 +267,17 @@ public static class WorldInteraction
                 ? string.Equals(summary.Place, fPlace, StringComparison.OrdinalIgnoreCase)
                 : string.Equals(raw.Id, fId, StringComparison.Ordinal);
 
+        const double MaxOutOfReachDoorDistance = 6.0;
         List<WorldTargetSummary> summaries = evaluated
+            .Where(e =>
+                e.Raw.Kind != "door"
+                || e.Summary.InReach
+                || IsFocusedEntry(e.Raw, e.Summary, focusedId, focusedPlace)
+                || e.Summary.Distance <= Math.Max(e.Raw.Reach * 2.5, MaxOutOfReachDoorDistance))
             .OrderByDescending(e => IsFocusedEntry(e.Raw, e.Summary, focusedId, focusedPlace))
+            .ThenByDescending(e => e.Summary.InReach)
             .ThenByDescending(e => e.Summary.Acquirable)
+            .ThenBy(e => e.Raw.Kind == "door" && !e.Summary.InReach ? 1 : 0)
             .ThenBy(e => e.Summary.Distance)
             .ThenBy(e => e.Raw.Id, StringComparer.Ordinal)
             .Select(e => IsFocusedEntry(e.Raw, e.Summary, focusedId, focusedPlace) ? e.Summary with { Focused = true } : e.Summary)

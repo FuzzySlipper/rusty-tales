@@ -2079,6 +2079,39 @@ test("#13052 World Interactions include bearing and [x,y] coordinates, Sir sees 
   );
 });
 
+test("#13067 World Interactions trim far out-of-reach doors (>6u) and prioritize in-reach/non-door interactables when crowded", () => {
+  const obs = {
+    screen: "play",
+    clock: { mode: "real_time", superhot: true, elapsedMs: 500 },
+    position: { area: "rust-sector:s1", name: "Sector 1", x: 10, y: 20, yaw: 0, facing: "north", continuous: true },
+    slices: {
+      world_interaction: {
+        candidates: [
+          { id: "far_door_1", name: "Far Door 1", kind: "door", pos: [10, 8, 1], distance: 12.0, in_sight: true, in_reach: false, opened: false },
+          { id: "far_door_2", name: "Far Door 2", kind: "door", pos: [18, 20, 1], distance: 8.5, in_sight: true, in_reach: false, opened: false },
+          { id: "mid_door_1", name: "Mid Door 1", kind: "door", pos: [10, 15, 1], distance: 5.0, in_sight: true, in_reach: false, opened: false },
+          { id: "mid_door_2", name: "Mid Door 2", kind: "door", pos: [15, 20, 1], distance: 5.2, in_sight: true, in_reach: false, opened: false },
+          { id: "mid_door_3", name: "Mid Door 3", kind: "door", pos: [5, 20, 1], distance: 5.4, in_sight: true, in_reach: false, opened: false },
+          { id: "mid_door_4", name: "Mid Door 4", kind: "door", pos: [10, 25, 1], distance: 5.6, in_sight: true, in_reach: false, opened: false },
+          { id: "mid_door_5", name: "Mid Door 5", kind: "door", pos: [14, 24, 1], distance: 5.8, in_sight: true, in_reach: false, opened: false },
+          { id: "console_1", name: "Power Console", kind: "switch", pos: [12, 20, 1], distance: 2.0, in_sight: true, in_reach: true },
+          { id: "crate_1", name: "Supply Crate", kind: "container", pos: [10, 16.5, 1], distance: 3.5, in_sight: true, in_reach: false },
+        ],
+      },
+    },
+  };
+  const pinned = formatPinnedLiveState(obs, null, null)!;
+  assert.doesNotMatch(pinned, /far_door_1/);
+  assert.doesNotMatch(pinned, /far_door_2/);
+  assert.match(pinned, /World Interactions: Power Console\(console_1.*in-reach.*\| Supply Crate\(crate_1/);
+
+  const sirCtx = formatParserRoomContext(obs);
+  assert.doesNotMatch(sirCtx, /far_door_1/);
+  assert.doesNotMatch(sirCtx, /far_door_2/);
+  assert.match(sirCtx, /WORLD_INTERACTIONS:.*console_1:"Power Console"/);
+  assert.match(sirCtx, /WORLD_INTERACTIONS:.*crate_1:"Supply Crate"/);
+});
+
 test("compactShopSlice groups duplicate carried stacks and getCombatActRedirectHint redirects combat move_step", () => {
   const carried: any[] = [];
   for (let i = 1; i <= 3; i++) {

@@ -1767,7 +1767,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     private static bool IsUnseenTacticalMotion(PlayFact fact) =>
         fact is BodyMotionFact { VisibleToParty: false }
         or BodyArrivedFact { VisibleToParty: false }
-        or BodyCancelledFact { VisibleToParty: false };
+        or BodyCancelledFact { VisibleToParty: false }
+        or BodyBlockedFact { VisibleToParty: false };
 
     public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript, bool includeScriptTraces = false)
     {

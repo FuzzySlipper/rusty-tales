@@ -3539,7 +3539,8 @@ internal sealed class GameSession(ModuleLibrary library)
                     or VariableFact
                     or BodyMotionFact { VisibleToParty: false }
                     or BodyArrivedFact { VisibleToParty: false }
-                    or BodyCancelledFact { VisibleToParty: false })))
+                    or BodyCancelledFact { VisibleToParty: false }
+                    or BodyBlockedFact { VisibleToParty: false })))
             {
                 continue;
             }

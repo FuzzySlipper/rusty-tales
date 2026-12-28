@@ -44,7 +44,6 @@ seed 1
   Can't: Brom is busy: Re-form windup until 600 ms.
 > wait 300ms
   Rat steps from [1, 1] to [2, 1] (0-300 ms).
-  Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
   Rat reaches [2, 1] at 300 ms.
 > formation
   Formation Two rows (x to the right, y toward the rear):

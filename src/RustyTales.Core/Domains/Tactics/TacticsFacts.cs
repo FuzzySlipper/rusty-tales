@@ -77,7 +77,7 @@ public sealed record BodyCancelledFact(string Area, string Body, string Name, st
 }
 
 /// <summary>A body that moves on its own couldn't start toward a cell and waits for it.</summary>
-public sealed record BodyBlockedFact(string Area, string Body, string Name, int X, int Y, string Reason, long AtMs) : PlayFact
+public sealed record BodyBlockedFact(string Area, string Body, string Name, int X, int Y, string Reason, long AtMs, bool VisibleToParty = true) : PlayFact
 {
     public override string Kind => "body_blocked";
 

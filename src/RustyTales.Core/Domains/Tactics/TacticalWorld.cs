@@ -434,7 +434,9 @@ internal sealed partial class TacticalWorld
             if (StartStep(body, direction, "step", direction) is string why && body.WaitOrder is null)
             {
                 body.WaitOrder = _state.NextWait++;
-                _context.Emit(new BodyBlockedFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, target.X, target.Y, why.TrimEnd('.'), NowMs));
+                BodyPlacement placement = PlacementOf(body);
+                bool visible = IsMotionVisibleToParty(body, placement, to: new BodyPose(target.X, target.Y, Facings.Name(direction), []));
+                _context.Emit(new BodyBlockedFact(Area.QualifiedId, body.Id, placement.Name, target.X, target.Y, why.TrimEnd('.'), NowMs, visible));
             }
         }
     }
