@@ -96,9 +96,9 @@ seed 1
   guards_defeated is now true.
   In the quiet guardroom you bind your wounds and pray.
   Ada is no longer Winded.
-  Ada loses classic:winded (expired).
+  Ada loses Winded.
   Brom is no longer Winded.
-  Brom loses classic:winded (expired).
+  Brom loses Winded.
   Rest period 1/1 (days); campaign time: 1.01 days.
   Ada recovers 1 hit points.
   Brom recovers 1 hit points.

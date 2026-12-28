@@ -849,4 +849,143 @@ public sealed class UltimaPlaytestPolishTests
             Assert.Equal(q2Prompt, projection2["menuText"]?.GetValue<string>());
         });
     }
+
+    [Fact]
+    public void SystemicFactProse_UsesDisplayNamesByDefaultAndPreservesDiagnosticsWhenVerbose()
+    {
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "sysprose-art",
+            """{ "format": 1, "id": "sysprose-art", "kind": "assets", "version": "0.1.0", "title": "Sys Prose Art", "requires": [], "provenance": "Test fixture." }""");
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "sysprose-rules",
+            """{ "format": 1, "id": "sysprose-rules", "kind": "ruleset", "version": "0.1.0", "title": "Sys Prose Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "currency", "id": "coin", "name": "Coin" },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "stimulus", "id": "fire", "name": "Fire" },
+              { "type": "condition", "id": "oven_lit", "name": "Oven Lit" },
+              {
+                "type": "material",
+                "id": "hearth",
+                "name": "Hearth",
+                "tag": "oven",
+                "catches": [
+                  { "on": "fire", "at_least": 1, "becomes": "oven_lit" }
+                ]
+              },
+              { "type": "item", "id": "flint", "name": "Flint & Tinder", "kind": "trinket", "cost": 1, "currency": "coin", "weight": 0, "tags": ["igniter"] },
+              { "type": "item", "id": "empty_pitcher", "name": "Empty Pitcher", "kind": "trinket", "cost": 1, "currency": "coin", "weight": 0, "tags": ["empty_vessel"] },
+              { "type": "item", "id": "water_flask", "name": "Water Flask", "kind": "trinket", "cost": 1, "currency": "coin", "weight": 0 },
+              {
+                "type": "interaction",
+                "id": "light_oven",
+                "verbs": ["use"],
+                "subject": { "kind": "item", "tags": ["igniter"] },
+                "target": { "kind": "object", "tags": ["oven"], "reach": 1 },
+                "operations": [
+                  { "op": "deliver_stimulus", "stimulus": "fire", "amount": 1, "to": "target" }
+                ]
+              },
+              {
+                "type": "interaction",
+                "id": "fill_flask",
+                "verbs": ["use"],
+                "subject": { "kind": "item", "tags": ["empty_vessel"] },
+                "target": { "kind": "object", "tags": ["well"], "reach": 1 },
+                "text": "Cool water fills the pitcher.",
+                "operations": [
+                  { "op": "transform_item", "to": "subject", "item": "water_flask" }
+                ]
+              }
+            ]
+            """));
+        string campDir = WriteModuleFiles(
+            scratch,
+            "sysprose-camp",
+            """{ "format": 1, "id": "sysprose-camp", "kind": "campaign", "version": "0.1.0", "title": "Sys Prose Camp", "requires": [{ "id": "sysprose-rules", "version": "^0.1.0" }, { "id": "sysprose-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "avatar",
+                "name": "Stranger",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "sysprose-rules:std", "levels": [{ "class": "sysprose-rules:hero", "gain": 20 }], "experience": 0 },
+                "belongings": { "pack": ["sysprose-rules:flint", "sysprose-rules:empty_pitcher", "sysprose-rules:empty_pitcher"] }
+              },
+              {
+                "type": "area",
+                "id": "courtyard",
+                "name": "Courtyard",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "objects": [
+                  { "id": "bake_oven", "name": "Stone Bake Oven", "at": [1, 0], "tags": ["oven"] },
+                  { "id": "town_well", "name": "Town Well", "at": [0, 0], "tags": ["well"] }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Systemic Prose Test",
+                "party": { "min": 1, "max": 1 },
+                "start": { "area": "courtyard", "entry": "start" },
+                "starting_party": ["avatar"]
+              }
+            ]
+            """));
+
+        List<string> containers = new[] { artDir, rulesDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("sysprose-camp", "1").Succeeded);
+            Assert.False(session.VerboseJournal);
+
+            // Default journal: clean display names, no qualified IDs, no place keys, no `(raw N)`, no `[ruleId]`, no `(interaction:...)`.
+            var lit = debug.Play("use flint on stone bake oven");
+            Assert.True(lit.Succeeded, lit.Message);
+            Assert.Contains("Stone Bake Oven receives 1 Fire from Flint & Tinder.", lit.Message, StringComparison.Ordinal);
+            Assert.Contains("Stone Bake Oven gains Oven Lit.", lit.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("sysprose-rules:", lit.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("stash:", lit.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("(raw ", lit.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("[sysprose-rules:light_oven]", lit.Message, StringComparison.Ordinal);
+
+            var filled = debug.Play("use empty_pitcher on town_well");
+            Assert.True(filled.Succeeded, filled.Message);
+            Assert.Contains("Empty Pitcher transforms into Water Flask.", filled.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("water_flask", filled.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("(interaction:fill_flask)", filled.Message, StringComparison.Ordinal);
+
+            // Verbose journal: preserves qualified IDs, raw place keys, `(raw N)`, and `(interaction:...)`.
+            session.SetVerboseJournal(true);
+            var verboseFill = debug.Play("use empty_pitcher on town_well");
+            Assert.True(verboseFill.Succeeded, verboseFill.Message);
+            Assert.Contains("Empty Pitcher transforms into water_flask (interaction:fill_flask).", verboseFill.Message, StringComparison.Ordinal);
+
+            var verboseLight = debug.Play("use flint on stone bake oven");
+            Assert.True(verboseLight.Succeeded, verboseLight.Message);
+            Assert.Contains("sysprose-rules:fire", verboseLight.Message, StringComparison.Ordinal);
+            Assert.Contains("(raw 1)", verboseLight.Message, StringComparison.Ordinal);
+            Assert.Contains("[sysprose-rules:light_oven]", verboseLight.Message, StringComparison.Ordinal);
+        });
+    }
 }

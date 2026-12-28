@@ -85,6 +85,27 @@ public sealed class ResolvedEntity
 public static class StimulusEngine
 {
     /// <summary>Resolves <paramref name="place"/> to its live holder through the registered target providers, or null if absent.</summary>
+    /// <summary>Resolves a human-facing display name for a systemic transformation target ID (item definition name when known).</summary>
+    internal static string? ResolveTransformDisplayName(RuleSet rules, string? transformId, string? defaultModule = null)
+    {
+        if (string.IsNullOrWhiteSpace(transformId))
+        {
+            return null;
+        }
+
+        if (rules.Find(DefinitionTypes.Item, transformId, out _, defaultModule) is Definition item)
+        {
+            return item.Name;
+        }
+
+        if (defaultModule is not null && rules.Find(DefinitionTypes.Item, transformId, out _) is Definition anyItem)
+        {
+            return anyItem.Name;
+        }
+
+        return null;
+    }
+
     public static ResolvedEntity? Resolve(CampaignRunner runner, EntityPlace place, bool allowDice = true) => Resolve(runner, place.Key, allowDice);
 
     /// <summary>Resolves any canonical opaque <paramref name="placeKey"/> through its registered <see cref="IWorldTargetProvider"/>, or null if absent.</summary>
@@ -390,12 +411,27 @@ public static class StimulusEngine
         {
             foreach (ActiveCondition old in evicted)
             {
-                facts.Add(new ConditionTransitionFact(place.Key, holder.Name, old.Condition.QualifiedId, condition.QualifiedId, null, reason));
+                facts.Add(new ConditionTransitionFact(
+                    place.Key,
+                    holder.Name,
+                    old.Condition.QualifiedId,
+                    condition.QualifiedId,
+                    null,
+                    reason,
+                    FromConditionName: old.Condition.Name,
+                    ToConditionName: condition.Name));
             }
         }
         else
         {
-            facts.Add(new ConditionTransitionFact(place.Key, holder.Name, null, condition.QualifiedId, null, reason));
+            facts.Add(new ConditionTransitionFact(
+                place.Key,
+                holder.Name,
+                null,
+                condition.QualifiedId,
+                null,
+                reason,
+                ToConditionName: condition.Name));
         }
 
         return true;
@@ -419,7 +455,14 @@ public static class StimulusEngine
 
         holder.CommitConditions?.Invoke(holder.Conditions);
         Reindex(runner, index, holder);
-        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, condition.QualifiedId, null, null, reason));
+        facts.Add(new ConditionTransitionFact(
+            place.Key,
+            holder.Name,
+            condition.QualifiedId,
+            null,
+            null,
+            reason,
+            FromConditionName: condition.Name));
         if (holder.Character is Character character)
         {
             runner.NoteFalls([character], dice ?? new DiceRoller(DeterministicRandom.Shared, runner.State.Seed, "tales.systemic.remove"), facts);
@@ -539,7 +582,16 @@ public static class StimulusEngine
             null,
             src => holder.Conditions.TryGetValues(src, out IReadOnlyDictionary<string, decimal> vals) ? vals : null);
 
-        facts.Add(new StimulusDeliveredFact(stimulus.QualifiedId, rawAmount, effective, targetPlace.Key, holder.Name, sourcePlace?.Key));
+        string? sourceName = sourcePlace is not null ? Resolve(runner, sourcePlace, allowDice: false)?.Name : null;
+        facts.Add(new StimulusDeliveredFact(
+            stimulus.QualifiedId,
+            rawAmount,
+            effective,
+            targetPlace.Key,
+            holder.Name,
+            sourcePlace?.Key,
+            stimulus.Name,
+            sourceName));
         if (effective <= 0m)
         {
             // Even when this holder is immune (effective == 0), independent boundary recipients
@@ -575,7 +627,15 @@ public static class StimulusEngine
             {
                 transformed = true;
                 index.Remove(targetPlace);
-                facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, active.Condition.QualifiedId, null, trId, $"stimulus:{stimulus.Id}"));
+                facts.Add(new ConditionTransitionFact(
+                    targetPlace.Key,
+                    holder.Name,
+                    active.Condition.QualifiedId,
+                    null,
+                    trId,
+                    $"stimulus:{stimulus.Id}",
+                    FromConditionName: active.Condition.Name,
+                    TransformedToName: ResolveTransformDisplayName(rules, trId, active.Condition.Module)));
                 break;
             }
 
@@ -587,11 +647,26 @@ public static class StimulusEngine
                 long? iv = SystemicDefinitions.EmitIntervalMsOf(replacement);
                 long? nextEmit = iv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(replacement).Count > 0 ? checked(nowMs + ivMs) : null;
                 holder.Conditions.Apply(replacement, exp, null, nextEmit, replaceExpiry: true);
-                facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, active.Condition.QualifiedId, replacement.QualifiedId, null, $"stimulus:{stimulus.Id}"));
+                facts.Add(new ConditionTransitionFact(
+                    targetPlace.Key,
+                    holder.Name,
+                    active.Condition.QualifiedId,
+                    replacement.QualifiedId,
+                    null,
+                    $"stimulus:{stimulus.Id}",
+                    FromConditionName: active.Condition.Name,
+                    ToConditionName: replacement.Name));
             }
             else
             {
-                facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, active.Condition.QualifiedId, null, null, $"stimulus:{stimulus.Id}"));
+                facts.Add(new ConditionTransitionFact(
+                    targetPlace.Key,
+                    holder.Name,
+                    active.Condition.QualifiedId,
+                    null,
+                    null,
+                    $"stimulus:{stimulus.Id}",
+                    FromConditionName: active.Condition.Name));
             }
 
             holder.CommitConditions?.Invoke(holder.Conditions);
@@ -638,7 +713,17 @@ public static class StimulusEngine
                         {
                             transformed = true;
                             index.Remove(targetPlace);
-                            facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, accCond.QualifiedId, null, trId, $"accumulate:{stimulus.Id}", nextVal, targetThreshold));
+                            facts.Add(new ConditionTransitionFact(
+                                targetPlace.Key,
+                                holder.Name,
+                                accCond.QualifiedId,
+                                null,
+                                trId,
+                                $"accumulate:{stimulus.Id}",
+                                nextVal,
+                                targetThreshold,
+                                FromConditionName: accCond.Name,
+                                TransformedToName: ResolveTransformDisplayName(rules, trId, mat.Module)));
                             break;
                         }
 
@@ -650,11 +735,30 @@ public static class StimulusEngine
                             long? iv = SystemicDefinitions.EmitIntervalMsOf(finCond);
                             long? nextEmit = iv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(finCond).Count > 0 ? checked(nowMs + ivMs) : null;
                             holder.Conditions.Apply(finCond, exp, caught.Values, nextEmit, replaceExpiry: true);
-                            facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, accCond.QualifiedId, finCond.QualifiedId, null, $"accumulate:{stimulus.Id}", nextVal, targetThreshold));
+                            facts.Add(new ConditionTransitionFact(
+                                targetPlace.Key,
+                                holder.Name,
+                                accCond.QualifiedId,
+                                finCond.QualifiedId,
+                                null,
+                                $"accumulate:{stimulus.Id}",
+                                nextVal,
+                                targetThreshold,
+                                FromConditionName: accCond.Name,
+                                ToConditionName: finCond.Name));
                         }
                         else
                         {
-                            facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, accCond.QualifiedId, null, null, $"accumulate:{stimulus.Id}", nextVal, targetThreshold));
+                            facts.Add(new ConditionTransitionFact(
+                                targetPlace.Key,
+                                holder.Name,
+                                accCond.QualifiedId,
+                                null,
+                                null,
+                                $"accumulate:{stimulus.Id}",
+                                nextVal,
+                                targetThreshold,
+                                FromConditionName: accCond.Name));
                         }
                     }
                     else
@@ -664,7 +768,16 @@ public static class StimulusEngine
                             : new Dictionary<string, decimal>(StringComparer.Ordinal);
                         updatedVals[caught.AccumulateValueKey] = nextVal;
                         holder.Conditions.Apply(accCond, values: updatedVals);
-                        facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, null, accCond.QualifiedId, null, $"accumulate:{stimulus.Id}", nextVal, targetThreshold));
+                        facts.Add(new ConditionTransitionFact(
+                            targetPlace.Key,
+                            holder.Name,
+                            null,
+                            accCond.QualifiedId,
+                            null,
+                            $"accumulate:{stimulus.Id}",
+                            nextVal,
+                            targetThreshold,
+                            ToConditionName: accCond.Name));
                     }
 
                     holder.CommitConditions?.Invoke(holder.Conditions);
@@ -681,7 +794,14 @@ public static class StimulusEngine
                     {
                         transformed = true;
                         index.Remove(targetPlace);
-                        facts.Add(new ConditionTransitionFact(targetPlace.Key, holder.Name, null, null, immediateTrId, $"material:{mat.Id}"));
+                        facts.Add(new ConditionTransitionFact(
+                            targetPlace.Key,
+                            holder.Name,
+                            null,
+                            null,
+                            immediateTrId,
+                            $"material:{mat.Id}",
+                            TransformedToName: ResolveTransformDisplayName(rules, immediateTrId, mat.Module)));
                         break;
                     }
                 }
@@ -956,7 +1076,15 @@ public static class StimulusEngine
                     if (onExpire?.TransformTo is string trId && holder.TransformInto?.Invoke(trId) == true)
                     {
                         transformed = true;
-                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, null, trId, "expired"));
+                        facts.Add(new ConditionTransitionFact(
+                            place.Key,
+                            holder.Name,
+                            entry.Condition.QualifiedId,
+                            null,
+                            trId,
+                            "expired",
+                            FromConditionName: entry.Condition.Name,
+                            TransformedToName: ResolveTransformDisplayName(rules, trId, entry.Condition.Module)));
                         break;
                     }
 
@@ -968,11 +1096,26 @@ public static class StimulusEngine
                         long? nextIv = SystemicDefinitions.EmitIntervalMsOf(nextCond);
                         long? nextEm = nextIv is long ivMs && ivMs > 0 && SystemicDefinitions.EmitsOf(nextCond).Count > 0 ? checked(dueGame + ivMs) : null;
                         holder.Conditions.Apply(nextCond, nextExp, null, nextEm, replaceExpiry: true);
-                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, nextCond.QualifiedId, null, "expired"));
+                        facts.Add(new ConditionTransitionFact(
+                            place.Key,
+                            holder.Name,
+                            entry.Condition.QualifiedId,
+                            nextCond.QualifiedId,
+                            null,
+                            "expired",
+                            FromConditionName: entry.Condition.Name,
+                            ToConditionName: nextCond.Name));
                     }
                     else
                     {
-                        facts.Add(new ConditionTransitionFact(place.Key, holder.Name, entry.Condition.QualifiedId, null, null, "expired"));
+                        facts.Add(new ConditionTransitionFact(
+                            place.Key,
+                            holder.Name,
+                            entry.Condition.QualifiedId,
+                            null,
+                            null,
+                            "expired",
+                            FromConditionName: entry.Condition.Name));
                     }
                 }
             }

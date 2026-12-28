@@ -118,8 +118,10 @@ public sealed class AreaAwareStimulusAndPlaceTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Equipped torch has a character-ID worn place, identical spare torch is in pack.
-        string litOut = string.Join("\n", runner.Execute("ignite-worn-torch", DeterministicRandom.Shared).Select(f => f.Describe()));
-        Assert.Contains("Pitch Torch gains uw-rules:lit", litOut, StringComparison.Ordinal);
+        var litFacts = runner.Execute("ignite-worn-torch", DeterministicRandom.Shared);
+        Assert.Contains(litFacts.OfType<RustyTales.Core.Domains.Systemic.ConditionTransitionFact>(), f => f.HolderName == "Pitch Torch" && f.ToCondition == "uw-rules:lit");
+        string litOut = string.Join("\n", litFacts.Select(f => f.Describe()));
+        Assert.Contains("Pitch Torch gains Lit.", litOut, StringComparison.Ordinal);
 
         string probeOut = string.Join("\n", runner.Execute("probe-torches", DeterministicRandom.Shared).Select(f => f.Describe()));
         Assert.True(probeOut.Contains($"worn_place=worn:{runner.State.Party[0].Id}:light:0|worn_conds=uw-rules:lit|pack_conds=|verbs=douse", StringComparison.Ordinal), probeOut);

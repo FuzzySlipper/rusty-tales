@@ -2089,7 +2089,14 @@ public static class InteractionEngine
                     if (StimulusEngine.Resolve(runner, rec) is ResolvedEntity holder && holder.TransformInto?.Invoke(nextId) == true)
                     {
                         index.Remove(rec);
-                        facts.Add(new ConditionTransitionFact(rec.Key, holder.Name, null, null, nextId, $"interaction:{owner.Id}"));
+                        facts.Add(new ConditionTransitionFact(
+                            rec.Key,
+                            holder.Name,
+                            null,
+                            null,
+                            nextId,
+                            $"interaction:{owner.Id}",
+                            TransformedToName: StimulusEngine.ResolveTransformDisplayName(runner.Rules, nextId, owner.Module)));
                     }
                 }
 
@@ -2246,7 +2253,14 @@ public static class InteractionEngine
                     if (remaining == 0 && emptyTransformTo is not null && holder.TransformInto?.Invoke(emptyTransformTo) == true)
                     {
                         index.Remove(rec);
-                        facts.Add(new ConditionTransitionFact(rec.Key, holder.Name, null, null, emptyTransformTo, $"spend_charge:{owner.Id}"));
+                        facts.Add(new ConditionTransitionFact(
+                            rec.Key,
+                            holder.Name,
+                            null,
+                            null,
+                            emptyTransformTo,
+                            $"spend_charge:{owner.Id}",
+                            TransformedToName: StimulusEngine.ResolveTransformDisplayName(runner.Rules, emptyTransformTo, owner.Module)));
                     }
                     else if (remaining == 0 && consumeWhenEmpty)
                     {

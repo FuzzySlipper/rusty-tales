@@ -3391,6 +3391,9 @@ internal sealed class GameSession(ModuleLibrary library)
                 MenuFact menu => menu.Text,
                 PromptFact promptFact => promptFact.Text,
                 RustyTales.Sdk.Scripts.ScriptRefusedFact scriptRefused when !VerboseJournal => $"Can't: {scriptRefused.Reason}",
+                RustyTales.Core.Domains.Systemic.StimulusDeliveredFact stim when VerboseJournal => stim.DescribeVerbose(),
+                RustyTales.Core.Domains.Systemic.ConditionTransitionFact transition when VerboseJournal => transition.DescribeVerbose(),
+                RustyTales.Core.Domains.Systemic.InteractionRuleFact ruleFact when VerboseJournal => ruleFact.DescribeVerbose(),
                 _ => fact.Describe(),
             });
         }
