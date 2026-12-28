@@ -1117,6 +1117,101 @@ public sealed class PlaytestAndTacticsFixesWaveTests
         BodyBlockedFact hiddenBlocked = Assert.IsType<BodyBlockedFact>(rawFacts.First(f => f is BodyBlockedFact { Body: "blocked_patrol" }));
         Assert.False(hiddenBlocked.VisibleToParty);
         Assert.Equal((4, 0), (hiddenBlocked.X, hiddenBlocked.Y));
+
+        // R13066-1: Open corridor with sight_radius=3, visible blocker at [3,0], hidden patroller at [4,0] routing to [3,0].
+        // Even though the attempted destination [3,0] is visible, the patroller itself never left [4,0] (outside sight),
+        // so player-facing output MUST NOT reveal `Hidden Patroller waits for [3, 0]`.
+        string openCampDir = WriteModuleFiles(
+            scratch,
+            "blk-open-camp",
+            """{ "format": 1, "id": "blk-open-camp", "kind": "campaign", "version": "0.1.0", "title": "Blk Open Camp", "requires": [{ "id": "blk-rules", "version": "^0.1.0" }, { "id": "blk-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "blk-rules:std", "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "corridor",
+                "name": "Open Corridor",
+                "sight_radius": 3,
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "+--+--+--+--+--+--+",
+                  "|                 |",
+                  "+--+--+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "corridor",
+                "area": "corridor",
+                "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "blk-rules:hero_body", "party": true },
+                  {
+                    "id": "visible_blocker",
+                    "body": "blk-rules:large_guard",
+                    "name": "Visible Guard",
+                    "members": [{ "id": "vb1", "character": "blk-rules:guard" }],
+                    "at": [3, 0],
+                    "facing": "west"
+                  },
+                  {
+                    "id": "hidden_patrol",
+                    "body": "blk-rules:large_guard",
+                    "name": "Hidden Patroller",
+                    "members": [{ "id": "hp1", "character": "blk-rules:guard" }],
+                    "at": [4, 0],
+                    "facing": "west",
+                    "route": [[4, 0], [3, 0]]
+                  }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Visible Target Hidden Mover Test",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "corridor", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+
+        List<string> openContainers = new[] { artDir, rulesDir, openCampDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => openContainers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("blk-open-camp", "1").Succeeded);
+
+            var waited = debug.Play("wait 400ms");
+            Assert.True(waited.Succeeded, waited.Message);
+            Assert.DoesNotContain("Hidden Patroller", waited.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("waits for", waited.Message, StringComparison.Ordinal);
+        });
+
+        ModuleSet openSet = LoadValid(openCampDir, scratch.Root);
+        RuleSet openRules = openSet.Rules!;
+        Definition openCampaign = openRules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState openState = CampaignRunner.NewState(openRules, openCampaign, CampaignRunner.StartingParty(openRules, openCampaign)!, seed: 1);
+        CampaignRunner openRunner = new(openRules, openState);
+        openRunner.Begin(DeterministicRandom.Shared);
+        List<PlayFact> openRawFacts = openRunner.Advance(400, DeterministicRandom.Shared);
+        BodyBlockedFact openHiddenBlocked = Assert.IsType<BodyBlockedFact>(openRawFacts.First(f => f is BodyBlockedFact { Body: "hidden_patrol" }));
+        Assert.False(openHiddenBlocked.VisibleToParty);
+        Assert.Equal((3, 0), (openHiddenBlocked.X, openHiddenBlocked.Y));
     }
 
     [Fact]
@@ -1261,14 +1356,15 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "continuous": {
                   "walk_speed": 4,
                   "strafe_speed": 4,
+                  "step_distance": 2.0,
                   "body_radius": 0.25,
                   "body_height": 1.7,
                   "eye_height": 1.5,
                   "geometry": {
                     "floor_z": 0.0,
                     "boxes": [
-                      { "min": [1.3, 1.35, 0.0], "max": [1.6, 1.65, 1.0] },
-                      { "min": [3.5, 0.0, 0.0], "max": [3.8, 3.0, 2.0] }
+                      { "min": [2.0, 1.35, 0.0], "max": [2.3, 1.65, 1.0] },
+                      { "min": [5.5, -2.0, 0.0], "max": [5.8, 6.0, 2.0] }
                     ]
                   }
                 },
@@ -1280,7 +1376,8 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "area": "courtyard",
                 "bodies": [
                   { "id": "party", "body": "obs-rules:hero_body", "party": true },
-                  { "id": "scout_mira", "body": "obs-rules:ally_body", "name": "Scout Mira", "members": [{ "id": "m1", "character": "obs-rules:ally" }], "at": [3, 1], "pos": [3.5, 1.5, 0.0], "facing": "west" }
+                  { "id": "hidden_bystander", "body": "obs-rules:ally_body", "name": "Hidden Bystander", "members": [{ "id": "b1", "character": "obs-rules:ally" }], "at": [6, 1], "pos": [6.0, 1.5, 0.0], "facing": "west" },
+                  { "id": "scout_mira", "body": "obs-rules:ally_body", "name": "Scout Mira", "members": [{ "id": "m1", "character": "obs-rules:ally" }], "at": [5, 1], "pos": [5.4, 2.4, 0.0], "facing": "west" }
                 ]
               },
               {
@@ -1306,22 +1403,34 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             CampaignRunner runner = new(rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
             runner.Begin(DeterministicRandom.Shared);
 
-            // 1. Small barrel box at [1.3..1.6, 1.35..1.65] directly ahead of [1.0, 1.5]:
-            //    `east` sidesteps around the small obstacle and advances east instead of refusing.
+            // 1. Mid-stride small barrel box at [2.0..2.3, 1.35..1.65] ~1.0u ahead of [1.0, 1.5] with step_distance=2.0:
+            //    `east` sidesteps past the barrel WITHOUT restarting a second full 2.0u stride (R13067-2).
             ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
             IReadOnlyList<PlayFact> eastFacts = runner.Execute("east", DeterministicRandom.Shared);
             Assert.Empty(eastFacts.OfType<RefusedFact>());
-            Assert.True(pose.X > 1.45, $"Expected cardinal `east` to slide past small barrel, ended at [{pose.X:F2}, {pose.Y:F2}]");
+            Assert.True(pose.X > 2.35, $"Expected cardinal `east` to slide past mid-stride barrel, ended at [{pose.X:F2}, {pose.Y:F2}]");
+            Assert.True(pose.X <= 3.15, $"Expected sidestep not to overshoot 2.0u stride from x=1.0, ended at x={pose.X:F2}");
 
-            // 2. Pressed up against the full-width wall at x=3.5 with Scout Mira right in front:
-            //    cannot sidestep past the solid wall, and the refusal names the blocking body and suggests goto/sidestep.
-            pose.X = 3.22;
+            // 2. Wall refusal with a bystander behind the solid wall (x=6.0 behind wall at x=5.5, R13067-1):
+            //    keeps generic terrain refusal and NEVER leaks Hidden Bystander's name or coordinates through the wall.
+            pose.X = 5.22;
             pose.Y = 1.5;
             pose.Yaw = 90;
-            IReadOnlyList<PlayFact> blockedFacts = runner.Execute("east", DeterministicRandom.Shared);
-            RefusedFact refused = Assert.Single(blockedFacts.OfType<RefusedFact>());
-            Assert.Contains("Scout Mira", refused.Reason, StringComparison.Ordinal);
-            Assert.Contains("goto", refused.Reason, StringComparison.OrdinalIgnoreCase);
+            IReadOnlyList<PlayFact> wallBlocked = runner.Execute("east", DeterministicRandom.Shared);
+            RefusedFact wallRefused = Assert.Single(wallBlocked.OfType<RefusedFact>());
+            Assert.Contains("terrain or obstacle", wallRefused.Reason, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Hidden Bystander", wallRefused.Reason, StringComparison.Ordinal);
+            Assert.DoesNotContain("6.0", wallRefused.Reason, StringComparison.Ordinal);
+
+            // 3. Unobstructed companion standing directly in front of the player at [5.4, 2.4] (before wall at x=5.5):
+            //    refusal names Scout Mira and suggests `goto`/sidestep (R13067-1).
+            pose.X = 5.22;
+            pose.Y = 2.4;
+            pose.Yaw = 90;
+            IReadOnlyList<PlayFact> bodyBlocked = runner.Execute("east", DeterministicRandom.Shared);
+            RefusedFact bodyRefused = Assert.Single(bodyBlocked.OfType<RefusedFact>());
+            Assert.Contains("Scout Mira", bodyRefused.Reason, StringComparison.Ordinal);
+            Assert.Contains("goto", bodyRefused.Reason, StringComparison.OrdinalIgnoreCase);
         });
     }
 

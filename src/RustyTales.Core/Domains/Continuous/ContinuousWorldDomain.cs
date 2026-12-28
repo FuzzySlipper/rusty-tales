@@ -2203,7 +2203,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             if (stepMoved < 1e-4 && !doorRefused && !triedSidestep)
             {
                 triedSidestep = true;
-                if (TrySidestepAroundObstacle(runner, pose, config, forward, strafe, stride, stepSeconds, dice, facts))
+                if (TrySidestepAroundObstacle(runner, pose, config, startX, startY, forward, strafe, stride, stepSeconds, dice, facts))
                 {
                     if (runner.State.Area != startArea || runner.State.Ended || runner.IsAwaitingInput())
                     {
@@ -2251,9 +2251,11 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         CampaignRunner runner,
         ContinuousPoseState pose,
         ContinuousAreaConfig config,
+        double commandStartX,
+        double commandStartY,
         double forward,
         double strafe,
-        double stride,
+        double totalStride,
         double stepSeconds,
         DiceRoller dice,
         List<PlayFact> facts)
@@ -2276,6 +2278,14 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double moveY = rawMoveY / mag;
         double rightX = -moveY;
         double rightY = moveX;
+
+        // Budget only the remaining forward displacement from the original command start (R13067-2).
+        double forwardAlready = ((pose.X - commandStartX) * moveX) + ((pose.Y - commandStartY) * moveY);
+        double remainingStride = totalStride - Math.Max(0.0, forwardAlready);
+        if (remainingStride < 0.15)
+        {
+            return false;
+        }
 
         Definition area = runner.State.Area;
         if (area.Json.TryGetProperty("map", out JsonElement mapEl) && mapEl.ValueKind == JsonValueKind.Array)
@@ -2313,7 +2323,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double waistZ = pose.Z + config.BodyCenterHeight;
         double shinZ = pose.Z + Math.Min(0.25, config.BodyCenterHeight * 0.5);
         double lat = Math.Clamp((config.BodyRadius * 2.0) + 0.20, 0.55, 0.85);
-        double clearForward = Math.Clamp(stride * 0.75, 0.55, 1.10);
+        double clearForward = Math.Clamp(remainingStride * 0.75, 0.55, 1.10);
 
         bool SegmentClear(double ax, double ay, double bx, double by)
         {
@@ -2357,8 +2367,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             return false;
         }
 
-        double startX = pose.X;
-        double startY = pose.Y;
+        double stallX = pose.X;
+        double stallY = pose.Y;
         double latForward = (-moveY * chosenSide * Math.Sin(yawRad)) + (moveX * chosenSide * (-Math.Cos(yawRad)));
         double latStrafe = (-moveY * chosenSide * Math.Cos(yawRad)) + (moveX * chosenSide * Math.Sin(yawRad));
         double latSpeed = Math.Max(0.25, config.StrafeSpeed);
@@ -2373,7 +2383,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 return true;
             }
 
-            double latMoved = ((pose.X - startX) * (rightX * chosenSide)) + ((pose.Y - startY) * (rightY * chosenSide));
+            double latMoved = ((pose.X - stallX) * (rightX * chosenSide)) + ((pose.Y - stallY) * (rightY * chosenSide));
             if (latMoved >= lat - 0.05)
             {
                 break;
@@ -2381,12 +2391,16 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         double fwdSpeed = Math.Max(0.25, config.WalkSpeed);
-        int fwdSteps = Math.Clamp((int)Math.Ceiling((stride / fwdSpeed) / stepSeconds), 1, 24);
+        double fwdTotalSeconds = Math.Clamp(remainingStride / fwdSpeed, 0.02, 4.0);
+        int fwdSteps = Math.Max(1, (int)Math.Ceiling(fwdTotalSeconds / stepSeconds));
         for (int s = 0; s < fwdSteps; s++)
         {
             double preX = pose.X;
             double preY = pose.Y;
-            if (!StepOnce(runner, forward, strafe, 0, 0, 0, false, false, stepSeconds, dice, facts, emitMovedFact: false)
+            double dt = s == fwdSteps - 1
+                ? Math.Max(0.01, fwdTotalSeconds - (s * stepSeconds))
+                : stepSeconds;
+            if (!StepOnce(runner, forward, strafe, 0, 0, 0, false, false, dt, dice, facts, emitMovedFact: false)
                 || runner.State.Area != area
                 || runner.State.Ended
                 || runner.IsAwaitingInput())
@@ -2394,21 +2408,22 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 return true;
             }
 
-            double fwdProgress = ((pose.X - startX) * moveX) + ((pose.Y - startY) * moveY);
+            double totalFwdFromCommandStart = ((pose.X - commandStartX) * moveX) + ((pose.Y - commandStartY) * moveY);
             double deltaStep = Math.Sqrt(((pose.X - preX) * (pose.X - preX)) + ((pose.Y - preY) * (pose.Y - preY)));
-            if (fwdProgress >= stride - 0.05 || deltaStep < 1e-4)
+            if (totalFwdFromCommandStart >= totalStride - 0.02 || deltaStep < 1e-4)
             {
                 break;
             }
         }
 
-        double totalForward = ((pose.X - startX) * moveX) + ((pose.Y - startY) * moveY);
-        return totalForward >= Math.Min(0.15, stride * 0.25);
+        double forwardGained = ((pose.X - stallX) * moveX) + ((pose.Y - stallY) * moveY);
+        return forwardGained >= Math.Min(0.15, remainingStride * 0.25);
     }
 
     /// <summary>
-    /// Identifies a nearby tactical body (companion, NPC, or foe) or world prop immediately ahead
-    /// along the commanded direction so directional refusals name the blocker and suggest <c>goto</c>/sidestep (#13067).
+    /// Identifies an unobstructed nearby tactical body (companion, NPC, or foe) or world prop immediately
+    /// ahead along the commanded direction so directional refusals name the blocker and suggest
+    /// <c>goto</c>/sidestep without leaking bystanders behind intervening solid walls (#13067, R13067-1).
     /// </summary>
     private static string? DescribeBlockingEntityAhead(
         CampaignRunner runner,
@@ -2429,8 +2444,58 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double moveX = rawMoveX / mag;
         double moveY = rawMoveY / mag;
         Definition area = runner.State.Area;
+        ISpatialSession? session = runner.SpatialBackend is not null
+            ? runner.Continuous.SyncPlaceCollision(area, out _)
+            : null;
+        double waistZ = pose.Z + config.BodyCenterHeight;
 
-        // 1. Check active tactical bodies (including friendly physical companions and NPCs/enemies).
+        // If a solid map wall edge stands immediately ahead of the party, the move was stopped by that wall,
+        // not by a body or prop beyond it.
+        if (area.Json.TryGetProperty("map", out JsonElement mapEl) && mapEl.ValueKind == JsonValueKind.Array)
+        {
+            Facing dir = Math.Abs(moveX) >= Math.Abs(moveY)
+                ? (moveX >= 0 ? Facing.East : Facing.West)
+                : (moveY >= 0 ? Facing.South : Facing.North);
+            AreaMap map = runner.Grid.Map(area);
+            int cx = Math.Clamp((int)Math.Floor(pose.X), 0, Math.Max(0, map.Width - 1));
+            int cy = Math.Clamp((int)Math.Floor(pose.Y), 0, Math.Max(0, map.Height - 1));
+            double distToEdge = dir switch
+            {
+                Facing.East => (cx + 1.0) - pose.X,
+                Facing.West => pose.X - cx,
+                Facing.South => (cy + 1.0) - pose.Y,
+                _ => pose.Y - cy,
+            };
+            if (distToEdge <= config.BodyRadius + 0.35 && map.ContainsEdge(cx, cy, dir))
+            {
+                AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
+                Edge raw = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
+                string edgeKey = runner.State.EdgeKey(area, canonical);
+                bool edgeBlocked = raw == Edge.Wall
+                    || (raw == Edge.Secret && !runner.State.FoundSecrets.Contains(edgeKey))
+                    || ((raw == Edge.Door || raw == Edge.Secret) && !runner.State.OpenedDoors.Contains(edgeKey));
+                if (edgeBlocked)
+                {
+                    return null;
+                }
+            }
+        }
+
+        // Measure distance to the solid obstacle immediately ahead along the movement ray so we never
+        // blame a bystander standing behind an intervening wall.
+        double? solidHitDist = null;
+        if (session is not null)
+        {
+            SpatialSegmentHit forwardHit = session.CastSegment(
+                new SpatialVec3(pose.X, waistZ, pose.Y),
+                new SpatialVec3(pose.X + (moveX * 2.0), waistZ, pose.Y + (moveY * 2.0)));
+            if (forwardHit.Hit)
+            {
+                solidHitDist = forwardHit.Distance;
+            }
+        }
+
+        // 1. Check active unobstructed tactical bodies (companions, NPCs, enemies) directly ahead.
         if (Tactics.TacticsDomain.StateOf(runner.State.Domains).Areas.TryGetValue(area.QualifiedId, out SortedDictionary<string, Tactics.TacticalBody>? bodies)
             && Tactics.TacticsArea.Find(runner.Rules, area.QualifiedId) is Tactics.TacticsArea setup)
         {
@@ -2451,13 +2516,33 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 double dy = by - pose.Y;
                 double along = (dx * moveX) + (dy * moveY);
                 double lateral = Math.Abs((-dx * moveY) + (dy * moveX));
-                double maxAlong = config.BodyRadius + Math.Max(0.3, placement.Radius) + 0.65;
-                double maxLateral = config.BodyRadius + Math.Max(0.3, placement.Radius) + 0.35;
-                if (along > 0.05 && along <= maxAlong && lateral <= maxLateral && along < bestDist)
+                double bodyRadius = Math.Max(0.3, placement.Radius);
+                double maxAlong = config.BodyRadius + bodyRadius + 0.35;
+                double maxLateral = config.BodyRadius + bodyRadius + 0.05;
+                if (along <= 0.05 || along > maxAlong || lateral > maxLateral || along >= bestDist)
                 {
-                    bestDist = along;
-                    bestBody = $"Blocked by {placement.Name} ({body.Id}) at [{bx:F1}, {by:F1}]. Try 'goto <x> <y>' or stepping sideways around them.";
+                    continue;
                 }
+
+                // Never blame a bystander behind or on the far side of an intervening solid wall (R13067-1).
+                if (solidHitDist is double wallDist && wallDist < along)
+                {
+                    continue;
+                }
+
+                if (session is not null)
+                {
+                    SpatialSegmentHit toBodyHit = session.CastSegment(
+                        new SpatialVec3(pose.X, waistZ, pose.Y),
+                        new SpatialVec3(bx, waistZ, by));
+                    if (toBodyHit.Hit)
+                    {
+                        continue;
+                    }
+                }
+
+                bestDist = along;
+                bestBody = $"Blocked by {placement.Name} ({body.Id}) at [{bx:F1}, {by:F1}]. Try 'goto <x> <y>' or stepping sideways around them.";
             }
 
             if (bestBody is not null)
@@ -2466,13 +2551,13 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             }
         }
 
-        // 2. Check nearby non-door world interactables / props directly ahead.
+        // 2. Check nearby in-sight non-door world interactables / props directly ahead (not occluded by a closer wall).
         WorldInteraction.Evaluation eval = WorldInteraction.Evaluate(runner);
         string? bestProp = null;
         double bestPropDist = double.MaxValue;
         foreach (WorldTargetSummary candidate in eval.Candidates)
         {
-            if (candidate.Kind == "door" || candidate.Distance > 1.8)
+            if (candidate.Kind == "door" || !candidate.InSight || candidate.Distance > 1.8)
             {
                 continue;
             }
@@ -2481,11 +2566,19 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double dy = candidate.Y - pose.Y;
             double along = (dx * moveX) + (dy * moveY);
             double lateral = Math.Abs((-dx * moveY) + (dy * moveX));
-            if (along > 0.05 && along <= 1.6 && lateral <= 0.75 && along < bestPropDist)
+            double maxPropLateral = Math.Max(0.45, config.BodyRadius + 0.30);
+            if (along <= 0.05 || along > 1.6 || lateral > maxPropLateral || along >= bestPropDist)
             {
-                bestPropDist = along;
-                bestProp = $"Blocked by {candidate.Name} ({candidate.Id}) at [{candidate.X:F1}, {candidate.Y:F1}]. Try 'goto <x> <y>' or stepping sideways around it.";
+                continue;
             }
+
+            if (solidHitDist is double hitDist && hitDist + 0.45 < along)
+            {
+                continue;
+            }
+
+            bestPropDist = along;
+            bestProp = $"Blocked by {candidate.Name} ({candidate.Id}) at [{candidate.X:F1}, {candidate.Y:F1}]. Try 'goto <x> <y>' or stepping sideways around it.";
         }
 
         return bestProp;

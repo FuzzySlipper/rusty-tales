@@ -435,7 +435,7 @@ internal sealed partial class TacticalWorld
             {
                 body.WaitOrder = _state.NextWait++;
                 BodyPlacement placement = PlacementOf(body);
-                bool visible = IsMotionVisibleToParty(body, placement, to: new BodyPose(target.X, target.Y, Facings.Name(direction), []));
+                bool visible = IsMotionVisibleToParty(body, placement);
                 _context.Emit(new BodyBlockedFact(Area.QualifiedId, body.Id, placement.Name, target.X, target.Y, why.TrimEnd('.'), NowMs, visible));
             }
         }

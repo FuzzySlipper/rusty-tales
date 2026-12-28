@@ -1181,7 +1181,7 @@ internal sealed partial class TacticalWorld
                 body.Stuck = true;
                 int targetX = (int)Math.Floor(targetPoint.X);
                 int targetY = (int)Math.Floor(targetPoint.Y);
-                bool visible = IsMotionVisibleToParty(body, placement, to: new BodyPose(targetX, targetY, Facings.Name(body.Facing), []));
+                bool visible = IsMotionVisibleToParty(body, placement);
                 _context.Emit(new BodyBlockedFact(
                     Area.QualifiedId,
                     body.Id,
