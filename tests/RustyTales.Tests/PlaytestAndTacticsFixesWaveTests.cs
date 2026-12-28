@@ -1364,10 +1364,16 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                     "floor_z": 0.0,
                     "boxes": [
                       { "min": [2.0, 1.35, 0.0], "max": [2.3, 1.65, 1.0] },
-                      { "min": [5.5, -2.0, 0.0], "max": [5.8, 6.0, 2.0] }
+                      { "min": [5.5, -2.0, 0.0], "max": [5.8, 2.8, 2.0] },
+                      { "min": [1.0, 6.7, 0.0], "max": [3.5, 7.0, 2.0] },
+                      { "min": [1.0, 8.0, 0.0], "max": [3.5, 8.3, 2.0] },
+                      { "min": [2.0, 7.0, 0.0], "max": [2.5, 8.0, 1.2] }
                     ]
                   }
                 },
+                "interactables": [
+                  { "id": "supply_crate", "name": "Supply Crate", "kind": "container", "pos": [2.25, 7.5, 1.25], "reach": 2.0 }
+                ],
                 "entries": { "start": { "at": [1, 1], "pos": [1.0, 1.5, 0.0], "facing": "east", "yaw": 90 } }
               },
               {
@@ -1377,7 +1383,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "bodies": [
                   { "id": "party", "body": "obs-rules:hero_body", "party": true },
                   { "id": "hidden_bystander", "body": "obs-rules:ally_body", "name": "Hidden Bystander", "members": [{ "id": "b1", "character": "obs-rules:ally" }], "at": [6, 1], "pos": [6.0, 1.5, 0.0], "facing": "west" },
-                  { "id": "scout_mira", "body": "obs-rules:ally_body", "name": "Scout Mira", "members": [{ "id": "m1", "character": "obs-rules:ally" }], "at": [5, 1], "pos": [5.4, 2.4, 0.0], "facing": "west" }
+                  { "id": "scout_mira", "body": "obs-rules:ally_body", "name": "Scout Mira", "members": [{ "id": "m1", "character": "obs-rules:ally" }], "at": [2, 4], "pos": [2.0, 4.0, 0.0], "facing": "west" }
                 ]
               },
               {
@@ -1422,15 +1428,25 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.DoesNotContain("Hidden Bystander", wallRefused.Reason, StringComparison.Ordinal);
             Assert.DoesNotContain("6.0", wallRefused.Reason, StringComparison.Ordinal);
 
-            // 3. Unobstructed companion standing directly in front of the player at [5.4, 2.4] (before wall at x=5.5):
-            //    refusal names Scout Mira and suggests `goto`/sidestep (R13067-1).
-            pose.X = 5.22;
-            pose.Y = 2.4;
+            // 3. Open lane (no wall anywhere along y=4.0) with friendly companion Scout Mira on the step line
+            //    starting without overlap (1.0u apart, R13067-3): cardinal `east` passes cleanly past her.
+            pose.X = 1.0;
+            pose.Y = 4.0;
             pose.Yaw = 90;
-            IReadOnlyList<PlayFact> bodyBlocked = runner.Execute("east", DeterministicRandom.Shared);
-            RefusedFact bodyRefused = Assert.Single(bodyBlocked.OfType<RefusedFact>());
-            Assert.Contains("Scout Mira", bodyRefused.Reason, StringComparison.Ordinal);
-            Assert.Contains("goto", bodyRefused.Reason, StringComparison.OrdinalIgnoreCase);
+            IReadOnlyList<PlayFact> companionLane = runner.Execute("east", DeterministicRandom.Shared);
+            Assert.Empty(companionLane.OfType<RefusedFact>());
+            Assert.True(pose.X > 2.35, $"Expected `east` on open lane to pass friendly Scout Mira at [2.0, 4.0], ended at [{pose.X:F2}, {pose.Y:F2}]");
+            Assert.True(pose.X <= 3.15, $"Expected open-lane step past companion not to overshoot 2.0u stride, ended at x={pose.X:F2}");
+
+            // 4. Narrow alley with open space beyond (no forward wall) blocked solely by a solid Supply Crate:
+            //    refusal names the blocking prop and suggests `goto`/sidestep rather than a generic wall message.
+            pose.X = 1.73;
+            pose.Y = 7.5;
+            pose.Yaw = 90;
+            IReadOnlyList<PlayFact> crateBlocked = runner.Execute("east", DeterministicRandom.Shared);
+            RefusedFact crateRefused = Assert.Single(crateBlocked.OfType<RefusedFact>());
+            Assert.Contains("Supply Crate", crateRefused.Reason, StringComparison.Ordinal);
+            Assert.Contains("goto", crateRefused.Reason, StringComparison.OrdinalIgnoreCase);
         });
     }
 
