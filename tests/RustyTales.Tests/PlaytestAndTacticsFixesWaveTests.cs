@@ -739,8 +739,8 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "id": "open_valves",
                 "kind": "set_flows",
                 "pours": [{ "pos": [1.5, 0.5, 0.4], "size": [0.8, 0.8, 0.4], "litres": 240 }],
-                "flares": [{ "pos": [1.5, 1.5, 0.25], "size": [0.8, 0.8, 0.4], "heat": 80, "seconds": 5 }],
-                "puffs": [{ "pos": [1.5, 1.5, 1.0], "size": [1.0, 1.0, 0.8], "smoke": 12, "heat": 10 }]
+                "flares": [{ "pos": [2.5, 1.5, 0.2], "size": [1.2, 1.2, 0.6], "heat": 500, "seconds": 10 }],
+                "puffs": [{ "pos": [2.5, 1.5, 1.0], "size": [1.0, 1.0, 0.8], "smoke": 12, "heat": 10 }]
               },
               {
                 "type": "area",
@@ -751,7 +751,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "map": [
                   "+--+--+--+",
                   "|        |",
-                  "+  +  +  +",
+                  "+  +--+--+",
                   "|        |",
                   "+--+--+--+"
                 ],
@@ -767,8 +767,11 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                     ]
                   },
                   "fire": {
+                    "covers": [
+                      { "pos": [2.5, 1.5, 0.2], "size": [1.2, 1.2, 0.6], "seconds": 16 }
+                    ],
                     "sources": [
-                      { "id": "burner", "pos": [1.5, 1.5, 0.15], "heat": 40, "on": false }
+                      { "id": "burner", "pos": [2.5, 1.5, 0.15], "heat": 40, "on": false }
                     ]
                   }
                 },
@@ -834,7 +837,8 @@ public sealed class PlaytestAndTacticsFixesWaveTests
         }
 
         // 1. Accepted discrete action (`forward`, 500ms superhot cost) + `wait 2s` queue bounded GameplayTime.Advance
-        //    and drive actual water + fire/smoke flow advancement in VoxelAreaRenderer without double-advancing Clock.ElapsedMs.
+        //    and drive water, smoke, and fire delivery through VoxelAreaRenderer.Step -> VoxelFlows.Step -> VoxelFire.Step
+        //    without double-advancing Clock.ElapsedMs.
         host.Call(engine =>
         {
             Assert.False(session.ScenePreparing);
@@ -845,6 +849,10 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.True(idle.Held);
             Assert.Equal(0u, idle.AdvanceRemainingSteps);
 
+            FlowSummary beforeFlows = session.Runner!.Flows!.Summary();
+            Assert.Equal(0, beforeFlows.WaterCubicMetres);
+            Assert.Equal(0, beforeFlows.SmokeGrams);
+
             var stepped = debug.Play("forward");
             Assert.True(stepped.Succeeded, stepped.Message);
             Assert.True(session.Runner!.SuperhotMode);
@@ -852,6 +860,14 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             GameplayTimeReadout afterAction = engine.GameplayTime.Read();
             Assert.False(afterAction.Held);
             Assert.True(afterAction.AdvanceRemainingSteps >= 29, $"Expected ~30 advance steps for 500ms discrete action, got {afterAction.AdvanceRemainingSteps}");
+
+            // Before admitted Engine steps run VoxelAreaRenderer.Step, the queued pour, puff, and flare sit un-stepped.
+            AreaFlowState queued = FlowsDomain.StateOf(session.Runner.State.Domains).For(session.Runner.State.Area);
+            Assert.Single(queued.Pours);
+            Assert.Single(queued.Puffs);
+            Assert.Single(queued.Flares);
+            RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.TryRemove("fire.burning", out _);
+            RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.TryRemove("fire.kw", out _);
 
             var waited = debug.Play("wait 2s");
             Assert.True(waited.Succeeded, waited.Message);
@@ -864,11 +880,9 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.Equal(afterWait.AdvanceRemainingSteps, engine.GameplayTime.Read().AdvanceRemainingSteps);
         });
 
-        // Drive the 150 admitted Engine steps (2.5s) while HoldsWorld stays true; assert observable water + fire/smoke progress
-        // via FlowSummary and verify CampaignRunner.Clock.ElapsedMs is never double-advanced.
+        // Drive the 150 admitted Engine steps (2.5s) while HoldsWorld stays true; assert water, smoke, and fire stepping
+        // independently and verify CampaignRunner.Clock.ElapsedMs is never double-advanced.
         double maxWaterM3 = 0;
-        int maxBurningVoxels = 0;
-        double maxBurningKw = 0;
         double maxSmokeGrams = 0;
         for (int batch = 0; batch < 15; batch++)
         {
@@ -884,16 +898,14 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 {
                     FlowSummary summary = flows.Summary();
                     maxWaterM3 = Math.Max(maxWaterM3, summary.WaterCubicMetres);
-                    maxBurningVoxels = Math.Max(maxBurningVoxels, summary.BurningVoxels);
-                    maxBurningKw = Math.Max(maxBurningKw, summary.BurningKilowatts);
                     maxSmokeGrams = Math.Max(maxSmokeGrams, summary.SmokeGrams);
                 }
             });
             Thread.Sleep(25);
         }
 
-        // Poll a few idle ticks so asynchronous Engine flow workers publish their completed step readouts.
-        for (int poll = 0; poll < 80 && (maxWaterM3 <= 0 || (maxBurningVoxels <= 0 && maxBurningKw <= 0 && maxSmokeGrams <= 0)); poll++)
+        // Poll idle ticks until Engine water & smoke workers publish their completed readouts.
+        for (int poll = 0; poll < 80 && (maxWaterM3 <= 0 || maxSmokeGrams <= 0); poll++)
         {
             host.Call(engine =>
             {
@@ -904,17 +916,27 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 {
                     FlowSummary summary = flows.Summary();
                     maxWaterM3 = Math.Max(maxWaterM3, summary.WaterCubicMetres);
-                    maxBurningVoxels = Math.Max(maxBurningVoxels, summary.BurningVoxels);
-                    maxBurningKw = Math.Max(maxBurningKw, summary.BurningKilowatts);
                     maxSmokeGrams = Math.Max(maxSmokeGrams, summary.SmokeGrams);
                 }
             });
             Thread.Sleep(25);
         }
 
-        Assert.True(maxWaterM3 > 0, $"Expected observable water volume from tap after Superhot discrete steps, got {maxWaterM3}");
-        Assert.True(maxBurningVoxels > 0 || maxBurningKw > 0 || maxSmokeGrams > 0,
-            $"Expected observable fire/smoke activity from burner after Superhot discrete steps, got voxels={maxBurningVoxels}, kw={maxBurningKw}, smoke={maxSmokeGrams}");
+        // Assert water, smoke, and fire stepping independently:
+        // - Water & smoke confirm Engine PlaceWater/Smoke received the stepped pour & puff.
+        // - Drained Flares + populated fire readout telemetry confirm VoxelFire.Step ran (EngineTestHost has no
+        //   host frame pump to advance IFireService burning dt; live burning is verified on rusty-product-host).
+        Assert.True(maxWaterM3 > 0, $"Expected observable water volume after Superhot discrete steps, got {maxWaterM3}");
+        Assert.True(maxSmokeGrams > 0, $"Expected observable smoke mass after Superhot discrete steps, got {maxSmokeGrams}");
+        host.Call(_ =>
+        {
+            AreaFlowState afterStep = FlowsDomain.StateOf(session.Runner!.State.Domains).For(session.Runner.State.Area);
+            Assert.Empty(afterStep.Pours);
+            Assert.Empty(afterStep.Puffs);
+            Assert.Empty(afterStep.Flares);
+            Assert.True(RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.ContainsKey("fire.burning"));
+            Assert.True(RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.ContainsKey("fire.kw"));
+        });
 
         // 2. R13039-1: Interrupted bounded advance (wait 5s -> 1s drained -> hold pass_time for 2s -> release)
         //    must preserve the remaining 4s of discrete simulation time and queue it once live input stops.
