@@ -243,6 +243,8 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
 
     internal VoxelBodyReference[] RegisteredFireBodiesForTests() => _fire?.RegisteredBodiesForTests() ?? [];
 
+    internal double FireSteppedSecondsForTests => _fire?.SteppedSecondsForTests ?? 0.0;
+
     /// <summary>Whether it still runs what <paramref name="runner"/> plays: a load or a reset brings another state.</summary>
     public bool Runs(CampaignRunner runner, Definition area, SpatialSession session) =>
         _runner == runner && _definition == area && Session == session && _state == FlowsDomain.StateOf(runner.State.Domains);

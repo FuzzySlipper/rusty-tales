@@ -74,6 +74,7 @@ internal sealed class VoxelFire : IDisposable
     private readonly EngineSources<FireEmitter> _torches = new();
     private readonly List<(Vector3 At, float Watts)> _hearths = [];
     private float _sinceChange;
+    private double _steppedSeconds;
     private readonly List<(Vector3 At, float Reach, ulong Seed, float Wait)> _thrown = [];
     private VoxelBodyReference[] _registeredBodies = [];
 
@@ -88,6 +89,9 @@ internal sealed class VoxelFire : IDisposable
 
     /// <summary>For who tells it what the voxels are of.</summary>
     public Fire Burning => _fire;
+
+    /// <summary>Total positive simulation seconds delivered to <see cref="Step"/> for this area (test telemetry).</summary>
+    internal double SteppedSecondsForTests => _steppedSeconds;
 
     /// <summary>Registers non-detached voxel bodies (such as breakable cube-object furniture) that fire may burn.</summary>
     public void SetBodies(VoxelBodyReference[] bodies)
@@ -183,10 +187,16 @@ internal sealed class VoxelFire : IDisposable
         }
 
         _flames.Update(seconds);
+        if (seconds > 0f)
+        {
+            _steppedSeconds += seconds;
+        }
+
         FireReadout read = _engine.Fire.Read(_fire);
         VoxelAreaRenderer.Costs["fire.burning"] = read.Burning;
         VoxelAreaRenderer.Costs["fire.kw"] = Math.Max(0, read.Watts) / WattsPerKilowatt;
         VoxelAreaRenderer.Costs["fire.load"] = read.Load;
+        VoxelAreaRenderer.Costs["fire.stepped_s"] = _steppedSeconds;
     }
 
     /// <summary>Lets a charge throw fire as far as <paramref name="reach"/> once its front has gone by.</summary>

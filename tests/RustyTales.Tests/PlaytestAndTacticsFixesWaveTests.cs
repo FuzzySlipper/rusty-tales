@@ -861,13 +861,13 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.False(afterAction.Held);
             Assert.True(afterAction.AdvanceRemainingSteps >= 29, $"Expected ~30 advance steps for 500ms discrete action, got {afterAction.AdvanceRemainingSteps}");
 
-            // Before admitted Engine steps run VoxelAreaRenderer.Step, the queued pour, puff, and flare sit un-stepped.
+            // Before admitted Engine steps run VoxelAreaRenderer.Step, the queued pour, puff, and flare sit un-stepped
+            // and VoxelFire has received 0 simulated seconds while idle.
             AreaFlowState queued = FlowsDomain.StateOf(session.Runner.State.Domains).For(session.Runner.State.Area);
             Assert.Single(queued.Pours);
             Assert.Single(queued.Puffs);
             Assert.Single(queued.Flares);
-            RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.TryRemove("fire.burning", out _);
-            RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.TryRemove("fire.kw", out _);
+            Assert.Equal(0.0, Assert.IsType<RustyTales.Presentation.Scene.VoxelFlows>(session.Runner.Flows).FireSteppedSecondsForTests);
 
             var waited = debug.Play("wait 2s");
             Assert.True(waited.Succeeded, waited.Message);
@@ -924,18 +924,19 @@ public sealed class PlaytestAndTacticsFixesWaveTests
 
         // Assert water, smoke, and fire stepping independently:
         // - Water & smoke confirm Engine PlaceWater/Smoke received the stepped pour & puff.
-        // - Drained Flares + populated fire readout telemetry confirm VoxelFire.Step ran (EngineTestHost has no
-        //   host frame pump to advance IFireService burning dt; live burning is verified on rusty-product-host).
+        // - Drained Flares + instance-scoped VoxelFire.Step elapsed time (~2.5s across 150 steps, 0s during idle polls)
+        //   confirm VoxelFire.Step received the full admitted Superhot time (fails if Step is omitted or passed 0f).
         Assert.True(maxWaterM3 > 0, $"Expected observable water volume after Superhot discrete steps, got {maxWaterM3}");
         Assert.True(maxSmokeGrams > 0, $"Expected observable smoke mass after Superhot discrete steps, got {maxSmokeGrams}");
-        host.Call(_ =>
+        double fireSteppedAfterFirstWindow = host.Call(_ =>
         {
             AreaFlowState afterStep = FlowsDomain.StateOf(session.Runner!.State.Domains).For(session.Runner.State.Area);
             Assert.Empty(afterStep.Pours);
             Assert.Empty(afterStep.Puffs);
             Assert.Empty(afterStep.Flares);
-            Assert.True(RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.ContainsKey("fire.burning"));
-            Assert.True(RustyTales.Presentation.Scene.VoxelAreaRenderer.Costs.ContainsKey("fire.kw"));
+            double steppedSeconds = Assert.IsType<RustyTales.Presentation.Scene.VoxelFlows>(session.Runner.Flows).FireSteppedSecondsForTests;
+            Assert.InRange(steppedSeconds, 2.45, 2.55);
+            return steppedSeconds;
         });
 
         // 2. R13039-1: Interrupted bounded advance (wait 5s -> 1s drained -> hold pass_time for 2s -> release)
@@ -981,11 +982,14 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Assert.False(resumedAdvance.Held);
             Assert.InRange(resumedAdvance.AdvanceRemainingSteps, 238u, 242u);
 
-            // Draining those 240 steps while idle leaves CampaignRunner.Clock at base+7000 and returns Engine to Held.
+            // Draining those 240 steps while idle leaves CampaignRunner.Clock at base+7000, delivers the full 7.0s
+            // (1s + 2s live + 4s resumed) to VoxelFire.Step, and returns Engine to Held.
             view.Advance(simStep += 240, 240, stepSec, 240 * stepSec);
             session.Update(engine, 240, stepSec, changed: false);
             view.Tick();
             Assert.Equal(baseClock + 7000L, session.Runner.State.Clock.ElapsedMs);
+            double totalFireStepped = Assert.IsType<RustyTales.Presentation.Scene.VoxelFlows>(session.Runner.Flows).FireSteppedSecondsForTests;
+            Assert.InRange(totalFireStepped - fireSteppedAfterFirstWindow, 6.95, 7.05);
             // Force a fresh callback check of SyncGameplayTime after draining the 240 steps -> Engine holds.
             engine.GameplayTime.Hold();
             session.SyncGameplayTime(engine, stepSec);
