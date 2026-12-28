@@ -43,7 +43,6 @@ seed 1
 > act bash brom
   Can't: Brom is busy: Re-form windup until 600 ms.
 > wait 300ms
-  Bone guard steps from [4, 0] to [4, 1] (0-600 ms).
   Rat steps from [1, 1] to [2, 1] (0-300 ms).
   Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
   Rat reaches [2, 1] at 300 ms.
@@ -60,10 +59,7 @@ seed 1
   Brom's Re-form: effect (600-600 ms).
   The party has re-formed (Two rows) at 600 ms: Brom 1,0 -> -1,1.
   Brom's Re-form: recovery (600-800 ms).
-  Bone guard reaches [4, 1] at 600 ms.
   Rat reaches [1, 1] at 600 ms.
-  Skeleton steps from [3, 1] to [2, 1] (600-1200 ms).
-  Bone guard steps from [4, 1] to [5, 1] (600-1200 ms).
   Rat waits for [2, 1] at 600 ms: Skeleton is taking [2, 1].
 > formation
   Formation Two rows (x to the right, y toward the rear):
@@ -88,13 +84,11 @@ seed 1
 > strafe right
   The party steps from [0, 0] to [0, 1] (800-1200 ms).
 > wait 400ms
-  Bone guard reaches [5, 1] at 1200 ms.
   The party moves to [0, 1], facing east.
   A loose flagstone tips underfoot!
   Brom's Re-form is cut short in its windup at 1200 ms (event: tactics-crawler:loose_stone).
   The party's re-forming is cut short at 1200 ms; it keeps its formation.
   The party reaches [0, 1] at 1200 ms.
-  Skeleton reaches [2, 1] at 1200 ms.
 > formation
   Formation Two rows (x to the right, y toward the rear):
   y 0: -1,0 front-left Ada | 1,0 front-right -

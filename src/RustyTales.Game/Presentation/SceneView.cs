@@ -482,6 +482,9 @@ internal sealed class SceneView : IDisposable
         _ = _art.VdtmShader;
     }
 
+    /// <summary>The Engine's fixed simulation step duration in seconds (defaulting to 1/60 s before the first update).</summary>
+    internal double StepSeconds => _stepSeconds > 0 ? _stepSeconds : (1.0 / 60.0);
+
     /// <summary>
     /// Takes this update's world time: where its admitted steps end, and how much they
     /// admitted. Call at the start of every update, before <see cref="Show"/> and <see cref="Tick"/>.

@@ -20,14 +20,11 @@ seed 1
   Bone archer's Bone bolt: windup (0-500 ms).
   Bone archer's Bone bolt aims at The delvers.
 > wait 300ms
-  Scuttler steps from [2, 1] to [3, 1] (0-300 ms).
-  Scuttler reaches [3, 1] at 300 ms.
   Something clicks under the flagstones.
   Shot 1 flies from [6, 1] toward [0, 1] (300-900 ms).
 > dodge south
   The delvers dodges from [0, 0] to [0, 1] (300-540 ms).
 > wait 400ms
-  Scuttler steps from [3, 1] to [2, 1] (300-600 ms).
   Ada's Crossbow: commit (400-400 ms).
   Ada's Crossbow: effect (400-450 ms).
   Shot 2 flies from [0, 0] toward [6, 0] (400-1000 ms).
@@ -49,7 +46,6 @@ seed 1
   Ada finishes Crossbow at 750 ms.
   Shot 2 (Ada) strikes Bone archer at [5, 0] at 900 ms.
   The bolt slams home.
-  Bone archer is knocked back to [6, 0] (900-1050 ms).
   Scuttler reaches [2, 1] at 1000 ms.
   Scuttler steps from [2, 1] to [3, 1] (1000-1300 ms).
   Bone archer finishes Bone bolt at 1050 ms.
@@ -100,11 +96,8 @@ seed 1
   Scuttler steps from [3, 1] to [2, 1] (3300-3600 ms).
   The party moves to [0, 0], facing east.
   The delvers reaches [0, 0] at 3600 ms.
-  Scuttler reaches [2, 1] at 3600 ms.
-  Scuttler steps from [2, 1] to [3, 1] (3600-3900 ms).
   Shot 6 strikes Scuttler at [2, 1] at 3700 ms.
   A dart stings its mark.
-  Scuttler's step to [3, 1] is cut short at 3700 ms (knockback); it stays at [2, 1].
   Scuttler is knocked back to [1, 1] (3700-3800 ms).
 > act bone_bolt archer
   Bone archer's Bone bolt: windup (3700-4200 ms).
@@ -112,20 +105,14 @@ seed 1
 > wait 1300ms
   Scuttler steps from [1, 1] to [2, 1] (3700-4000 ms).
   Scuttler reaches [2, 1] at 4000 ms.
-  Scuttler steps from [2, 1] to [3, 1] (4000-4300 ms).
   Bone archer's Bone bolt: commit (4200-4200 ms).
   Bone archer's Bone bolt: effect (4200-4250 ms).
   Shot 7 flies from [6, 0] toward [0, 0] (4200-4920 ms).
   Bone archer's Bone bolt: recovery (4250-4750 ms).
-  Scuttler reaches [3, 1] at 4300 ms.
   Something clicks under the flagstones.
   Shot 8 flies from [6, 1] toward [0, 1] (4300-4900 ms).
-  Scuttler steps from [3, 1] to [2, 1] (4300-4600 ms).
-  Scuttler reaches [2, 1] at 4600 ms.
-  Scuttler steps from [2, 1] to [3, 1] (4600-4900 ms).
   Shot 8 strikes Scuttler at [2, 1] at 4700 ms.
   A dart stings its mark.
-  Scuttler's step to [3, 1] is cut short at 4700 ms (knockback); it stays at [2, 1].
   Scuttler is knocked back to [1, 1] (4700-4800 ms).
   Scuttler steps from [1, 1] to [2, 1] (4700-5000 ms).
   Bone archer finishes Bone bolt at 4750 ms.

@@ -1,4 +1,5 @@
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -1763,6 +1764,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
     private static bool IsInternalScriptTrace(PlayFact fact) => fact.TraceOnly;
 
+    private static bool IsUnseenTacticalMotion(PlayFact fact) =>
+        fact is BodyMotionFact { VisibleToParty: false }
+        or BodyArrivedFact { VisibleToParty: false }
+        or BodyCancelledFact { VisibleToParty: false };
+
     public void PlayTranscript(CampaignState state, IReadOnlyList<PlayStep> transcript, bool includeScriptTraces = false)
     {
         if (json)
@@ -1786,7 +1792,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
             foreach (PlayFact fact in step.Facts)
             {
-                if (!includeScriptTraces && IsInternalScriptTrace(fact))
+                if (!includeScriptTraces && (IsInternalScriptTrace(fact) || IsUnseenTacticalMotion(fact)))
                 {
                     continue;
                 }

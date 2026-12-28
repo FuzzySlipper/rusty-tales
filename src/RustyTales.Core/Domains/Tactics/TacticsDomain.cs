@@ -959,15 +959,53 @@ public sealed class TacticsDomain : ITalesDomain
             && readOnlyWorld is not null
             && readiness is not null)
         {
-            IReadOnlyList<TacticalWorld.Actor> worldPartyActors = readOnlyWorld.ActorsOf(partyBody);
-            List<ReadinessFact.Actor> partyActors = readiness.Actors.Where(a => a.Body == partyBody.Id).ToList();
-            foreach (TimedAction action in readOnlyWorld.ActionsOf(partyBody))
+            List<TacticalBody> playerBodies = [partyBody];
+            foreach (TacticalBody candidate in bodies.Values)
+            {
+                if (candidate != partyBody
+                    && TacticsArea.TryParseCompanionBodyId(candidate.Id, out _))
+                {
+                    playerBodies.Add(candidate);
+                }
+            }
+
+            HashSet<string> playerBodyIds = playerBodies.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+            List<TacticalWorld.Actor> worldPartyActors = [];
+            List<TimedAction> distinctActions = [];
+            HashSet<string> seenActionIds = new(StringComparer.Ordinal);
+            Dictionary<string, HashSet<string>> bodyActionIds = new(StringComparer.Ordinal);
+
+            foreach (TacticalBody playerBody in playerBodies)
+            {
+                worldPartyActors.AddRange(readOnlyWorld.ActorsOf(playerBody));
+                HashSet<string> allowedForBody = new(StringComparer.Ordinal);
+                foreach (TimedAction candidateAction in readOnlyWorld.ActionsOf(playerBody))
+                {
+                    allowedForBody.Add(candidateAction.Id);
+                    if (seenActionIds.Add(candidateAction.Id))
+                    {
+                        distinctActions.Add(candidateAction);
+                    }
+                }
+
+                bodyActionIds[playerBody.Id] = allowedForBody;
+            }
+
+            List<ReadinessFact.Actor> partyActors = readiness.Actors.Where(a => playerBodyIds.Contains(a.Body)).ToList();
+            foreach (TimedAction action in distinctActions)
             {
                 List<string> eligibleActors = [];
                 List<string> readyActors = [];
+                List<TacticalWorld.Actor> readyWorldActors = [];
                 string? firstReason = null;
                 foreach (TacticalWorld.Actor worldActor in worldPartyActors)
                 {
+                    if (!bodyActionIds.TryGetValue(worldActor.Body.Id, out HashSet<string>? bodyActions)
+                        || !bodyActions.Contains(action.Id))
+                    {
+                        continue;
+                    }
+
                     if (readOnlyWorld.IsEligible(worldActor, action, out string? capReason))
                     {
                         eligibleActors.Add(worldActor.Name);
@@ -987,6 +1025,7 @@ public sealed class TacticsDomain : ITalesDomain
                     if (option.Why is null)
                     {
                         readyActors.Add(worldActor.Name);
+                        readyWorldActors.Add(worldActor);
                     }
                     else
                     {
@@ -1015,18 +1054,15 @@ public sealed class TacticsDomain : ITalesDomain
                         actionJson["range"] = Math.Round(shape.Range, 2);
                     }
 
-                    if (readyActors.Count > 0)
+                    if (readyWorldActors.Count > 0)
                     {
-                        TacticalWorld.Actor? firstReadyActor = worldPartyActors.FirstOrDefault(a => readyActors.Contains(a.Name));
-                        if (firstReadyActor is not null)
-                        {
-                            List<string> reachableTargets = readOnlyWorld.Reaches(firstReadyActor, shape)
-                                .Where(reach => reach.Seen || !shape.Sight)
-                                .Select(reach => reach.Body.Id)
-                                .Distinct(StringComparer.Ordinal)
-                                .ToList();
-                            actionJson["targets"] = new JsonArray(reachableTargets.Select(id => (JsonNode)id).ToArray());
-                        }
+                        List<string> reachableTargets = readyWorldActors
+                            .SelectMany(readyActor => readOnlyWorld.Reaches(readyActor, shape))
+                            .Where(reach => reach.Seen || !shape.Sight)
+                            .Select(reach => reach.Body.Id)
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList();
+                        actionJson["targets"] = new JsonArray(reachableTargets.Select(id => (JsonNode)id).ToArray());
                     }
                 }
 

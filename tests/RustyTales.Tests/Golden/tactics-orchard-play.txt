@@ -11,9 +11,6 @@ seed 1
 > forward
   The firing line steps from [0, 2] to [1, 2] (0-500 ms).
 > wait 600ms
-  Orchard warden steps from [6, 0] to [5, 0] (0-450 ms).
-  Orchard warden reaches [5, 0] at 450 ms.
-  Orchard warden steps from [5, 0] to [5, 1] (460-910 ms).
   The party moves to [1, 2], facing east.
   The firing line reaches [1, 2] at 500 ms.
 > forward
@@ -49,13 +46,10 @@ seed 1
   The party moves to [1, 1], facing east.
   The firing line reaches [1, 1] at 3700 ms.
   Orchard warden goes from chase to search at 3800 ms, after The firing line.
-  Orchard warden reaches [3, 2] at 4050 ms.
-  Orchard warden steps from [3, 2] to [2, 2] (4200-4650 ms).
 > behaviors
   Behaviors at 4300 ms:
   Orchard warden (warden): search since 3800 ms, after The firing line, last saw a foe at [1, 2] at 3600 ms
 > wait 1s
-  Orchard warden reaches [2, 2] at 4650 ms.
   Orchard warden steps from [2, 2] to [1, 2] (4800-5250 ms).
   Orchard warden reaches [1, 2] at 5250 ms.
 > behaviors

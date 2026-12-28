@@ -46,7 +46,6 @@ seed 1
   Bone sniper's Bone bolt aims at The delvers.
   The party moves to [2, 1], facing east.
   The delvers reaches [2, 1] at 2500 ms.
-  Carrion rat reaches [4, 0] at 2500 ms.
   Carrion rat goes from flee to watch at 2500 ms, after The delvers.
   Bone sniper's Bone bolt: commit (2900-2900 ms).
   Bone sniper's Bone bolt: effect (2900-2950 ms).

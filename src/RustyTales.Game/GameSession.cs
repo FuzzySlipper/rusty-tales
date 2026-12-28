@@ -632,14 +632,144 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>
     /// Whether the Engine's gameplay time should hold: determined solely by the
     /// centralized campaign clock (<see cref="CampaignRunner.GetClockStatus"/>)
-    /// when play is in a real-time area (incorporating pause, Superhot active-time
-    /// gating, domain holds, campaign end, awaiting input, and presentation overlays).
-    /// World audio, tweens and particles then hold with the simulation.
+    /// when play is in a real-time or stepped area (incorporating pause, Superhot active-time
+    /// gating, stepped idle gating, domain holds, campaign end, awaiting input, and presentation overlays).
+    /// World audio, tweens, particles, and voxel flows then hold with the simulation and
+    /// advance by bounded Engine steps whenever discrete commands advance the campaign clock (#13039).
     /// </summary>
     public bool HoldsWorld =>
         Screen == Screen.Play
         && Runner is CampaignRunner runner
-        && runner.GetClockStatus(externalHold: OverlayOpen || InventoryMember is not null || ScenePreparing) is { IsRealTime: true, Holding: true };
+        && runner.GetClockStatus(externalHold: OverlayOpen || InventoryMember is not null || ScenePreparing) is ClockStatus clockStatus
+        && ((clockStatus.IsRealTime && clockStatus.Holding)
+            || (clockStatus.IsStepped && (clockStatus.Holding || !runner.StillPassing)));
+
+    private (CampaignRunner? Runner, Definition? Area) _engineTimeScope;
+    private long _engineSyncedElapsedMs;
+    private long _pendingEngineAdvanceMs;
+    private bool _worldHeld;
+
+    /// <summary>
+    /// Returns any discrete campaign-clock seconds run outside live Engine-admitted ticks
+    /// (for example Superhot discrete actions, stepped commands, or <c>wait</c>) for the active area,
+    /// resetting the baseline on runner or area change.
+    /// </summary>
+    internal double TakePendingEngineAdvanceSeconds()
+    {
+        if (Guest || Screen != Screen.Play || Runner is not CampaignRunner runner)
+        {
+            _engineTimeScope = default;
+            _engineSyncedElapsedMs = 0;
+            _pendingEngineAdvanceMs = 0;
+            return 0.0;
+        }
+
+        (CampaignRunner Runner, Definition Area) current = (runner, runner.State.Area);
+        if (current != _engineTimeScope)
+        {
+            _engineTimeScope = current;
+            _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
+            _pendingEngineAdvanceMs = 0;
+            return 0.0;
+        }
+
+        long elapsed = runner.State.Clock.ElapsedMs;
+        long deltaMs = elapsed - _engineSyncedElapsedMs;
+        if (deltaMs > 0 && runner.EvaluateClock().RunsClock)
+        {
+            _pendingEngineAdvanceMs += deltaMs;
+        }
+
+        _engineSyncedElapsedMs = elapsed;
+        if (_pendingEngineAdvanceMs <= 0)
+        {
+            return 0.0;
+        }
+
+        double seconds = _pendingEngineAdvanceMs / 1000.0;
+        _pendingEngineAdvanceMs = 0;
+        return seconds;
+    }
+
+    /// <summary>
+    /// Keeps the Engine's <see cref="IGameplayTimeService"/> synchronized with the campaign clock:
+    /// runs realtime when live, holds when paused/Superhot-idle/stepped-idle, and requests a bounded
+    /// <see cref="GameplayTimeConvenience.Advance"/> whenever discrete commands advance the campaign
+    /// clock while the world is held so Engine fire/smoke/water workers and <c>VoxelAreaRenderer.Step</c>
+    /// stay in sync with <c>Clock.ElapsedMs</c> (#13039).
+    /// </summary>
+    internal void SyncGameplayTime(IEngineContext engine, double stepSeconds)
+    {
+        bool hold = HoldsWorld;
+        if (ScenePreparing)
+        {
+            // Establish baseline for a newly entered area so discrete commands issued while preparing
+            // still accumulate their delta once the scene cover lifts.
+            if (!Guest && Screen == Screen.Play && Runner is CampaignRunner prepRunner)
+            {
+                (CampaignRunner Runner, Definition Area) current = (prepRunner, prepRunner.State.Area);
+                if (current != _engineTimeScope)
+                {
+                    _engineTimeScope = current;
+                    _engineSyncedElapsedMs = prepRunner.State.Clock.ElapsedMs;
+                    _pendingEngineAdvanceMs = 0;
+                }
+            }
+
+            if (!_worldHeld)
+            {
+                _worldHeld = true;
+                engine.GameplayTime.Hold();
+            }
+
+            return;
+        }
+
+        double owedSeconds = TakePendingEngineAdvanceSeconds();
+        if (!hold)
+        {
+            if (_worldHeld)
+            {
+                _worldHeld = false;
+                engine.GameplayTime.RunRealtime();
+            }
+            else
+            {
+                GameplayTimeReadout current = engine.GameplayTime.Read();
+                if (current.Held || current.AdvanceRemainingSteps > 0)
+                {
+                    engine.GameplayTime.RunRealtime();
+                }
+            }
+
+            return;
+        }
+
+        GameplayTimeReadout readout = engine.GameplayTime.Read();
+        if (owedSeconds > 0)
+        {
+            double effectiveStep = readout.FixedStepHz > 0
+                ? 1.0 / readout.FixedStepHz
+                : (stepSeconds > 0 ? stepSeconds : 1.0 / 60.0);
+            double remainingSeconds = readout.AdvanceRemainingSteps * effectiveStep;
+            _worldHeld = false;
+            engine.GameplayTime.Advance(remainingSeconds + owedSeconds, GameplayTimeConvenience.RealtimeRate);
+            return;
+        }
+
+        if (readout.AdvanceRemainingSteps > 0)
+        {
+            // Let an active bounded advance finish admitting its remaining steps; the Engine holds automatically at 0.
+            _worldHeld = false;
+            return;
+        }
+
+        if (!_worldHeld || !readout.Held)
+        {
+            _worldHeld = true;
+            engine.GameplayTime.Hold();
+        }
+    }
 
     /// <summary>
     /// One Engine update's time and hosting, after its input: runs the clock on
@@ -716,6 +846,8 @@ internal sealed class GameSession(ModuleLibrary library)
         return PassClock(engine, runner, () =>
         {
             List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, () => AwaitsFlows(runner), out long ranMs);
+            _engineTimeScope = (runner, runner.State.Area);
+            _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
             Recorder.AddClockTime(ranMs, before);
             return facts;
         });
@@ -3379,7 +3511,10 @@ internal sealed class GameSession(ModuleLibrary library)
                     || fact is ContinuousMovedFact
                     or BehaviorStateFact
                     or ClockPeriodicFact
-                    or VariableFact)))
+                    or VariableFact
+                    or BodyMotionFact { VisibleToParty: false }
+                    or BodyArrivedFact { VisibleToParty: false }
+                    or BodyCancelledFact { VisibleToParty: false })))
             {
                 continue;
             }

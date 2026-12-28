@@ -58,11 +58,17 @@ public sealed class ContinuousPoseState
     /// <summary>Optional runtime movement mode override ("free" or "step"; null uses area/campaign default).</summary>
     public string? MovementMode { get; set; }
 
-    public bool Grounded => StepsAdmitted > 0 && Continuation.Grounded;
+    /// <summary>
+    /// Whether a fresh spawn or freshly reloaded pose rests at ground level before the first
+    /// solver step has been admitted (<see cref="StepsAdmitted"/> == 0).
+    /// </summary>
+    public bool InitialGrounded { get; set; }
+
+    public bool Grounded => StepsAdmitted > 0 ? Continuation.Grounded : InitialGrounded;
 
     public WorldPose Pose => new(new WorldPoint(Area?.QualifiedId ?? string.Empty, X, Y, Z), Yaw, Pitch);
 
-    public void Place(Definition area, WorldPose pose)
+    public void Place(Definition area, WorldPose pose, bool? groundedAtSpawn = null)
     {
         Active = true;
         Area = area;
@@ -80,6 +86,8 @@ public sealed class ContinuousPoseState
         Leaping = false;
         StepsAdmitted = 0;
         LastFallHeight = 0;
+        double floorZ = ContinuousAreaConfig.Read(area).Geometry?.FloorZ ?? 0.0;
+        InitialGrounded = groundedAtSpawn ?? (pose.Point.Z <= floorZ + 0.08);
     }
 
     public void Deactivate()
@@ -93,6 +101,7 @@ public sealed class ContinuousPoseState
         Continuation = default;
         PendingLeapScale = null;
         Leaping = false;
+        InitialGrounded = false;
         StepsAdmitted = 0;
     }
 }
@@ -205,6 +214,8 @@ public sealed class ContinuousPositionSection : StateSection<ContinuousPoseState
         state.Yaw = ContinuousAreaConfig.NormalizeYaw(yaw.Value);
         state.Pitch = pitch.Value;
         state.Flying = json.TryGetProperty("flying", out JsonElement flyEl) && flyEl.ValueKind == JsonValueKind.True;
+        double loadedFloorZ = ContinuousAreaConfig.Read(area).Geometry?.FloorZ ?? 0.0;
+        state.InitialGrounded = !state.Flying && state.Z <= loadedFloorZ + 0.08;
         state.SurfaceId = json.TryGetProperty("surface", out JsonElement surfEl) && surfEl.ValueKind == JsonValueKind.String
             ? surfEl.GetString()
             : null;

@@ -121,10 +121,6 @@ seed 2
   drone_2 (Skeleton) at [2, 6] facing north in nw,sw: ready
   party (The party) at [5, 4] facing east in nw,ne,sw,se: ready
 > wait 600ms
-  Skeleton steps from [7, 3] to [8, 3] (0-600 ms).
-  Skeleton steps from [2, 6] to [2, 5] (0-600 ms).
-  Skeleton reaches [8, 3] at 600 ms.
-  Skeleton reaches [2, 5] at 600 ms.
 > bodies
   Bodies at 600 ms:
   drone_1 (Skeleton) at [8, 3] facing east in nw,sw: ready

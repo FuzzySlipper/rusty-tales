@@ -18,7 +18,7 @@ public sealed record BodyPose(int X, int Y, string Facing, IReadOnlyList<string>
 /// aside at once (in 0 ms) from a cell the party took. Times are game-clock
 /// milliseconds.
 /// </summary>
-public sealed record BodyMotionFact(string Area, string Body, string Name, string Motion, BodyPose From, BodyPose To, long StartMs, int DurationMs) : PlayFact
+public sealed record BodyMotionFact(string Area, string Body, string Name, string Motion, BodyPose From, BodyPose To, long StartMs, int DurationMs, bool VisibleToParty = true) : PlayFact
 {
     public override string Kind => "body_motion";
 
@@ -44,7 +44,7 @@ public sealed record BodyMotionFact(string Area, string Body, string Name, strin
 }
 
 /// <summary>A body's step, dodge or turn committed: it now stands at <c>At</c>.</summary>
-public sealed record BodyArrivedFact(string Area, string Body, string Name, string Motion, BodyPose At, long AtMs) : PlayFact
+public sealed record BodyArrivedFact(string Area, string Body, string Name, string Motion, BodyPose At, long AtMs, bool VisibleToParty = true) : PlayFact
 {
     public override string Kind => "body_arrived";
 
@@ -57,7 +57,7 @@ public sealed record BodyArrivedFact(string Area, string Body, string Name, stri
 
 /// <summary>A body's motion stopped before it committed; the body stays at <c>At</c>, where it started.</summary>
 /// <param name="Reason"><c>blocked</c> (the way closed), <c>knockback</c>, <c>moved</c> (something else moved it) or <c>displaced</c> (the party took the cell it stood in or was stepping into).</param>
-public sealed record BodyCancelledFact(string Area, string Body, string Name, string Motion, BodyPose At, BodyPose Intended, string Reason, long AtMs) : PlayFact
+public sealed record BodyCancelledFact(string Area, string Body, string Name, string Motion, BodyPose At, BodyPose Intended, string Reason, long AtMs, bool VisibleToParty = true) : PlayFact
 {
     public override string Kind => "body_cancelled";
 

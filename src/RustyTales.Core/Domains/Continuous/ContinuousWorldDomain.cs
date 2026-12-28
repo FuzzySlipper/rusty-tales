@@ -1711,6 +1711,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             bool blocked = false;
             double startX = pose.X;
             double startY = pose.Y;
+            Queue<(double X, double Y)> funnelWaypoints = [];
+            bool triedFunnel = false;
 
             if (Tactics.TacticsPacing.MoveRefusal(runner) is string gotoRefused)
             {
@@ -1725,14 +1727,34 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                     break;
                 }
 
-                double dx = payload.X - pose.X;
-                double dy = payload.Y - pose.Y;
-                double dist = Math.Sqrt((dx * dx) + (dy * dy));
-                if (dist <= 0.15)
+                double finalDx = payload.X - pose.X;
+                double finalDy = payload.Y - pose.Y;
+                double finalDist = Math.Sqrt((finalDx * finalDx) + (finalDy * finalDy));
+                if (finalDist <= 0.15)
                 {
                     break;
                 }
 
+                double goalX = payload.X;
+                double goalY = payload.Y;
+                while (funnelWaypoints.Count > 0)
+                {
+                    (double wx, double wy) = funnelWaypoints.Peek();
+                    double wdx = wx - pose.X;
+                    double wdy = wy - pose.Y;
+                    if (Math.Sqrt((wdx * wdx) + (wdy * wdy)) <= 0.15)
+                    {
+                        funnelWaypoints.Dequeue();
+                        continue;
+                    }
+
+                    goalX = wx;
+                    goalY = wy;
+                    break;
+                }
+
+                double dx = goalX - pose.X;
+                double dy = goalY - pose.Y;
                 double targetYaw = ContinuousAreaConfig.NormalizeYaw(Math.Atan2(dx, -dy) * 180.0 / Math.PI);
                 double prevX = pose.X;
                 double prevY = pose.Y;
@@ -1756,7 +1778,34 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 double moved = Math.Sqrt(((pose.X - prevX) * (pose.X - prevX)) + ((pose.Y - prevY) * (pose.Y - prevY)) + ((pose.Z - prevZ) * (pose.Z - prevZ)));
                 if (moved < 1e-4)
                 {
-                    if (++stalledSteps >= 4)
+                    stalledSteps++;
+                    if (stalledSteps == 2 && !triedFunnel && funnelWaypoints.Count == 0
+                        && FindNearbyOpenDoorway(runner, area, pose.X, pose.Y, payload.X, payload.Y) is (double doorX, double doorY, double nx, double ny))
+                    {
+                        triedFunnel = true;
+                        stalledSteps = 0;
+                        // Align laterally with the doorway centerline on our side of the jamb, then step cleanly through it.
+                        double approachX = doorX - (nx * 0.35);
+                        double approachY = doorY - (ny * 0.35);
+                        double adx = approachX - pose.X;
+                        double ady = approachY - pose.Y;
+                        if (Math.Sqrt((adx * adx) + (ady * ady)) > 0.12)
+                        {
+                            funnelWaypoints.Enqueue((approachX, approachY));
+                        }
+
+                        funnelWaypoints.Enqueue((doorX + (nx * 0.45), doorY + (ny * 0.45)));
+                        continue;
+                    }
+
+                    if (funnelWaypoints.Count > 0 && stalledSteps >= 3)
+                    {
+                        funnelWaypoints.Clear();
+                        stalledSteps = 0;
+                        continue;
+                    }
+
+                    if (stalledSteps >= 4)
                     {
                         blocked = true;
                         break;
@@ -1773,20 +1822,155 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             double remDx = payload.X - pose.X;
             double remDy = payload.Y - pose.Y;
             double remaining = Math.Sqrt((remDx * remDx) + (remDy * remDy));
-            if (blocked && remaining > 0.5 && totalMoved < 0.1)
+            string doorwayHint = blocked && remaining > 0.15
+                && FindNearbyOpenDoorway(runner, area, pose.X, pose.Y, payload.X, payload.Y) is (double hintDoorX, double hintDoorY, _, _)
+                ? $" Nearby open doorway center is at [{hintDoorX:F1}, {hintDoorY:F1}]."
+                : "";
+            if (blocked && remaining > 0.15 && totalMoved < 0.1)
             {
                 campaign.FactSink.Add(new RefusedFact(
-                    $"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}] ({remaining:F1}u from [{payload.X:F1}, {payload.Y:F1}]). Try turning and steering around with 'turn' + 'move forward' or stepping sideways."));
+                    $"Blocked by terrain or obstacle at [{pose.X:F1}, {pose.Y:F1}] ({remaining:F1}u from [{payload.X:F1}, {payload.Y:F1}]).{doorwayHint} Try turning and steering around with 'turn' + 'move forward' or stepping sideways."));
                 return;
             }
 
             campaign.FactSink.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
-            if (blocked && remaining > 0.5)
+            if (blocked && remaining > 0.15)
             {
                 campaign.FactSink.Add(new TextFact(
-                    $"Stopped at [{pose.X:F1}, {pose.Y:F1}]: blocked by terrain or obstacle ({remaining:F1}u short of [{payload.X:F1}, {payload.Y:F1}])."));
+                    $"Stopped at [{pose.X:F1}, {pose.Y:F1}]: blocked by terrain or obstacle ({remaining:F1}u short of [{payload.X:F1}, {payload.Y:F1}]).{doorwayHint}"));
             }
         }
+    }
+
+    /// <summary>
+    /// Locates the closest open <c>area.map</c> doorway near (<paramref name="px"/>, <paramref name="py"/>)
+    /// aligned toward (<paramref name="tx"/>, <paramref name="ty"/>), returning its centerline coordinates
+    /// and unit outward normal along the travel direction.
+    /// </summary>
+    private static (double DoorX, double DoorY, double NormalX, double NormalY)? FindNearbyOpenDoorway(
+        CampaignRunner runner,
+        Definition area,
+        double px,
+        double py,
+        double tx,
+        double ty)
+    {
+        if (!area.Json.TryGetProperty("map", out JsonElement mapEl) || mapEl.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        AreaMap map = runner.Grid.Map(area);
+        int baseX = Math.Clamp((int)Math.Floor(px), 0, Math.Max(0, map.Width - 1));
+        int baseY = Math.Clamp((int)Math.Floor(py), 0, Math.Max(0, map.Height - 1));
+        double wantDx = tx - px;
+        double wantDy = ty - py;
+
+        (double DoorX, double DoorY, double NormalX, double NormalY)? best = null;
+        double bestDistSq = double.MaxValue;
+        HashSet<AreaEdge> seen = [];
+
+        for (int cy = Math.Max(0, baseY - 1); cy <= Math.Min(map.Height - 1, baseY + 1); cy++)
+        {
+            for (int cx = Math.Max(0, baseX - 1); cx <= Math.Min(map.Width - 1, baseX + 1); cx++)
+            {
+                foreach (Facing dir in (Facing[])[Facing.North, Facing.East, Facing.South, Facing.West])
+                {
+                    if (!map.ContainsEdge(cx, cy, dir))
+                    {
+                        continue;
+                    }
+
+                    AreaEdge canonical = new AreaEdge(cx, cy, dir).Canonical;
+                    if (!seen.Add(canonical))
+                    {
+                        continue;
+                    }
+
+                    Edge raw = runner.Grid.BaseEdgeFor(area, map, canonical.X, canonical.Y, canonical.Facing);
+                    string edgeKey = runner.State.EdgeKey(area, canonical);
+                    bool isDoor = raw == Edge.Door || (raw == Edge.Secret && runner.State.FoundSecrets.Contains(edgeKey));
+                    if (!isDoor || !runner.State.OpenedDoors.Contains(edgeKey))
+                    {
+                        continue;
+                    }
+
+                    // Canonical edges use North/West/East/South; compute the edge midpoint in world coordinates.
+                    (double doorX, double doorY, bool verticalEdge) = canonical.Facing switch
+                    {
+                        Facing.East => (canonical.X + 1.0, canonical.Y + 0.5, true),
+                        Facing.West => ((double)canonical.X, canonical.Y + 0.5, true),
+                        Facing.South => (canonical.X + 0.5, canonical.Y + 1.0, false),
+                        _ => (canonical.X + 0.5, (double)canonical.Y, false),
+                    };
+
+                    double ddx = doorX - px;
+                    double ddy = doorY - py;
+                    double distSq = (ddx * ddx) + (ddy * ddy);
+                    if (distSq > 1.25 * 1.25)
+                    {
+                        continue;
+                    }
+
+                    double nx;
+                    double ny;
+                    if (verticalEdge)
+                    {
+                        if (Math.Abs(wantDx) < 0.05)
+                        {
+                            continue;
+                        }
+
+                        nx = Math.Sign(wantDx);
+                        ny = 0.0;
+                        if (ddx * nx < -0.45)
+                        {
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        if (Math.Abs(wantDy) < 0.05)
+                        {
+                            continue;
+                        }
+
+                        nx = 0.0;
+                        ny = Math.Sign(wantDy);
+                        if (ddy * ny < -0.45)
+                        {
+                            continue;
+                        }
+                    }
+
+                    if (distSq < bestDistSq)
+                    {
+                        bestDistSq = distSq;
+                        best = (doorX, doorY, nx, ny);
+                    }
+                }
+            }
+        }
+
+        return best;
+    }
+
+    private static bool ResolveGrounded(CampaignRunner runner, ContinuousPoseState pose)
+    {
+        if (pose.StepsAdmitted > 0)
+        {
+            return pose.Grounded;
+        }
+
+        if (pose.Flying)
+        {
+            pose.InitialGrounded = false;
+            return false;
+        }
+
+        double ground = runner.World.Ground(pose.Pose.Point);
+        pose.InitialGrounded = pose.Z <= ground + 0.08;
+        return pose.InitialGrounded;
     }
 
     private static System.Text.Json.Nodes.JsonNode? ProjectContinuous(DomainContext context)
@@ -1798,6 +1982,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         ContinuousPoseState pose = StateOf(campaign.Campaign.Domains);
+        bool grounded = ResolveGrounded(campaign.Runner, pose);
         string mode = pose.MovementMode ?? ContinuousAreaConfig.ResolveMovementMode(campaign.Campaign.Area, campaign.Campaign.Campaign);
         return new System.Text.Json.Nodes.JsonObject
         {
@@ -1807,7 +1992,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             ["z"] = Math.Round(pose.Z, 4),
             ["yaw"] = Math.Round(pose.Yaw, 2),
             ["pitch"] = Math.Round(pose.Pitch, 2),
-            ["grounded"] = pose.Grounded,
+            ["grounded"] = grounded,
             ["flying"] = pose.Flying,
             ["surface"] = pose.SurfaceId,
             ["movement_mode"] = mode,
@@ -1835,7 +2020,8 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
-            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
+            bool grounded = ResolveGrounded(runner, pose);
+            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, grounded, pose.Flying, pose.SurfaceId));
         }
     }
 
@@ -1860,6 +2046,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
+            bool grounded = ResolveGrounded(runner, pose);
             ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
             WorldPoint eye = new(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z + config.EyeHeight);
 
@@ -1867,7 +2054,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             [
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"{runner.State.Area.Name} [{pose.X:F2}, {pose.Y:F2}, {pose.Z:F2}], yaw {pose.Yaw:F1}°, pitch {pose.Pitch:F1}° ({(pose.Flying ? "flying" : pose.Grounded ? "grounded" : "airborne")}{(string.IsNullOrEmpty(pose.SurfaceId) ? "" : $", {pose.SurfaceId}")})."),
+                    $"{runner.State.Area.Name} [{pose.X:F2}, {pose.Y:F2}, {pose.Z:F2}], yaw {pose.Yaw:F1}°, pitch {pose.Pitch:F1}° ({(pose.Flying ? "flying" : grounded ? "grounded" : "airborne")}{(string.IsNullOrEmpty(pose.SurfaceId) ? "" : $", {pose.SurfaceId}")})."),
             ];
 
             CampaignContext domains = new(runner, null, []);

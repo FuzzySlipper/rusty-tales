@@ -117,7 +117,11 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             }
 
             changed = _session.Update(_engine, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds, changed);
-            HoldWorld(_session.HoldsWorld);
+            _session.SyncGameplayTime(_engine, _view.StepSeconds);
+            if (update.Facts.AdmittedStepCount > 0 && _session.HoldsWorld)
+            {
+                _uiOwed = true;
+            }
             _session.Wake.Tick(_engine);
             if (_session.Installer.LibraryChanged)
             {
@@ -239,27 +243,6 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         }
     }
 
-    /// <summary>Holds or runs the Engine's gameplay time with the campaign clock. Nothing is selected until the first hold.</summary>
-    private void HoldWorld(bool hold)
-    {
-        if (hold == _worldHeld)
-        {
-            return;
-        }
-
-        _worldHeld = hold;
-        if (hold)
-        {
-            _engine.GameplayTime.Hold();
-        }
-        else
-        {
-            _engine.GameplayTime.RunRealtime();
-        }
-    }
-
-    private bool _worldHeld;
-
     public void Pause()
     {
     }
@@ -353,7 +336,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         {
             _view.Show(_session);
             _session.ScenePreparing = _view.IsPreparingScene;
-            HoldWorld(_session.HoldsWorld);
+            _session.SyncGameplayTime(_engine, _view.StepSeconds);
             PendingTurn turn = _session.Wake.Observe(_session);
             if (_session.Table is PartyTable table && !_session.Hosting.Active)
             {

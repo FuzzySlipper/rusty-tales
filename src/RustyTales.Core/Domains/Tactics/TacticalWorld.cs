@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -216,7 +217,7 @@ internal sealed partial class TacticalWorld
         BodyPose from = body.Pose;
         body.Motion = new BodyMotion(kind, toX, toY, facing, slots, NowMs, NowMs + ms);
         body.WaitOrder = null;
-        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, kind, from, body.Destination!, NowMs, ms));
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, kind, from, body.Destination!, NowMs, ms, VisibleToParty: IsMotionVisibleToParty(body, placement, from, body.Destination)));
         return null;
     }
 
@@ -302,7 +303,7 @@ internal sealed partial class TacticalWorld
         int ms = placement.TurnMs * Math.Abs(quarterTurns);
         BodyPose from = body.Pose;
         body.Motion = new BodyMotion("turn", body.X, body.Y, facing, body.Slots.ToList(), NowMs, NowMs + ms);
-        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "turn", from, body.Destination!, NowMs, ms));
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "turn", from, body.Destination!, NowMs, ms, VisibleToParty: IsMotionVisibleToParty(body, placement)));
         if (ms == 0)
         {
             Commit(body);
@@ -364,7 +365,7 @@ internal sealed partial class TacticalWorld
 
         BodyPose from = body.Pose;
         BodyPose to = new(toX, toY, Facings.Name(body.Facing), slots);
-        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "knockback", from, to, NowMs, durationMs));
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "knockback", from, to, NowMs, durationMs, VisibleToParty: IsMotionVisibleToParty(body, placement, from, to)));
         if (placement.Party)
         {
             if (_context.StepParty(direction))
@@ -487,7 +488,7 @@ internal sealed partial class TacticalWorld
                 _context.Runner.FaceParty(motion.Facing);
             }
 
-            _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+            _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs, VisibleToParty: IsMotionVisibleToParty(body, placement)));
             return;
         }
 
@@ -524,14 +525,15 @@ internal sealed partial class TacticalWorld
 
         if (!_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false))
         {
-            _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs));
+            _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs, VisibleToParty: IsMotionVisibleToParty(body, placement, body.Pose, intended)));
             RaiseBodyMoved(body, placement, fromX, fromY, blocked: true, aheadCell: (motion.X, motion.Y));
             return;
         }
 
+        BodyPose beforeMove = body.Pose;
         (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
         KeepPlace(body);
-        _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+        _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs, VisibleToParty: IsMotionVisibleToParty(body, placement, beforeMove, body.Pose)));
         if (fromX != body.X || fromY != body.Y)
         {
             GridExploration.CommitMoverMovement(
@@ -563,7 +565,7 @@ internal sealed partial class TacticalWorld
         body.Motion = null;
         BodyPose intended = new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots);
         BodyPlacement placement = PlacementOf(body);
-        _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, reason, NowMs));
+        _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, reason, NowMs, VisibleToParty: IsMotionVisibleToParty(body, placement, body.Pose, intended)));
         if (motion.Kind != "turn" && reason == "blocked")
         {
             RaiseBodyMoved(body, placement, body.X, body.Y, blocked: true, aheadCell: (motion.X, motion.Y));
@@ -1095,7 +1097,7 @@ internal sealed partial class TacticalWorld
                 {
                     (body.X, body.Y, body.Slots) = (nextX, nextY, slots.ToList());
                     body.WaitOrder = null;
-                    _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "displaced", from, body.Pose, NowMs, 0));
+                    _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "displaced", from, body.Pose, NowMs, 0, VisibleToParty: IsMotionVisibleToParty(body, placement, from, body.Pose)));
                     _context.PressPlates(Area);
                     return;
                 }
@@ -1107,6 +1109,110 @@ internal sealed partial class TacticalWorld
         _bodies.Remove(body.Id);
         Disband(body);
         _context.Emit(new TextFact($"{placement.Name} is crowded out of the area."));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="body"/>'s motion is visible to the party (the party/companion itself, or seen by the
+    /// party leader or an active companion without leaking off-screen patrol coordinates through walls or fog of war).
+    /// </summary>
+    private bool IsMotionVisibleToParty(TacticalBody body, BodyPlacement placement, BodyPose? from = null, BodyPose? to = null)
+    {
+        if (placement.Party || TacticsArea.TryParseCompanionBodyId(body.Id, out _))
+        {
+            return true;
+        }
+
+        if (Setup.Party is not BodyPlacement partyPlacement || !_bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody))
+        {
+            return true;
+        }
+
+        int sightRadius = Area.Json.TryGetProperty("sight_radius", out JsonElement srEl) && srEl.TryGetInt32(out int sr) && sr > 0
+            ? sr
+            : 0;
+
+        List<TacticalBody> observers = [partyBody];
+        foreach (TacticalBody candidate in _bodies.Values)
+        {
+            if (candidate != partyBody
+                && TacticsArea.TryParseCompanionBodyId(candidate.Id, out _)
+                && ActorsOf(candidate).Any(actor => !Down(actor)))
+            {
+                observers.Add(candidate);
+            }
+        }
+
+        bool WithinSightRadius(TacticalBody observer, int x, int y)
+        {
+            if (sightRadius <= 0)
+            {
+                return true;
+            }
+
+            double dx = observer.HasWorldPose ? (x + 0.5) - observer.WorldX!.Value : x - observer.X;
+            double dy = observer.HasWorldPose ? (y + 0.5) - observer.WorldY!.Value : y - observer.Y;
+            return (dx * dx) + (dy * dy) <= (double)sightRadius * sightRadius;
+        }
+
+        bool SeesGridCell(TacticalBody observer, int tx, int ty)
+        {
+            if (!WithinSightRadius(observer, tx, ty))
+            {
+                return false;
+            }
+
+            if (IsContinuous)
+            {
+                WorldPoint targetPoint = new(Area.QualifiedId, tx + 0.5, ty + 0.5, CenterPointOf(body).Z);
+                return _context.Runner.World.InSight(EyePointOf(observer), targetPoint);
+            }
+
+            if ((observer.X, observer.Y) == (tx, ty))
+            {
+                return true;
+            }
+
+            (List<(int X, int Y)> cells, bool blocked) = Line(observer.X, observer.Y, tx, ty);
+            if (blocked)
+            {
+                return false;
+            }
+
+            foreach ((int x, int y) in cells)
+            {
+                if ((x, y) == (tx, ty))
+                {
+                    return !Flows.FlowsDomain.HiddenOnGrid(_context.Runner, Area, (observer.X, observer.Y), (tx, ty));
+                }
+
+                if (_bodies.Values.FirstOrDefault(other => other != observer && other != body && (other.X, other.Y) == (x, y) && Stops(other, "sight")) is not null)
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        foreach (TacticalBody observer in observers)
+        {
+            if (WithinSightRadius(observer, body.X, body.Y) && CanSeePartyTargetCached(observer, body))
+            {
+                return true;
+            }
+
+            if (from is not null && (from.X != body.X || from.Y != body.Y) && SeesGridCell(observer, from.X, from.Y))
+            {
+                return true;
+            }
+
+            if (to is not null && (to.X != body.X || to.Y != body.Y) && SeesGridCell(observer, to.X, to.Y))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The slots <paramref name="body"/> would take at (x, y) among the bodies standing or arriving there, or why none fit.</summary>

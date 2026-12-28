@@ -616,57 +616,62 @@ public sealed class LocalInferenceSidecarTests
         string tempDir = Path.Combine(Path.GetTempPath(), $"tales-cli-helpers-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
 
-        // Start a real loopback HTTP server on an ephemeral port for `tales play --helpers remote`,
-        // retrying on transient port-collision races between probe and bind.
-        HttpListener? boundListener = null;
-        int port = 0;
-        for (int attempt = 0; attempt < 16; attempt++)
-        {
-            TcpListener portProbe = new(IPAddress.Loopback, 0);
-            portProbe.Start();
-            int candidate = ((IPEndPoint)portProbe.LocalEndpoint).Port;
-            portProbe.Stop();
-
-            HttpListener probeListener = new();
-            probeListener.Prefixes.Add($"http://127.0.0.1:{candidate}/");
-            try
-            {
-                probeListener.Start();
-                boundListener = probeListener;
-                port = candidate;
-                break;
-            }
-            catch (HttpListenerException)
-            {
-                probeListener.Close();
-            }
-        }
-
-        Assert.NotNull(boundListener);
-        using HttpListener listener = boundListener!;
+        // Bind an ephemeral loopback port atomically with TcpListener (no probe-then-rebind race
+        // with HttpListener that can intermittently fail with Address already in use on busy hosts).
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         using CancellationTokenSource cts = new();
         Task serverTask = Task.Run(async () =>
         {
             while (!cts.IsCancellationRequested)
             {
-                HttpListenerContext ctx;
+                TcpClient client;
                 try
                 {
-                    ctx = await listener.GetContextAsync().WaitAsync(cts.Token);
+                    client = await listener.AcceptTcpClientAsync(cts.Token);
                 }
                 catch
                 {
                     break;
                 }
 
-                string body = ctx.Request.Url!.AbsolutePath.EndsWith("/models", StringComparison.Ordinal)
-                    ? """{ "data": [ { "id": "sir" } ] }"""
-                    : CompletionJson("""{"kind":"command","cmds":["forward"]}""", -0.03);
-                byte[] bytes = Encoding.UTF8.GetBytes(body);
-                ctx.Response.ContentType = "application/json";
-                ctx.Response.ContentLength64 = bytes.Length;
-                await ctx.Response.OutputStream.WriteAsync(bytes, cts.Token);
-                ctx.Response.Close();
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    byte[] reqBuf = new byte[8192];
+                    int read = 0;
+                    try
+                    {
+                        read = await stream.ReadAsync(reqBuf, cts.Token);
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    string reqText = Encoding.UTF8.GetString(reqBuf, 0, read);
+                    string firstLine = reqText.Split("\r\n", 2, StringSplitOptions.None)[0];
+                    string path = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: >= 2 } parts
+                        ? parts[1]
+                        : "/";
+                    string body = path.EndsWith("/models", StringComparison.Ordinal)
+                        ? """{ "data": [ { "id": "sir" } ] }"""
+                        : CompletionJson("""{"kind":"command","cmds":["forward"]}""", -0.03);
+                    byte[] bodyBytes = Encoding.UTF8.GetBytes(body);
+                    string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {bodyBytes.Length}\r\nConnection: close\r\n\r\n";
+                    byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+                    try
+                    {
+                        await stream.WriteAsync(headerBytes, cts.Token);
+                        await stream.WriteAsync(bodyBytes, cts.Token);
+                        await stream.FlushAsync(cts.Token);
+                    }
+                    catch
+                    {
+                        // Client disconnected.
+                    }
+                }
             }
         });
 
