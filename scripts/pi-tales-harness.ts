@@ -67,6 +67,7 @@ import {
   buildStateFingerprint,
   compactFightObservation,
   compactPacksObservation,
+  compactShopSlice,
   detectSemanticBoundary,
   evaluateDelegateGuard,
   extractLowestPartyHpPct,
@@ -919,7 +920,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
         // Still surface open service details (shop stock/prices, etc.) inline when open.
         for (const service of ["shop", "tavern", "temple", "vault", "training", "travel_service"] as const) {
           if (obs.slices?.[service]) {
-            extra.push(`Active ${service}: ${JSON.stringify(obs.slices?.[service])}`);
+            const payload = service === "shop" ? compactShopSlice(obs.slices[service]) : obs.slices[service];
+            extra.push(`Active ${service}: ${JSON.stringify(payload)}`);
           }
         }
       }
