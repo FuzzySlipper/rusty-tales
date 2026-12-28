@@ -149,8 +149,18 @@ public sealed partial class CampaignRunner
     private ISpatialWorld? _world;
     private ContinuousWorld? _continuous;
 
+    private ISpatialBackend? _spatialBackend;
+
     /// <summary>Optional Engine-backed spatial collision host for continuous 3D areas.</summary>
-    public ISpatialBackend? SpatialBackend { get; set; }
+    public ISpatialBackend? SpatialBackend
+    {
+        get => _spatialBackend;
+        set
+        {
+            _spatialBackend = value;
+            ContinuousWorldDomain.RefreshInitialGrounded(this);
+        }
+    }
 
     /// <summary>The smoke and water of the area on screen, while a host runs them (<see cref="Domains.Flows.FlowsDomain"/>).</summary>
     public IAreaFlows? Flows { get; set; }
@@ -187,6 +197,7 @@ public sealed partial class CampaignRunner
         }
 
         ItemMoves.Begin();
+        ContinuousWorldDomain.RefreshInitialGrounded(this);
     }
 
     public CampaignState State => _state;
@@ -459,6 +470,7 @@ public sealed partial class CampaignRunner
     /// <summary>Begins play: where the party is, then the campaign's intro event. Rolls on scope tales.play.0.</summary>
     public List<PlayFact> Begin(ITalesRandom random)
     {
+        ContinuousWorldDomain.RefreshInitialGrounded(this);
         List<PlayFact> facts = [];
         Answering(random, facts, () => facts.AddRange(WithDice(random, Begin)));
         return facts;

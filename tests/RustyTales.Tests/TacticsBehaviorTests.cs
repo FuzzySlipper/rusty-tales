@@ -435,8 +435,10 @@ public sealed class TacticsBehaviorTests
         Assert.Contains("Hall Sentry goes from patrol to alert", loudOut, StringComparison.Ordinal);
         Assert.Contains("Hall Sentry goes from alert to search", loudOut, StringComparison.Ordinal);
         Assert.Contains("last heard a noise at", loudOut, StringComparison.Ordinal);
-        // Sentry moves west toward the party's shot at [0, 0].
-        Assert.Contains("Hall Sentry steps from [7, 0] to [6, 0]", loudOut, StringComparison.Ordinal);
+        // Sentry moves west toward the party's shot at [0, 0]; its initial [7, 0]->[6, 0] step is beyond
+        // the default 5-cell sight radius (#13051), while stepping into [5, 0] enters party sight.
+        Assert.DoesNotContain("Hall Sentry steps from [7, 0] to [6, 0]", loudOut, StringComparison.Ordinal);
+        Assert.Contains("Hall Sentry steps from [6, 0] to [5, 0]", loudOut, StringComparison.Ordinal);
 
         // Saving between the loud effect (t=700ms) and the sentry's next think (t=800ms) preserves heard state.
         string split1 = Path.Combine(scratch.Root, "split1.script");

@@ -381,8 +381,10 @@ internal sealed partial class TacticalWorld
     /// <summary>What every actor (or the one given) is doing and which of its actions it may start now.</summary>
     public ReadinessFact Readiness(Actor? only) => Readiness(only, _bodies.Values);
 
-    /// <summary>The same for the party's own bodies alone, which is all the party's panels show.</summary>
-    public ReadinessFact PartyReadiness() => Readiness(null, _bodies.Values.Where(body => PlacementOf(body).Party));
+    /// <summary>The same for the party's own bodies (including physical companions), which is all the party's panels show.</summary>
+    public ReadinessFact PartyReadiness() => Readiness(
+        null,
+        _bodies.Values.Where(body => PlacementOf(body).Party || TacticsArea.TryParseCompanionBodyId(body.Id, out _)));
 
     private ReadinessFact Readiness(Actor? only, IEnumerable<TacticalBody> bodies)
     {

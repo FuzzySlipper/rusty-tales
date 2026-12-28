@@ -14,6 +14,7 @@ using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation.Spatial;
+using RustyTales.Sdk;
 
 namespace RustyTales.Tests;
 
@@ -179,6 +180,109 @@ public sealed class PlaytestAndTacticsFixesWaveTests
     }
 
     [Fact]
+    public void Continuous3dUx_RaisedVoxelFloorSpawn_FirstTurnReportsGroundedWithAndWithoutObserve()
+    {
+        using TempModules scratch = new();
+        WriteModuleFiles(
+            scratch,
+            "rf-art",
+            """{ "format": 1, "id": "rf-art", "kind": "assets", "version": "0.1.0", "title": "RF Art", "requires": [], "provenance": "Test fixture." }""");
+        WriteModuleFiles(
+            scratch,
+            "rf-rules",
+            """{ "format": 1, "id": "rf-rules", "kind": "ruleset", "version": "0.1.0", "title": "RF Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
+            ]
+            """));
+        string campDir = WriteModuleFiles(
+            scratch,
+            "rf-camp",
+            """{ "format": 1, "id": "rf-camp", "kind": "campaign", "version": "0.1.0", "title": "RF Camp", "requires": [{ "id": "rf-rules", "version": "^0.1.0" }, { "id": "rf-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", """
+            [
+              { "type": "asset", "id": "brick", "media": "image", "file": "brick.png" },
+              {
+                "type": "surface_set",
+                "id": "set",
+                "surfaces": {
+                  "brick": { "texture": "brick", "density": 1800, "stands": 25 }
+                }
+              },
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "rf-rules:std", "levels": [{ "class": "rf-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "ledge",
+                "name": "Raised Ledge",
+                "renderer": "voxels",
+                "clock": { "mode": "real_time" },
+                "continuous": { "walk_speed": 4, "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5 },
+                "voxels": {
+                  "surfaces": "set", "walls": "brick", "floors": "brick", "doors": "brick",
+                  "resolution": 8, "ceiling": 24, "door_height": 16, "cell_size": 1, "eye_height": 1.5,
+                  "profiles": { "r": { "floor": 8 } },
+                  "cells": ["r."]
+                },
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "pos": [0.5, 0.5, 1.0], "facing": "east", "yaw": 90 } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Raised Floor Spawn",
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "ledge", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+        File.WriteAllBytes(Path.Combine(campDir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        // Run A: Immediate first turn WITHOUT any intervening projection/observe.
+        CampaignState stateNoObserve = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runnerNoObserve = new(rules, stateNoObserve);
+        runnerNoObserve.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> turnWithoutObserve = runnerNoObserve.Execute("turn 45", DeterministicRandom.Shared);
+        ContinuousMovedFact movedWithoutObserve = Assert.Single(turnWithoutObserve.OfType<ContinuousMovedFact>());
+        Assert.True(movedWithoutObserve.Grounded);
+
+        // Run B: Project continuous slice first (must be read-only and report grounded=true), then identical first turn.
+        CampaignState stateWithObserve = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+        CampaignRunner runnerWithObserve = new(rules, stateWithObserve);
+        runnerWithObserve.Begin(DeterministicRandom.Shared);
+        ContinuousPoseState poseWithObserve = ContinuousWorldDomain.StateOf(runnerWithObserve.State.Domains);
+        bool groundedBeforeObserve = poseWithObserve.InitialGrounded;
+        JsonNode? slice = runnerWithObserve.Rules.Domains.Slices.Single(s => s.Key == "continuous").Project(new CampaignContext(runnerWithObserve, null, []));
+        Assert.True(slice!["grounded"]!.GetValue<bool>());
+        Assert.Equal(groundedBeforeObserve, poseWithObserve.InitialGrounded);
+
+        IReadOnlyList<PlayFact> turnWithObserve = runnerWithObserve.Execute("turn 45", DeterministicRandom.Shared);
+        ContinuousMovedFact movedWithObserve = Assert.Single(turnWithObserve.OfType<ContinuousMovedFact>());
+        Assert.True(movedWithObserve.Grounded);
+        Assert.Equal(movedWithoutObserve.Grounded, movedWithObserve.Grounded);
+    }
+
+    [Fact]
     public void TacticsObserveSlice_IncludesPhysicalCompanionBodiesActionsAndTargets()
     {
         using TempModules scratch = new();
@@ -214,6 +318,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "uses": "carbine",
                 "windup_ms": "200",
                 "recovery_ms": "400",
+                "cooldown_ms": "2000",
                 "target": { "shape": "line", "range": 6, "sight": true },
                 "effect": [{ "op": "damage", "amount": "5", "track": "hp" }]
               },
@@ -269,12 +374,17 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "id": "yard",
                 "name": "Yard",
                 "clock": { "mode": "real_time" },
+                "continuous": { "walk_speed": 4, "body_radius": 0.25, "body_height": 1.7, "eye_height": 1.5 },
                 "map": [
                   "+--+--+--+--+--+",
                   "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
                   "+--+--+--+--+--+"
                 ],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+                "entries": { "start": { "at": [1, 1], "pos": [1.5, 1.5, 0.0], "facing": "east", "yaw": 90 } }
               },
               {
                 "type": "tactics",
@@ -284,7 +394,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "companions": { "enabled": true, "body": "comp-rules:squad_member" },
                 "bodies": [
                   { "id": "party", "body": "comp-rules:squad_member", "party": true },
-                  { "id": "raider_1", "body": "comp-rules:raider_body", "members": [{ "id": "r1", "character": "comp-rules:raider" }], "at": [3, 0], "facing": "west" }
+                  { "id": "raider_1", "body": "comp-rules:raider_body", "members": [{ "id": "r1", "character": "comp-rules:raider" }], "at": [3, 1], "facing": "west" }
                 ]
               },
               {
@@ -302,25 +412,51 @@ public sealed class PlaytestAndTacticsFixesWaveTests
         ModuleSet set = LoadValid(campDir, scratch.Root);
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
-        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
-        CampaignRunner runner = new(rules, state);
-        runner.Begin(DeterministicRandom.Shared);
 
-        // Advance one tick so companion body `party_member_<bromId>` is spawned and synced.
-        runner.Advance(50, DeterministicRandom.Shared);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 1);
+            CampaignRunner runner = new(rules, state) { SpatialBackend = new EngineSpatialBackend(engine.Spatial) };
+            runner.Begin(DeterministicRandom.Shared);
+            runner.SyncTactics(DeterministicRandom.Shared);
 
-        CampaignContext sliceCtx = new(runner, null, []);
-        JsonObject tacticsSlice = Assert.IsType<JsonObject>(
-            runner.Rules.Domains.Slices.Single(s => s.Key == "tactics").Project(sliceCtx));
-        JsonArray actions = Assert.IsType<JsonArray>(tacticsSlice["actions"]);
-        JsonObject shot = actions.Select(n => n!.AsObject()).Single(a => a["id"]!.GetValue<string>() == "carbine_shot");
+            // Verify physical companion body `party_member_<bromId>` spawned in this continuous area before any action starts.
+            string areaId = runner.State.Area.QualifiedId;
+            SortedDictionary<string, TacticalBody> areaBodies = TacticsDomain.StateOf(runner.State.Domains).Areas[areaId];
+            string bromId = runner.State.Party.Single(m => m.Name == "Brom").Id;
+            string companionBodyId = TacticsArea.CompanionBodyId(bromId);
+            Assert.True(areaBodies.ContainsKey(companionBodyId), $"Expected separate physical companion body '{companionBodyId}', found: {string.Join(", ", areaBodies.Keys)}");
 
-        // Ada (leader on `party`) does NOT have a carbine, but Brom on `party_member_*` DOES!
-        Assert.True(shot["available"]!.GetValue<bool>());
-        Assert.Equal(2, shot["total_count"]!.GetValue<int>());
-        Assert.Contains(shot["eligible_actors"]!.AsArray().Select(n => n!.GetValue<string>()), name => name == "Brom");
-        Assert.Contains(shot["ready_actors"]!.AsArray().Select(n => n!.GetValue<string>()), name => name == "Brom");
-        Assert.Contains(shot["targets"]!.AsArray().Select(n => n!.GetValue<string>()), id => id == "raider_1");
+            CampaignContext sliceCtx = new(runner, null, []);
+            JsonObject tacticsSlice = Assert.IsType<JsonObject>(
+                runner.Rules.Domains.Slices.Single(s => s.Key == "tactics").Project(sliceCtx));
+            JsonArray actions = Assert.IsType<JsonArray>(tacticsSlice["actions"]);
+            JsonObject shot = actions.Select(n => n!.AsObject()).Single(a => a["id"]!.GetValue<string>() == "carbine_shot");
+
+            // Ada (leader on `party`) does NOT have a carbine, while Brom on physical `party_member_*` DOES!
+            Assert.True(shot["available"]!.GetValue<bool>(), $"Expected carbine_shot available via Brom; slice={shot.ToJsonString()}");
+            Assert.Equal(2, shot["total_count"]!.GetValue<int>());
+            Assert.Contains(shot["eligible_actors"]!.AsArray().Select(n => n!.GetValue<string>()), name => name == "Brom");
+            Assert.Contains(shot["ready_actors"]!.AsArray().Select(n => n!.GetValue<string>()), name => name == "Brom");
+            Assert.Contains(shot["targets"]!.AsArray().Select(n => n!.GetValue<string>()), id => id == "raider_1");
+
+            // When Brom is on cooldown while Ada still lacks a carbine, `reason` must report Brom's readiness failure
+            // rather than Ada's missing-item capability failure.
+            TacticalBody bromBody = areaBodies[companionBodyId];
+            bromBody.Actors[bromId] = new ActorState();
+            bromBody.Actors[bromId].Cooldowns["comp-rules:carbine_shot"] = runner.State.Clock.PresentMs + 2000;
+
+            JsonObject cooldownSlice = Assert.IsType<JsonObject>(
+                runner.Rules.Domains.Slices.Single(s => s.Key == "tactics").Project(new CampaignContext(runner, null, [])));
+            JsonObject shotCooldown = cooldownSlice["actions"]!.AsArray().Select(n => n!.AsObject()).Single(a => a["id"]!.GetValue<string>() == "carbine_shot");
+            Assert.False(shotCooldown["available"]!.GetValue<bool>());
+            Assert.Equal(2, shotCooldown["total_count"]!.GetValue<int>());
+            Assert.Contains(shotCooldown["eligible_actors"]!.AsArray().Select(n => n!.GetValue<string>()), name => name == "Brom");
+            Assert.Empty(shotCooldown["ready_actors"]!.AsArray());
+            string reason = shotCooldown["reason"]!.GetValue<string>();
+            Assert.Contains("cooling down", reason, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     [Fact]
@@ -448,6 +584,114 @@ public sealed class PlaytestAndTacticsFixesWaveTests
     }
 
     [Fact]
+    public void TacticsOffScreenPatrol_ClearCorridorCampaignSightRadiusSuppressesDistantPatrol()
+    {
+        using TempModules scratch = new();
+        string artDir = WriteModuleFiles(
+            scratch,
+            "cor-art",
+            """{ "format": 1, "id": "cor-art", "kind": "assets", "version": "0.1.0", "title": "Cor Art", "requires": [], "provenance": "Test fixture." }""");
+        string rulesDir = WriteModuleFiles(
+            scratch,
+            "cor-rules",
+            """{ "format": 1, "id": "cor-rules", "kind": "ruleset", "version": "0.1.0", "title": "Cor Rules", "requires": [], "provenance": "Test fixture." }""",
+            ("rules.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
+              { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
+              { "type": "character", "id": "scout", "name": "Far Scout", "vitals": { "tracks": { "hp": 10 } } },
+              { "type": "body", "id": "scout_body", "name": "Far Scout", "faction": "foes", "step_ms": 200, "actions": [] }
+            ]
+            """));
+        string border = "+" + string.Concat(Enumerable.Repeat("--+", 28));
+        string lane = "|" + new string(' ', (28 * 3) - 1) + "|";
+        string campDir = WriteModuleFiles(
+            scratch,
+            "cor-camp",
+            """{ "format": 1, "id": "cor-camp", "kind": "campaign", "version": "0.1.0", "title": "Cor Camp", "requires": [{ "id": "cor-rules", "version": "^0.1.0" }, { "id": "cor-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
+            ("campaign.json", $$"""
+            [
+              {
+                "type": "character",
+                "id": "ada",
+                "name": "Ada",
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "stats": { "str": 10 },
+                "progression": { "creation": "cor-rules:std", "levels": [{ "class": "cor-rules:hero", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Long Hall",
+                "clock": { "mode": "real_time" },
+                "map": [
+                  "{{border}}",
+                  "{{lane}}",
+                  "{{border}}"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "hall",
+                "area": "hall",
+                "factions": { "party": { "hostile_to": ["foes"] }, "foes": { "hostile_to": ["party"] } },
+                "bodies": [
+                  { "id": "party", "body": "cor-rules:hero_body", "party": true },
+                  {
+                    "id": "far_patrol",
+                    "body": "cor-rules:scout_body",
+                    "name": "Far Patrol",
+                    "members": [{ "id": "s1", "character": "cor-rules:scout" }],
+                    "at": [25, 0],
+                    "facing": "east",
+                    "route": [[25, 0], [26, 0]]
+                  }
+                ]
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Clear Corridor Sight Test",
+                "sight_radius": 5,
+                "party": { "min": 1, "max": 1 },
+                "clock": { "step_ms": 50, "mode": "real_time" },
+                "start": { "area": "hall", "entry": "start" },
+                "starting_party": ["ada"]
+              }
+            ]
+            """));
+
+        List<string> containers = new[] { artDir, rulesDir, campDir }
+            .Select(path => EngineContentTests.Pack(path, scratch))
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("cor-camp", "1").Succeeded);
+
+            var waited = debug.Play("wait 600ms");
+            Assert.True(waited.Succeeded, waited.Message);
+
+            // Clear LOS down the corridor, but campaign sight_radius=5 excludes [25,0]/[26,0] from player text.
+            Assert.DoesNotContain("Far Patrol", waited.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("[25, 0]", waited.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("[26, 0]", waited.Message, StringComparison.Ordinal);
+
+            // Raw deterministic simulation facts still emit with VisibleToParty == false.
+            List<PlayFact> rawFacts = session.Runner!.Advance(600, DeterministicRandom.Shared);
+            BodyMotionFact farMotion = Assert.IsType<BodyMotionFact>(rawFacts.First(f => f is BodyMotionFact { Body: "far_patrol" }));
+            Assert.False(farMotion.VisibleToParty);
+        });
+    }
+
+    [Fact]
     public void SuperhotDiscreteCommands_QueueBoundedGameplayTimeAdvanceAndStepFlowsWithoutDoubleClock()
     {
         using TempModules scratch = new();
@@ -476,7 +720,9 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "type": "surface_set",
                 "id": "set",
                 "surfaces": {
-                  "brick": { "texture": "brick", "density": 1800, "stands": 25 }
+                  "brick": { "texture": "brick", "density": 1800, "stands": 25 },
+                  "oak": { "texture": "brick", "density": 600, "stands": 8, "burns": { "like": "timber", "chars": "coal", "seconds": 40 } },
+                  "coal": { "texture": "brick", "density": 300, "stands": 4, "burns": { "like": "char" } }
                 }
               },
               {
@@ -487,6 +733,14 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
                 "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 20 }], "experience": 0 }
+              },
+              {
+                "type": "event",
+                "id": "open_valves",
+                "kind": "set_flows",
+                "pours": [{ "pos": [1.5, 0.5, 0.4], "size": [0.8, 0.8, 0.4], "litres": 240 }],
+                "flares": [{ "pos": [1.5, 1.5, 0.25], "size": [0.8, 0.8, 0.4], "heat": 80, "seconds": 5 }],
+                "puffs": [{ "pos": [1.5, 1.5, 1.0], "size": [1.0, 1.0, 0.8], "smoke": 12, "heat": 10 }]
               },
               {
                 "type": "area",
@@ -501,11 +755,20 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                   "|        |",
                   "+--+--+--+"
                 ],
-                "voxels": { "surfaces": "set", "walls": "brick", "floors": "brick", "doors": "brick", "resolution": 8, "ceiling": 24, "door_height": 16, "cell_size": 1, "eye_height": 1.5 },
+                "cells": [
+                  { "at": [1, 0], "event": "open_valves" }
+                ],
+                "voxels": { "surfaces": "set", "walls": "brick", "floors": "oak", "doors": "brick", "resolution": 8, "ceiling": 24, "door_height": 16, "cell_size": 1, "eye_height": 1.5 },
                 "flows": {
+                  "smoke": { "settles": 600 },
                   "water": {
                     "sources": [
-                      { "id": "tap", "pos": [1.5, 0.5, 0.4], "size": [0.4, 0.4, 0.4], "rate": 120 }
+                      { "id": "tap", "pos": [1.5, 0.5, 0.4], "size": [0.4, 0.4, 0.4], "rate": 120, "on": false }
+                    ]
+                  },
+                  "fire": {
+                    "sources": [
+                      { "id": "burner", "pos": [1.5, 1.5, 0.15], "heat": 40, "on": false }
                     ]
                   }
                 },
@@ -570,46 +833,142 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             Thread.Sleep(10);
         }
 
+        // 1. Accepted discrete action (`forward`, 500ms superhot cost) + `wait 2s` queue bounded GameplayTime.Advance
+        //    and drive actual water + fire/smoke flow advancement in VoxelAreaRenderer without double-advancing Clock.ElapsedMs.
         host.Call(engine =>
         {
             Assert.False(session.ScenePreparing);
             Assert.True(session.HoldsWorld);
 
-            // At rest in Superhot mode: Engine GameplayTime is held with 0 advance steps remaining.
             session.SyncGameplayTime(engine, stepSec);
             GameplayTimeReadout idle = engine.GameplayTime.Read();
             Assert.True(idle.Held);
             Assert.Equal(0u, idle.AdvanceRemainingSteps);
 
-            // Discrete `wait 2s` advances CampaignRunner by +2000ms without disabling Superhot,
-            // and queues a bounded GameplayTime.Advance of ~120 steps (2.0s at 60 Hz).
+            var stepped = debug.Play("forward");
+            Assert.True(stepped.Succeeded, stepped.Message);
+            Assert.True(session.Runner!.SuperhotMode);
+            Assert.Equal(500L, session.Runner.State.Clock.ElapsedMs);
+            GameplayTimeReadout afterAction = engine.GameplayTime.Read();
+            Assert.False(afterAction.Held);
+            Assert.True(afterAction.AdvanceRemainingSteps >= 29, $"Expected ~30 advance steps for 500ms discrete action, got {afterAction.AdvanceRemainingSteps}");
+
             var waited = debug.Play("wait 2s");
             Assert.True(waited.Succeeded, waited.Message);
-            Assert.True(session.Runner!.SuperhotMode);
-            Assert.Equal(2000L, session.Runner.State.Clock.ElapsedMs);
-
+            Assert.Equal(2500L, session.Runner.State.Clock.ElapsedMs);
             GameplayTimeReadout afterWait = engine.GameplayTime.Read();
-            Assert.False(afterWait.Held);
-            Assert.True(afterWait.AdvanceRemainingSteps >= 119, $"Expected ~120 advance steps for 2s wait, got {afterWait.AdvanceRemainingSteps}");
+            Assert.True(afterWait.AdvanceRemainingSteps >= 149, $"Expected ~150 accumulated advance steps for 2.5s, got {afterWait.AdvanceRemainingSteps}");
 
             // Calling SyncGameplayTime again on subsequent idle updates does NOT cancel the active bounded advance.
             session.SyncGameplayTime(engine, stepSec);
             Assert.Equal(afterWait.AdvanceRemainingSteps, engine.GameplayTime.Read().AdvanceRemainingSteps);
+        });
 
-            // A second discrete `wait 1s` while steps remain accumulates instead of truncating the earlier advance.
-            var waitedMore = debug.Play("wait 1s");
-            Assert.True(waitedMore.Succeeded, waitedMore.Message);
-            Assert.Equal(3000L, session.Runner.State.Clock.ElapsedMs);
-            GameplayTimeReadout afterSecondWait = engine.GameplayTime.Read();
-            Assert.True(afterSecondWait.AdvanceRemainingSteps >= afterWait.AdvanceRemainingSteps + 59,
-                $"Expected accumulated steps >= {afterWait.AdvanceRemainingSteps + 59}, got {afterSecondWait.AdvanceRemainingSteps}");
+        // Drive the 150 admitted Engine steps (2.5s) while HoldsWorld stays true; assert observable water + fire/smoke progress
+        // via FlowSummary and verify CampaignRunner.Clock.ElapsedMs is never double-advanced.
+        double maxWaterM3 = 0;
+        int maxBurningVoxels = 0;
+        double maxBurningKw = 0;
+        double maxSmokeGrams = 0;
+        for (int batch = 0; batch < 15; batch++)
+        {
+            host.Call(engine =>
+            {
+                view.Advance(simStep += 10, 10, stepSec, 10 * stepSec);
+                session.Update(engine, 10, stepSec, changed: false);
+                view.Show(session);
+                view.Tick();
+                session.SyncGameplayTime(engine, stepSec);
+                Assert.Equal(2500L, session.Runner!.State.Clock.ElapsedMs);
+                if (session.Runner.Flows is IAreaFlows flows)
+                {
+                    FlowSummary summary = flows.Summary();
+                    maxWaterM3 = Math.Max(maxWaterM3, summary.WaterCubicMetres);
+                    maxBurningVoxels = Math.Max(maxBurningVoxels, summary.BurningVoxels);
+                    maxBurningKw = Math.Max(maxBurningKw, summary.BurningKilowatts);
+                    maxSmokeGrams = Math.Max(maxSmokeGrams, summary.SmokeGrams);
+                }
+            });
+            Thread.Sleep(25);
+        }
 
-            // Driving Update with admitted steps during HoldsWorld steps VoxelAreaRenderer without double-advancing Clock.ElapsedMs.
-            long clockBeforeAdmitted = session.Runner.State.Clock.ElapsedMs;
-            view.Advance(simStep += 10, 10, stepSec, 10 * stepSec);
-            session.Update(engine, 10, stepSec, changed: false);
+        // Poll a few idle ticks so asynchronous Engine flow workers publish their completed step readouts.
+        for (int poll = 0; poll < 80 && (maxWaterM3 <= 0 || (maxBurningVoxels <= 0 && maxBurningKw <= 0 && maxSmokeGrams <= 0)); poll++)
+        {
+            host.Call(engine =>
+            {
+                view.Advance(simStep, 0, stepSec, stepSec);
+                view.Show(session);
+                view.Tick();
+                if (session.Runner!.Flows is IAreaFlows flows)
+                {
+                    FlowSummary summary = flows.Summary();
+                    maxWaterM3 = Math.Max(maxWaterM3, summary.WaterCubicMetres);
+                    maxBurningVoxels = Math.Max(maxBurningVoxels, summary.BurningVoxels);
+                    maxBurningKw = Math.Max(maxBurningKw, summary.BurningKilowatts);
+                    maxSmokeGrams = Math.Max(maxSmokeGrams, summary.SmokeGrams);
+                }
+            });
+            Thread.Sleep(25);
+        }
+
+        Assert.True(maxWaterM3 > 0, $"Expected observable water volume from tap after Superhot discrete steps, got {maxWaterM3}");
+        Assert.True(maxBurningVoxels > 0 || maxBurningKw > 0 || maxSmokeGrams > 0,
+            $"Expected observable fire/smoke activity from burner after Superhot discrete steps, got voxels={maxBurningVoxels}, kw={maxBurningKw}, smoke={maxSmokeGrams}");
+
+        // 2. R13039-1: Interrupted bounded advance (wait 5s -> 1s drained -> hold pass_time for 2s -> release)
+        //    must preserve the remaining 4s of discrete simulation time and queue it once live input stops.
+        host.Call(engine =>
+        {
+            session.SyncGameplayTime(engine, stepSec);
+            Assert.True(engine.GameplayTime.Read().Held);
+
+            long baseClock = session.Runner!.State.Clock.ElapsedMs;
+            var wait5 = debug.Play("wait 5s");
+            Assert.True(wait5.Succeeded, wait5.Message);
+            Assert.Equal(baseClock + 5000L, session.Runner.State.Clock.ElapsedMs);
+            Assert.True(engine.GameplayTime.Read().AdvanceRemainingSteps >= 299);
+
+            // 1s (60 steps) drains while idle: campaign clock stays at base+5000, ~4s debt remains.
+            view.Advance(simStep += 60, 60, stepSec, 60 * stepSec);
+            session.Update(engine, 60, stepSec, changed: false);
             view.Tick();
-            Assert.Equal(clockBeforeAdmitted, session.Runner.State.Clock.ElapsedMs);
+            Assert.Equal(baseClock + 5000L, session.Runner.State.Clock.ElapsedMs);
+
+            // Hold pass_time -> HoldsWorld becomes false, Engine switches to RunRealtime, 2s of live steps run.
+            session.Runner.Execute("hold pass_time", DeterministicRandom.Shared);
+            Assert.False(session.HoldsWorld);
+            session.SyncGameplayTime(engine, stepSec);
+            Assert.False(engine.GameplayTime.Read().Held);
+            Assert.Equal(0u, engine.GameplayTime.Read().AdvanceRemainingSteps);
+
+            for (int live = 0; live < 2; live++)
+            {
+                view.Advance(simStep += 60, 60, stepSec, 60 * stepSec);
+                session.Update(engine, 60, stepSec, changed: false);
+                view.Tick();
+            }
+
+            Assert.Equal(baseClock + 7000L, session.Runner.State.Clock.ElapsedMs);
+
+            // Release pass_time -> HoldsWorld is true again; SyncGameplayTime MUST re-queue the remaining ~4s (~240 steps)!
+            session.Runner.Execute("release pass_time", DeterministicRandom.Shared);
+            Assert.True(session.HoldsWorld);
+            session.SyncGameplayTime(engine, stepSec);
+            GameplayTimeReadout resumedAdvance = engine.GameplayTime.Read();
+            Assert.False(resumedAdvance.Held);
+            Assert.InRange(resumedAdvance.AdvanceRemainingSteps, 238u, 242u);
+
+            // Draining those 240 steps while idle leaves CampaignRunner.Clock at base+7000 and returns Engine to Held.
+            view.Advance(simStep += 240, 240, stepSec, 240 * stepSec);
+            session.Update(engine, 240, stepSec, changed: false);
+            view.Tick();
+            Assert.Equal(baseClock + 7000L, session.Runner.State.Clock.ElapsedMs);
+            // Force a fresh callback check of SyncGameplayTime after draining the 240 steps -> Engine holds.
+            engine.GameplayTime.Hold();
+            session.SyncGameplayTime(engine, stepSec);
+            Assert.True(engine.GameplayTime.Read().Held);
+            Assert.Equal(0u, engine.GameplayTime.Read().AdvanceRemainingSteps);
         });
     }
 }

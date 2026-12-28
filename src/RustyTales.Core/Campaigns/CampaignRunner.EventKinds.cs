@@ -127,6 +127,7 @@ public sealed partial class CampaignRunner
     private void ArriveFrom(Definition previousArea, string entryName, bool carry, DiceRoller dice, List<PlayFact> facts)
     {
         Definition area = _state.Area;
+        ContinuousWorldDomain.RefreshInitialGrounded(this);
         ClearPresentation();
         Board.HandleRelocation(previousArea, area, _state.X, _state.Y, carry, facts);
         Actors.SnapScheduled(area);

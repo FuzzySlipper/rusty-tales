@@ -1950,6 +1950,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         Definition area = runner.State.Area;
         WorldPoint at = new(area.QualifiedId, x, y, runner.Grid.GroundAt(area, x, y));
         RustyTales.Core.Domains.ContinuousWorldDomain.SyncOnPlace(runner.State, area, _ => new WorldPose(at, yaw, pitch));
+        RustyTales.Core.Domains.ContinuousWorldDomain.RefreshInitialGrounded(runner);
         return DebugCommandResult.Success($"At {at.X}, {at.Y}, {at.Z}.");
     }
 

@@ -1127,9 +1127,7 @@ internal sealed partial class TacticalWorld
             return true;
         }
 
-        int sightRadius = Area.Json.TryGetProperty("sight_radius", out JsonElement srEl) && srEl.TryGetInt32(out int sr) && sr > 0
-            ? sr
-            : 0;
+        (bool dark, int? sightRadius) = _context.Runner.Lighting.EffectiveTacticalSightLimit(Area);
 
         List<TacticalBody> observers = [partyBody];
         foreach (TacticalBody candidate in _bodies.Values)
@@ -1144,14 +1142,19 @@ internal sealed partial class TacticalWorld
 
         bool WithinSightRadius(TacticalBody observer, int x, int y)
         {
-            if (sightRadius <= 0)
+            if (dark)
+            {
+                return observer.X == x && observer.Y == y;
+            }
+
+            if (sightRadius is not int limit || limit <= 0)
             {
                 return true;
             }
 
             double dx = observer.HasWorldPose ? (x + 0.5) - observer.WorldX!.Value : x - observer.X;
             double dy = observer.HasWorldPose ? (y + 0.5) - observer.WorldY!.Value : y - observer.Y;
-            return (dx * dx) + (dy * dy) <= (double)sightRadius * sightRadius;
+            return (dx * dx) + (dy * dy) <= (double)limit * limit;
         }
 
         bool SeesGridCell(TacticalBody observer, int tx, int ty)

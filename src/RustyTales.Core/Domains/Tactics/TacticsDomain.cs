@@ -997,7 +997,8 @@ public sealed class TacticsDomain : ITalesDomain
                 List<string> eligibleActors = [];
                 List<string> readyActors = [];
                 List<TacticalWorld.Actor> readyWorldActors = [];
-                string? firstReason = null;
+                string? firstCapReason = null;
+                string? firstReadyReason = null;
                 foreach (TacticalWorld.Actor worldActor in worldPartyActors)
                 {
                     if (!bodyActionIds.TryGetValue(worldActor.Body.Id, out HashSet<string>? bodyActions)
@@ -1006,13 +1007,14 @@ public sealed class TacticsDomain : ITalesDomain
                         continue;
                     }
 
-                    if (readOnlyWorld.IsEligible(worldActor, action, out string? capReason))
+                    bool isEligible = readOnlyWorld.IsEligible(worldActor, action, out string? capReason);
+                    if (isEligible)
                     {
                         eligibleActors.Add(worldActor.Name);
                     }
                     else
                     {
-                        firstReason ??= capReason;
+                        firstCapReason ??= capReason;
                     }
 
                     ReadinessFact.Actor? readyInfo = partyActors.FirstOrDefault(a => a.Id == worldActor.Id);
@@ -1027,11 +1029,19 @@ public sealed class TacticsDomain : ITalesDomain
                         readyActors.Add(worldActor.Name);
                         readyWorldActors.Add(worldActor);
                     }
+                    else if (isEligible)
+                    {
+                        firstReadyReason ??= option.Why;
+                    }
                     else
                     {
-                        firstReason ??= option.Why;
+                        firstCapReason ??= option.Why;
                     }
                 }
+
+                string? failureReason = eligibleActors.Count > 0
+                    ? firstReadyReason ?? firstCapReason
+                    : firstCapReason ?? firstReadyReason;
 
                 JsonObject actionJson = new()
                 {
@@ -1044,7 +1054,7 @@ public sealed class TacticsDomain : ITalesDomain
                     ["eligible_count"] = eligibleActors.Count,
                     ["ready_actors"] = new JsonArray(readyActors.Select(name => (JsonNode)name).ToArray()),
                     ["ready_count"] = readyActors.Count,
-                    ["total_count"] = partyActors.Count,
+                    ["total_count"] = worldPartyActors.Count,
                 };
                 if (action.Target is TargetShape shape)
                 {
@@ -1066,9 +1076,9 @@ public sealed class TacticsDomain : ITalesDomain
                     }
                 }
 
-                if (readyActors.Count == 0 && firstReason is not null)
+                if (readyActors.Count == 0 && failureReason is not null)
                 {
-                    actionJson["reason"] = firstReason;
+                    actionJson["reason"] = failureReason;
                 }
 
                 partyActions.Add((JsonNode?)actionJson);

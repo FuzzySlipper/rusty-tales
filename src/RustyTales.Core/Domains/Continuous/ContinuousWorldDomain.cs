@@ -1955,22 +1955,27 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return best;
     }
 
-    private static bool ResolveGrounded(CampaignRunner runner, ContinuousPoseState pose)
+    /// <summary>
+    /// Resolves frame-zero ground contact against <see cref="CampaignRunner.World"/> before gameplay
+    /// commands, clock steps, or read-only projections read <see cref="ContinuousPoseState.Grounded"/>.
+    /// </summary>
+    public static void RefreshInitialGrounded(CampaignRunner runner)
     {
-        if (pose.StepsAdmitted > 0)
+        if (Find(runner.State.Domains) is not { Active: true, StepsAdmitted: 0 } pose
+            || pose.Area != runner.State.Area
+            || !ContinuousAreaConfig.IsContinuous(runner.State.Area))
         {
-            return pose.Grounded;
+            return;
         }
 
         if (pose.Flying)
         {
             pose.InitialGrounded = false;
-            return false;
+            return;
         }
 
         double ground = runner.World.Ground(pose.Pose.Point);
         pose.InitialGrounded = pose.Z <= ground + 0.08;
-        return pose.InitialGrounded;
     }
 
     private static System.Text.Json.Nodes.JsonNode? ProjectContinuous(DomainContext context)
@@ -1982,7 +1987,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         }
 
         ContinuousPoseState pose = StateOf(campaign.Campaign.Domains);
-        bool grounded = ResolveGrounded(campaign.Runner, pose);
+        bool grounded = pose.Grounded;
         string mode = pose.MovementMode ?? ContinuousAreaConfig.ResolveMovementMode(campaign.Campaign.Area, campaign.Campaign.Campaign);
         return new System.Text.Json.Nodes.JsonObject
         {
@@ -2020,8 +2025,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
-            bool grounded = ResolveGrounded(runner, pose);
-            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, grounded, pose.Flying, pose.SurfaceId));
+            campaign.FactSink.Add(new ContinuousMovedFact(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId));
         }
     }
 
@@ -2046,7 +2050,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             CampaignContext campaign = CampaignContext.Of(context);
             CampaignRunner runner = campaign.Runner;
             ContinuousPoseState pose = StateOf(runner.State.Domains);
-            bool grounded = ResolveGrounded(runner, pose);
+            bool grounded = pose.Grounded;
             ContinuousAreaConfig config = runner.Continuous.ConfigOf(runner.State.Area);
             WorldPoint eye = new(runner.State.Area.QualifiedId, pose.X, pose.Y, pose.Z + config.EyeHeight);
 

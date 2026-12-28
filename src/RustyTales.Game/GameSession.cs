@@ -646,22 +646,22 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private (CampaignRunner? Runner, Definition? Area) _engineTimeScope;
     private long _engineSyncedElapsedMs;
-    private long _pendingEngineAdvanceMs;
+    private double _engineDebtSeconds;
     private bool _worldHeld;
 
     /// <summary>
-    /// Returns any discrete campaign-clock seconds run outside live Engine-admitted ticks
+    /// Accumulates any discrete campaign-clock seconds run outside live Engine-admitted ticks
     /// (for example Superhot discrete actions, stepped commands, or <c>wait</c>) for the active area,
     /// resetting the baseline on runner or area change.
     /// </summary>
-    internal double TakePendingEngineAdvanceSeconds()
+    private void CollectDiscreteEngineDebt()
     {
         if (Guest || Screen != Screen.Play || Runner is not CampaignRunner runner)
         {
             _engineTimeScope = default;
             _engineSyncedElapsedMs = 0;
-            _pendingEngineAdvanceMs = 0;
-            return 0.0;
+            _engineDebtSeconds = 0.0;
+            return;
         }
 
         (CampaignRunner Runner, Definition Area) current = (runner, runner.State.Area);
@@ -669,26 +669,18 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             _engineTimeScope = current;
             _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
-            _pendingEngineAdvanceMs = 0;
-            return 0.0;
+            _engineDebtSeconds = 0.0;
+            return;
         }
 
         long elapsed = runner.State.Clock.ElapsedMs;
         long deltaMs = elapsed - _engineSyncedElapsedMs;
         if (deltaMs > 0 && runner.EvaluateClock().RunsClock)
         {
-            _pendingEngineAdvanceMs += deltaMs;
+            _engineDebtSeconds += deltaMs / 1000.0;
         }
 
         _engineSyncedElapsedMs = elapsed;
-        if (_pendingEngineAdvanceMs <= 0)
-        {
-            return 0.0;
-        }
-
-        double seconds = _pendingEngineAdvanceMs / 1000.0;
-        _pendingEngineAdvanceMs = 0;
-        return seconds;
     }
 
     /// <summary>
@@ -696,25 +688,17 @@ internal sealed class GameSession(ModuleLibrary library)
     /// runs realtime when live, holds when paused/Superhot-idle/stepped-idle, and requests a bounded
     /// <see cref="GameplayTimeConvenience.Advance"/> whenever discrete commands advance the campaign
     /// clock while the world is held so Engine fire/smoke/water workers and <c>VoxelAreaRenderer.Step</c>
-    /// stay in sync with <c>Clock.ElapsedMs</c> (#13039).
+    /// stay in sync with <c>Clock.ElapsedMs</c> — preserving any outstanding discrete simulation debt
+    /// if live input interrupts a bounded advance (#13039).
     /// </summary>
     internal void SyncGameplayTime(IEngineContext engine, double stepSeconds)
     {
         bool hold = HoldsWorld;
         if (ScenePreparing)
         {
-            // Establish baseline for a newly entered area so discrete commands issued while preparing
-            // still accumulate their delta once the scene cover lifts.
-            if (!Guest && Screen == Screen.Play && Runner is CampaignRunner prepRunner)
-            {
-                (CampaignRunner Runner, Definition Area) current = (prepRunner, prepRunner.State.Area);
-                if (current != _engineTimeScope)
-                {
-                    _engineTimeScope = current;
-                    _engineSyncedElapsedMs = prepRunner.State.Clock.ElapsedMs;
-                    _pendingEngineAdvanceMs = 0;
-                }
-            }
+            // Keep baseline and discrete debt intact across scene preparation so discrete commands
+            // issued while preparing still play once the cover lifts.
+            CollectDiscreteEngineDebt();
 
             if (!_worldHeld)
             {
@@ -725,7 +709,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        double owedSeconds = TakePendingEngineAdvanceSeconds();
+        CollectDiscreteEngineDebt();
         if (!hold)
         {
             if (_worldHeld)
@@ -746,14 +730,23 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         GameplayTimeReadout readout = engine.GameplayTime.Read();
-        if (owedSeconds > 0)
+        double effectiveStep = readout.FixedStepHz > 0
+            ? 1.0 / readout.FixedStepHz
+            : (stepSeconds > 0 ? stepSeconds : 1.0 / 60.0);
+        double remainingSeconds = readout.AdvanceRemainingSteps * effectiveStep;
+        if (_engineDebtSeconds > 0.0005)
         {
-            double effectiveStep = readout.FixedStepHz > 0
-                ? 1.0 / readout.FixedStepHz
-                : (stepSeconds > 0 ? stepSeconds : 1.0 / 60.0);
-            double remainingSeconds = readout.AdvanceRemainingSteps * effectiveStep;
-            _worldHeld = false;
-            engine.GameplayTime.Advance(remainingSeconds + owedSeconds, GameplayTimeConvenience.RealtimeRate);
+            if (readout.AdvanceRemainingSteps == 0 || _engineDebtSeconds > remainingSeconds + (effectiveStep * 0.5))
+            {
+                _worldHeld = false;
+                engine.GameplayTime.Advance(_engineDebtSeconds, GameplayTimeConvenience.RealtimeRate);
+            }
+            else
+            {
+                // Active bounded advance already covers outstanding debt; let it drain without jitter.
+                _worldHeld = false;
+            }
+
             return;
         }
 
@@ -782,7 +775,19 @@ internal sealed class GameSession(ModuleLibrary library)
     public bool Update(IEngineContext engine, uint admittedSteps, double stepSeconds, bool changed)
     {
         long? before = Runner?.Step;
-        changed |= AdvanceClock(engine, admittedSteps, stepSeconds);
+        changed |= AdvanceClock(engine, admittedSteps, stepSeconds, out bool liveStepsConsumed);
+        if (admittedSteps > 0
+            && !liveStepsConsumed
+            && !Guest
+            && Screen == Screen.Play
+            && Runner is CampaignRunner heldRunner
+            && !ScenePreparing
+            && heldRunner.EvaluateClock().RunsClock)
+        {
+            CollectDiscreteEngineDebt();
+            _engineDebtSeconds = Math.Max(0.0, _engineDebtSeconds - (admittedSteps * stepSeconds));
+        }
+
         SteppedClock = before is not null && Runner?.Step != before;
         _shown = (Runner, Runner?.State.Area);
         changed |= Hosting.Tick(engine, shareView: changed || !RunsRealTime);
@@ -814,8 +819,12 @@ internal sealed class GameSession(ModuleLibrary library)
     /// projection, publish or hosted view. Only a real-time area's time runs
     /// on its own: a stepped area's clock runs after the party's commands.
     /// </summary>
-    public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
+    public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds) =>
+        AdvanceClock(engine, admittedSteps, stepSeconds, out _);
+
+    private bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds, out bool liveStepsConsumed)
     {
+        liveStepsConsumed = false;
         if (Guest || Runner is not CampaignRunner runner)
         {
             return false;
@@ -842,12 +851,27 @@ internal sealed class GameSession(ModuleLibrary library)
             return false;
         }
 
+        liveStepsConsumed = true;
+        CollectDiscreteEngineDebt();
         long before = runner.Step;
         return PassClock(engine, runner, () =>
         {
             List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared, () => AwaitsFlows(runner), out long ranMs);
-            _engineTimeScope = (runner, runner.State.Area);
-            _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
+            if (_engineTimeScope == (runner, runner.State.Area))
+            {
+                _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
+                if (ms > ranMs)
+                {
+                    _engineDebtSeconds = Math.Max(0.0, _engineDebtSeconds - ((ms - ranMs) / 1000.0));
+                }
+            }
+            else
+            {
+                _engineTimeScope = (runner, runner.State.Area);
+                _engineSyncedElapsedMs = runner.State.Clock.ElapsedMs;
+                _engineDebtSeconds = 0.0;
+            }
+
             Recorder.AddClockTime(ranMs, before);
             return facts;
         });
@@ -3313,6 +3337,7 @@ internal sealed class GameSession(ModuleLibrary library)
         state.Y = y;
         state.Facing = facing;
         ContinuousWorldDomain.SyncOnPlace(state, area, config => new WorldPose(config.CellPoint(area, x, y), (int)facing * 90.0));
+        ContinuousWorldDomain.RefreshInitialGrounded(Runner);
         state.Picture = null;
         state.ViewEvent = null;
         state.ViewedCharacter = null;

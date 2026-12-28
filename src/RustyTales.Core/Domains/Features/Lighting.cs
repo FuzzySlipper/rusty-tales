@@ -1557,6 +1557,55 @@ public sealed class Lighting(CampaignRunner runner)
     }
 
     /// <summary>
+    /// Resolves the effective grid sight limit for <paramref name="area"/> (honoring dark cells,
+    /// active lighting radius, area/campaign <c>sight_radius</c>, default fog-of-war sight radius,
+    /// and x-ray vision). Returns <c>Radius == null</c> only when fog of war is <c>"none"</c> and
+    /// neither lighting nor explicit <c>sight_radius</c> bounds vision.
+    /// </summary>
+    internal (bool Dark, int? Radius) EffectiveTacticalSightLimit(Definition area)
+    {
+        if (area == State.Area && State.Features.RemoteView is null && runner.Grid.IsDarkAtParty())
+        {
+            return (true, 0);
+        }
+
+        AreaLighting resolvedLighting = EvaluateLighting(area);
+        bool hasXray = State.Features.HasVision("xray", out int? xrayRadius);
+        string fowMode = FogOfWarMode(area);
+
+        int? explicitRadius = area.Json.TryGetProperty("sight_radius", out JsonElement areaRadius) && areaRadius.TryGetInt32(out int ar) && ar > 0
+            ? ar
+            : State.Campaign.Json.TryGetProperty("sight_radius", out JsonElement campRadius) && campRadius.TryGetInt32(out int cr) && cr > 0
+                ? cr
+                : null;
+
+        int? radius;
+        if (resolvedLighting.EffectiveRadius > 0)
+        {
+            radius = resolvedLighting.EffectiveRadius;
+        }
+        else if (explicitRadius is int explicitVal)
+        {
+            radius = explicitVal;
+        }
+        else if (!string.Equals(fowMode, "none", StringComparison.Ordinal))
+        {
+            radius = SightRadiusOf(area);
+        }
+        else
+        {
+            radius = null;
+        }
+
+        if (radius is int current && hasXray && xrayRadius is int xr)
+        {
+            radius = Math.Max(current, xr);
+        }
+
+        return (false, radius);
+    }
+
+    /// <summary>
     /// Evaluates any conditional <c>tile_when</c> frame overrides on the area's tileset.
     /// Returns <see langword="null"/> when the area has no dynamic tile overrides currently matching.
     /// </summary>
