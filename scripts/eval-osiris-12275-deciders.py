@@ -302,16 +302,67 @@ def run_karpo(cases: list[dict[str, Any]], repo_id: str) -> dict[str, Any]:
     return report
 
 
+def score_harvest_tuples(tuples_path: str, out_jsonl: str, repo_id: str) -> None:
+    from huggingface_hub import snapshot_download
+    from karpo_decision.decider import Decider
+
+    records = json.loads(Path(tuples_path).read_text())
+    print(f"[karpo-harvest] Loading {repo_id} for {len(records)} tuples...", flush=True)
+    local_dir = snapshot_download(repo_id)
+    decider = Decider.from_pretrained(local_dir, device="cuda")
+    _ = decider.decide(build_systemone_request(records[0]))
+
+    out_lines = []
+    t_start = time.perf_counter()
+    for idx, rec in enumerate(records):
+        t0 = time.perf_counter()
+        out = decider.decide(build_systemone_request(rec))
+        lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        answers = out.get("answers", out)
+        verdict, v_conf, v_probs = extract_answer(answers["verdict"])
+        effect, e_conf, _ = extract_answer(answers["effect"])
+        recipient, r_conf, _ = extract_answer(answers["recipient"])
+        out_lines.append(
+            json.dumps(
+                {
+                    "tupleId": rec["tupleId"],
+                    "moduleId": rec["moduleId"],
+                    "model": repo_id,
+                    "latencyMs": lat_ms,
+                    "verdict": verdict,
+                    "verdictConf": round(v_conf, 4),
+                    "verdictProbs": {k: round(v, 4) for k, v in v_probs.items()},
+                    "effect": effect,
+                    "effectConf": round(e_conf, 4),
+                    "recipient": recipient,
+                    "recipientConf": round(r_conf, 4),
+                }
+            )
+        )
+        if (idx + 1) % 50 == 0 or idx + 1 == len(records):
+            elapsed = time.perf_counter() - t_start
+            print(f"[karpo-harvest] {idx + 1}/{len(records)} ({elapsed:.1f}s)", flush=True)
+
+    Path(out_jsonl).write_text("\n".join(out_lines) + "\n")
+    print(f"[karpo-harvest] DONE -> {out_jsonl}", flush=True)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", default="/workspace/tales-train/cases-12275.json")
     ap.add_argument("--out", default="/workspace/tales-train/bakeoff-12275-gpu.json")
+    ap.add_argument("--score-tuples", default="", help="Score harvest tuples JSON and write JSONL to --out")
+    ap.add_argument("--karpo-repo", default="MachinePulseAI/karpo-decision-31B-NVFP4")
     ap.add_argument(
         "--models",
         default="nemotron-base,osiris-nemotron-v3,karpo-31b-nvfp4",
         help="Comma-separated list from: nemotron-base, osiris-nemotron-v3, karpo-31b-nvfp4, karpo-12b, karpo-4b",
     )
     args = ap.parse_args()
+
+    if args.score_tuples:
+        score_harvest_tuples(args.score_tuples, args.out, args.karpo_repo)
+        return
 
     cases = json.loads(Path(args.cases).read_text())
     results: dict[str, Any] = {}
