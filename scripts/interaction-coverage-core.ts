@@ -484,6 +484,7 @@ export function classifyBlastRadius(ops: ClosedInteractionOp[]): BlastRadius {
 export function validateModelBOutput(
   rawText: string,
   vocab: ModuleVocabulary,
+  tuple?: InteractionTuple,
 ): { ok: true; value: ModelBOutput } | { ok: false; error: string } {
   const cleaned = rawText
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
@@ -554,7 +555,23 @@ export function validateModelBOutput(
       const opName = String(rawOp.op || "").trim();
       if (!ALLOWED_OPS.has(opName)) return { ok: false, error: `unsupported op '${opName}'` };
 
-      const to = rawOp.to ? String(rawOp.to).trim() : "target";
+      let to = rawOp.to ? String(rawOp.to).trim().toLowerCase() : "target";
+      if (!ALLOWED_TARGETS.has(to) && tuple) {
+        const stripped = to.replace(/^(?:object|item|actor|fixture|container)[\s:]+/i, "").trim();
+        const targ = findEntity(vocab, tuple.targetId, tuple.targetKind);
+        const subj = tuple.subjectId ? findEntity(vocab, tuple.subjectId, "item") : null;
+        if (
+          stripped === tuple.targetId.toLowerCase() ||
+          (targ && stripped === targ.name.toLowerCase())
+        ) {
+          to = "target";
+        } else if (
+          (tuple.subjectId && stripped === tuple.subjectId.toLowerCase()) ||
+          (subj && stripped === subj.name.toLowerCase())
+        ) {
+          to = "subject";
+        }
+      }
       if (!ALLOWED_TARGETS.has(to)) return { ok: false, error: `unsupported op.to '${to}'` };
 
       const cleanOp: ClosedInteractionOp = { op: opName as ClosedInteractionOp["op"], to: to as ClosedInteractionOp["to"] };

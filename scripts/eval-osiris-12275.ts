@@ -493,6 +493,30 @@ function pct(values: number[], q: number): number {
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const cases = buildCases();
+  const dumpIdx = process.argv.indexOf("--dump-cases");
+  if (dumpIdx >= 0 && process.argv[dumpIdx + 1]) {
+    const dumped = cases.map((c) => ({
+      id: c.id,
+      suite: c.suite,
+      label: c.label,
+      expectedVerdict: c.expectedVerdict,
+      expectedOp: c.expectedOp ?? null,
+      expectedRecipient: c.expectedRecipient ?? null,
+      expectedStimulusOrCond: c.expectedStimulusOrCond ?? null,
+      hasFastRule: Boolean(findMatchingAuthoredRule(c.vocab, c.tuple)),
+      stateKey: computeOsirisStateKey(c.vocab, c.tuple),
+      userPrompt: formatModelBUserPrompt(c.vocab, c.tuple),
+      stimuli: c.vocab.stimuli,
+      conditions: c.vocab.conditions,
+      items: c.vocab.items.map((i) => i.id),
+      verb: c.tuple.verb,
+      targetId: c.tuple.targetId,
+      subjectId: c.tuple.subjectId ?? null,
+    }));
+    fs.writeFileSync(process.argv[dumpIdx + 1], JSON.stringify(dumped, null, 2));
+    console.log(`Dumped ${dumped.length} cases to ${process.argv[dumpIdx + 1]}`);
+    return;
+  }
   const auditLines: string[] = [];
 
   // Cache for Combined mode (Fast Rules + State-Conditioned Cache + Osiris)
@@ -526,7 +550,7 @@ async function main() {
     // Run Osiris live once per unique case (or from cache in combined mode if stateKey already seen!)
     const prompt = formatModelBUserPrompt(c.vocab, c.tuple);
     const live = await callOsiris(prompt);
-    const parsed = validateModelBOutput(live.text, c.vocab);
+    const parsed = validateModelBOutput(live.text, c.vocab, c.tuple);
     allOsirisOnlyLatencies.push(live.latencyMs);
 
     let osirisVerdict = "parse_or_vocab_error";

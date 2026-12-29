@@ -455,13 +455,11 @@ public static partial class OsirisAdjudicator
                         return Reject(path, stateKey, latencyMs, confidence, rawOutput, $"unsupported op '{opName}'.");
                     }
 
-                    string to = rawOp.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String
-                        ? (toEl.GetString() ?? "").Trim()
-                        : "target";
-                    if (string.IsNullOrWhiteSpace(to))
-                    {
-                        to = "target";
-                    }
+                    string to = NormalizeRecipient(
+                        rawOp.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String
+                            ? toEl.GetString()
+                            : null,
+                        request);
 
                     if (!AllowedTargets.Contains(to))
                     {
@@ -701,6 +699,52 @@ public static partial class OsirisAdjudicator
 
         return matched.Count > 0 ? string.Join(" | ", matched) : null;
     }
+
+    private static string NormalizeRecipient(string? rawTo, OsirisAdjudicationRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(rawTo))
+        {
+            return "target";
+        }
+
+        string trimmed = rawTo.Trim().ToLowerInvariant();
+        if (AllowedTargets.Contains(trimmed))
+        {
+            return trimmed;
+        }
+
+        string stripped = StripEntityKindPrefix(trimmed);
+        if (MatchesEntity(stripped, request.Target))
+        {
+            return "target";
+        }
+
+        if (request.Subject is { } subj && MatchesEntity(stripped, subj))
+        {
+            return "subject";
+        }
+
+        return trimmed;
+    }
+
+    private static string StripEntityKindPrefix(string value)
+    {
+        string[] prefixes = ["object ", "item ", "actor ", "fixture ", "container ", "object:", "item:", "actor:"];
+        foreach (string p in prefixes)
+        {
+            if (value.StartsWith(p, StringComparison.Ordinal))
+            {
+                return value[p.Length..].Trim();
+            }
+        }
+
+        return value;
+    }
+
+    private static bool MatchesEntity(string token, OsirisEntitySnapshot entity) =>
+        string.Equals(token, entity.Id, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(token, StripModulePrefix(entity.Id), StringComparison.OrdinalIgnoreCase)
+        || string.Equals(token, entity.Name, StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, string> BuildVocabLookup(IEnumerable<string> ids)
     {
