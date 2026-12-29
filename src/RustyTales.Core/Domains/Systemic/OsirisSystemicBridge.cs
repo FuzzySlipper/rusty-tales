@@ -374,7 +374,11 @@ public static class OsirisSystemicBridge
 
         if (!string.IsNullOrWhiteSpace(narrationText))
         {
-            facts.Add(new TextFact(narrationText.Trim()));
+            string trimmedNarration = narrationText.Trim();
+            if (!facts.OfType<TextFact>().Any(tf => string.Equals(tf.Text.Trim(), trimmedNarration, StringComparison.OrdinalIgnoreCase)))
+            {
+                facts.Add(new TextFact(trimmedNarration));
+            }
         }
 
         runner.PartyStatus.EnsureEmptyPartyWipeFallback(runner.State.Area, dice, facts);
@@ -536,7 +540,9 @@ public static class OsirisSystemicBridge
             return dsEl.GetBoolean();
         }
 
-        if (entity.Tags.Contains("sealed"))
+        if (entity.Tags.Any(t =>
+            string.Equals(t, "sealed", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("sealed_", StringComparison.OrdinalIgnoreCase)))
         {
             return true;
         }

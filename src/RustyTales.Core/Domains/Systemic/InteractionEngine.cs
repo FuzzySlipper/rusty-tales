@@ -840,8 +840,23 @@ public static class InteractionEngine
     /// <c>water_bucket_empty</c>, or a missing carried item, or an unmet target condition)
     /// so the runner emits an actionable interaction refusal instead of <c>"not a command"</c>.
     /// </summary>
-    public static string? ExplainRefusal(CampaignRunner runner, string verb, string? subjectToken, string targetToken)
+    public static string? ExplainRefusal(CampaignRunner runner, string verb, string? subjectToken, string targetToken) =>
+        ExplainRefusal(runner, verb, subjectToken, targetToken, out _);
+
+    /// <summary>
+    /// Explains why an authored systemic interaction command failed to match any rule and reports
+    /// via <paramref name="isNoMatchingRule"/> whether the refusal is strictly a <c>no_matching_rule</c>
+    /// miss on existing, reachable entities (eligible for Osiris escalation, distinct from missing
+    /// entities, syntax hints, reach, or line-of-sight blocks).
+    /// </summary>
+    public static string? ExplainRefusal(
+        CampaignRunner runner,
+        string verb,
+        string? subjectToken,
+        string targetToken,
+        out bool isNoMatchingRule)
     {
+        isNoMatchingRule = false;
         string normVerb = verb.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(normVerb))
         {
@@ -878,13 +893,18 @@ public static class InteractionEngine
                 string reqs = string.Join(" or ", targetBinaryRules
                     .Select(r => DescribeSubjectRequirement(runner.Rules, r.Subject!))
                     .Distinct(StringComparer.OrdinalIgnoreCase));
-                return subject is null
-                    ? $"You aren't carrying '{subjectToken}' to {normVerb} on {target.Name} ({reqs})."
-                    : $"{subject.Name} can't be used to {normVerb} {target.Name} ({reqs}).";
+                if (subject is null)
+                {
+                    return $"You aren't carrying '{subjectToken}' to {normVerb} on {target.Name} ({reqs}).";
+                }
+
+                isNoMatchingRule = IsWithinOsirisReach(runner, target);
+                return $"{subject.Name} can't be used to {normVerb} {target.Name} ({reqs}).";
             }
 
             if (subject is not null)
             {
+                isNoMatchingRule = IsWithinOsirisReach(runner, target);
                 List<CompiledInteractionRule> subjectMatchedRules = verbRules
                     .Where(r => r.Subject is not null && MatchesPattern(runner.Rules, r.Subject, subject))
                     .ToList();
@@ -920,6 +940,7 @@ public static class InteractionEngine
                 return $"You need an item to {normVerb} {target.Name} ({reqs}). Try: {normVerb} <item> on {targetId}.";
             }
 
+            isNoMatchingRule = IsWithinOsirisReach(runner, target);
             List<CompiledInteractionRule> unaryRules = verbRules.Where(r => r.Subject is null).ToList();
             string? condReason = DescribeTargetConditionMismatch(runner.Rules, unaryRules, target);
             if (condReason is not null)
@@ -931,6 +952,28 @@ public static class InteractionEngine
         }
 
         return null;
+    }
+
+    private static bool IsWithinOsirisReach(CampaignRunner runner, ResolvedEntity target)
+    {
+        (double? distance, bool? obstructed) = MeasureLiveSpatial(runner, target);
+        if (distance is null)
+        {
+            return true;
+        }
+
+        if (obstructed == true)
+        {
+            return false;
+        }
+
+        if (ContinuousAreaConfig.IsContinuous(runner.State.Area))
+        {
+            double reach = (ContinuousAreaConfig.Read(runner.State.Area).Reticle ?? ContinuousReticleConfig.Default).Reach;
+            return distance.Value <= Math.Max(4.5, reach + 0.5);
+        }
+
+        return distance.Value <= 2.0;
     }
 
     private static string? DescribeTargetConditionMismatch(RuleSet rules, IReadOnlyList<CompiledInteractionRule> candidates, ResolvedEntity target)

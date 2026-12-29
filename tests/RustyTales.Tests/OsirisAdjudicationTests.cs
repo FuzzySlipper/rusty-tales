@@ -299,6 +299,104 @@ public sealed class OsirisAdjudicationTests
             SystemicAdjudicationSnapshot? afterBreak = OsirisSystemicBridge.CaptureContext(session.Runner!, "light", "matches", "sealed_oil_flask");
             Assert.Equal(false, afterBreak!.Target.Sealed);
             Assert.Contains("oiled", afterBreak.Target.Conditions);
+
+            // 9. #13107 Seam 2: CaptureParserContext().Targets includes 3D interactables and carried pack items!
+            ParserContextSnapshot parserSnap = session.Runner!.CaptureParserContext();
+            Assert.Contains(parserSnap.Targets, t => t.Contains("water_basin", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(parserSnap.Targets, t => t.Contains("sealed_oil_flask", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(parserSnap.Targets, t => t.Contains("matches", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(parserSnap.Targets, t => t.Contains("oil_can", StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    [Fact]
+    public void SystemicNoMatchingRule_EscalatesDirectlyToOsiris_BypassingSir_WhileMissingEntityDoesNot()
+    {
+        using TempModules scratch = new();
+        WriteContinuous3DOsirisFixture(scratch);
+        // Add an authored `pour` rule (so `pour` is a registered systemic verb, NOT a parser miss!)
+        // for pouring water on a burning target — `pour oil_can on water_basin` will hit `no_matching_rule`.
+        scratch.Write("osiris3d-ext/interactions.json", """
+            [
+              {
+                "type": "interaction",
+                "id": "douse_burning_with_water",
+                "verbs": ["pour"],
+                "label": "Pour water on flame",
+                "subject": { "kind": "item", "tags": ["water"] },
+                "target": { "kind": "fixture", "condition": "osiris3d-ext:burning" },
+                "operations": [
+                  { "op": "deliver_stimulus", "stimulus": "osiris3d-ext:water", "amount": 2, "to": "target" }
+                ],
+                "text": "Water splashes over the flames."
+              }
+            ]
+            """);
+
+        int sirCalls = 0;
+        int osirisCalls = 0;
+        using StubHandler handler = new(req =>
+        {
+            string body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using JsonDocument doc = JsonDocument.Parse(body);
+            string model = doc.RootElement.GetProperty("model").GetString() ?? "";
+            if (string.Equals(model, "sir", StringComparison.OrdinalIgnoreCase))
+            {
+                sirCalls++;
+                return JsonOk(CompletionJson("""{"kind":"clarify","msg":"should not be called for known systemic verb"}""", -0.02));
+            }
+
+            osirisCalls++;
+            return JsonOk(CompletionJson(
+                """{"verdict":"matched","operations":[{"op":"apply_condition","condition":"oiled","to":"target"}],"text":"Oil spreads across the water basin."}""",
+                -0.04));
+        });
+
+        HelpersConfig cfg = new()
+        {
+            Mode = "remote",
+            Sir = new HelpersRoleConfig { Enabled = true, Model = "sir", AutoExecuteThreshold = 0.85, ConfirmThreshold = 0.50 },
+            Osiris = new HelpersRoleConfig { Enabled = true, Model = "osiris", ConfirmThreshold = 0.50 },
+            Remote = new RemoteInferenceConfig { BaseUrl = "http://127.0.0.1:9999/v1" },
+        };
+
+        List<string> containers = new[]
+        {
+            Path.Combine(Rules.RepositoryRoot, "modules", "classic"),
+            Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"),
+            Path.Combine(scratch.Root, "osiris3d-ext"),
+            Path.Combine(scratch.Root, "osiris3d-camp"),
+        }
+            .Select(dir => EngineContentTests.Pack(dir, scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.ReplaceHelpers(new HelpersHost(cfg, testHandler: handler));
+
+            TalesDebugModule debug = new(session, engine, () => { });
+            var startRes = debug.Start("osiris3d-camp", "1");
+            Assert.True(startRes.Succeeded, startRes.Message);
+
+            // 1. Known systemic verb (`pour`) with valid carried item & reachable target but no matching rule
+            //    -> escalates DIRECTLY to Osiris without calling Sir!
+            session.Execute(engine, "pour oil_can on water_basin");
+            Assert.Equal(0, sirCalls);
+            Assert.Equal(1, osirisCalls);
+            SystemicAdjudicationSnapshot? afterPour = OsirisSystemicBridge.CaptureContext(session.Runner!, "light", "matches", "water_basin");
+            Assert.NotNull(afterPour);
+            Assert.Contains("oiled", afterPour!.Target.Conditions);
+
+            // 2. Missing carried item -> does NOT escalate to Osiris!
+            session.Execute(engine, "pour nonexistent_jug on water_basin");
+            Assert.Equal(1, osirisCalls);
+
+            // 3. Missing target -> does NOT escalate to Osiris!
+            session.Execute(engine, "pour oil_can on nonexistent_basin");
+            Assert.Equal(1, osirisCalls);
         });
     }
 

@@ -337,7 +337,7 @@ public sealed class OsirisRulingCache
                 Directory.CreateDirectory(dir);
             }
 
-            File.AppendAllText(path, SerializeAuditRecord(record) + "\n", Encoding.UTF8);
+            File.AppendAllText(path, SerializeAuditRecord(record) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch
         {

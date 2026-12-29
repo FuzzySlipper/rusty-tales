@@ -483,6 +483,8 @@ public sealed partial class CampaignRunner
     public List<PlayFact> Execute(string command, ITalesRandom random)
     {
         LastCommandMissedParser = false;
+        LastSystemicNoMatchingRule = null;
+        LastFastSystemicMatch = null;
         List<PlayFact> facts = [];
         FinishPassing(random, facts);
         BeginWork();
@@ -584,10 +586,29 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
+    /// Structured record of a systemic verb command that parsed cleanly onto existing, reachable entities
+    /// (used for <see cref="LastSystemicNoMatchingRule"/> escalation to Osiris and fast-rule audit logging).
+    /// </summary>
+    public sealed record SystemicNoMatchingRule(string Verb, string? SubjectToken, string TargetToken);
+
+    /// <summary>
     /// True when the most recent top-level <see cref="Execute(string, ITalesRandom)"/> fell through
     /// to an unknown command or invalid command syntax refusal (as opposed to an in-game refusal).
     /// </summary>
     public bool LastCommandMissedParser { get; private set; }
+
+    /// <summary>
+    /// Populated when the most recent top-level <see cref="Execute(string, ITalesRandom)"/> refused a
+    /// registered systemic verb solely because no authored interaction rule matched existing, reachable
+    /// entities (<c>no_matching_rule</c>; never set for reach, obstruction, facing, or missing-entity refusals).
+    /// </summary>
+    public SystemicNoMatchingRule? LastSystemicNoMatchingRule { get; internal set; }
+
+    /// <summary>
+    /// Populated when the most recent top-level <see cref="Execute(string, ITalesRandom)"/> matched and
+    /// executed a deterministic authored systemic rule (for optional fast-rule audit telemetry).
+    /// </summary>
+    public SystemicNoMatchingRule? LastFastSystemicMatch { get; internal set; }
 
     /// <summary>Captures a compact, pure snapshot of the current command context for optional input routers.</summary>
     public ParserContextSnapshot CaptureParserContext()
@@ -618,6 +639,61 @@ public sealed partial class CampaignRunner
         }
 
         List<string> targets = [];
+
+        // Include nearby spatial targets (2D area.objects, 3D continuous area.interactables, actors, tactical bodies)
+        // sorted by distance so Sir sees real scene objects & interactables with both display name and ID (#13107).
+        CampaignContext targetCtx = new(this, null, []);
+        double playerX = ContinuousWorldDomain.Find(_state.Domains) is ContinuousPoseState cPose ? cPose.X : _state.X + 0.5;
+        double playerY = ContinuousWorldDomain.Find(_state.Domains) is ContinuousPoseState cPoseY ? cPoseY.Y : _state.Y + 0.5;
+        List<(double Dist, string Label)> spatialTargets = [];
+        foreach (WorldTarget wt in _rules.Domains.EnumerateSpatialTargets(targetCtx, _state.Area.QualifiedId))
+        {
+            if (wt.Concealed || string.Equals(wt.Kind, "item", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            double dist = wt.Position is WorldPoint wp
+                ? Math.Sqrt(((wp.X - playerX) * (wp.X - playerX)) + ((wp.Y - playerY) * (wp.Y - playerY)))
+                : 999.0;
+            string label = !string.IsNullOrWhiteSpace(wt.LocalId) && !string.Equals(wt.LocalId, wt.Name, StringComparison.OrdinalIgnoreCase)
+                ? $"{wt.Name} ({wt.LocalId})"
+                : wt.Name;
+            if (!string.IsNullOrWhiteSpace(label))
+            {
+                spatialTargets.Add((dist, label));
+            }
+        }
+
+        foreach ((_, string label) in spatialTargets.OrderBy(t => t.Dist))
+        {
+            targets.Add(label);
+        }
+
+        // Include carried pack and equipped items (party members + shared pack) so Sir recognizes inventory tools (#13107).
+        static string FormatItemTarget(ItemCopy copy) =>
+            !string.Equals(copy.Item.Id, copy.DisplayName, StringComparison.OrdinalIgnoreCase)
+                ? $"{copy.DisplayName} ({copy.Item.Id})"
+                : copy.DisplayName;
+
+        foreach (Character member in _state.Party)
+        {
+            foreach (ItemCopy copy in member.Pack.Copies)
+            {
+                targets.Add(FormatItemTarget(copy));
+            }
+
+            foreach (ItemCopy copy in member.Equipment.Copies)
+            {
+                targets.Add(FormatItemTarget(copy));
+            }
+        }
+
+        foreach (ItemCopy copy in _state.Inventory.Copies)
+        {
+            targets.Add(FormatItemTarget(copy));
+        }
+
         foreach (Character member in _state.Party)
         {
             targets.Add(member.Name);
@@ -636,7 +712,7 @@ public sealed partial class CampaignRunner
             if (item.Area == _state.Area
                 && Math.Abs(item.X - _state.X) + Math.Abs(item.Y - _state.Y) <= 1)
             {
-                targets.Add(item.Copy.Item.Name);
+                targets.Add(FormatItemTarget(item.Copy));
             }
         }
 
@@ -659,7 +735,7 @@ public sealed partial class CampaignRunner
             Area: _state.Area.Name,
             Location: $"({_state.X},{_state.Y}) facing {_state.Facing.ToString().ToLowerInvariant()}",
             ValidCommands: commands,
-            Targets: targets.Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToList(),
+            Targets: targets.Distinct(StringComparer.OrdinalIgnoreCase).Take(40).ToList(),
             Exits: exits);
     }
 
@@ -1443,8 +1519,13 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
-                    if (words.Length >= 2 && Domains.Systemic.SystemicDomain.ExplainRefusal(this, verb, string.Join(" ", words[1..])) is string systemicRefusal)
+                    if (words.Length >= 2 && Domains.Systemic.SystemicDomain.ExplainRefusal(this, verb, string.Join(" ", words[1..]), out SystemicNoMatchingRule? noMatch) is string systemicRefusal)
                     {
+                        if (_nestedCommandDepth == 0 && noMatch is not null)
+                        {
+                            LastSystemicNoMatchingRule = noMatch;
+                        }
+
                         facts.Add(new RefusedFact(systemicRefusal));
                         break;
                     }

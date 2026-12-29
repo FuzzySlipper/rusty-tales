@@ -2512,7 +2512,15 @@ internal sealed class GameSession(ModuleLibrary library)
             int answered = runner.InterruptionsAnswered;
             List<PlayFact> facts = runner.Execute(command, DeterministicRandom.Shared);
 
-            if (runner.LastCommandMissedParser && Helpers.IsSirActive && resolvedCanonical is null)
+            if (runner.LastFastSystemicMatch is { } fastMatch && Helpers.IsOsirisActive)
+            {
+                RecordFastSystemicAudit(runner, trimmed, fastMatch);
+            }
+            else if (runner.LastSystemicNoMatchingRule is { } missedRule && Helpers.IsOsirisActive && resolvedCanonical is null)
+            {
+                TryResolveOsirisIntent(runner, trimmed, missedRule.Verb, missedRule.SubjectToken, missedRule.TargetToken, ref facts);
+            }
+            else if (runner.LastCommandMissedParser && Helpers.IsSirActive && resolvedCanonical is null)
             {
                 ParserContextSnapshot snap = runner.CaptureParserContext();
                 SirContext sirContext = new(
@@ -2544,7 +2552,15 @@ internal sealed class GameSession(ModuleLibrary library)
                         }
 
                         List<PlayFact> stepFacts = runner.Execute(canonical, DeterministicRandom.Shared);
-                        if (runner.LastCommandMissedParser)
+                        if (runner.LastFastSystemicMatch is { } routedFast && Helpers.IsOsirisActive)
+                        {
+                            RecordFastSystemicAudit(runner, canonical, routedFast);
+                        }
+                        else if (runner.LastSystemicNoMatchingRule is { } routedMiss && Helpers.IsOsirisActive)
+                        {
+                            TryResolveOsirisIntent(runner, canonical, routedMiss.Verb, routedMiss.SubjectToken, routedMiss.TargetToken, ref stepFacts);
+                        }
+                        else if (runner.LastCommandMissedParser)
                         {
                             break;
                         }
@@ -2571,16 +2587,38 @@ internal sealed class GameSession(ModuleLibrary library)
                 }
                 else if (decision.Outcome == SirOutcome.Clarify && !string.IsNullOrWhiteSpace(decision.ClarificationMessage))
                 {
-                    Notes.Add($"Sir: {decision.ClarificationMessage}");
+                    bool escalated = Helpers.IsOsirisActive
+                        && RustyTales.Core.Domains.Systemic.SystemicDomain.TryParseOsirisCandidate(
+                            trimmed,
+                            out string cVerb,
+                            out string? cSubj,
+                            out string cTarg)
+                        && TryResolveOsirisIntent(runner, trimmed, cVerb, cSubj, cTarg, ref facts);
+                    if (!escalated)
+                    {
+                        Notes.Add($"Sir: {decision.ClarificationMessage}");
+                    }
                 }
                 else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
                 {
-                    if (!TryResolveUnmappedWithOsiris(runner, trimmed, unmapped, ref facts))
+                    if (!TryResolveOsirisIntent(runner, trimmed, unmapped.Verb, unmapped.Item, unmapped.Target, ref facts))
                     {
                         string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
                         Notes.Add($"Sir: '{unmapped.Verb}' isn't available here ({reason}).");
                     }
                 }
+            }
+            else if (runner.LastCommandMissedParser
+                && Helpers.IsOsirisActive
+                && !Helpers.IsSirActive
+                && resolvedCanonical is null
+                && RustyTales.Core.Domains.Systemic.SystemicDomain.TryParseOsirisCandidate(
+                    trimmed,
+                    out string directVerb,
+                    out string? directSubj,
+                    out string directTarg))
+            {
+                TryResolveOsirisIntent(runner, trimmed, directVerb, directSubj, directTarg, ref facts);
             }
 
             Record(command, facts);
@@ -2608,10 +2646,38 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    private bool TryResolveUnmappedWithOsiris(
+    private void RecordFastSystemicAudit(
         CampaignRunner runner,
         string rawInput,
-        SirUnmappedIntent unmapped,
+        CampaignRunner.SystemicNoMatchingRule match)
+    {
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
+            RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
+                runner,
+                match.Verb,
+                match.SubjectToken,
+                match.TargetToken);
+        if (snap is null)
+        {
+            return;
+        }
+
+        OsirisAdjudicationRequest req = ToOsirisRequest(rawInput, snap);
+        Helpers.RecordFastRuleAudit(
+            req.ModuleId,
+            req.Verb,
+            rawInput,
+            OsirisRulingCache.ComputeStateKey(req),
+            OsirisVerdict.Matched,
+            0.05);
+    }
+
+    private bool TryResolveOsirisIntent(
+        CampaignRunner runner,
+        string rawInput,
+        string verb,
+        string? subjectToken,
+        string? targetToken,
         ref List<PlayFact> facts)
     {
         if (!Helpers.IsOsirisActive)
@@ -2622,9 +2688,9 @@ internal sealed class GameSession(ModuleLibrary library)
         RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
             RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
                 runner,
-                unmapped.Verb,
-                unmapped.Item,
-                unmapped.Target);
+                verb,
+                subjectToken,
+                targetToken);
         if (snap is null)
         {
             return false;

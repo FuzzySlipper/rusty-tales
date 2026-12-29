@@ -300,7 +300,23 @@ internal static class PlayCommand
                     pendingSirSuggestion = null;
                     int commandsBefore = state.Commands;
                     List<PlayFact> facts = runner.Execute(effectiveCommand, random);
-                    if (runner.LastCommandMissedParser && helpersHost is { IsSirActive: true } && !usedPendingConfirm)
+                    if (runner.LastFastSystemicMatch is { } fastMatch && helpersHost is { IsOsirisActive: true })
+                    {
+                        RecordFastSystemicAudit(helpersHost, runner, effectiveCommand, fastMatch);
+                    }
+                    else if (runner.LastSystemicNoMatchingRule is { } missedRule && helpersHost is { IsOsirisActive: true } && !usedPendingConfirm)
+                    {
+                        TryResolveOsirisIntent(
+                            helpersHost,
+                            runner,
+                            effectiveCommand,
+                            missedRule.Verb,
+                            missedRule.SubjectToken,
+                            missedRule.TargetToken,
+                            random,
+                            ref facts);
+                    }
+                    else if (runner.LastCommandMissedParser && helpersHost is { IsSirActive: true } && !usedPendingConfirm)
                     {
                         ParserContextSnapshot snap = runner.CaptureParserContext();
                         SirContext sirCtx = new(
@@ -321,7 +337,23 @@ internal static class PlayCommand
                             foreach (string canonical in cmds)
                             {
                                 List<PlayFact> stepFacts = runner.Execute(canonical, random);
-                                if (runner.LastCommandMissedParser)
+                                if (runner.LastFastSystemicMatch is { } routedFast && helpersHost.IsOsirisActive)
+                                {
+                                    RecordFastSystemicAudit(helpersHost, runner, canonical, routedFast);
+                                }
+                                else if (runner.LastSystemicNoMatchingRule is { } routedMiss && helpersHost.IsOsirisActive)
+                                {
+                                    TryResolveOsirisIntent(
+                                        helpersHost,
+                                        runner,
+                                        canonical,
+                                        routedMiss.Verb,
+                                        routedMiss.SubjectToken,
+                                        routedMiss.TargetToken,
+                                        random,
+                                        ref stepFacts);
+                                }
+                                else if (runner.LastCommandMissedParser)
                                 {
                                     break;
                                 }
@@ -343,16 +375,39 @@ internal static class PlayCommand
                         }
                         else if (decision.Outcome == SirOutcome.Clarify && !string.IsNullOrWhiteSpace(decision.ClarificationMessage))
                         {
-                            facts.Add(new TextFact($"Sir: {decision.ClarificationMessage}"));
+                            // If Sir clarified on a structured "<verb> <item> on <target>" / "<verb> <target> with <item>"
+                            // whose entities actually exist in-scene, escalate directly to Osiris (#13107).
+                            bool escalated = helpersHost.IsOsirisActive
+                                && RustyTales.Core.Domains.Systemic.SystemicDomain.TryParseOsirisCandidate(
+                                    effectiveCommand,
+                                    out string cVerb,
+                                    out string? cSubj,
+                                    out string cTarg)
+                                && TryResolveOsirisIntent(helpersHost, runner, effectiveCommand, cVerb, cSubj, cTarg, random, ref facts);
+                            if (!escalated)
+                            {
+                                facts.Add(new TextFact($"Sir: {decision.ClarificationMessage}"));
+                            }
                         }
                         else if (decision.Outcome == SirOutcome.UnmappedIntent && decision.UnmappedIntent is { } unmapped)
                         {
-                            if (!TryResolveUnmappedWithOsiris(helpersHost, runner, effectiveCommand, unmapped, random, ref facts))
+                            if (!TryResolveOsirisIntent(helpersHost, runner, effectiveCommand, unmapped.Verb, unmapped.Item, unmapped.Target, random, ref facts))
                             {
                                 string reason = string.IsNullOrWhiteSpace(unmapped.Reason) ? "no matching command exists here" : unmapped.Reason;
                                 facts.Add(new TextFact($"Sir: '{unmapped.Verb}' isn't available here ({reason})."));
                             }
                         }
+                    }
+                    else if (runner.LastCommandMissedParser
+                        && helpersHost is { IsOsirisActive: true, IsSirActive: false }
+                        && !usedPendingConfirm
+                        && RustyTales.Core.Domains.Systemic.SystemicDomain.TryParseOsirisCandidate(
+                            effectiveCommand,
+                            out string directVerb,
+                            out string? directSubj,
+                            out string directTarg))
+                    {
+                        TryResolveOsirisIntent(helpersHost, runner, effectiveCommand, directVerb, directSubj, directTarg, random, ref facts);
                     }
 
                     transcript.Add(new PlayStep(effectiveCommand, facts));
@@ -815,34 +870,41 @@ internal static class PlayCommand
         return line;
     }
 
-    private static bool TryResolveUnmappedWithOsiris(
+    private static void RecordFastSystemicAudit(
         HelpersHost helpers,
         CampaignRunner runner,
         string rawInput,
-        SirUnmappedIntent unmapped,
-        ITalesRandom random,
-        ref List<PlayFact> facts)
+        CampaignRunner.SystemicNoMatchingRule match)
     {
-        if (!helpers.IsOsirisActive)
-        {
-            return false;
-        }
-
         RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
             RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
                 runner,
-                unmapped.Verb,
-                unmapped.Item,
-                unmapped.Target);
+                match.Verb,
+                match.SubjectToken,
+                match.TargetToken);
         if (snap is null)
         {
-            return false;
+            return;
         }
 
+        OsirisAdjudicationRequest req = ToOsirisRequest(rawInput, snap);
+        helpers.RecordFastRuleAudit(
+            req.ModuleId,
+            req.Verb,
+            rawInput,
+            OsirisRulingCache.ComputeStateKey(req),
+            OsirisVerdict.Matched,
+            0.05);
+    }
+
+    private static OsirisAdjudicationRequest ToOsirisRequest(
+        string rawInput,
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot snap)
+    {
         static OsirisEntitySnapshot MapEntity(RustyTales.Core.Domains.Systemic.SystemicEntitySnapshot e) =>
             new(e.Id, e.Name, e.Kind, e.Tags, e.Conditions, e.Material, e.State, e.Sealed, e.Contents, e.Description);
 
-        OsirisAdjudicationRequest req = new(
+        return new OsirisAdjudicationRequest(
             snap.ModuleId,
             snap.Verb,
             rawInput,
@@ -862,6 +924,35 @@ internal static class PlayCommand
                     snap.Flows.SmokeGrams,
                     snap.Flows.WaterCubicMetres,
                     snap.Flows.LocalNote));
+    }
+
+    private static bool TryResolveOsirisIntent(
+        HelpersHost helpers,
+        CampaignRunner runner,
+        string rawInput,
+        string verb,
+        string? subjectToken,
+        string? targetToken,
+        ITalesRandom random,
+        ref List<PlayFact> facts)
+    {
+        if (!helpers.IsOsirisActive)
+        {
+            return false;
+        }
+
+        RustyTales.Core.Domains.Systemic.SystemicAdjudicationSnapshot? snap =
+            RustyTales.Core.Domains.Systemic.OsirisSystemicBridge.CaptureContext(
+                runner,
+                verb,
+                subjectToken,
+                targetToken);
+        if (snap is null)
+        {
+            return false;
+        }
+
+        OsirisAdjudicationRequest req = ToOsirisRequest(rawInput, snap);
 
         OsirisAdjudication ruling = helpers.AdjudicateOsirisSync(req);
         if (ruling.Verdict == OsirisVerdict.Matched && ruling.Operations.Count > 0)

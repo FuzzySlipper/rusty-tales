@@ -1523,6 +1523,15 @@ public sealed class AreaObjects(CampaignRunner runner)
                 "cast" when parsed.SpellToken is not null => $"cast '{parsed.SpellToken}' at {entry.Name}",
                 _ => $"{parsed.Verb} {entry.Name}",
             };
+            if (string.IsNullOrWhiteSpace(parsed.ItemToken)
+                || InteractionEngine.ResolveEntityToken(runner, parsed.ItemToken, preferInventory: true, allowDice: false) is not null)
+            {
+                runner.LastSystemicNoMatchingRule = new CampaignRunner.SystemicNoMatchingRule(
+                    parsed.Verb.Trim().ToLowerInvariant(),
+                    parsed.ItemToken,
+                    entry.Id);
+            }
+
             facts.Add(new RefusedFact($"you can't {actionPhrase}.{choices}"));
             return;
         }

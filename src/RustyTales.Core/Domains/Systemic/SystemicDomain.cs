@@ -448,7 +448,13 @@ public sealed class SystemicDomain : ITalesDomain
             return null;
         }
 
-        return InteractionEngine.TryExecuteVerb(runner, verb, subjectToken, targetToken, dice, runtime.ClockIndex, runtime.Handlers);
+        List<PlayFact>? result = InteractionEngine.TryExecuteVerb(runner, verb, subjectToken, targetToken, dice, runtime.ClockIndex, runtime.Handlers);
+        if (result is not null && !result.Any(f => f is RefusedFact))
+        {
+            runner.LastFastSystemicMatch = new CampaignRunner.SystemicNoMatchingRule(verb.Trim().ToLowerInvariant(), subjectToken, targetToken);
+        }
+
+        return result;
     }
 
     /// <summary>
@@ -456,8 +462,20 @@ public sealed class SystemicDomain : ITalesDomain
     /// missing carried item, unmet target condition, or bare <c>verb item</c> without target) so players
     /// receive an actionable interaction refusal instead of a misleading <c>"not a command"</c> fallback.
     /// </summary>
-    public static string? ExplainRefusal(CampaignRunner runner, string verb, string rawArgs)
+    public static string? ExplainRefusal(CampaignRunner runner, string verb, string rawArgs) =>
+        ExplainRefusal(runner, verb, rawArgs, out _);
+
+    /// <summary>
+    /// Explains a systemic refusal and populates <paramref name="noMatchingRule"/> when the command failed
+    /// strictly because no authored interaction rule matched existing, reachable entities (<c>no_matching_rule</c>).
+    /// </summary>
+    public static string? ExplainRefusal(
+        CampaignRunner runner,
+        string verb,
+        string rawArgs,
+        out CampaignRunner.SystemicNoMatchingRule? noMatchingRule)
     {
+        noMatchingRule = null;
         if (Find(runner.State.Domains) is not SystemicRuntimeState runtime)
         {
             return null;
@@ -470,7 +488,39 @@ public sealed class SystemicDomain : ITalesDomain
             return null;
         }
 
-        return InteractionEngine.ExplainRefusal(runner, verb, subjectToken, targetToken);
+        string? refusal = InteractionEngine.ExplainRefusal(runner, verb, subjectToken, targetToken, out bool isNoMatchingRule);
+        if (refusal is not null && isNoMatchingRule)
+        {
+            noMatchingRule = new CampaignRunner.SystemicNoMatchingRule(verb.Trim().ToLowerInvariant(), subjectToken, targetToken);
+        }
+
+        return refusal;
+    }
+
+    /// <summary>
+    /// Parses a free-form command (such as <c>dump item_baking_soda on grease_pan</c> or
+    /// <c>light water_basin with item_matches</c>) into a candidate Osiris interaction tuple.
+    /// </summary>
+    public static bool TryParseOsirisCandidate(
+        string rawCommand,
+        out string verb,
+        out string? subjectToken,
+        out string targetToken)
+    {
+        verb = "";
+        subjectToken = null;
+        targetToken = "";
+        string trimmed = rawCommand.Trim();
+        int space = trimmed.IndexOf(' ');
+        if (space <= 0 || space >= trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        verb = trimmed[..space].Trim().ToLowerInvariant();
+        string rawArgs = trimmed[(space + 1)..].Trim();
+        (subjectToken, targetToken) = ParseSubjectAndTarget(StripVerbPreposition(verb, rawArgs));
+        return !string.IsNullOrWhiteSpace(verb) && !string.IsNullOrWhiteSpace(targetToken);
     }
 
     private static string StripVerbPreposition(string verb, string rawArgs)
