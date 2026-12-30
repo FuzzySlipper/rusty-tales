@@ -561,7 +561,8 @@ public static class CubeObjectStructures
 
             Quaternion parentRot = YawQuaternion(parentYawDeg);
 
-            // Gather raw part specs (either the single cube_object or composite parts[]).
+            // Gather all authored part specs (including currently inactive guarded parts) so the structure's
+            // shared terrain-anchoring footprint and skirt depth remain stable when part-level `when` guards toggle.
             List<PendingPart> pending = [];
             if (entry.TryGetProperty("cube_object", out _))
             {
@@ -574,6 +575,7 @@ public static class CubeObjectStructures
                     pending.Add(new PendingPart(
                         AuthoredPartIndex: 0,
                         IsConditional: entryHasWhen,
+                        IsActive: true,
                         PartId: "main",
                         Asset: asset,
                         Model: rules.ModuleRules.CubeObjects.GetValueOrDefault(asset),
@@ -601,10 +603,7 @@ public static class CubeObjectStructures
                     JsonElement partEl = partsEl[pIdx];
                     string partPath = $"{entryPath}.parts[{pIdx}]";
                     bool partHasWhen = partEl.TryGetProperty("when", out _);
-                    if (runner is not null && partHasWhen && !runner.IsTrue(area, $"{partPath}.when"))
-                    {
-                        continue;
-                    }
+                    bool partActive = runner is null || !partHasWhen || runner.IsTrue(area, $"{partPath}.when");
 
                     if (rules.TryReference(area, $"{partPath}.cube_object") is not Definition asset)
                     {
@@ -674,6 +673,7 @@ public static class CubeObjectStructures
                     pending.Add(new PendingPart(
                         AuthoredPartIndex: pIdx,
                         IsConditional: entryHasWhen || partHasWhen,
+                        IsActive: partActive,
                         PartId: partId,
                         Asset: asset,
                         Model: rules.ModuleRules.CubeObjects.GetValueOrDefault(asset),
@@ -694,7 +694,7 @@ public static class CubeObjectStructures
                 }
             }
 
-            if (pending.Count == 0)
+            if (pending.Count == 0 || !pending.Any(p => p.IsActive))
             {
                 continue;
             }
@@ -784,6 +784,10 @@ public static class CubeObjectStructures
             List<ResolvedCubeStructurePart> resolvedParts = new(pending.Count);
             foreach (PendingPart p in pending)
             {
+                if (!p.IsActive)
+                {
+                    continue;
+                }
                 double cubeCells = p.Model is not null
                     ? p.Model.CellSize / Math.Max(0.001, areaCellSize) * p.TotalScale
                     : 0.03125 / Math.Max(0.001, areaCellSize) * p.TotalScale;
@@ -1689,6 +1693,7 @@ public static class CubeObjectStructures
     private sealed record PendingPart(
         int AuthoredPartIndex,
         bool IsConditional,
+        bool IsActive,
         string PartId,
         Definition Asset,
         CubeObjectData? Model,

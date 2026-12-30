@@ -315,6 +315,7 @@ public sealed class CubeObjectTerrainAndPrefabTests
                   "thatch": { "texture": "thatch_tex" }
                 }
               },
+              { "type": "variable", "id": "annex_built", "value_type": "boolean", "initial": "true" },
               {
                 "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
@@ -351,7 +352,7 @@ public sealed class CubeObjectTerrainAndPrefabTests
                       { "id": "south_stub", "cube_object": "south_stub_co", "cutaway": { "role": "front_wall_stub", "facing": "south" } },
                       { "id": "upper", "cube_object": "upper_co", "cutaway": { "role": "upper_story", "story": 1 } },
                       { "id": "roof", "cube_object": "roof_co", "cutaway": { "role": "roof" } },
-                      { "id": "annex", "cube_object": "annex_co", "offset_metres": [2.0, 0.0, 0.0] }
+                      { "id": "annex", "cube_object": "annex_co", "offset_metres": [2.0, 0.0, 0.0], "when": "campaign.var.annex_built" }
                     ]
                   }
                 ],
@@ -546,6 +547,45 @@ public sealed class CubeObjectTerrainAndPrefabTests
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "upper"));
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "south_wall"));
             Assert.Equal(false, sceneView.CubeStructures.IsPartVisible("cottage", "south_stub"));
+
+            // 4. Toggling the footprint-extending annex off in place on sloped terrain (R13251-4 / R13251-3):
+            //    the annex disappears visually & from collision, while the cottage's shared ground_anchor: "max"
+            //    height stays locked so rendered floor and collision floor match before and after toggling!
+            Vector3 shellOriginBefore = sceneView.CubeStructures.InspectPart("cottage", "shell")!.Value.Origin;
+            SpatialSegmentHit floorBefore = spatial.CastSegment(
+                new SpatialVec3(12.0, floorTopY + 1.0, 12.0),
+                new SpatialVec3(12.0, 0.0, 12.0));
+            Assert.True(floorBefore.Hit);
+            Assert.Equal(shellOriginBefore.Y + 0.125f, (float)floorBefore.Point.Y, 3);
+            SpatialSegmentHit annexHitBefore = spatial.CastSegment(
+                new SpatialVec3(15.5, floorTopY + 1.0, 12.0),
+                new SpatialVec3(18.5, floorTopY + 1.0, 12.0));
+            Assert.True(annexHitBefore.Hit, "Expected annex to collide while annex_built is true.");
+
+            state.Variables["annex_built"] = new RustyTales.Kernel.Expressions.Value(RustyTales.Kernel.Expressions.ExprType.Boolean, 0, false, string.Empty);
+            sceneView.Show(session);
+            spatial = runner.ActiveCollisionSession(village)!;
+
+            Assert.Null(sceneView.CubeStructures.IsPartVisible("cottage", "annex"));
+            Vector3 shellOriginAfter = sceneView.CubeStructures.InspectPart("cottage", "shell")!.Value.Origin;
+            Assert.Equal(shellOriginBefore.Y, shellOriginAfter.Y, 4);
+            SpatialSegmentHit floorAfter = spatial.CastSegment(
+                new SpatialVec3(12.0, floorTopY + 1.0, 12.0),
+                new SpatialVec3(12.0, 0.0, 12.0));
+            Assert.True(floorAfter.Hit);
+            Assert.Equal(shellOriginAfter.Y + 0.125f, (float)floorAfter.Point.Y, 3);
+            SpatialSegmentHit annexHitAfter = spatial.CastSegment(
+                new SpatialVec3(15.5, floorTopY + 1.0, 12.0),
+                new SpatialVec3(18.5, floorTopY + 1.0, 12.0));
+            Assert.False(annexHitAfter.Hit, "Expected annex collision to be removed when annex_built becomes false.");
+
+            // Re-enabling annex restores both visuals and collision at the exact same height.
+            state.Variables["annex_built"] = new RustyTales.Kernel.Expressions.Value(RustyTales.Kernel.Expressions.ExprType.Boolean, 0, true, string.Empty);
+            sceneView.Show(session);
+            spatial = runner.ActiveCollisionSession(village)!;
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "annex"));
+            Assert.Equal(shellOriginBefore.Y, sceneView.CubeStructures.InspectPart("cottage", "shell")!.Value.Origin.Y, 4);
+            Assert.True(spatial.CastSegment(new SpatialVec3(15.5, floorTopY + 1.0, 12.0), new SpatialVec3(18.5, floorTopY + 1.0, 12.0)).Hit);
         });
     }
 
@@ -793,6 +833,7 @@ public sealed class CubeObjectTerrainAndPrefabTests
               { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
               { "type": "asset", "id": "timber_wall", "media": "cube_object", "file": "timber_wall.cubeobject" },
               { "type": "surface_set", "id": "stone_only", "surfaces": { "stone": { "texture": "stone_tex" } } },
+              { "type": "variable", "id": "annex_built", "value_type": "boolean", "initial": "true" },
               {
                 "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
@@ -888,6 +929,7 @@ public sealed class CubeObjectTerrainAndPrefabTests
                 }
               },
               { "type": "variable", "id": "door_blocked", "value_type": "boolean", "initial": "true" },
+              { "type": "variable", "id": "annex_built", "value_type": "boolean", "initial": "true" },
               {
                 "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
