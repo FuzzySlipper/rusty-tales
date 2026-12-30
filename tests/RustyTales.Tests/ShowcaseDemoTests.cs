@@ -14,7 +14,7 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class ShowcaseDemoTests
 {
-    [Theory]
+    [OptionalSiblingRepoTheory("tales-shorts", "modules/wizardry-delve/module.json")]
     [InlineData("wizardry-rules")]
     [InlineData("wizardry-art")]
     [InlineData("wizardry-delve")]
@@ -23,16 +23,16 @@ public sealed class ShowcaseDemoTests
     [InlineData("crystal-keep")]
     public void ShowcaseModulesLoadAndValidateCleanly(string moduleId)
     {
-        string moduleDir = Path.Combine(Rules.RepositoryRoot, "modules", moduleId);
-        string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
+        string modulesRoot = Rules.TalesShortsModulesRoot;
+        string moduleDir = Path.Combine(modulesRoot, moduleId);
         ModuleSet set = ModuleLoader.Load(moduleDir, [modulesRoot]);
         Assert.Empty(set.Diagnostics);
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-delve/module.json")]
     public void WizardryEnemyVdtmRigsLoadInTheEngineWithEveryClipTheirSheetsPlay()
     {
-        string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
+        string modulesRoot = Rules.TalesShortsModulesRoot;
         ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
         Assert.Empty(set.Diagnostics);
         List<Definition> enemies = set.Rules!.OfType(DefinitionTypes.Figure)
@@ -73,7 +73,7 @@ public sealed class ShowcaseDemoTests
         Assert.True(vdtmCount >= 4, $"Expected at least 4 VDTM enemy rigs in wizardry-delve, found {vdtmCount}");
     }
 
-    [Theory]
+    [OptionalSiblingRepoTheory("tales-shorts", "modules/wizardry-delve/module.json")]
     [InlineData("wizardry-delve", "The Dread Knight collapses", "Gate Warden:")]
     [InlineData("crystal-keep", "the Crimson Drake yields", "Keep Archivist:")]
     public void ShowcaseCampaignsPlayThroughDialogueShrineLockedDoorAndBossToVictory(string campaignId, string expectedEnding, string expectedSpeaker)
@@ -101,8 +101,8 @@ public sealed class ShowcaseDemoTests
             forward
             """);
 
-        string campaignDir = Path.Combine(Rules.RepositoryRoot, "modules", campaignId);
-        string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
+        string modulesRoot = Rules.TalesShortsModulesRoot;
+        string campaignDir = Path.Combine(modulesRoot, campaignId);
         using StringWriter output = new();
         int code = TalesCli.Run(
             [

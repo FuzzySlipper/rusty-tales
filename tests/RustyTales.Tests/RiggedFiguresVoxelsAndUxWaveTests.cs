@@ -31,7 +31,7 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class RiggedFiguresVoxelsAndUxWaveTests
 {
-    private static readonly string SentinelGlb = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+    private static readonly string SentinelGlb = Path.Combine(Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     private static ModuleSet LoadValid(string moduleDir, params string[] searchRoots)
     {

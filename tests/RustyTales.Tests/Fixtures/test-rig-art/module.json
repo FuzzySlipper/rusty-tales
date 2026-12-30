@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "test-rig-art",
+  "kind": "assets",
+  "version": "0.1.0",
+  "title": "Test Rig Art",
+  "requires": [],
+  "provenance": "Compact synthetic test fixture."
+}

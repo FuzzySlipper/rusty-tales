@@ -36,7 +36,7 @@ public sealed class ScriptRefusalTests
 
         JsonElement diagnostic = Assert.Single(root.GetProperty("diagnostics").EnumerateArray());
         Assert.Equal("play.refusal", diagnostic.GetProperty("rule").GetString());
-        Assert.Equal("sample-crypt", diagnostic.GetProperty("module").GetString());
+        Assert.Equal("test-crypt", diagnostic.GetProperty("module").GetString());
         Assert.EndsWith("refused.script", diagnostic.GetProperty("file").GetString(), StringComparison.Ordinal);
         Assert.Equal("line 2", diagnostic.GetProperty("jsonPath").GetString());
         string message = diagnostic.GetProperty("message").GetString()!;
@@ -125,7 +125,7 @@ public sealed class ScriptRefusalTests
         JsonElement diagnostic = strictRoot.GetProperty("diagnostics").EnumerateArray()
             .Single(entry => entry.GetProperty("message").GetString()!.Contains("combat action", StringComparison.Ordinal));
         Assert.Equal("play.refusal", diagnostic.GetProperty("rule").GetString());
-        Assert.Equal("sample-crypt", diagnostic.GetProperty("module").GetString());
+        Assert.Equal("test-crypt", diagnostic.GetProperty("module").GetString());
         Assert.EndsWith("combat-refused.script", diagnostic.GetProperty("file").GetString(), StringComparison.Ordinal);
         Assert.Equal($"line {fixtureLines.Length}", diagnostic.GetProperty("jsonPath").GetString());
         string message = diagnostic.GetProperty("message").GetString()!;

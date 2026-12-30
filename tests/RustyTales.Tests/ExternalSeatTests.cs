@@ -20,8 +20,8 @@ public sealed class ExternalSeatTests
     public void ExternalSeatJoinsSoloSessionClaimsCharacterEnforcesPermissionsAndHandsBackOnDisconnect()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -31,7 +31,7 @@ public sealed class ExternalSeatTests
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
 
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             Assert.Null(session.Table);
             Assert.True(session.Runner!.State.Party.Count >= 2);
 
@@ -156,8 +156,8 @@ public sealed class ExternalSeatTests
     public void ExternalSeatParticipatesInMenuVoting()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -167,7 +167,7 @@ public sealed class ExternalSeatTests
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
 
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             Assert.True(debug.SeatJoin("scout", "2").Succeeded);
 
             // Trigger an authored menu event and verify shared voting.

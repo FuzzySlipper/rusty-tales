@@ -641,12 +641,12 @@ public sealed class ContextHelpAndScopedSchemaTests
         Assert.Contains("look around [any]", askHelpAll, StringComparison.Ordinal);
         runner.Execute("bye", DeterministicRandom.Shared);
 
-        // R11989-5: Voxel campaign with no place_mesh (`modules/wizardry-delve`) discovers `tween_object` in scoped schema operations.
+        // R11989-5: Voxel campaign with no place_mesh (`modules/test-delve`) discovers `tween_object` in scoped schema operations.
         string repoModules = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "modules"));
-        string wizDelve = Path.Combine(repoModules, "wizardry-delve");
+        string wizDelve = Path.Combine(Rules.FixturesRoot, "test-delve");
         if (Directory.Exists(wizDelve))
         {
-            (int wizCode, string wizJson) = RunCli(scratch, "schema", "--module", wizDelve, "--modules", repoModules, "--json");
+            (int wizCode, string wizJson) = RunCli(scratch, "schema", "--module", wizDelve, "--modules", repoModules, "--modules", Rules.FixturesRoot, "--json");
             Assert.True(wizCode == 0, wizJson);
             using JsonDocument wizDoc = JsonDocument.Parse(wizJson);
             List<string> wizOps = wizDoc.RootElement.GetProperty("operations").EnumerateArray().Select(e => e.GetProperty("op").GetString()!).ToList();

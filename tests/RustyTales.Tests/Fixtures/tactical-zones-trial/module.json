@@ -7,7 +7,7 @@
   "requires": [
     { "id": "ascend", "version": "^0.1.0" },
     { "id": "tactical-zones", "version": "^0.1.0" },
-    { "id": "placeholder-art", "version": "^0.1.0" }
+    { "id": "test-art", "version": "^0.1.0" }
   ],
   "provenance": "Original integration fixture for live three-action combat in shared zones; see PROVENANCE.md."
 }

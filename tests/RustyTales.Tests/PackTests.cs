@@ -219,10 +219,10 @@ public sealed class PackTests
         Assert.Equal(saved, SaveFile.ToJson(resumed, set));
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-delve/module.json")]
     public void TheWizardryPartyCarriesItsOwnPacksAndWearsAWeaponAndArmour()
     {
-        string root = Path.Combine(Rules.RepositoryRoot, "modules");
+        string root = Rules.TalesShortsModulesRoot;
         ModuleSet set = ModuleLoader.Load(Path.Combine(root, "wizardry-delve"), [root]);
         Assert.Empty(set.Diagnostics);
         Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();

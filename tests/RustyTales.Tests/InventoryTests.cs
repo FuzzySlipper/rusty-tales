@@ -20,7 +20,7 @@ public sealed class InventoryTests
     {
         using TempModules modules = new();
         string campaign = Fixture(modules, classic);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set, classic);
         Definition item = set.Rules!.Find(DefinitionTypes.Item, classic ? "dagger" : "tool", out _)!;
@@ -138,7 +138,7 @@ public sealed class InventoryTests
     private static string Fixture(TempModules modules, bool classic)
     {
         string campaign = classic
-            ? modules.Module("tale", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}")
+            ? modules.Module("tale", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")}")
             : ShopTests.Fixture(modules);
         string item = classic ? "classic:dagger" : "rules:tool";
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "start" }""");

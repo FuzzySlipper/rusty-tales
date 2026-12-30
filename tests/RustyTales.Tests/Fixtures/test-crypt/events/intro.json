@@ -1,0 +1,7 @@
+{
+  "type": "event",
+  "id": "intro",
+  "kind": "text",
+  "text": "Wind moans through the gate of an old crypt. Somewhere inside, bones shift.",
+  "music": "test-art:crypt_music"
+}

@@ -708,7 +708,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
               "title": "Superhot Flows Test",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test fixture."
             }
@@ -792,7 +792,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 

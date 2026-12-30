@@ -28,7 +28,7 @@ public sealed class PackagedLiveCombatTests
         {
             Path.Combine(fixtures, "ascend"),
             Path.Combine(fixtures, "tactical-zones"),
-            Path.Combine(modules, "placeholder-art"),
+            Path.Combine(fixtures, "test-art"),
             campaign,
         })
         {

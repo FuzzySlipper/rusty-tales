@@ -25,8 +25,8 @@ public sealed class SoloPlayPolishTests
     public void OverheadTerrainMapShowsRevealedGlyphsLegendAndInspectReportsImpassableTerrain()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "ultima-vale" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-terrain" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -35,7 +35,7 @@ public sealed class SoloPlayPolishTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("ultima-vale", "7").Succeeded);
+            Assert.True(debug.Start("test-terrain", "7").Succeeded);
 
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
@@ -111,8 +111,8 @@ public sealed class SoloPlayPolishTests
     public void GameSessionOpenMatchesInstalledContainerCampaignByShortId()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -123,11 +123,11 @@ public sealed class SoloPlayPolishTests
             session.Refresh();
 
             CampaignChoice offered = Assert.Single(session.Campaigns);
-            Assert.Equal("sample-crypt", offered.Id);
+            Assert.Equal("test-crypt", offered.Id);
             Assert.NotEqual(offered.Id, offered.Bundle); // Container bundle is a full .rpak path.
 
             // Opening by short ID succeeds even though Bundle is an .rpak file path.
-            session.Open("sample-crypt", 7);
+            session.Open("test-crypt", 7);
             Assert.Equal(Screen.Party, session.Screen);
             Assert.NotNull(session.Campaign);
         });
@@ -149,7 +149,7 @@ public sealed class SoloPlayPolishTests
               "provenance": "Test fixture.",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ]
             }
             """);
@@ -222,7 +222,7 @@ public sealed class SoloPlayPolishTests
 
         ModuleSet set = ModuleLoader.Load(
             moduleDir,
-            [Path.Combine(Rules.RepositoryRoot, "modules")]);
+            Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
 
         RuleSet rules = set.Rules!;
@@ -271,8 +271,8 @@ public sealed class SoloPlayPolishTests
         // numeric `save 1` / `load 2` normalize to `slot-1` / `slot-2`, and
         // `load <module:id>` is a play command a domain may take.
         using TempModules gameScratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), gameScratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), gameScratch))
             .ToList();
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -280,7 +280,7 @@ public sealed class SoloPlayPolishTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             Assert.True(ConsoleCommands.TryTranslate(session, "save 1", out var savePayload, out _));
             Assert.Equal("slot-1", (string?)savePayload!["slot"]);

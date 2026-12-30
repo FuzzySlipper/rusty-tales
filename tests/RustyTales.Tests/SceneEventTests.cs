@@ -23,8 +23,7 @@ public sealed class SceneEventTests
     {
         using TempModules modules = new();
         string campaign = FifthSrdFixture(modules);
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -80,8 +79,7 @@ public sealed class SceneEventTests
         modules.Write("tale/save_success.json", """{ "type": "event", "id": "save_success", "kind": "text", "text": "The constitution holds." }""");
         modules.Write("tale/save_failure.json", """{ "type": "event", "id": "save_failure", "kind": "text", "text": "The constitution fails." }""");
 
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -157,8 +155,7 @@ public sealed class SceneEventTests
     {
         using TempModules modules = new();
         string campaign = FifthSrdFixture(modules);
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -198,6 +195,7 @@ public sealed class SceneEventTests
         Assert.Equal(0, expressionCode);
         Assert.Contains("party_size()", expressionText, StringComparison.Ordinal);
 
+        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         modules.Write("scene.script", "choose 1\n");
         string transcript = CliTranscript.Run(modules.Root,
             ["character", "new", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--class", "fighter", "--race", "human", "--name", "Ada", "--priority", "int,con,dex,wis,cha,str", "--feature", "soldier,savage_attacker,defense", "--seed", "3", "--out", "ada.json"],
@@ -249,8 +247,7 @@ public sealed class SceneEventTests
             ] }
             """);
 
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition");
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition" && problem.Message.Contains("ends with the fight", StringComparison.Ordinal));
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.effect" && problem.JsonPath == "$.operations[0].condition" && problem.Message.Contains("on_apply", StringComparison.Ordinal));
@@ -299,7 +296,8 @@ public sealed class SceneEventTests
 
     private static string FifthSrdFixture(TempModules modules)
     {
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("fifth-srd", "*")}, {Require("placeholder-art", "*")}");
+        modules.Module("art", "assets");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("fifth-srd", "*")}, {Require("art", "*")}");
         WriteArea(modules);
         modules.Write("tale/campaign.json", """
             { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "safe_landing" }
@@ -350,7 +348,8 @@ public sealed class SceneEventTests
 
     private static string OriginalFixture(TempModules modules)
     {
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("degrees", "*")}, {Require("placeholder-art", "*")}");
+        modules.Module("art", "assets");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("degrees", "*")}, {Require("art", "*")}");
         WriteArea(modules);
         modules.Write("tale/campaign.json", """
             { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 3 } }

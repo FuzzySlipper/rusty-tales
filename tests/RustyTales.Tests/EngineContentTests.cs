@@ -17,7 +17,7 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class EngineContentTests
 {
-    private static readonly string[] SampleSet = ["classic", "placeholder-art", "sample-crypt"];
+    private static readonly string[] SampleSet = ["classic", "test-art", "test-crypt"];
 
     [Fact]
     public void WhatAModulesRustyExcludeLeavesOutIsOutOfItsFilesAndContainer()
@@ -67,7 +67,7 @@ public sealed class EngineContentTests
     {
         using TempModules scratch = new();
         CampaignTests.WriteParty(scratch, Rules.ClassicPath);
-        List<string> containers = SampleSet.Select(id => Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch)).ToList();
+        List<string> containers = SampleSet.Select(id => Pack(Rules.TestModulePath(id), scratch)).ToList();
         List<string> script = File.ReadAllLines(CampaignTests.Script("crypt.script"))
             .Select(line => line.Split('#')[0].Trim())
             .Where(line => line.Length > 0)
@@ -106,18 +106,18 @@ public sealed class EngineContentTests
         string library = Path.Combine(scratch.Root, "library");
         foreach (string id in SampleSet)
         {
-            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Path.Combine(Rules.RepositoryRoot, "modules", id), "--output", Path.Combine(library, $"{id}-0.1.0.rpak"));
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Rules.TestModulePath(id), "--output", Path.Combine(library, $"{id}-0.1.0.rpak"));
             Assert.True(code == 0, printed);
         }
 
         string[] play = ["play", "--party", "ada.json,brom.json", "--seed", "4", "--script", CampaignTests.Script("crypt.script"), "--json"];
         (int fromSource, string sourceOutput) = CampaignTests.Run(scratch, [play[0], "--campaign", CampaignTests.SampleCrypt, .. play[1..]]);
-        (int fromLibrary, string libraryOutput) = CampaignTests.Run(scratch, [play[0], "--campaign", Path.Combine(library, "sample-crypt-0.1.0.rpak"), .. play[1..]]);
+        (int fromLibrary, string libraryOutput) = CampaignTests.Run(scratch, [play[0], "--campaign", Path.Combine(library, "test-crypt-0.1.0.rpak"), .. play[1..]]);
         Assert.Equal(0, fromSource);
         Assert.Equal(0, fromLibrary);
         Assert.Equal(sourceOutput, libraryOutput);
 
-        (int depsCode, string deps) = CampaignTests.Run(scratch, "module", "deps", Path.Combine(library, "sample-crypt-0.1.0.rpak"));
+        (int depsCode, string deps) = CampaignTests.Run(scratch, "module", "deps", Path.Combine(library, "test-crypt-0.1.0.rpak"));
         Assert.Equal(0, depsCode);
         Assert.Contains(Path.Combine("library", "classic-0.1.0.rpak"), deps, StringComparison.Ordinal);
     }

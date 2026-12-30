@@ -101,15 +101,15 @@ public sealed class GameActionTests
     private static void InTheCrypt(Action<GameSession, IEngineContext> check)
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "store") });
         host.Call(engine =>
         {
             GameSession session = new(new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             session.Notes.Clear();
             check(session, engine);
         });

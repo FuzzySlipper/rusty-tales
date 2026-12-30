@@ -31,7 +31,7 @@ namespace RustyTales.Tests;
 public sealed class UltimaVisualHooksTests
 {
     private static readonly string SentinelGlb = Path.Combine(
-        Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+        Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     private static readonly string RepoRoot = Rules.RepositoryRoot;
 

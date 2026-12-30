@@ -52,7 +52,7 @@ public sealed class FxPhase2CombatChoreographyTests
           "provenance": "Test",
           "requires": [
             { "id": "wizardry-rules", "version": ">=0.1.0" },
-            { "id": "wizardry-art", "version": ">=0.1.0" }
+            { "id": "test-rig-art", "version": ">=0.1.0" }
           ]
         }
         """);
@@ -60,7 +60,7 @@ public sealed class FxPhase2CombatChoreographyTests
         [
           { "type": "fx_cue", "id": "no_subject", "impact": { "duration": 0.2 } },
           { "type": "fx_cue", "id": "empty_cue", "defaults": true },
-          { "type": "fx_cue", "id": "aura_on_spell", "spell": "wizardry-rules:firebolt", "aura": { "fx": "wizardry-art:guarding_aura" } },
+          { "type": "fx_cue", "id": "aura_on_spell", "spell": "wizardry-rules:firebolt", "aura": { "fx": "test-rig-art:guarding_aura" } },
           {
             "type": "fx_cue",
             "id": "bad_nums",
@@ -71,7 +71,7 @@ public sealed class FxPhase2CombatChoreographyTests
         ]
         """);
 
-        ModuleSet badCamp = ModuleLoader.Load(Path.Combine(temp.Root, "badcamp"), [temp.Root, modulesRoot]);
+        ModuleSet badCamp = ModuleLoader.Load(Path.Combine(temp.Root, "badcamp"), [temp.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "fx_cue.subject");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "fx_cue.empty");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "fx_cue.aura");
@@ -86,7 +86,7 @@ public sealed class FxPhase2CombatChoreographyTests
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
 
-        ModuleSet delve = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
+        ModuleSet delve = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-delve"), Rules.TestSearchPaths);
         Assert.Empty(delve.Diagnostics);
         RuleSet delveRules = delve.Rules!;
         Assert.NotNull(delveRules.DefaultFxCue);
@@ -112,7 +112,7 @@ public sealed class FxPhase2CombatChoreographyTests
         Assert.NotNull(guardAura);
         Assert.Equal("guarding_aura", guardAura!.Fx.Id);
 
-        ModuleSet crypt = ModuleLoader.Load(Path.Combine(modulesRoot, "sample-crypt"), [modulesRoot]);
+        ModuleSet crypt = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-crypt"), Rules.TestSearchPaths);
         Assert.Empty(crypt.Diagnostics);
         Definition missile = crypt.Rules!.OfType(DefinitionTypes.Spell).Single(s => s.Id == "magic_missile");
         ResolvedCombatFxCue missileCue = FxCueResolver.ResolveAction(crypt.Rules, new ActionFact("Mage", "Magic Missile", "Skeleton", SpellDefinition: missile));
@@ -125,11 +125,11 @@ public sealed class FxPhase2CombatChoreographyTests
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
@@ -148,7 +148,7 @@ public sealed class FxPhase2CombatChoreographyTests
             session.Refresh();
             using SceneView view = new(engine, library);
 
-            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "7" }));
             Run(session, engine, """{ "action": "begin" }""");
 
@@ -252,11 +252,11 @@ public sealed class FxPhase2CombatChoreographyTests
         // must resolve to VdtmFigureView in gargoyle_fight and patrol_fight instead of falling back to pink BoxFigures.
         string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
@@ -275,7 +275,7 @@ public sealed class FxPhase2CombatChoreographyTests
             session.Refresh();
             using SceneView view = new(engine, library);
 
-            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             foreach (string eventId in new[] { "gargoyle_fight", "patrol_fight" })
             {
                 Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));

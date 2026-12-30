@@ -705,7 +705,7 @@ public sealed class CharacterTests
     public void PendingStagedCharacterCannotStartCampaignThroughCli()
     {
         using TempModules scratch = new();
-        string campaign = scratch.Module("staged-campaign", "campaign", requires: $"{TempModules.Require("universal-d100", "0.1.0")}, {TempModules.Require("placeholder-art", "0.1.0")}");
+        string campaign = scratch.Module("staged-campaign", "campaign", requires: $"{TempModules.Require("universal-d100", "0.1.0")}, {TempModules.Require("test-art", "0.1.0")}");
         scratch.Write("staged-campaign/campaign.json", """
             { "type": "campaign", "id": "start", "name": "Staged campaign", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 1 } }
             """);
@@ -717,7 +717,7 @@ public sealed class CharacterTests
         Assert.True(created == 0, creationOutput);
 
         (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", campaign, "--party", "rook.json",
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
         Assert.Equal(1, code);
         Assert.Contains("staged skill choices", output, StringComparison.Ordinal);
     }
@@ -961,26 +961,26 @@ public sealed class CharacterTests
     public void ACharacterCanHaveAPortraitFromTheModuleSet()
     {
         using TempModules scratch = new();
-        string crypt = Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt");
+        string crypt = Path.Combine(Rules.FixturesRoot, "test-crypt");
         (int code, string output) = CampaignTests.Run(scratch, "character", "new", "--module", crypt, "--class", "fighter", "--race", "human", "--name", "Ada",
-            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "placeholder-art:fighter_portrait", "--out", "ada.json");
+            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "test-art:fighter_portrait", "--out", "ada.json");
         Assert.True(code == 0, output);
-        Assert.Contains("portrait placeholder-art:fighter_portrait", output, StringComparison.Ordinal);
-        Assert.Contains("\"portrait\": \"placeholder-art:fighter_portrait\"", File.ReadAllText(Path.Combine(scratch.Root, "ada.json")), StringComparison.Ordinal);
+        Assert.Contains("portrait test-art:fighter_portrait", output, StringComparison.Ordinal);
+        Assert.Contains("\"portrait\": \"test-art:fighter_portrait\"", File.ReadAllText(Path.Combine(scratch.Root, "ada.json")), StringComparison.Ordinal);
 
         // Saves carry it with the party.
         File.WriteAllText(Path.Combine(scratch.Root, "look.script"), "look\n");
         Assert.Equal(0, CampaignTests.Run(scratch, "play", "--campaign", crypt, "--party", "ada.json", "--script", "look.script", "--save", "game.json").Code);
-        Assert.Contains("placeholder-art:fighter_portrait", File.ReadAllText(Path.Combine(scratch.Root, "game.json")), StringComparison.Ordinal);
+        Assert.Contains("test-art:fighter_portrait", File.ReadAllText(Path.Combine(scratch.Root, "game.json")), StringComparison.Ordinal);
 
         // A portrait is a picture slot: any visual media fits, an animated sheet as well as an image.
         (int sheet, string drawn) = CampaignTests.Run(scratch, "character", "new", "--module", crypt, "--class", "fighter", "--race", "human",
-            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "placeholder-art:skeleton");
+            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "test-art:skeleton");
         Assert.True(sheet == 0, drawn);
         (int refused, string message) = CampaignTests.Run(scratch, "character", "new", "--module", crypt, "--class", "fighter", "--race", "human",
-            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "placeholder-art:nowhere");
+            "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--portrait", "test-art:nowhere");
         Assert.Equal(1, refused);
-        Assert.Contains("placeholder-art:nowhere", message, StringComparison.Ordinal);
+        Assert.Contains("test-art:nowhere", message, StringComparison.Ordinal);
 
         string edited = File.ReadAllText(Path.Combine(scratch.Root, "ada.json")).Replace("fighter_portrait", "nowhere", StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(scratch.Root, "ada.json"), edited);

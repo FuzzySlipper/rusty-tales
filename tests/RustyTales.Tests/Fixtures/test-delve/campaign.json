@@ -1,0 +1,209 @@
+[
+  {
+    "type": "campaign",
+    "id": "wizardry_delve",
+    "name": "Wizardry Delve: Catacombs of Ash",
+    "start": {
+      "area": "catacombs",
+      "entry": "gate"
+    },
+    "party": {
+      "min": 1,
+      "max": 6
+    },
+    "inventory": {
+      "shared": false,
+      "spaces": 12
+    },
+    "intro": "intro",
+    "skin": "test-rig-art:grimoire",
+    "combat_presentation": "first_person",
+    "rendering": {
+      "shadows": true,
+      "shadow_budget": 24
+    },
+    "starting_party": [
+      "roland",
+      "seraphina",
+      "malakor",
+      "corvus"
+    ]
+  },
+  {
+    "type": "variable",
+    "id": "spoke_warden",
+    "value_type": "boolean",
+    "initial": "false"
+  },
+  {
+    "type": "variable",
+    "id": "shrine_blessed",
+    "value_type": "boolean",
+    "initial": "false"
+  },
+  {
+    "type": "variable",
+    "id": "dread_slain",
+    "value_type": "boolean",
+    "initial": "false"
+  },
+  {
+    "type": "figure",
+    "id": "bone_guard_fig",
+    "character": "wizardry-rules:bone_guard",
+    "sprite": "test-rig-art:bone_guard",
+    "icon": "test-rig-art:skull_icon"
+  },
+  {
+    "type": "figure",
+    "id": "gargoyle_fig",
+    "character": "wizardry-rules:crypt_gargoyle",
+    "sprite": "test-rig-art:gargoyle",
+    "icon": "test-rig-art:skull_icon"
+  },
+  {
+    "type": "figure",
+    "id": "cultist_fig",
+    "character": "wizardry-rules:shadow_cultist",
+    "sprite": "test-rig-art:cultist",
+    "icon": "test-rig-art:skull_icon"
+  },
+  {
+    "type": "figure",
+    "id": "ghoul_fig",
+    "character": "wizardry-rules:ghoul",
+    "sprite": "test-rig-art:ghoul",
+    "icon": "test-rig-art:skull_icon"
+  },
+  {
+    "type": "figure",
+    "id": "dread_knight_fig",
+    "character": "wizardry-rules:dread_knight",
+    "sprite": "test-rig-art:dread_knight",
+    "icon": "test-rig-art:skull_icon"
+  },
+  {
+    "type": "figure",
+    "id": "plate_worn",
+    "item": "wizardry-rules:scale_mail",
+    "icon": "test-rig-art:scale_mail_icon"
+  },
+  {
+    "type": "figure",
+    "id": "jerkin_worn",
+    "item": "wizardry-rules:studded_jerkin",
+    "icon": "test-rig-art:studded_jerkin_icon"
+  },
+  {
+    "type": "figure",
+    "id": "vestments_worn",
+    "item": "wizardry-rules:lantern_vestments",
+    "icon": "test-rig-art:lantern_vestments_icon"
+  },
+  {
+    "type": "figure",
+    "id": "robe_worn",
+    "item": "wizardry-rules:starwoven_robe",
+    "icon": "test-rig-art:starwoven_robe_icon"
+  },
+  {
+    "type": "figure",
+    "id": "broadsword_look",
+    "item": "wizardry-rules:broadsword",
+    "icon": "test-rig-art:broadsword_icon",
+    "attachment": "test-rig-art:broadsword_att"
+  },
+  {
+    "type": "figure",
+    "id": "war_mace_look",
+    "item": "wizardry-rules:war_mace",
+    "icon": "test-rig-art:war_mace_icon",
+    "attachment": "test-rig-art:war_mace_att",
+    "fx": "test-rig-art:holy_enchant"
+  },
+  {
+    "type": "figure",
+    "id": "oak_staff_look",
+    "item": "wizardry-rules:oak_staff",
+    "icon": "test-rig-art:oak_staff_icon",
+    "attachment": "test-rig-art:oak_staff_att"
+  },
+  {
+    "type": "figure",
+    "id": "iron_dagger_look",
+    "item": "wizardry-rules:iron_dagger",
+    "icon": "test-rig-art:iron_dagger_icon",
+    "attachment": "test-rig-art:stiletto_att"
+  },
+  {
+    "type": "figure",
+    "id": "kite_shield_look",
+    "item": "wizardry-rules:kite_shield",
+    "icon": "test-rig-art:kite_shield_icon",
+    "attachment": "test-rig-art:kite_shield_att"
+  },
+  {
+    "type": "figure",
+    "id": "tonic_look",
+    "item": "wizardry-rules:tonic",
+    "icon": "test-rig-art:tonic_icon"
+  },
+  {
+    "type": "figure",
+    "id": "catacomb_sigil_look",
+    "item": "wizardry-rules:catacomb_sigil",
+    "icon": "test-rig-art:catacomb_sigil_icon"
+  },
+  {
+    "type": "encounter",
+    "id": "catacomb_patrol",
+    "name": "Catacomb Patrol",
+    "members": [
+      {
+        "character": "wizardry-rules:bone_guard",
+        "count": "1"
+      },
+      {
+        "character": "wizardry-rules:shadow_cultist",
+        "count": "1"
+      }
+    ]
+  },
+  {
+    "type": "encounter",
+    "id": "gargoyle_roost",
+    "name": "Stone Gargoyles",
+    "members": [
+      {
+        "character": "wizardry-rules:crypt_gargoyle",
+        "count": "2"
+      }
+    ]
+  },
+  {
+    "type": "encounter",
+    "id": "ghoul_warren",
+    "name": "Ghoul Warren",
+    "members": [
+      {
+        "character": "wizardry-rules:ghoul",
+        "count": "2"
+      }
+    ]
+  },
+  {
+    "type": "encounter",
+    "id": "sanctum_boss",
+    "name": "The Dread Knight",
+    "members": [
+      {
+        "character": "wizardry-rules:dread_knight",
+        "count": "1"
+      },
+      {
+        "character": "wizardry-rules:shadow_cultist",
+        "count": "1"
+      }
+    ]
+  }
+]

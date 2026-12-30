@@ -171,7 +171,7 @@ public sealed class GenerationTests
     {
         using TempModules modules = new();
         Directory.CreateDirectory(Path.Combine(modules.Root, "dungeon", "art"));
-        File.Copy(Path.Combine(Rules.RepositoryRoot, "modules", "ultima-vale", "tiles", "oakvale_tiles.png"), Path.Combine(modules.Root, "dungeon", "art", "tiles.png"));
+        File.Copy(Path.Combine(Rules.FixturesRoot, "test-terrain", "tiles", "oakvale_tiles.png"), Path.Combine(modules.Root, "dungeon", "art", "tiles.png"));
         modules.Write("dungeon/tiles.json", """
             [
               { "type": "asset", "id": "sheet", "media": "sheet", "file": "art/tiles.png", "frame_size": [16, 16] },
@@ -484,11 +484,11 @@ public sealed class GenerationTests
         Assert.Contains(set.Diagnostics, diagnostic => diagnostic.JsonPath == "$.layers[2].weights.floor" && diagnostic.Message.Contains("heat"));
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/ultima-vale/module.json")]
     public void Gen_commands_run_bake_and_sample_the_first_party_generators()
     {
         string transcript = CliTranscript.Run(
-            Rules.RepositoryRoot,
+            Rules.TalesShortsRoot,
             ["gen", "run", "catacombs", "--module", "modules/sample-crypt", "--seed", "7", "--through", "halls", "--trace"],
             ["gen", "sample", "catacombs", "--module", "modules/sample-crypt", "--seeds", "1..12", "--check"],
             ["gen", "run", "wildwood", "--module", "modules/ultima-vale", "--seed", "3"],
@@ -498,14 +498,14 @@ public sealed class GenerationTests
         Golden.Verify("gen-commands.txt", transcript);
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/ultima-vale/module.json")]
     public void Baked_areas_match_their_recipes()
     {
         foreach ((string module, string area) in new[] { ("sample-crypt", "catacombs"), ("ultima-vale", "wildwood"), ("ultima-vale", "brookside") })
         {
-            string directory = Path.Combine(Rules.RepositoryRoot, "modules", module);
+            string directory = Path.Combine(Rules.TalesShortsModulesRoot, module);
             using JsonDocument recipe = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "source", "gen", $"{area}.json")));
-            ModuleSet set = ModuleLoader.Load(directory, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+            ModuleSet set = ModuleLoader.Load(directory, [Rules.TalesShortsModulesRoot]);
             Assert.Empty(set.Diagnostics);
             Definition generator = set.Rules!.Find(DefinitionTypes.Generator, recipe.RootElement.GetProperty("generator").GetString()!, out _)!;
             Dictionary<string, decimal> parameters = recipe.RootElement.GetProperty("params").EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetDecimal());

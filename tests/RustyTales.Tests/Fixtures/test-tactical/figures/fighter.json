@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "fighter",
+  "class": "three-action:fighter",
+  "sprite": "test-art:fighter",
+  "icon": "test-art:fighter_portrait"
+}

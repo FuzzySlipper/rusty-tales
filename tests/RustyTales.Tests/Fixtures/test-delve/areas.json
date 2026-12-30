@@ -1,0 +1,155 @@
+[
+  {
+    "type": "area",
+    "id": "catacombs",
+    "name": "Catacombs of Ash",
+    "lighting": {
+      "ambient": "0.45",
+      "carried": { "color": "#ffc68a", "intensity": 2.0, "range": 5.5, "decay": 1.6 }
+    },
+    "wall_set": "test-rig-art:catacomb_wall",
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#121016", "start": 1.6, "end": 5.5 },
+      "bloom": { "threshold": 1.05, "intensity": 0.35 },
+      "precipitation": {
+        "drops": 28,
+        "shape": "flake",
+        "velocity": [0.05, -0.18, 0.04],
+        "size": 0.018,
+        "color": "#cfc4b255",
+        "radius": 4.5,
+        "height": 2.2
+      },
+      "fx": ["test-rig-art:ash_motes"]
+    },
+    "map": [
+      "+--+--+--+--+",
+      "|        D  |",
+      "+  +--+--+  +",
+      "|  |     |  |",
+      "+  +  +--+  +",
+      "|     |     |",
+      "+--+--+--+--+"
+    ],
+    "doors": [
+      { "id": "sanctum_gate", "at": [2, 0], "facing": "east", "key": "wizardry-rules:catacomb_sigil" }
+    ],
+    "cells": [
+      {
+        "at": [0, 2],
+        "event": "toggle_brazier",
+        "interact": true,
+        "label": "Light Corridor Brazier"
+      },
+      {
+        "at": [0, 1],
+        "event": "warden_scene",
+        "prefab": { "prefab": "catacomb_brazier", "offset": [0.22, 0.0, 0.12] },
+        "fx": [
+          { "fx": "test-rig-art:catacomb_embers", "offset": [-0.36, 0.55, 0.0] }
+        ]
+      },
+      { "at": [1, 0], "event": "patrol_fight", "once": true },
+      {
+        "at": [1, 2],
+        "event": "oracle_shrine",
+        "prefab": { "prefab": "oracle_shrine_prefab" }
+      },
+      {
+        "at": [2, 0],
+        "event": "gargoyle_fight",
+        "once": true,
+        "fx": [
+          { "fx": "test-rig-art:catacomb_embers", "offset": [0.35, 0.55, 0.0] }
+        ]
+      },
+      { "at": [2, 1], "event": "ghoul_lair", "once": true },
+      { "at": [3, 0], "backdrop": "test-rig-art:sanctum", "event": "boss_fight", "once": true },
+      { "at": [1, 1], "event": "descend_ossuary", "interact": true, "label": "Descend to the Ossuary" }
+    ],
+    "entries": {
+      "gate": { "at": [0, 2], "facing": "north" },
+      "ossuary_stair": { "at": [1, 1], "facing": "south" }
+    }
+  },
+  {
+    "type": "area",
+    "id": "ossuary",
+    "name": "Sunken Ossuary",
+    "renderer": "voxels",
+    "voxels": {
+      "surfaces": "test-rig-art:catacomb_surfaces",
+      "walls": "stone",
+      "floors": "flags",
+      "ceilings": "vault",
+      "doors": "planks",
+      "kit": "test-rig-art:crypt_relief",
+      "style": "gallery",
+      "detail": 4,
+      "ceiling": 9,
+      "eye_height": 1.5,
+      "door_height": 6,
+      "profiles": {
+        "#": { "shape": "solid" },
+        "a": { "shape": "diagonal", "open": "south_east", "ceiling": 14, "style": "vault" },
+        "b": { "shape": "diagonal", "open": "south_west", "ceiling": 14, "style": "vault" },
+        "c": { "shape": "diagonal", "open": "north_east", "ceiling": 14, "style": "vault" },
+        "d": { "shape": "diagonal", "open": "north_west", "ceiling": 14, "style": "vault" },
+        "e": { "shape": "slope", "rises": "east", "rise": 3, "ceiling": 14, "style": "vault" },
+        "w": { "shape": "slope", "rises": "west", "rise": 3, "ceiling": 14, "style": "vault" },
+        "u": { "floor": 3, "ceiling": 14, "floors": "bone", "style": "vault" }
+      },
+      "cells": [
+        "##aub##",
+        "..euw..",
+        "##cud##"
+      ]
+    },
+    "lighting": {
+      "ambient": "0.3",
+      "carried": { "color": "#ffc68a", "intensity": 2.0, "range": 5.5, "decay": 1.6, "shadows": true }
+    },
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#100e14", "start": 2.5, "end": 7.5 }
+    },
+    "map": [
+      "+--+--+--+--+--+--+--+",
+      "|  |  |        |  |  |",
+      "+--+--+  +  +  +--+--+",
+      "|                 D  |",
+      "+--+--+  +  +  +--+--+",
+      "|  |  |        |  |  |",
+      "+--+--+--+--+--+--+--+"
+    ],
+    "doors": [
+      { "id": "bone_gate", "at": [5, 1], "facing": "east", "locked": false }
+    ],
+    "cells": [
+      { "at": [0, 1], "event": "climb_catacombs", "interact": true, "label": "Climb to the Catacombs" },
+      { "at": [3, 2], "prefab": { "prefab": "ossuary_brazier" } },
+      { "at": [6, 1], "event": "enter_gallery", "interact": true, "label": "Enter the Clockwork Gallery" }
+    ],
+    "objects": [
+      {
+        "id": "sentinel",
+        "name": "Clockwork Sentinel",
+        "at": [3, 0],
+        "aliases": ["sentinel", "automaton"],
+        "description": "A brass sentinel stands on the dais, gears ticking in its chest.",
+        "sprite": "test-rig-art:clockwork_sentinel"
+      },
+      {
+        "id": "bone_guard",
+        "name": "Bone Guard",
+        "at": [6, 1],
+        "aliases": ["guard", "skeleton"],
+        "description": "A skeletal guard keeps the sanctum, its sword grounded.",
+        "sprite": "test-rig-art:bone_guard"
+      }
+    ],
+    "entries": {
+      "stair": { "at": [0, 1], "facing": "east" },
+      "gallery_arch": { "at": [6, 1], "facing": "west" }
+    }
+  }
+]

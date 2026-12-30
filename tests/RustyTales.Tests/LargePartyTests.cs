@@ -316,7 +316,7 @@ public sealed class LargePartyTests
     public void TwelveMemberCampaignRunsTheExistingRewardsItemsAndServicesChain()
     {
         using TempModules scratch = new();
-        string campaign = Path.Combine(scratch.Root, "sample-crypt");
+        string campaign = Path.Combine(scratch.Root, "test-crypt");
         CopyDirectory(CampaignTests.SampleCrypt, campaign);
         string campaignFile = Path.Combine(campaign, "campaign.json");
         File.WriteAllText(campaignFile, File.ReadAllText(campaignFile)
@@ -337,7 +337,7 @@ public sealed class LargePartyTests
         string[] cryptLines = File.ReadAllLines(CampaignTests.Script("crypt.script"));
         File.WriteAllLines(script, ["status", .. cryptLines]);
 
-        (int code, string output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary,
+        (int code, string output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary, "--modules", Rules.FixturesRoot,
             "--party", PartyFiles(12), "--seed", "1", "--script", script, "--json"]);
         Assert.True(code == 0, output);
         Assert.Contains("Member 12", output, StringComparison.Ordinal);
@@ -354,7 +354,7 @@ public sealed class LargePartyTests
         // the resolver. It must consume the same reservation order, otherwise
         // the Game can show two actors on one grid cell while Core fights them
         // at different cells.
-        ModuleSet set = ModuleLoader.Load(campaign, [ModuleLibrary]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<ModuleDiagnostic> problems = [];
         List<Character> party = PartyFiles(12).Split(',')
@@ -400,14 +400,14 @@ public sealed class LargePartyTests
         Assert.True(gateLeave > 0);
         string restScript = Path.Combine(scratch.Root, "large-rest.script");
         File.WriteAllLines(restScript, [.. cryptLines[..(gateLeave + 1)], "choose 2"]);
-        (code, output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary,
+        (code, output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary, "--modules", Rules.FixturesRoot,
             "--party", PartyFiles(12), "--seed", "2", "--script", restScript, "--json"]);
         Assert.True(code == 0, output);
         Assert.Contains("You rest beside the gate for a day.", output, StringComparison.Ordinal);
 
         string npcScript = Path.Combine(scratch.Root, "large-npc.script");
         File.WriteAllLines(npcScript, [.. cryptLines[..(gateLeave + 1)], "choose 3", "choose 3", "choose 1"]);
-        (code, output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary,
+        (code, output) = CampaignTests.Run(scratch, ["play", "--campaign", campaign, "--modules", ModuleLibrary, "--modules", Rules.FixturesRoot,
             "--party", PartyFiles(11), "--seed", "3", "--script", npcScript, "--json"]);
         Assert.True(code == 0, output);
         Assert.Contains("Gate guide joins the party (12 members).", output, StringComparison.Ordinal);
@@ -424,7 +424,7 @@ public sealed class LargePartyTests
         Directory.CreateDirectory(library);
 
         Pack(Path.Combine(Rules.RepositoryRoot, "modules", "classic"), scratch, library, includeModules: false);
-        Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), scratch, library, includeModules: false);
+        Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch, library, includeModules: false);
         string packedCampaign = Pack(Fixture, scratch, library, includeModules: true);
         (int code, string output) = CampaignTests.Run(scratch, ["play", "--campaign", packedCampaign,
             "--party", PartyFiles(12), "--script", "status.script", "--json"]);

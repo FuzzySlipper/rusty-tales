@@ -19,7 +19,7 @@ namespace RustyTales.Tests;
 
 public sealed class CampaignTests
 {
-    internal static string SampleCrypt => Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt");
+    internal static string SampleCrypt => Path.Combine(Rules.FixturesRoot, "test-crypt");
 
     internal static string Script(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "scripts", name);
 
@@ -309,16 +309,17 @@ public sealed class CampaignTests
             ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => (problem.Rule, problem.JsonPath)).Order());
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/sample-crypt/module.json")]
     public void SampleCryptPlaysFromStartToFinish()
     {
         using TempModules scratch = new();
         WriteParty(scratch, Rules.ClassicPath);
+        string showcaseCrypt = Path.Combine(Rules.TalesShortsModulesRoot, "sample-crypt");
 
         Golden.Verify("sample-crypt-play.txt", CliTranscript.Run(scratch.Root,
-            ["map", "render", "entrance", "--module", SampleCrypt],
-            ["play", "--campaign", SampleCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt.script")],
-            ["play", "--campaign", SampleCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt-early-stairs.script")]));
+            ["map", "render", "entrance", "--module", showcaseCrypt],
+            ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt.script")],
+            ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt-early-stairs.script")]));
     }
 
     [Fact]
@@ -353,14 +354,15 @@ public sealed class CampaignTests
         using TempModules scratch = new();
         WriteParty(scratch, Rules.ClassicPath);
         File.WriteAllText(Path.Combine(scratch.Root, "look.script"), "status\n");
-        string library = Path.Combine(Rules.RepositoryRoot, "modules");
+        string library = Rules.ModulesRoot;
+        string fixtures = Rules.FixturesRoot;
 
         (int played, _) = Run(scratch, "play", "--campaign", SampleCrypt, "--party", "ada.json,brom.json", "--script", "look.script", "--save", "s.json",
-            "--modules", library, "--modules", modules.Root, "--extension", "house");
+            "--modules", library, "--modules", fixtures, "--modules", modules.Root, "--extension", "house");
         using JsonDocument save = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "s.json")));
-        (int without, string refused) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "s.json", "--script", "look.script", "--modules", library);
+        (int without, string refused) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "s.json", "--script", "look.script", "--modules", library, "--modules", fixtures);
         (int with, _) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "s.json", "--script", "look.script",
-            "--modules", library, "--modules", modules.Root, "--extension", "house");
+            "--modules", library, "--modules", fixtures, "--modules", modules.Root, "--extension", "house");
 
         Assert.Equal(0, played);
         Assert.Equal(["house"], save.RootElement.GetProperty("extensions").EnumerateArray().Select(entry => entry.GetString()));
@@ -373,35 +375,36 @@ public sealed class CampaignTests
     public void EventPicturesLastUntilThePartyMovesAndMusicCarriesIntoSaves()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+--+", "|        |", "+--+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "cells": [ { "at": [1, 0], "event": "shrine" } ] }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        modules.Write("tale/shrine.json", """{ "type": "event", "id": "shrine", "kind": "text", "text": "A shrine.", "picture": "placeholder-art:altar", "music": "placeholder-art:crypt_music", "next": "pray" }""");
-        modules.Write("tale/pray.json", """{ "type": "event", "id": "pray", "kind": "menu", "text": "Pray?", "sound": "placeholder-art:bones_crunch", "options": [ { "label": "Yes" } ] }""");
+        modules.Write("tale/shrine.json", """{ "type": "event", "id": "shrine", "kind": "text", "text": "A shrine.", "picture": "test-art:altar", "music": "test-art:crypt_music", "next": "pray" }""");
+        modules.Write("tale/pray.json", """{ "type": "event", "id": "pray", "kind": "menu", "text": "Pray?", "sound": "test-art:bones_crunch", "options": [ { "label": "Yes" } ] }""");
         using TempModules scratch = new();
         WriteParty(scratch, Rules.ClassicPath);
-        string library = Path.Combine(Rules.RepositoryRoot, "modules");
+        string library = Rules.ModulesRoot;
+        string fixtures = Rules.FixturesRoot;
         File.WriteAllText(Path.Combine(scratch.Root, "first.script"), "forward\n");
         File.WriteAllText(Path.Combine(scratch.Root, "second.script"), "choose 1\nforward\n");
 
-        (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "ada.json", "--script", "first.script", "--save", "s.json", "--modules", library);
+        (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "ada.json", "--script", "first.script", "--save", "s.json", "--modules", library, "--modules", fixtures);
         Assert.True(code == 0, output);
-        Assert.Contains("[picture placeholder-art:altar] [music placeholder-art:crypt_music]", output, StringComparison.Ordinal);
-        Assert.Contains("[sound placeholder-art:bones_crunch]", output, StringComparison.Ordinal);
+        Assert.Contains("[picture test-art:altar] [music test-art:crypt_music]", output, StringComparison.Ordinal);
+        Assert.Contains("[sound test-art:bones_crunch]", output, StringComparison.Ordinal);
         using (JsonDocument waiting = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "s.json"))))
         {
             // The menu's own sound doesn't replace the picture the chain showed.
             JsonElement events = waiting.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state");
-            Assert.Equal("placeholder-art:altar", events.GetProperty("picture").GetString());
-            Assert.Equal("placeholder-art:crypt_music", events.GetProperty("music").GetString());
+            Assert.Equal("test-art:altar", events.GetProperty("picture").GetString());
+            Assert.Equal("test-art:crypt_music", events.GetProperty("music").GetString());
         }
 
-        (code, output) = Run(scratch, "play", "--campaign", campaign, "--load", "s.json", "--script", "second.script", "--save", "t.json", "--modules", library);
+        (code, output) = Run(scratch, "play", "--campaign", campaign, "--load", "s.json", "--script", "second.script", "--save", "t.json", "--modules", library, "--modules", fixtures);
         Assert.True(code == 0, output);
         using JsonDocument moved = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "t.json")));
         JsonElement movedEvents = moved.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state");
         Assert.False(movedEvents.TryGetProperty("picture", out _));
-        Assert.Equal("placeholder-art:crypt_music", movedEvents.GetProperty("music").GetString());
+        Assert.Equal("test-art:crypt_music", movedEvents.GetProperty("music").GetString());
     }
 
     [Fact]
@@ -455,25 +458,25 @@ public sealed class CampaignTests
     public void SavesWarnAboutAChangedModuleSetAndRefuseOnlyAMissingModule()
     {
         using TempModules scratch = new();
-        foreach (string module in new[] { "classic", "placeholder-art", "sample-crypt" })
+        foreach (string module in new[] { "classic", "test-art", "test-crypt" })
         {
-            Copy(Path.Combine(Rules.RepositoryRoot, "modules", module), Path.Combine(scratch.Root, "modules", module));
+            Copy(Rules.TestModulePath(module), Path.Combine(scratch.Root, "modules", module));
         }
 
         scratch.Write("tales.json", """{ "modules": ["modules"] }""");
-        string campaign = Path.Combine(scratch.Root, "modules", "sample-crypt");
+        string campaign = Path.Combine(scratch.Root, "modules", "test-crypt");
         WriteParty(scratch, Path.Combine(scratch.Root, "modules", "classic"));
         Run(scratch, "play", "--campaign", campaign, "--party", "ada.json,brom.json", "--script", Script("crypt-early-stairs.script"), "--save", "game.json");
         string saved = File.ReadAllText(Path.Combine(scratch.Root, "game.json"));
         Assert.DoesNotContain("\"identity\"", saved, StringComparison.Ordinal);
 
         // A new version (and, from a directory, content that can't be compared) warns, and the game goes on.
-        string manifest = Path.Combine(scratch.Root, "modules", "placeholder-art", "module.json");
+        string manifest = Path.Combine(scratch.Root, "modules", "test-art", "module.json");
         File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"0.1.0\"", "\"0.1.1\"", StringComparison.Ordinal));
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", Script("crypt-early-stairs.script"));
         Assert.Equal(0, code);
         Assert.Contains("warning[save.modules]", output, StringComparison.Ordinal);
-        Assert.Contains("placeholder-art is 0.1.1, but this save was made with 0.1.0", output, StringComparison.Ordinal);
+        Assert.Contains("test-art is 0.1.1, but this save was made with 0.1.0", output, StringComparison.Ordinal);
 
         (int jsonCode, string json) = Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", Script("crypt-early-stairs.script"), "--json");
         Assert.Equal(0, jsonCode);
@@ -493,16 +496,16 @@ public sealed class CampaignTests
     [Fact]
     public void SavesWarnWhenAPackedModulesContentChanged()
     {
-        string root = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> roots = [.. Rules.TestSearchPaths];
         ModuleSet Load(string classicIdentity)
         {
             List<ModuleSource> sources =
             [
-                new Packed(new DirectoryModuleSource(Path.Combine(root, "sample-crypt")), "crypt"),
-                new Packed(new DirectoryModuleSource(Path.Combine(root, "classic")), classicIdentity),
-                new Packed(new DirectoryModuleSource(Path.Combine(root, "placeholder-art")), "art"),
+                new Packed(new DirectoryModuleSource(Rules.TestModulePath("test-crypt")), "crypt"),
+                new Packed(new DirectoryModuleSource(Rules.TestModulePath("classic")), classicIdentity),
+                new Packed(new DirectoryModuleSource(Rules.TestModulePath("test-art")), "art"),
             ];
-            ModuleSet set = ModuleLoader.Load(sources[0], sources, [root], "Pack it.");
+            ModuleSet set = ModuleLoader.Load(sources[0], sources, roots, "Pack it.");
             Assert.Empty(set.Diagnostics);
             return set;
         }
@@ -648,7 +651,7 @@ public sealed class CampaignTests
         string fixtures = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures");
         string ascend = Path.Combine(fixtures, "ascend");
         using TempModules modules = new();
-        string campaign = modules.Module("camp", "campaign", requires: $"{Require("ascend", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("camp", "campaign", requires: $"{Require("ascend", "*")}, {Require("test-art", "*")}");
         modules.Write("camp/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("camp/campaign.json", """{ "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "first" }""");
         modules.Write("camp/first.json", """{ "type": "event", "id": "first", "kind": "combat", "encounter": "ascend:imps", "on_win": "camp" }""");
@@ -661,7 +664,7 @@ public sealed class CampaignTests
         File.WriteAllText(Path.Combine(scratch.Root, "status.script"), "status\n");
 
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "kara.json,ilse.json", "--script", "status.script", "--seed", "1",
-            "--modules", fixtures, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            "--modules", fixtures, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
 
         Assert.Equal(0, code);
         // Ilse prepares one flare a day: a rest restores the slot either way, but only one that prepares spells gives her the copy back.
@@ -675,7 +678,7 @@ public sealed class CampaignTests
         string fixtures = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures");
         string ascend = Path.Combine(fixtures, "ascend");
         using TempModules modules = new();
-        string campaign = modules.Module("deeds", "campaign", requires: $"{Require("ascend", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("deeds", "campaign", requires: $"{Require("ascend", "*")}, {Require("test-art", "*")}");
         modules.Write("deeds/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "cells": [ { "at": [1, 0], "event": "praise" } ] }""");
         modules.Write("deeds/campaign.json", """{ "type": "campaign", "id": "deeds", "name": "Deeds", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "thanks" }""");
         modules.Write("deeds/thanks.json", """{ "type": "event", "id": "thanks", "kind": "experience", "amount": "2000", "text": "The town thanks you." }""");
@@ -695,7 +698,7 @@ public sealed class CampaignTests
             "status") + "\n");
 
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "kara.json,ilse.json", "--script", "deeds.script",
-            "--modules", fixtures, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            "--modules", fixtures, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
 
         Assert.Equal(0, code);
         Golden.Verify("ascend-experience.txt", output.Replace(scratch.Root, "<scratch>", StringComparison.Ordinal).Replace(modules.Root, "<modules>", StringComparison.Ordinal));
@@ -705,7 +708,7 @@ public sealed class CampaignTests
     public void ExperienceToEachGivesEveryCharacterTheWholeAward()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("hunt", "campaign", requires: $"{Require("three-action", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("hunt", "campaign", requires: $"{Require("three-action", "*")}, {Require("test-art", "*")}");
         modules.Write("hunt/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "cells": [ { "at": [1, 0], "event": "wolves" } ] }""");
         modules.Write("hunt/campaign.json", """{ "type": "campaign", "id": "hunt", "name": "Hunt", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
         modules.Write("hunt/wolves.json", """{ "type": "event", "id": "wolves", "kind": "combat", "encounter": "three-action:wolf_pack" }""");
@@ -720,7 +723,7 @@ public sealed class CampaignTests
         File.WriteAllText(Path.Combine(scratch.Root, "hunt.script"), "forward\nstatus\n");
 
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "bram.json,dagna.json", "--script", "hunt.script", "--seed", "1",
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
 
         // Two wolves at 40 each: 80 to each character, not 80 shared.
         Assert.Equal(0, code);
@@ -731,7 +734,7 @@ public sealed class CampaignTests
     public void CallingOnAFormerClassForfeitsTheAdventuresExperience()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("trial", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("trial", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("trial/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+--+", "|        |", "+--+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "cells": [ { "at": [1, 0], "event": "guards" }, { "at": [2, 0], "event": "praise" } ] }""");
         modules.Write("trial/campaign.json", """{ "type": "campaign", "id": "trial", "name": "Trial", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
         modules.Write("trial/guards.json", """{ "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard" }""");
@@ -754,7 +757,7 @@ public sealed class CampaignTests
             "status") + "\n");
 
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "aldo.json,ada.json", "--script", "trial.script", "--seed", "3",
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
 
         Assert.Equal(0, code);
         Golden.Verify("classic-dual-class-play.txt", output.Replace(scratch.Root, "<scratch>", StringComparison.Ordinal).Replace(modules.Root, "<modules>", StringComparison.Ordinal));

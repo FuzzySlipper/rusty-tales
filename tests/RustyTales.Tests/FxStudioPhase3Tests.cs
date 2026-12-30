@@ -148,10 +148,10 @@ public sealed class FxStudioPhase3Tests
         Assert.Contains(firstRes.GetProperty("advisories").EnumerateArray(), a => a.GetProperty("rule").GetString() == "style.fx.sampling");
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-art/module.json")]
     public void WizardryArtSeededFxWorkspacesValidateCleanly()
     {
-        string wizardryArt = Path.Combine(RepoRoot, "modules", "wizardry-art");
+        string wizardryArt = Path.Combine(Rules.TalesShortsModulesRoot, "wizardry-art");
         IReadOnlyList<FxWorkspaceSummary> workspaces = FxWorkspace.Discover(wizardryArt);
         Assert.Contains(workspaces, w => w.Id == "catacomb_embers" && w.TargetFile == "fx.json");
         Assert.Contains(workspaces, w => w.Id == "oracle_aura" && w.TargetFile == "fx.json");
@@ -267,7 +267,7 @@ public sealed class FxStudioPhase3Tests
         """);
 
         // Copy a real valid PNG draft file for /api/fx/file testing
-        byte[] tinyPng = File.ReadAllBytes(Path.Combine(RepoRoot, "modules", "wizardry-art", "fx", "scorch_mark.png"));
+        byte[] tinyPng = File.ReadAllBytes(Path.Combine(Rules.FixturesRoot, "test-rig-art", "fx", "scorch_mark.png"));
 
         using WorkbenchServer server = new(
             artDir,

@@ -35,10 +35,10 @@ public sealed class PresentationCueTests
           op({ op: "set_atmosphere", reset: true });
         });
         command("scorch", function () {
-          op({ op: "set_decal", id: "scorch_1", fx: "wizardry-art:firebolt_impact", at: [1, 0], rotation: 30 });
+          op({ op: "set_decal", id: "scorch_1", fx: "test-rig-art:firebolt_impact", at: [1, 0], rotation: 30 });
         });
         command("sigil", function () {
-          op({ op: "set_decal", id: "sigil_1", fx: "wizardry-art:smite_impact", at: [2, 0] });
+          op({ op: "set_decal", id: "sigil_1", fx: "test-rig-art:smite_impact", at: [2, 0] });
         });
         command("unscorch", function () {
           op({ op: "set_decal", id: "scorch_1", remove: true });
@@ -83,7 +83,7 @@ public sealed class PresentationCueTests
     {
         using TempModules modules = new();
         string moduleDir = WriteFixture(modules);
-        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(moduleDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
 
         string dts = ScriptDeclarations.Generate(TalesDomains.Default, [], set.LoadOrder.Last().Manifest);
@@ -116,7 +116,7 @@ public sealed class PresentationCueTests
 
         Assert.DoesNotContain(runner.Execute("scorch", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
         ScriptDecal decal = state.Features.ScriptDecals[$"{area.QualifiedId}@scorch_1"];
-        Assert.Equal(new ScriptDecal("wizardry-art:firebolt_impact", 1, 0, 30), decal);
+        Assert.Equal(new ScriptDecal("test-rig-art:firebolt_impact", 1, 0, 30), decal);
 
         List<PlayFact> shake = runner.Execute("shake", DeterministicRandom.Shared);
         ScriptCameraCueFact cue = Assert.Single(shake.OfType<ScriptCameraCueFact>());
@@ -150,7 +150,7 @@ public sealed class PresentationCueTests
         Assert.DoesNotContain(runner.Execute("sigil", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
         Assert.Equal(2, state.Features.ScriptDecals.Count);
         ScriptDecal sigilDecal = state.Features.ScriptDecals[$"{area.QualifiedId}@sigil_1"];
-        Assert.Equal("wizardry-art:smite_impact", sigilDecal.Fx);
+        Assert.Equal("test-rig-art:smite_impact", sigilDecal.Fx);
 
         // A save carries the atmosphere, both distinct-image decals and the opened wall.
         CampaignState reloaded = Reload(state, set);
@@ -172,7 +172,7 @@ public sealed class PresentationCueTests
         Assert.Equal("#6fa8dc", after.Lighting.EvaluateSky(area).Color);
         Assert.Null(Resolve(after, area).Precipitation);
         Assert.DoesNotContain(after.Execute("unscorch", DeterministicRandom.Shared), f => f is RefusedFact or ScriptFailedFact);
-        Assert.Equal("wizardry-art:smite_impact", Assert.Single(reloaded.Features.ScriptDecals).Value.Fx);
+        Assert.Equal("test-rig-art:smite_impact", Assert.Single(reloaded.Features.ScriptDecals).Value.Fx);
     }
 
     [Fact]
@@ -182,15 +182,15 @@ public sealed class PresentationCueTests
         string moduleDir = modules.Manifest("decal-test", """
         {
           "format": 1, "id": "decal-test", "kind": "campaign", "version": "1.0.0", "title": "Decal images", "provenance": "Original test fixture.",
-          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "wizardry-art", "version": "^0.1.0" }]
+          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-rig-art", "version": "^0.1.0" }]
         }
         """);
         modules.Write("decal-test/fx.json", """
         [
           { "type": "fx", "id": "mixed", "name": "Mixed", "decals": [
-            { "asset": "wizardry-art:scorch_mark_tex" }, { "asset": "wizardry-art:scorch_mark_tex" }, { "asset": "wizardry-art:radiant_sigil_tex" } ] },
-          { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "wizardry-art:scorch_mark_tex" }] },
-          { "type": "fx", "id": "sigil", "name": "Sigil", "decals": [{ "asset": "wizardry-art:radiant_sigil_tex" }] }
+            { "asset": "test-rig-art:scorch_mark_tex" }, { "asset": "test-rig-art:scorch_mark_tex" }, { "asset": "test-rig-art:radiant_sigil_tex" } ] },
+          { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "test-rig-art:scorch_mark_tex" }] },
+          { "type": "fx", "id": "sigil", "name": "Sigil", "decals": [{ "asset": "test-rig-art:radiant_sigil_tex" }] }
         ]
         """);
         modules.Write("decal-test/area.json", """
@@ -213,7 +213,7 @@ public sealed class PresentationCueTests
         { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "alike", "entry": "start" } }
         """);
 
-        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(moduleDir, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
     }
 
@@ -250,7 +250,7 @@ public sealed class PresentationCueTests
           "version": "1.0.0",
           "title": "Tile cue test",
           "provenance": "Original test fixture.",
-          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
           "scripts": { "files": ["scripts/main.ts"] }
         }
         """);
@@ -281,7 +281,7 @@ public sealed class PresentationCueTests
         """);
         modules.Write("tile-cue/scripts/main.ts", TileScript);
         modules.Write("tile-cue/scripts/out/main.js", TileScript);
-        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(moduleDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         (CampaignState state, CampaignRunner runner) = Start(modules, set);
         Definition area = set.Rules!.OfType(DefinitionTypes.Area).Single();
@@ -353,7 +353,7 @@ public sealed class PresentationCueTests
           "provenance": "Original test fixture.",
           "requires": [
             { "id": "classic", "version": "^0.1.0" },
-            { "id": "wizardry-art", "version": "^0.1.0" }
+            { "id": "test-rig-art", "version": "^0.1.0" }
           ],
           "scripts": { "files": ["scripts/main.ts"] }
         }

@@ -499,8 +499,8 @@ public sealed class LocalInferenceSidecarTests
     public void GameSession_SirFallback_RecordsCanonicalCommand_ConfirmFlow_AndOfflineParity()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         string nextReply = """{"kind":"command","cmds":["forward"]}""";
@@ -525,7 +525,7 @@ public sealed class LocalInferenceSidecarTests
                 // Start with helpers explicitly disabled -> parser miss refuses with zero HTTP requests.
                 session.ReplaceHelpers(new HelpersHost(new HelpersConfig { Mode = "disabled" }, testHandler: handler));
                 TalesDebugModule debug = new(session, engine, () => { });
-                var startRes = debug.Start("sample-crypt", "42");
+                var startRes = debug.Start("test-crypt", "42");
                 Assert.True(startRes.Succeeded, startRes.Message);
 
                 int yStart = session.Runner!.State.Y;
@@ -716,7 +716,7 @@ public sealed class LocalInferenceSidecarTests
 
             sw = new StringWriter();
             exit = TalesCli.Run(
-                ["play", "--campaign", "modules/sample-crypt", "--party", partyPath, "--seed", "42", "--script", scriptPath, "--helpers", "remote", "--helpers-url", $"http://127.0.0.1:{port}/v1", "--fail-on-refusal"],
+                ["play", "--campaign", Path.Combine(Rules.FixturesRoot, "test-crypt"), "--party", partyPath, "--seed", "42", "--script", scriptPath, "--helpers", "remote", "--helpers-url", $"http://127.0.0.1:{port}/v1", "--fail-on-refusal"],
                 sw,
                 Rules.RepositoryRoot);
             Assert.Equal(TalesCli.Ok, exit);
@@ -725,7 +725,7 @@ public sealed class LocalInferenceSidecarTests
             // Without --helpers, the same script deterministically refuses (zero network call).
             sw = new StringWriter();
             exit = TalesCli.Run(
-                ["play", "--campaign", "modules/sample-crypt", "--party", partyPath, "--seed", "42", "--script", scriptPath, "--fail-on-refusal"],
+                ["play", "--campaign", Path.Combine(Rules.FixturesRoot, "test-crypt"), "--party", partyPath, "--seed", "42", "--script", scriptPath, "--fail-on-refusal"],
                 sw,
                 Rules.RepositoryRoot);
             Assert.Equal(TalesCli.Invalid, exit);

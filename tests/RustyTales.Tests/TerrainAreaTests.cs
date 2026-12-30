@@ -13,19 +13,19 @@ using Xunit;
 namespace RustyTales.Tests;
 
 /// <summary>
-/// The terrain area renderer's data: ultima-vale's Barrow Downs, its ground
+/// The terrain area renderer's data: test-terrain's Barrow Downs, its ground
 /// stood on through the spatial world, walked to the barrow over its grid,
 /// the checks on a terrain block, and the directional stills figure's views.
 /// </summary>
 public sealed class TerrainAreaTests
 {
     private static readonly string ModulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-    private static readonly string Vale = Path.Combine(ModulesRoot, "ultima-vale");
+    private static readonly string Vale = Path.Combine(Rules.FixturesRoot, "test-terrain");
 
     [Fact]
     public void TheDownsGroundIsTheSpatialWorldsAndTheGridStillDecidesTheWalk()
     {
-        ModuleSet set = ModuleLoader.Load(Vale, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Vale, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
@@ -45,13 +45,13 @@ public sealed class TerrainAreaTests
 
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, party, 7));
         runner.Begin(DeterministicRandom.Shared);
-        runner.RunEvent(rules.Find(DefinitionTypes.Event, "ultima-vale:enter_downs", out _)!, DeterministicRandom.Shared);
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "test-terrain:enter_downs", out _)!, DeterministicRandom.Shared);
         Definition downs = runner.State.Area;
-        Assert.Equal("ultima-vale:downs", downs.QualifiedId);
+        Assert.Equal("test-terrain:downs", downs.QualifiedId);
         Assert.Equal((1, 4), (runner.State.X, runner.State.Y));
 
         // The height map was decoded as the module loaded: the Game can't read its modules afterwards.
-        Assert.Contains(rules.Find(DefinitionTypes.Asset, "ultima-vale:downs_heights", out _)!, rules.ModuleRules.MapImages.Keys);
+        Assert.Contains(rules.Find(DefinitionTypes.Asset, "test-terrain:downs_heights", out _)!, rules.ModuleRules.MapImages.Keys);
         AreaTerrain terrain = AreaTerrain.Read(rules, downs, 12, 8);
         Assert.Equal(5, terrain.CellSize);
         Assert.Equal((121, 81), (terrain.SamplesX, terrain.SamplesZ));
@@ -72,7 +72,7 @@ public sealed class TerrainAreaTests
             Assert.DoesNotContain(runner.Execute(command, DeterministicRandom.Shared), fact => fact is RefusedFact);
         }
 
-        Assert.Equal("ultima-vale:barrow", runner.State.Area.QualifiedId);
+        Assert.Equal("test-terrain:barrow", runner.State.Area.QualifiedId);
         Assert.Equal(0, runner.Grid.GroundAt(runner.State.Area, 1, 0));
     }
 
@@ -97,7 +97,7 @@ public sealed class TerrainAreaTests
         Assert.Contains(find, text, StringComparison.Ordinal);
         File.WriteAllText(world, text.Replace(find, replace, StringComparison.Ordinal));
 
-        ModuleSet set = ModuleLoader.Load(copy, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(copy, Rules.TestSearchPaths);
         Assert.True(
             set.Diagnostics.Any(d => d.Rule == "area.terrain" && d.JsonPath!.EndsWith(path[1..], StringComparison.Ordinal)),
             $"Expected area.terrain at {path}; got:{Environment.NewLine}{string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"))}");
@@ -116,7 +116,7 @@ public sealed class TerrainAreaTests
         Assert.Contains(find, text, StringComparison.Ordinal);
         File.WriteAllText(assets, text.Replace(find, replace, StringComparison.Ordinal));
 
-        ModuleSet set = ModuleLoader.Load(copy, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(copy, Rules.TestSearchPaths);
         Assert.True(
             set.Diagnostics.Any(d => d.Rule == "asset.figure" && d.JsonPath!.EndsWith(path[1..], StringComparison.Ordinal)),
             $"Expected asset.figure at {path}; got:{Environment.NewLine}{string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"))}");
@@ -158,10 +158,10 @@ public sealed class TerrainAreaTests
         Assert.Equal(4, DirectionalStillsFigure.ViewOf(new Vector3(5, 1, 0), ground, TacticalFigures.WorldYaw(270), 8));
     }
 
-    /// <summary>A copy of ultima-vale to break, without its source folder.</summary>
+    /// <summary>A copy of test-terrain to break, without its source folder.</summary>
     private static string CopyVale(TempModules scratch)
     {
-        string copy = Path.Combine(scratch.Root, "ultima-vale");
+        string copy = Path.Combine(scratch.Root, "test-terrain");
         foreach (string file in Directory.GetFiles(Vale, "*", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(Vale, file);

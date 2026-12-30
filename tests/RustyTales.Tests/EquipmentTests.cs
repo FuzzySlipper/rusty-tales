@@ -112,7 +112,7 @@ public sealed class EquipmentTests
         using TempModules scratch = new();
         CampaignTests.WriteParty(scratch, Rules.ClassicPath);
         string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(CampaignTests.SampleCrypt, [modulesRoot]);
+        ModuleSet set = ModuleLoader.Load(CampaignTests.SampleCrypt, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<ModuleDiagnostic> problems = [];
         Character ada = CharacterFile.Read(Path.Combine(scratch.Root, "ada.json"), set, problems)!;
@@ -142,8 +142,7 @@ public sealed class EquipmentTests
     {
         using TempModules modules = new();
         string campaignPath = FifthCampaign(modules);
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaignPath, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaignPath, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<ModuleDiagnostic> problems = [];
         Character character = CharacterFile.Read(Path.Combine(modules.Root, "hero.json"), set, problems)!;
@@ -193,10 +192,10 @@ public sealed class EquipmentTests
 
     private static string FifthCampaign(TempModules modules)
     {
-        string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        (int code, string output) = CampaignTests.Run(modules, "character", "new", "--module", campaign, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--class", "fighter", "--race", "human", "--name", "Hero", "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "hero.json");
+        (int code, string output) = CampaignTests.Run(modules, "character", "new", "--module", campaign, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Hero", "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "hero.json");
         Assert.True(code == 0, output);
         return campaign;
     }

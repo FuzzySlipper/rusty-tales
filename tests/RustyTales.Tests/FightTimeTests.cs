@@ -368,7 +368,7 @@ public sealed class FightTimeTests
         using TempModules scratch = new();
         string fixtures = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures");
         string ascend = Path.Combine(fixtures, "ascend");
-        string camp = modules.Module("camp", "campaign", requires: $"{TempModules.Require("ascend", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string camp = modules.Module("camp", "campaign", requires: $"{TempModules.Require("ascend", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("camp/camp.json", """
             [
               { "type": "campaign", "id": "camp", "name": "Camp", "clock": { "mode": "stepped" }, "start": { "area": "room", "entry": "start" }, "party": { "min": 1, "max": 1 } },
@@ -378,7 +378,7 @@ public sealed class FightTimeTests
             """);
         (int made, string told) = CampaignTests.Run(scratch, "character", "new", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
         Assert.True(made == 0, told);
-        ModuleSet set = ModuleLoader.Load(camp, [modules.Root, fixtures, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(camp, [modules.Root, fixtures, .. Rules.TestSearchPaths]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics));
         Definition burning = set.Rules!.Find(DefinitionTypes.Condition, "ascend:burning", out _)!;
         int longest = 0;

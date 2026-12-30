@@ -123,7 +123,7 @@ public sealed class CubeObjectPicturesTests
               { "type": "asset", "id": "moving", "media": "cube_object", "file": "case.cubeobject", "pictures": { "wine": "sheet", "lid": "tex" } }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         ModuleDiagnostic[] pictures = [.. set.Diagnostics.Where(d => d.JsonPath?.Contains("pictures", StringComparison.Ordinal) == true)];
         Assert.Contains(pictures, d => d.JsonPath!.EndsWith("$[3].pictures", StringComparison.Ordinal) && d.Message.Contains("'lid'", StringComparison.Ordinal));
         Assert.Contains(pictures, d => d.JsonPath!.EndsWith("$[3].pictures.label", StringComparison.Ordinal) && d.Message.Contains("'lid', 'wine'", StringComparison.Ordinal));
@@ -140,7 +140,7 @@ public sealed class CubeObjectPicturesTests
         scratch.Write("case-run/module.json", """
             {
               "format": 1, "id": "case-run", "kind": "campaign", "version": "0.1.0", "title": "Cellar Run",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "provenance": "Test.",
               "scripts": { "files": ["scripts/main.ts"] }
             }
@@ -151,9 +151,9 @@ public sealed class CubeObjectPicturesTests
             });
             """);
         string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int code, string output) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules);
+        (int code, string output) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(code == 0, output);
-        List<string> containers = new[] { Path.Combine(repoModules, "classic"), Path.Combine(repoModules, "placeholder-art"), dir }
+        List<string> containers = new[] { Path.Combine(repoModules, "classic"), Path.Combine(Rules.FixturesRoot, "test-art"), dir }
             .Select(path => EngineContentTests.Pack(path, scratch))
             .ToList();
 
@@ -234,7 +234,7 @@ public sealed class CubeObjectPicturesTests
 
     private static string WriteModule(TempModules modules, string id, string definitions)
     {
-        string dir = modules.Module(id, "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module(id, "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllBytes(Path.Combine(dir, "wine.png"), TestFiles.SolidPng(16, 16, 140, 30, 50));
         File.WriteAllBytes(Path.Combine(dir, "cider.png"), TestFiles.SolidPng(16, 16, 200, 160, 40));

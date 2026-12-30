@@ -72,18 +72,18 @@ public sealed class SocketAttachmentsTests
     public void CliAndModuleGraphInspectAndNudgeAttachments()
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-delve"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
 
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
         Assert.NotNull(graph.Attachments);
-        Assert.Contains(graph.Attachments!, a => a.Id == "wizardry-art:broadsword_att" && a.Socket == "hand_r" && a.UsedBy.Count > 0);
-        Assert.Contains(graph.Attachments!, a => a.Id == "wizardry-art:kite_shield_att" && a.Socket == "hand_l");
-        Assert.Contains(graph.Attachments!, a => a.Id == "wizardry-art:iron_sword_glb" && a.MediaKind == "mesh");
+        Assert.Contains(graph.Attachments!, a => a.Id == "test-rig-art:broadsword_att" && a.Socket == "hand_r" && a.UsedBy.Count > 0);
+        Assert.Contains(graph.Attachments!, a => a.Id == "test-rig-art:kite_shield_att" && a.Socket == "hand_l");
+        Assert.Contains(graph.Attachments!, a => a.Id == "test-rig-art:iron_sword_glb" && a.MediaKind == "mesh");
 
         // CLI list --json
         StringWriter listOut = new();
-        Assert.Equal(0, TalesCli.Run(["attachment", "list", Path.Combine(modulesRoot, "wizardry-delve"), "--json"], listOut, RepoRoot));
+        Assert.Equal(0, TalesCli.Run(["attachment", "list", Path.Combine(Rules.FixturesRoot, "test-delve"), "--json"], listOut, RepoRoot));
         using JsonDocument listDoc = JsonDocument.Parse(listOut.ToString());
         Assert.True(listDoc.RootElement.GetProperty("count").GetInt32() >= 6);
 
@@ -116,11 +116,11 @@ public sealed class SocketAttachmentsTests
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
@@ -142,7 +142,7 @@ public sealed class SocketAttachmentsTests
                 session.Refresh();
                 using SceneView view = new(engine, library);
 
-                CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+                CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
                 Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));
                 Run(session, engine, """{ "action": "begin" }""");
                 Assert.Equal(Screen.Play, session.Screen);

@@ -24,9 +24,9 @@ public sealed class CharacterImportTests
     public void ImportReconcilesLevelPolicyMissingItemsTweakedRulesAndArtSwapWithLog()
     {
         using TempModules scratch = new();
-        // Campaign A: classic + custom quest item + placeholder-art.
+        // Campaign A: classic + custom quest item + test-art.
         string campaignA = scratch.Module("campaign-a", "campaign",
-            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}",
+            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}",
             directory: "campaign-a");
         scratch.Write("campaign-a/campaign.json", """
             {
@@ -44,7 +44,7 @@ public sealed class CharacterImportTests
 
         // Campaign B: same baseline ruleset (classic), no crypt_relic, patches fighter equipment rule to disallow longsword, and allows higher-level import up to level 2.
         string campaignB = scratch.Module("campaign-b", "campaign",
-            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}",
+            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}",
             directory: "campaign-b");
         scratch.Write("campaign-b/campaign.json", """
             {
@@ -67,7 +67,7 @@ public sealed class CharacterImportTests
 
         // Campaign C: same baseline ruleset, default import policy (forces Level 1).
         string campaignC = scratch.Module("campaign-c", "campaign",
-            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}",
+            requires: $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}",
             directory: "campaign-c");
         scratch.Write("campaign-c/campaign.json", """
             {
@@ -80,7 +80,7 @@ public sealed class CharacterImportTests
             { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "door": { "at": [0, 0], "facing": "east" } } }
             """);
 
-        List<string> searchDirs = [Path.Combine(Rules.RepositoryRoot, "modules"), scratch.Root];
+        List<string> searchDirs = [.. Rules.TestSearchPaths, scratch.Root];
         ModuleSet setA = ModuleLoader.Load(campaignA, searchDirs);
         ModuleSet setB = ModuleLoader.Load(campaignB, searchDirs);
         ModuleSet setC = ModuleLoader.Load(campaignC, searchDirs);
@@ -91,13 +91,13 @@ public sealed class CharacterImportTests
         (int newCode, string newOut) = CampaignTests.Run(scratch,
             "character", "new",
             "--module", campaignA,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--modules", scratch.Root,
             "--name", "Valen",
             "--race", "human",
             "--class", "fighter",
             "--equipment", "long_sword,dagger,campaign-a:crypt_relic",
-            "--portrait", "placeholder-art:fighter_portrait",
+            "--portrait", "test-art:fighter_portrait",
             "--seed", "2",
             "--out", charFile);
         Assert.True(newCode == 0, newOut);
@@ -105,7 +105,7 @@ public sealed class CharacterImportTests
         (int lvlCode, string lvlOut) = CampaignTests.Run(scratch,
             "character", "level", charFile,
             "--module", campaignA,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--modules", scratch.Root,
             "--xp", "5000",
             "--trained",
@@ -146,7 +146,7 @@ public sealed class CharacterImportTests
         (int importCode, string importOut) = CampaignTests.Run(scratch,
             "character", "import", charFile,
             "--module", campaignB,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--modules", scratch.Root,
             "--out", cliOutPath,
             "--json");
@@ -165,8 +165,8 @@ public sealed class CharacterImportTests
         string classicChar = Path.Combine(scratch.Root, "classic.json");
         (int code, string output) = CampaignTests.Run(scratch,
             "character", "new",
-            "--module", Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"),
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--module", Path.Combine(Rules.FixturesRoot, "test-crypt"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--name", "Roland",
             "--race", "human",
             "--class", "fighter",
@@ -175,8 +175,8 @@ public sealed class CharacterImportTests
         Assert.True(code == 0, output);
 
         ModuleSet jrpgSet = ModuleLoader.Load(
-            Path.Combine(Rules.RepositoryRoot, "modules", "crystal-keep"),
-            [Path.Combine(Rules.RepositoryRoot, "modules")]);
+            Path.Combine(Rules.FixturesRoot, "test-keep"),
+            Rules.TestSearchPaths);
         Assert.True(jrpgSet.IsValid);
 
         CharacterImportResult result = CharacterImport.ImportFile(classicChar, jrpgSet);
@@ -194,15 +194,15 @@ public sealed class CharacterImportTests
         host.Call(engine =>
         {
             string rules = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "classic"), scratch);
-            string art = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), scratch);
-            string crypt = Path.Combine(scratch.Root, "sample-crypt.rpak");
+            string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
+            string crypt = Path.Combine(scratch.Root, "test-crypt.rpak");
             string vaultDir = scratch.Module("veteran-vault", "campaign", requires:
-                $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}");
+                $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}");
             scratch.Write("veteran-vault/areas/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "gate": { "at": [0, 0], "facing": "north" } } }""");
             scratch.Write("veteran-vault/campaign.json", """{ "type": "campaign", "id": "veteran_vault", "name": "The Veteran Vault", "start": { "area": "hall", "entry": "gate" }, "party": { "min": 1, "max": 6 }, "import": { "allow_higher_level": true } }""");
             string vault = Path.Combine(scratch.Root, "veteran-vault.rpak");
-            Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"), "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--output", crypt).Code);
-            (int vaultCode, string vaultOut) = CampaignTests.Run(scratch, "module", "pack", vaultDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--output", vault);
+            Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", Path.Combine(Rules.FixturesRoot, "test-crypt"), "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", crypt).Code);
+            (int vaultCode, string vaultOut) = CampaignTests.Run(scratch, "module", "pack", vaultDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", vault);
             Assert.True(vaultCode == 0, vaultOut);
 
             string[] bundles = [rules, art, crypt, vault];
@@ -212,9 +212,9 @@ public sealed class CharacterImportTests
             GameSession session1 = new(Library());
             session1.Refresh();
             CharacterStable.Load(engine, session1);
-            string cryptBundle = session1.Campaigns.Single(c => c.Id == "sample-crypt").Bundle;
+            string cryptBundle = session1.Campaigns.Single(c => c.Id == "test-crypt").Bundle;
             Run(session1, engine, JsonSerializer.Serialize(new { action = "open", campaign = cryptBundle, seed = "7" }));
-            Run(session1, engine, """{ "action": "roll", "name": "Dara", "race": "classic:human", "class": "classic:fighter", "portrait": "placeholder-art:fighter_portrait" }""");
+            Run(session1, engine, """{ "action": "roll", "name": "Dara", "race": "classic:human", "class": "classic:fighter", "portrait": "test-art:fighter_portrait" }""");
             Assert.Single(session1.Party);
             Assert.Single(session1.Stable);
 
@@ -240,7 +240,7 @@ public sealed class CharacterImportTests
             Character imported = Assert.Single(session2.Party);
             Assert.Equal("Dara", imported.Name);
             Assert.Contains(imported.Equipment, item => item.Id == "long_sword");
-            Assert.Equal("placeholder-art:fighter_portrait", imported.Portrait?.QualifiedId);
+            Assert.Equal("test-art:fighter_portrait", imported.Portrait?.QualifiedId);
 
             // Begin play and export party back to stable cleanly.
             Run(session2, engine, """{ "action": "begin" }""");

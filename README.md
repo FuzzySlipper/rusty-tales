@@ -53,10 +53,11 @@ playtest them in the local **Tales Workbench**, verify them headlessly with the
   tab (`puppet-studio`), and a browser-streamed **Playtest** tab with deep-jump
   and quick-pinning. One server holds every module, switched from its module
   menu, and `scripts/workbench-service.sh` keeps it running as a user service.
-- **Modular genre starter kits & first-party showcases:** scaffold a validated
+- **Modular genre starter kits & showcase workspace:** scaffold a validated
   workspace in one command (`tactical-dungeon`, `first-person-crawler`,
-  `classic-jrpg`), or explore bundled showcases (`sample-crypt`,
-  `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`).
+  `classic-jrpg`), or play the standalone showcase workspace in the sibling
+  `tales-shorts` repository (`sample-crypt`, `tactical-expedition`,
+  `wizardry-delve`, `crystal-keep`, `ultima-vale`, plus systemic escape rooms).
 - **Layered procedural generation (`tales gen`):** `generator` definitions
   stack steps (rooms, corridors, cellular caves, fixed-point noise channels,
   hand-made `fragment` stamps, scatter, placement and wave function collapse
@@ -443,8 +444,10 @@ dotnet run --project src/RustyTales.Cli -- authoring list --json   # embedded ca
 
 ```bash
 dotnet test tests/RustyTales.Tests
-dotnet run --project src/RustyTales.Cli -- module validate modules/ultima-vale
+dotnet run --project src/RustyTales.Cli -- module validate modules/classic
 rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
+# Optional / pre-release showcase smoke check against the sibling tales-shorts workspace:
+TALES="dotnet run --project $PWD/src/RustyTales.Cli --" ../tales-shorts/scripts/smoke.sh
 ```
 
 Release & NativeAOT fidelity builds:
@@ -475,7 +478,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, the session, hosting and recording, the session-driven scene view, audio and video (`Presentation/`), and session projection |
 | `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game composes: area and figure renderer contracts with a registry by kind (`Scene/`), sprites, pictures, VDTM puppets, rigged glTF figures, directional stills, meshes (`BoxMesh`, `GlbMesh`), and `EngineSpatialBackend` (references only `Rusty.Engine`, `Kernel`, and `Sdk`) |
 | `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `svgPaint.js`, `combatOverlay.js`, `workbench.js`) |
-| `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
+| `modules/` | First-party pure-JSON reference rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`). Showcase campaigns and art packs live in the sibling `tales-shorts` workspace (`../tales-shorts`) |
 | `tales.json` | Workspace module search directories |
 | `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |
 | `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed), `pi-playtest-compact.ts` (mid-run `pi` compaction & `tales notes` checkpointing for solo playtests), and `workbench-service.sh` (the Workbench as a user service) |

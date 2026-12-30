@@ -202,7 +202,7 @@ public sealed class ConsumableItemTests
         modules.Write("tale/combat_cleanse.json", """
             { "type": "condition", "id": "combat_cleanse", "name": "Combat cleanse", "modifiers": [] }
             """);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         CampaignTests.WriteParty(modules, Rules.ClassicPath);
         List<Character> party = [];
@@ -432,7 +432,7 @@ public sealed class ConsumableItemTests
 
     private static (string Campaign, ModuleSet Set, List<Character> Party, Definition Item) FifthFixture(TempModules modules, bool timed = false)
     {
-        string campaign = modules.Module("camp", "campaign", requires: $"{Require("fifth-srd", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("camp", "campaign", requires: $"{Require("fifth-srd", "*")}, {Require("test-art", "*")}");
         modules.Write("camp/campaign.json", """
             { "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
             """);
@@ -453,8 +453,7 @@ public sealed class ConsumableItemTests
             modules.Write("camp/farewell.json", """{ "type": "event", "id": "farewell", "kind": "text", "text": "Morning." }""");
         }
 
-        string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         using EngineTestHost host = EngineTestHost.Create();
         List<Character> party = [];

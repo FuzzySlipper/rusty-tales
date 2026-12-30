@@ -1,0 +1,29 @@
+{
+  "type": "encounter",
+  "id": "gallery",
+  "name": "Gallery sentries",
+  "members": [
+    {
+      "character": "test-tactical-ext:glasswing",
+      "count": "1"
+    },
+    {
+      "character": "test-tactical-ext:dusklark",
+      "count": "1"
+    },
+    {
+      "character": "test-tactical-ext:mossward",
+      "count": "1"
+    }
+  ],
+  "terrain": [
+    "............",
+    ".....#......",
+    "............",
+    "......#.....",
+    "............",
+    ".....#......",
+    "............",
+    "............"
+  ]
+}

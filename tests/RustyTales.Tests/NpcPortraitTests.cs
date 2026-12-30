@@ -23,23 +23,23 @@ public sealed class NpcPortraitTests
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
         (int code, string output) = CampaignTests.Run(modules,
-            "character", "new", "--module", campaign, "--modules", repositoryModules,
+            "character", "new", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--class", "fighter", "--race", "human", "--name", "Guide",
             "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11",
-            "--portrait", "placeholder-art:fighter_portrait", "--out", "hero.json");
+            "--portrait", "test-art:fighter_portrait", "--out", "hero.json");
         Assert.True(code == TalesCli.Ok, output);
 
         (code, output) = CampaignTests.Run(modules,
-            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules,
+            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--id", "guide", "--out", "tale/guide.json");
         Assert.True(code == TalesCli.Ok, output);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(problem => problem.Message)));
         RuleSet rules = set.Rules!;
         Definition guide = rules.Find(DefinitionTypes.Character, "tale:guide", out _)
             ?? throw new InvalidOperationException("Character fixture missing");
-        Assert.Equal("placeholder-art:fighter_portrait", rules.Reference(guide, "$.portrait").QualifiedId);
+        Assert.Equal("test-art:fighter_portrait", rules.Reference(guide, "$.portrait").QualifiedId);
     }
 
     [Fact]
@@ -65,14 +65,14 @@ public sealed class NpcPortraitTests
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
         (int code, string output) = CampaignTests.Run(modules,
-            "character", "new", "--module", campaign, "--modules", repositoryModules,
+            "character", "new", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--class", "fighter", "--race", "human", "--name", "Hero",
-            "--feature", "soldier,savage_attacker,defense", "--portrait", "placeholder-art:fighter_portrait",
+            "--feature", "soldier,savage_attacker,defense", "--portrait", "test-art:fighter_portrait",
             "--seed", "3", "--out", "hero.json");
         Assert.True(code == TalesCli.Ok, output);
 
         (code, output) = CampaignTests.Run(modules,
-            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules,
+            "character", "definition", "hero.json", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--id", "guide", "--out", "tale/guide.json");
         Assert.True(code == TalesCli.Ok, output);
 
@@ -89,7 +89,7 @@ public sealed class NpcPortraitTests
             }
             """);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(problem => problem.Message)));
         RuleSet rules = set.Rules!;
         Definition campaignDefinition = rules.Find(DefinitionTypes.Campaign, "tale", out _)!
@@ -108,14 +108,14 @@ public sealed class NpcPortraitTests
             Assert.True(joined.Joined);
             Character npc = Assert.Single(runner.State.Party.Skip(1));
             Assert.Equal("tale:guide", npc.Template!.QualifiedId);
-            Assert.Equal("placeholder-art:fighter_portrait", npc.Portrait!.QualifiedId);
+            Assert.Equal("test-art:fighter_portrait", npc.Portrait!.QualifiedId);
 
             List<ModuleDiagnostic> saveProblems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, saveProblems)
                 ?? throw new InvalidOperationException(string.Join(Environment.NewLine, saveProblems.Select(problem => problem.Message)));
             Assert.Empty(saveProblems);
             Assert.Equal("tale:guide", restored.Party[1].Template!.QualifiedId);
-            Assert.Equal("placeholder-art:fighter_portrait", restored.Party[1].Portrait!.QualifiedId);
+            Assert.Equal("test-art:fighter_portrait", restored.Party[1].Portrait!.QualifiedId);
         });
     }
 
@@ -130,11 +130,11 @@ public sealed class NpcPortraitTests
               "id": "bad_sound",
               "kind": "text",
               "text": "A picture is not a sound.",
-              "sound": "placeholder-art:fighter_portrait"
+              "sound": "test-art:fighter_portrait"
             }
             """);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
 
         ModuleDiagnostic diagnostic = Assert.Single(set.Diagnostics, problem => problem.Rule == "reference.media");
         Assert.Equal(Path.Combine(modules.Root, "tale", "bad_sound.json"), diagnostic.File);
@@ -145,7 +145,7 @@ public sealed class NpcPortraitTests
     private static string WriteCampaignShell(TempModules modules, string ruleset = "fifth-srd")
     {
         string campaign = modules.Module("tale", "campaign",
-            requires: $"{TempModules.Require(ruleset, "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}");
+            requires: $"{TempModules.Require(ruleset, "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}");
         modules.Write("tale/campaign.json", """
             {
               "type": "campaign",

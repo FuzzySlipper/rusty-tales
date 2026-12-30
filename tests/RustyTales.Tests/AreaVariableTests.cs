@@ -18,13 +18,13 @@ public sealed class AreaVariableTests
     public void AreaVariablesAreSeparateAndRoundTripInTheFormatOneSave()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}" );
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}" );
         modules.Write("tale/flag.json", """{ "type": "variable", "id": "opened", "value_type": "boolean", "scope": "area", "initial": "false" }""");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/yard.json", """{ "type": "area", "id": "yard", "name": "Yard", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         Definition tale = rules.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -56,13 +56,13 @@ public sealed class AreaVariableTests
     public void AreaExpressionsMustNameAreaScopedVariables()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}" );
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}" );
         modules.Write("tale/flag.json", """{ "type": "variable", "id": "opened", "value_type": "boolean", "initial": "false" }""");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "cells": [{ "at": [0, 0], "event": "gate" }], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "gate" }""");
         modules.Write("tale/gate.json", """{ "type": "event", "id": "gate", "kind": "menu", "text": "Gate", "options": [{ "label": "Open", "when": "area.var.opened" }, { "label": "Leave" }] }""");
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Contains(set.Diagnostics, diagnostic => diagnostic.Rule == "expression.type" && diagnostic.Message.Contains("not a declared area variable", StringComparison.Ordinal));
     }
 }

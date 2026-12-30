@@ -18,8 +18,8 @@ public sealed class PartyTableTests
     public void SeatsMakeTheirOwnCharactersTheLeaderMovesAndFightersAnswerOnlyToTheirOwners()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         List<string> script = File.ReadAllLines(CampaignTests.Script("crypt.script"))
             .Select(line => line.Split('#')[0].Trim())
@@ -138,8 +138,8 @@ public sealed class PartyTableTests
     private static void AtTheBarredDoor(Action<GameSession, IEngineContext, PartyTable, int, int> check)
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         List<string> script = File.ReadAllLines(CampaignTests.Script("crypt.script"))
             .Select(line => line.Split('#')[0].Trim())
@@ -207,8 +207,8 @@ public sealed class PartyTableTests
     public void AHostedSaveKeepsItsSeatsAndAReturningPlayerGetsTheirCharacterBack()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "store") });
         host.Call(engine =>

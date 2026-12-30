@@ -13,40 +13,41 @@ using Xunit;
 namespace RustyTales.Tests;
 
 /// <summary>
-/// The voxels area renderer's data: wizardry-delve's Sunken Ossuary built from
+/// The voxels area renderer's data: test-delve's Sunken Ossuary built from
 /// its map and voxel profiles, played headless, and the checks on a voxels block.
 /// </summary>
 public sealed class VoxelAreaTests
 {
-    private static readonly string ModulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-    private static readonly string Delve = Path.Combine(ModulesRoot, "wizardry-delve");
+    private static readonly string Delve = Path.Combine(Rules.FixturesRoot, "test-delve");
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-delve/module.json")]
     public void TheOssuaryPlaysHeadlesslyOverItsLogicalGrid()
     {
-        Golden.Verify("wizardry-delve-ossuary.txt", CliTranscript.Run(Rules.RepositoryRoot,
-            ["map", "render", "ossuary", "--module", Delve, "--modules", ModulesRoot],
-            ["play", "--campaign", Delve, "--modules", ModulesRoot, "--seed", "7", "--fail-on-refusal",
+        string shortsModules = Rules.TalesShortsModulesRoot;
+        string showcaseDelve = Path.Combine(shortsModules, "wizardry-delve");
+        Golden.Verify("wizardry-delve-ossuary.txt", CliTranscript.Run(Rules.TalesShortsRoot,
+            ["map", "render", "ossuary", "--module", showcaseDelve, "--modules", shortsModules],
+            ["play", "--campaign", showcaseDelve, "--modules", shortsModules, "--seed", "7", "--fail-on-refusal",
                 "--script", CampaignTests.Script("ossuary.script")]));
     }
 
     [Fact]
     public void TheOssuaryBuildsItsVoxelsFromItsMapAndProfiles()
     {
-        ModuleSet set = ModuleLoader.Load(Delve, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Delve, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 7));
         runner.Begin(DeterministicRandom.Shared);
-        runner.RunEvent(rules.Find(DefinitionTypes.Event, "wizardry-delve:descend_ossuary", out _)!, DeterministicRandom.Shared);
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "test-delve:descend_ossuary", out _)!, DeterministicRandom.Shared);
         Definition area = runner.State.Area;
-        Assert.Equal("wizardry-delve:ossuary", area.QualifiedId);
+        Assert.Equal("test-delve:ossuary", area.QualifiedId);
 
         // The places below are in the voxels the area is written in, each of them four a side.
         const int Detail = 4;
         AreaMap map = runner.Grid.PlayerMap(area);
-        AreaVoxels voxels = AreaVoxels.Read(area, "wizardry-art:catacomb_surfaces", map.Width, map.Height);
+        AreaVoxels voxels = AreaVoxels.Read(area, "test-rig-art:catacomb_surfaces", map.Width, map.Height);
         Assert.Equal(8 * Detail, voxels.Resolution);
         Assert.Equal(0.5f, voxels.EyeHeightInCells);
         Assert.Equal(0f, voxels.GroundAt(0.5f, 1.5f));
@@ -94,10 +95,11 @@ public sealed class VoxelAreaTests
     }
 
     /// <summary>The crypt's timber and graves, by the rules of its kit: which piece lies where on which wall.</summary>
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-delve/module.json")]
     public void TheOssuaryWearsItsKit()
     {
-        RuleSet rules = ModuleLoader.Load(Delve, [ModulesRoot]).Rules!;
+        string shortsModules = Rules.TalesShortsModulesRoot;
+        RuleSet rules = ModuleLoader.Load(Path.Combine(shortsModules, "wizardry-delve"), [shortsModules]).Rules!;
         VoxelDressing dressing = VoxelDressing.Read(rules, (Definition)rules.Find(DefinitionTypes.Area, "wizardry-delve:ossuary", out _)!)!;
         List<string> lines = [];
         foreach (IGrouping<VoxelWall?, VoxelLaid> on in dressing.Laid.GroupBy(piece => piece.Wall))
@@ -124,7 +126,7 @@ public sealed class VoxelAreaTests
     public void ABadVoxelsBlockNamesItsPath(string find, string replace, string path)
     {
         using TempModules scratch = new();
-        string copy = Path.Combine(scratch.Root, "wizardry-delve");
+        string copy = Path.Combine(scratch.Root, "test-delve");
         Directory.CreateDirectory(copy);
         foreach (string file in Directory.GetFiles(Delve))
         {
@@ -136,7 +138,7 @@ public sealed class VoxelAreaTests
         Assert.Contains(find, text, StringComparison.Ordinal);
         File.WriteAllText(areas, text.Replace(find, replace, StringComparison.Ordinal));
 
-        ModuleSet set = ModuleLoader.Load(copy, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(copy, Rules.TestSearchPaths);
         Assert.True(
             set.Diagnostics.Any(d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith(path[1..], StringComparison.Ordinal)),
             $"Expected area.voxels at {path}; got:{Environment.NewLine}{string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"))}");
@@ -149,7 +151,7 @@ public sealed class VoxelAreaTests
         string campDir = scratch.Module(
             "courtyard",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
         scratch.Write("courtyard/world.json", """
             [
@@ -214,7 +216,7 @@ public sealed class VoxelAreaTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
         RuleSet rules = set.Rules!;
         Definition area = rules.Find(DefinitionTypes.Area, "courtyard:hangar", out _)!;
@@ -280,7 +282,7 @@ public sealed class VoxelAreaTests
         string campDir = scratch.Module(
             "allsky",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
         scratch.Write("allsky/world.json", """
             [
@@ -302,7 +304,7 @@ public sealed class VoxelAreaTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
         RuleSet rules = set.Rules!;
         Definition area = rules.Find(DefinitionTypes.Area, "allsky:yard", out _)!;
@@ -326,7 +328,7 @@ public sealed class VoxelAreaTests
         string campDir = scratch.Module(
             "badsky",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
         scratch.Write("badsky/world.json", """
             [
@@ -363,7 +365,7 @@ public sealed class VoxelAreaTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith("voxels.profiles['o'].sky", StringComparison.Ordinal));
         Assert.Contains(set.Diagnostics, d => d.Rule == "area.voxels" && d.JsonPath!.EndsWith("voxels.props[1].anchor", StringComparison.Ordinal));

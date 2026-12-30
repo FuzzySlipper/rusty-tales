@@ -1,8 +1,0 @@
-{
-  "type": "event",
-  "id": "guards",
-  "kind": "combat",
-  "encounter": "classic:crypt_guard",
-  "on_win": "guard_loot",
-  "music": "placeholder-art:battle_music"
-}

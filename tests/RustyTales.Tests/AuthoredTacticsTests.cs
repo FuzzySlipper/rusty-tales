@@ -25,8 +25,8 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void TacticalBestiaireLoadsProfilesFiguresAndACompanionPolicy()
     {
-        string module = Path.Combine(ModulesRoot, "tactical-expedition");
-        ModuleSet set = ModuleLoader.Load(module, [ModulesRoot]);
+        string module = Path.Combine(Rules.FixturesRoot, "test-tactical");
+        ModuleSet set = ModuleLoader.Load(module, Rules.TestSearchPaths);
 
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
@@ -34,11 +34,11 @@ public sealed class AuthoredTacticsTests
         Assert.Equal(
             ["dusklark", "glasswing", "mossward", "phase_watcher"],
             rules.OfType(DefinitionTypes.Character)
-                .Where(definition => definition.Module == "tactical-bestiaire")
+                .Where(definition => definition.Module == "test-tactical-ext")
                 .Select(definition => definition.Id)
                 .Order());
 
-        foreach (Definition creature in rules.OfType(DefinitionTypes.Character).Where(definition => definition.Module == "tactical-bestiaire"))
+        foreach (Definition creature in rules.OfType(DefinitionTypes.Character).Where(definition => definition.Module == "test-tactical-ext"))
         {
             Definition behavior = rules.Reference(creature, "$.combat.behavior");
             Assert.Equal(DefinitionTypes.CombatBehavior, behavior.Type);
@@ -47,8 +47,8 @@ public sealed class AuthoredTacticsTests
             Assert.True(rules.Icons.ContainsKey(creature), $"{creature.QualifiedId} needs a presentation icon.");
         }
 
-        Definition glasswing = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklark = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
+        Definition glasswing = rules.Find(DefinitionTypes.Character, "test-tactical-ext:glasswing", out _)!;
+        Definition dusklark = rules.Find(DefinitionTypes.Character, "test-tactical-ext:dusklark", out _)!;
         Assert.Equal(
             "three-action:creature_ranged",
             glasswing.Json.GetProperty("combat").GetProperty("actions").EnumerateArray()
@@ -60,27 +60,27 @@ public sealed class AuthoredTacticsTests
                 .Single(use => use.GetProperty("action").GetString() == "three-action:creature_ranged")
                 .GetProperty("action").GetString());
 
-        CombatBehaviorProfile glasswingPolicy = Profile(rules, "tactical-bestiaire:skirmisher");
-        CombatBehaviorProfile dusklarkPolicy = Profile(rules, "tactical-bestiaire:duelist");
-        Assert.Equal("tactical-bestiaire:withdraw", glasswingPolicy.Rules[0].Steps[0].Action.QualifiedId);
+        CombatBehaviorProfile glasswingPolicy = Profile(rules, "test-tactical-ext:skirmisher");
+        CombatBehaviorProfile dusklarkPolicy = Profile(rules, "test-tactical-ext:duelist");
+        Assert.Equal("test-tactical-ext:withdraw", glasswingPolicy.Rules[0].Steps[0].Action.QualifiedId);
         Assert.Equal("three-action:creature_ranged", glasswingPolicy.Rules[0].Steps[1].Action.QualifiedId);
         Assert.Equal(CombatBehaviorCommitment.Plan, glasswingPolicy.Rules[0].Commitment);
         Assert.Equal("three-action:creature_ranged", dusklarkPolicy.Rules[0].Steps[0].Action.QualifiedId);
         Assert.Equal("target.hit_points", glasswingPolicy.Rules[0].Steps[1].TargetScore!.Text);
         Assert.Equal("0 - target.hit_points", dusklarkPolicy.Rules[0].Steps[0].TargetScore!.Text);
 
-        Definition ivy = rules.Find(DefinitionTypes.Character, "tactical-expedition:ivy", out _)!;
-        Assert.Equal("tactical-bestiaire:warder", rules.Reference(ivy, "$.combat.behavior").QualifiedId);
+        Definition ivy = rules.Find(DefinitionTypes.Character, "test-tactical:ivy", out _)!;
+        Assert.Equal("test-tactical-ext:warder", rules.Reference(ivy, "$.combat.behavior").QualifiedId);
         Assert.Equal("automatic", ivy.Json.GetProperty("combat").GetProperty("control").GetString());
 
-        CombatBehaviorProfile warderPolicy = Profile(rules, "tactical-bestiaire:warder");
-        Assert.Equal("tactical-bestiaire:approach_ally", warderPolicy.Rules[0].Steps[0].Action.QualifiedId);
+        CombatBehaviorProfile warderPolicy = Profile(rules, "test-tactical-ext:warder");
+        Assert.Equal("test-tactical-ext:approach_ally", warderPolicy.Rules[0].Steps[0].Action.QualifiedId);
         Assert.Equal("three-action:heal_hurt", warderPolicy.Rules[0].Steps[1].Action.QualifiedId);
         Assert.Equal("three-action:heal_wounds", warderPolicy.Rules[0].Steps[1].Spell!.QualifiedId);
         Assert.Equal(CombatBehaviorTarget.HurtAlly, warderPolicy.Rules[0].Steps[0].Target);
         Assert.Contains(
             rules.Reference(ivy, "$.progression.milestone_features[0]").QualifiedId,
-            "tactical-bestiaire:warder_training",
+            "test-tactical-ext:warder_training",
             StringComparison.Ordinal);
     }
 
@@ -88,10 +88,10 @@ public sealed class AuthoredTacticsTests
     public void WarderCompanionUsesAuthoredPolicyAndKeepsManualControlAvailable()
     {
         using TempModules scratch = new();
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<Character> party = BuildThreeActionParty(set, 1);
-        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -107,19 +107,19 @@ public sealed class AuthoredTacticsTests
             Combatant ally = Combatant.FromCharacter(set.Rules!, allyCharacter);
             Combatant enemy = Combatant.FromDefinition(
                 set.Rules!,
-                set.Rules!.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!,
+                set.Rules!.Find(DefinitionTypes.Character, "test-tactical-ext:dusklark", out _)!,
                 "Dusklark",
                 new Evaluator(set.Rules!, new DiceRoller(new EngineRandom(engine.Random), new EngineRandom(engine.Random).CreateScoped(9344, "warder-companion"))));
-            Assert.Contains(ivyCombatant.Uses, use => use.Action.QualifiedId == "tactical-bestiaire:approach_ally");
+            Assert.Contains(ivyCombatant.Uses, use => use.Action.QualifiedId == "test-tactical-ext:approach_ally");
             Assert.Contains(ivyCombatant.Uses, use => use.Spell?.QualifiedId == "three-action:heal_wounds");
 
             Definition track = set.Rules!.Reference(
-                set.Rules!.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!,
+                set.Rules!.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!,
                 "$.track");
             ally.Creature.Track(track.Id).Current = Math.Max(1m, (ally.Creature.Track(track.Id).Max ?? 20m) / 3m);
             decimal before = ally.Creature.Track(track.Id).Current ?? 0m;
 
-            Definition combat = set.Rules!.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
+            Definition combat = set.Rules!.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
             CombatRunner runner = CombatRunner.Create(
                 set.Rules!,
                 combat,
@@ -148,7 +148,7 @@ public sealed class AuthoredTacticsTests
             Assert.Equal(CombatControlMode.Automatic, ivyCombatant.Controller);
             Assert.True(ally.Creature.Track(track.Id).Current > before);
             Assert.Contains(runner.Facts, fact => fact is HealFact heal && heal.Who == ally.Name);
-            Assert.Contains(runner.Observe().BehaviorTraces, trace => trace.ActorId == ivyCombatant.Id && trace.BehaviorId == "tactical-bestiaire:warder");
+            Assert.Contains(runner.Observe().BehaviorTraces, trace => trace.ActorId == ivyCombatant.Id && trace.BehaviorId == "test-tactical-ext:warder");
 
             Assert.True(runner.SetController(ivyCombatant.Id, CombatControlMode.Manual));
             Assert.Equal(CombatControlMode.Manual, ivyCombatant.Controller);
@@ -170,13 +170,13 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void PhaseWatcherSwitchesAuthoredPolicyAfterItsHealthGuardChanges()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
-        Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
-        Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition watcherDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:phase_watcher", out _)!;
-        Definition targetDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:mossward", out _)!;
+        Definition combat = rules.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
+        Definition encounter = rules.Find(DefinitionTypes.Encounter, "test-tactical:gallery", out _)!;
+        Definition watcherDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:phase_watcher", out _)!;
+        Definition targetDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:mossward", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -393,13 +393,13 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void ClassicGridCombatExecutesDistinctAuthoredTactics()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
-        Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
-        Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
+        Definition combat = rules.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
+        Definition encounter = rules.Find(DefinitionTypes.Encounter, "test-tactical:gallery", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -453,13 +453,13 @@ public sealed class AuthoredTacticsTests
 
             CombatCommand.UseAction glasswingCommand = Assert.IsType<CombatCommand.UseAction>(proposals[glasswing.Id].Command);
             CombatCommand.UseAction dusklarkCommand = Assert.IsType<CombatCommand.UseAction>(proposals[dusklark.Id].Command);
-            Assert.Contains("tactical-bestiaire:withdraw", glasswingCommand.ActionId, StringComparison.Ordinal);
+            Assert.Contains("test-tactical-ext:withdraw", glasswingCommand.ActionId, StringComparison.Ordinal);
             Assert.Contains("three-action:creature_ranged", dusklarkCommand.ActionId, StringComparison.Ordinal);
-            Assert.Equal("tactical-bestiaire:skirmisher", proposals[glasswing.Id].Trace?.BehaviorId);
-            Assert.Equal("tactical-bestiaire", proposals[glasswing.Id].Trace?.BehaviorModule);
+            Assert.Equal("test-tactical-ext:skirmisher", proposals[glasswing.Id].Trace?.BehaviorId);
+            Assert.Equal("test-tactical-ext", proposals[glasswing.Id].Trace?.BehaviorModule);
             string behaviorFile = (proposals[glasswing.Id].Trace?.BehaviorFile ?? string.Empty).Replace('\\', '/');
             Assert.EndsWith("behaviors/skirmisher.json", behaviorFile, StringComparison.Ordinal);
-            Assert.Equal("tactical-bestiaire:duelist", proposals[dusklark.Id].Trace?.BehaviorId);
+            Assert.Equal("test-tactical-ext:duelist", proposals[dusklark.Id].Trace?.BehaviorId);
             Assert.Contains(observation.Facts.OfType<MoveFact>(), fact => fact.Who == glasswing.Name);
             Assert.Contains(observation.Facts.OfType<ActionFact>(), fact => fact.Who == dusklark.Name);
         });
@@ -468,13 +468,13 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void ClassicGridCombatUsesProfilesOnTheAutomaticRunnerPath()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
-        Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
-        Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
+        Definition combat = rules.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
+        Definition encounter = rules.Find(DefinitionTypes.Encounter, "test-tactical:gallery", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -507,13 +507,13 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void AutomaticBehaviorPlanStateRoundTripsThroughRunnerContinuation()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
-        Definition combat = rules.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
-        Definition encounter = rules.Find(DefinitionTypes.Encounter, "tactical-expedition:gallery", out _)!;
-        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:glasswing", out _)!;
-        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "tactical-bestiaire:dusklark", out _)!;
+        Definition combat = rules.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
+        Definition encounter = rules.Find(DefinitionTypes.Encounter, "test-tactical:gallery", out _)!;
+        Definition glasswingDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:glasswing", out _)!;
+        Definition dusklarkDefinition = rules.Find(DefinitionTypes.Character, "test-tactical-ext:dusklark", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -692,7 +692,7 @@ public sealed class AuthoredTacticsTests
             }
             """);
 
-        ModuleSet set = ModuleLoader.Load(module, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(module, [scratch.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         CombatBehaviorProfile profile = Assert.Single(rules.CombatBehaviors.Values);
@@ -766,10 +766,10 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void TacticalCampaignDeploysTwelveMembersAndSelectsIvyWarder()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<Character> party = BuildThreeActionParty(set, 11);
-        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -781,10 +781,10 @@ public sealed class AuthoredTacticsTests
             Assert.Equal(12, state.Party.Count);
             Character ivy = Assert.Single(state.Party, character => character.Template is not null);
             Combatant companion = Combatant.FromCharacter(set.Rules!, ivy);
-            Definition combat = set.Rules!.Find(DefinitionTypes.Combat, "tactical-bestiaire:tactical_grid", out _)!;
+            Definition combat = set.Rules!.Find(DefinitionTypes.Combat, "test-tactical-ext:tactical_grid", out _)!;
             CombatBehaviorController controller = new(set.Rules!, combat, CombatField.Of(combat));
             controller.Register([companion]);
-            Assert.Equal("tactical-bestiaire:warder", controller.ProfileFor(companion)?.Definition.QualifiedId);
+            Assert.Equal("test-tactical-ext:warder", controller.ProfileFor(companion)?.Definition.QualifiedId);
 
             List<PlayFact> fightFacts = runner.Execute("forward", new EngineRandom(engine.Random));
             FightFact fight = Assert.Single(fightFacts.OfType<FightFact>());
@@ -798,10 +798,10 @@ public sealed class AuthoredTacticsTests
     [Fact]
     public void TacticalCampaignAutomaticProfilesAndControllerSwitchPreserveIvyResources()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<Character> party = BuildThreeActionParty(set, 11);
-        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -867,10 +867,10 @@ public sealed class AuthoredTacticsTests
     public void TacticalCampaignPackedContinuationReachesACombatOutcome()
     {
         using TempModules scratch = new();
-        ModuleSet source = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet source = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(source.Diagnostics);
         List<Character> party = BuildThreeActionParty(source, 11);
-        Definition campaign = source.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        Definition campaign = source.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
         string pendingSave;
 
         using (EngineTestHost sourceHost = EngineTestHost.Create())
@@ -891,12 +891,12 @@ public sealed class AuthoredTacticsTests
         }
 
         string library = Path.Combine(scratch.Root, "library");
-        string[] ids = ["three-action", "placeholder-art", "tactical-bestiaire", "tactical-expedition"];
+        string[] ids = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
         List<string> containers = [];
         foreach (string id in ids)
         {
             string output = Path.Combine(library, $"{id}-0.1.0.rpak");
-            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Path.Combine(ModulesRoot, id), "--modules", ModulesRoot, "--output", output);
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Rules.TestModulePath(id), "--modules", ModulesRoot, "--modules", Rules.FixturesRoot, "--output", output);
             Assert.True(code == 0, printed);
             containers.Add(output);
         }
@@ -956,17 +956,17 @@ public sealed class AuthoredTacticsTests
     {
         using TempModules scratch = new();
         string library = Path.Combine(scratch.Root, "library");
-        string[] ids = ["three-action", "placeholder-art", "tactical-bestiaire", "tactical-expedition"];
+        string[] ids = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
         List<string> containers = [];
         foreach (string id in ids)
         {
             string output = Path.Combine(library, $"{id}-0.1.0.rpak");
-            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Path.Combine(ModulesRoot, id), "--modules", ModulesRoot, "--output", output);
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", Rules.TestModulePath(id), "--modules", ModulesRoot, "--modules", Rules.FixturesRoot, "--output", output);
             Assert.True(code == 0, printed);
             containers.Add(output);
         }
 
-        ModuleSet fromDirectories = ModuleLoader.Load(Path.Combine(ModulesRoot, "tactical-expedition"), [ModulesRoot]);
+        ModuleSet fromDirectories = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths);
         Assert.Empty(fromDirectories.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -1002,7 +1002,7 @@ public sealed class AuthoredTacticsTests
     {
         List<Character> party = BuildThreeActionParty(set, 12);
 
-        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
         CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, party, 17);
         CampaignRunner runner = new(set.Rules!, state);
         runner.Begin(new EngineRandom(engine.Random));

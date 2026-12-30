@@ -18,7 +18,7 @@ namespace RustyTales.Tests;
 public sealed class InteractableMeshTests
 {
     private static readonly string SentinelGlb = Path.Combine(
-        Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+        Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     private static (string RulesDir, string ArtDir, string CampaignDir) WriteFixture(
         TempModules scratch,

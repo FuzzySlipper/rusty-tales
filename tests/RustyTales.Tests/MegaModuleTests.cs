@@ -30,7 +30,7 @@ namespace RustyTales.Tests;
 public sealed class MegaModuleTests
 {
     private static readonly string SentinelGlb = Path.Combine(
-        Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+        Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     [Fact]
     public void ParahumanBundle_CrossModuleBaseAndClips_ValidatesAndOpensAcrossRpakContainers()

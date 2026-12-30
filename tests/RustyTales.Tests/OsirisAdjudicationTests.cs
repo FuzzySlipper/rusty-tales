@@ -234,7 +234,7 @@ public sealed class OsirisAdjudicationTests
         List<string> containers = new[]
         {
             Path.Combine(Rules.RepositoryRoot, "modules", "classic"),
-            Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             Path.Combine(scratch.Root, "osiris3d-ext"),
             Path.Combine(scratch.Root, "osiris3d-camp"),
         }
@@ -363,7 +363,7 @@ public sealed class OsirisAdjudicationTests
         List<string> containers = new[]
         {
             Path.Combine(Rules.RepositoryRoot, "modules", "classic"),
-            Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             Path.Combine(scratch.Root, "osiris3d-ext"),
             Path.Combine(scratch.Root, "osiris3d-camp"),
         }
@@ -436,7 +436,7 @@ public sealed class OsirisAdjudicationTests
               "provenance": "Original test fixture.",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" },
+                { "id": "test-art", "version": "^0.1.0" },
                 { "id": "osiris3d-ext", "version": "^0.1.0" }
               ]
             }

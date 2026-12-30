@@ -1,0 +1,8 @@
+{
+  "modules": [
+    "test-art",
+    "test-rig-art",
+    "test-tactical-ext",
+    "../../../modules"
+  ]
+}

@@ -16,7 +16,7 @@ public sealed class SkinnedFigureTests
     public void AFigureKeepsItsClipHiddenPartsAndHitFlashWhenItsBodyChanges()
     {
         using TempModules scratch = new();
-        string art = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-art");
+        string art = Path.Combine(Rules.FixturesRoot, "test-rig-art");
         string container = EngineContentTests.Pack(art, scratch);
         using EngineTestHost host = EngineTestHost.Create();
         RiggedGlbArt? model = null;
@@ -41,7 +41,7 @@ public sealed class SkinnedFigureTests
         {
             ModuleLibrary library = new(_ => [ProductContentBundle.OpenContainer(engine.Content, container)]);
             using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
-            Definition sentinel = ModuleLoader.Load(art, []).Rules!.OfType(DefinitionTypes.Asset).Single(definition => definition.QualifiedId == "wizardry-art:clockwork_sentinel");
+            Definition sentinel = ModuleLoader.Load(art, []).Rules!.OfType(DefinitionTypes.Asset).Single(definition => definition.QualifiedId == "test-rig-art:clockwork_sentinel");
             model = RiggedGlbArt.Load(engine, library, new BundleModuleSource(bundle), sentinel);
             figure = new Dresser(engine.Animation, model!, 1);
             figure.Play("walk");

@@ -20,33 +20,33 @@ public sealed class ReviewPinTests
     {
         using TempModules scratch = new();
         string reviewFile = Path.Combine(scratch.Root, "reviews.json");
-        string wizardry = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-delve");
+        string wizardry = Path.Combine(Rules.FixturesRoot, "test-delve");
 
         // 1. Flag a cell, a locked door, a lowered scene node event, and approve an asset.
         (int c1, string o1) = CampaignTests.Run(scratch,
             "review", "set", wizardry,
-            "--kind", "cell", "--target", "wizardry-delve:catacombs@[3,0]",
+            "--kind", "cell", "--target", "test-delve:catacombs@[3,0]",
             "--status", "needs-fix", "--note", "Boss room needs a warning sign before entry.",
             "--reviews", reviewFile, "--json");
         Assert.True(c1 == TalesCli.Ok, o1);
 
         (int c2, string o2) = CampaignTests.Run(scratch,
             "review", "set", wizardry,
-            "--kind", "door", "--target", "wizardry-delve:catacombs#sanctum_gate",
+            "--kind", "door", "--target", "test-delve:catacombs#sanctum_gate",
             "--status", "question", "--note", "Should this also allow lockpicking?",
             "--reviews", reviewFile, "--json");
         Assert.True(c2 == TalesCli.Ok, o2);
 
         (int c3, string o3) = CampaignTests.Run(scratch,
             "review", "set", wizardry,
-            "--kind", "event", "--target", "wizardry-delve:warden_scene__rumor",
+            "--kind", "event", "--target", "test-delve:warden_scene__rumor",
             "--status", "needs-fix", "--note", "Tighten dialogue wording.",
             "--reviews", reviewFile, "--json");
         Assert.True(c3 == TalesCli.Ok, o3);
 
         (int c4, string o4) = CampaignTests.Run(scratch,
             "review", "set", wizardry,
-            "--kind", "asset", "--target", "wizardry-art:sanctum",
+            "--kind", "asset", "--target", "test-rig-art:sanctum",
             "--status", "approved", "--note", "Great atmosphere!",
             "--reviews", reviewFile, "--json");
         Assert.True(c4 == TalesCli.Ok, o4);
@@ -119,7 +119,7 @@ public sealed class ReviewPinTests
               "title": "Stale Check",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test fixture."
             }
@@ -157,7 +157,7 @@ public sealed class ReviewPinTests
         // Approve the intro event using the default sidecar path.
         (int setCode, string setOut) = CampaignTests.Run(scratch,
             "review", "set", campDir,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--kind", "event", "--target", "stale-camp:intro",
             "--status", "approved", "--note", "Looks clean.", "--json");
         Assert.True(setCode == TalesCli.Ok, setOut);
@@ -168,7 +168,7 @@ public sealed class ReviewPinTests
         // Initially not stale.
         (int beforeCode, string beforeJson) = CampaignTests.Run(scratch,
             "review", "list", campDir,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--status", "stale", "--json");
         Assert.Equal(TalesCli.Ok, beforeCode);
         using (JsonDocument doc = JsonDocument.Parse(beforeJson))
@@ -183,7 +183,7 @@ public sealed class ReviewPinTests
 
         (int afterCode, string afterJson) = CampaignTests.Run(scratch,
             "review", "list", campDir,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--status", "stale", "--json");
         Assert.Equal(TalesCli.Ok, afterCode);
         using (JsonDocument doc = JsonDocument.Parse(afterJson))
@@ -202,7 +202,7 @@ public sealed class ReviewPinTests
         string reviewFile = Path.Combine(scratch.Root, "wb-reviews.json");
         using WorkbenchServer server = new(
             CampaignTests.SampleCrypt,
-            [Path.Combine(Rules.RepositoryRoot, "modules")],
+            Rules.TestSearchPaths,
             [],
             TalesDomains.Default,
             "127.0.0.1",
@@ -214,7 +214,7 @@ public sealed class ReviewPinTests
 
         // 1. Browser POSTs a needs-fix pin on cell [3,1] and an approved pin on area entrance.
         using HttpResponseMessage r1 = await http.PostAsync("/api/reviews", new StringContent(
-            """{"targetKind":"cell","target":"sample-crypt:entrance@[3,1]","status":"needs-fix","note":"Add torch hint near barred door"}""",
+            """{"targetKind":"cell","target":"test-crypt:entrance@[3,1]","status":"needs-fix","note":"Add torch hint near barred door"}""",
             Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, r1.StatusCode);
         using JsonDocument d1 = JsonDocument.Parse(await r1.Content.ReadAsStringAsync());
@@ -223,7 +223,7 @@ public sealed class ReviewPinTests
         Assert.Equal(1, d1.RootElement.GetProperty("counts").GetProperty("open").GetInt32());
 
         using HttpResponseMessage r2 = await http.PostAsync("/api/reviews", new StringContent(
-            """{"targetKind":"area","target":"sample-crypt:depths","status":"approved","note":"Layout feels good"}""",
+            """{"targetKind":"area","target":"test-crypt:depths","status":"approved","note":"Layout feels good"}""",
             Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
 

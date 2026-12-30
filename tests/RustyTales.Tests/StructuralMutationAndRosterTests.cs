@@ -900,7 +900,7 @@ public sealed class StructuralMutationAndRosterTests
           "kind": "campaign",
           "title": "Classic Tavern Proof",
           "provenance": "Test fixture.",
-          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }]
+          "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }]
         }
         """);
         temp.Write("classic-tavern/content.json", """
@@ -967,7 +967,7 @@ public sealed class StructuralMutationAndRosterTests
         ]
         """);
 
-        ModuleSet classicSet = ModuleLoader.Load(Path.Combine(temp.Root, "classic-tavern"), [temp.Root, modulesRoot]);
+        ModuleSet classicSet = ModuleLoader.Load(Path.Combine(temp.Root, "classic-tavern"), [temp.Root, .. Rules.TestSearchPaths]);
         Assert.True(classicSet.IsValid, string.Join("\n", classicSet.Diagnostics.Select(d => d.Message)));
         RuleSet classicRules = classicSet.Rules!;
         Definition classicCampaign = classicRules.Find(DefinitionTypes.Campaign, "classic-tavern:classic_tavern", out _)!;

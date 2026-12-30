@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "test-terrain",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Test Terrain Vale",
+  "requires": [
+    {
+      "id": "classic",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Compact synthetic test fixture."
+}

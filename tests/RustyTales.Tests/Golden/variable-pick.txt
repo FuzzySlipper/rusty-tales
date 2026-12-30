@@ -1,4 +1,4 @@
-$ tales map render square --module tale --modules modules
+$ tales map render square --module tale --modules modules --modules tests/RustyTales.Tests/Fixtures
 Market square (tale:square), 6 x 5; x runs east, y south, from 0
 +--+--+--+--+--+--+
 |                 |
@@ -17,7 +17,7 @@ Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' on
   [4, 3] entry gate, facing north
 [exit 0]
 
-$ tales play --campaign tale --modules modules --party ada.json --seed 1 --script pick.script
+$ tales play --campaign tale --modules modules --modules tests/RustyTales.Tests/Fixtures --party ada.json --seed 1 --script pick.script
 seed 1
   The party is in Market square at [4, 3], facing north.
   The road sign points to Ashford.
@@ -38,7 +38,7 @@ seed 1
   Field [4, 1], facing south. south: open; west: open; north: wall; east: wall.
 [exit 0]
 
-$ tales play --campaign tale --modules modules --party ada.json --seed 2 --script pick.script
+$ tales play --campaign tale --modules modules --modules tests/RustyTales.Tests/Fixtures --party ada.json --seed 2 --script pick.script
 seed 2
   The party is in Market square at [4, 3], facing north.
   The road sign points to Corrow.
@@ -59,7 +59,7 @@ seed 2
   Field [4, 2], facing north. north: open; east: wall; south: open; west: open.
 [exit 0]
 
-$ tales play --campaign tale --modules modules --party ada.json --seed 3 --script pick.script
+$ tales play --campaign tale --modules modules --modules tests/RustyTales.Tests/Fixtures --party ada.json --seed 3 --script pick.script
 seed 3
   The party is in Market square at [4, 3], facing north.
   The road sign points to Brindle.

@@ -1,0 +1,17 @@
+{
+  "type": "event",
+  "id": "watcher",
+  "kind": "combat",
+  "encounter": "phase",
+  "combat": "test-tactical-ext:tactical_grid",
+  "party_start": [
+    0,
+    1
+  ],
+  "enemies_start": [
+    9,
+    2
+  ],
+  "on_win": "victory",
+  "on_lose": "retreat"
+}

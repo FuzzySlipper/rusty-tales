@@ -22,7 +22,7 @@ namespace RustyTales.Tests;
 public sealed class RendererContractTests
 {
     private static readonly string ModulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-    private static readonly string Sentinel = Path.Combine(ModulesRoot, "wizardry-art", "models", "clockwork_sentinel.glb");
+    private static readonly string Sentinel = Path.Combine(Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     [Fact]
     public void AnAreaOrFigureIsDrawnByItsNamedKindElseByItsShape()
@@ -155,11 +155,11 @@ public sealed class RendererContractTests
     public void ARiggedGlbFigureHoldsAnAttachmentOnItsSocketAndPlaysItsClips()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(ModulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
@@ -176,12 +176,12 @@ public sealed class RendererContractTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             session.Refresh();
-            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" })).RootElement);
             GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
             ModuleSet set = session.Set!;
             RuleSet rules = set.Rules!;
-            Definition sentinel = rules.OfType(DefinitionTypes.Asset).Single(asset => asset.QualifiedId == "wizardry-art:clockwork_sentinel");
+            Definition sentinel = rules.OfType(DefinitionTypes.Asset).Single(asset => asset.QualifiedId == "test-rig-art:clockwork_sentinel");
 
             SceneIds ids = new();
             using SceneArt art = new(engine, library);
@@ -287,10 +287,10 @@ public sealed class RendererContractTests
         string tale = Path.Combine(modules.Root, "strata");
         Directory.CreateDirectory(Path.Combine(tale, "models"));
         File.Copy(Sentinel, Path.Combine(tale, "models", "totem.glb"));
-        File.Copy(Path.Combine(ModulesRoot, "wizardry-delve", "characters.json"), Path.Combine(tale, "characters.json"));
+        File.Copy(Path.Combine(Rules.FixturesRoot, "test-delve", "characters.json"), Path.Combine(tale, "characters.json"));
         modules.Write("strata/module.json", """
             { "format": 1, "id": "strata", "kind": "campaign", "version": "0.1.0", "title": "Strata",
-              "requires": [ { "id": "wizardry-rules", "version": "^0.1.0" }, { "id": "wizardry-art", "version": "^0.1.0" } ], "provenance": "Test fixture." }
+              "requires": [ { "id": "wizardry-rules", "version": "^0.1.0" }, { "id": "test-rig-art", "version": "^0.1.0" } ], "provenance": "Test fixture." }
             """);
         modules.Write("strata/campaign.json", """
             [
@@ -301,7 +301,7 @@ public sealed class RendererContractTests
                 "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]
             """);
-        string[] search = [ModulesRoot];
+        string[] search = Rules.TestSearchPaths;
 
         // Without the domain, neither kind exists; with it, both load.
         Assert.Equal(
@@ -322,7 +322,7 @@ public sealed class RendererContractTests
         InvalidOperationException undeclared = Assert.Throws<InvalidOperationException>(() => renderers.CheckAgainst(TalesDomains.Default));
         Assert.Contains("'test_strata', which is neither built in nor declared", undeclared.Message, StringComparison.Ordinal);
 
-        List<string> containers = new[] { Path.Combine(ModulesRoot, "wizardry-rules"), Path.Combine(ModulesRoot, "wizardry-art"), tale }
+        List<string> containers = new[] { Path.Combine(ModulesRoot, "wizardry-rules"), Path.Combine(Rules.FixturesRoot, "test-rig-art"), tale }
             .Select(directory =>
             {
                 string rpak = Path.Combine(modules.Root, $"{Path.GetFileName(directory)}.rpak");

@@ -1,0 +1,79 @@
+{
+  "type": "combat-behavior",
+  "id": "warder",
+  "name": "Protect the wounded",
+  "fallback": "end-turn",
+  "rules": [
+    {
+      "priority": "30",
+      "commit": "plan",
+      "steps": [
+        {
+          "destination": {
+            "kind": "toward",
+            "distance": "1"
+          },
+          "action": {
+            "action": "test-tactical-ext:approach_ally"
+          },
+          "target": "hurt_ally",
+          "target_score": "target.max_hit_points - target.hit_points"
+        },
+        {
+          "action": {
+            "action": "three-action:heal_hurt"
+          },
+          "spell": "three-action:heal_wounds",
+          "target": "hurt_ally",
+          "target_score": "target.max_hit_points - target.hit_points"
+        }
+      ],
+      "fallback": "next"
+    },
+    {
+      "priority": "20",
+      "steps": [
+        {
+          "action": {
+            "action": "three-action:heal_hurt"
+          },
+          "spell": "three-action:heal_wounds",
+          "target": "hurt_ally",
+          "target_score": "target.max_hit_points - target.hit_points"
+        }
+      ],
+      "fallback": "next"
+    },
+    {
+      "priority": "10",
+      "steps": [
+        {
+          "action": {
+            "action": "three-action:melee_strike",
+            "from_item": "melee weapon"
+          },
+          "target": "enemy"
+        }
+      ],
+      "fallback": "next"
+    },
+    {
+      "priority": "9",
+      "steps": [
+        {
+          "action": {
+            "action": "three-action:creature_strike",
+            "name": "Staff",
+            "to_hit": "6",
+            "damage": "1d6 + 2",
+            "deadly": "0",
+            "map": "5",
+            "slashing": "0"
+          },
+          "target": "enemy"
+        }
+      ],
+      "fallback": "end-turn"
+    }
+  ]
+}

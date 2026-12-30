@@ -1,0 +1,93 @@
+{
+  "type": "area",
+  "id": "entrance",
+  "name": "Crypt entrance",
+  "wall_set": "test-art:stone_wall",
+  "map": [
+    "+--+--+--+--+",
+    "|           |",
+    "+  +--+--+DD+",
+    "|  |     |  |",
+    "+  +  +--+  +",
+    "|     |     |",
+    "+--+--+--+--+"
+  ],
+  "cells": [
+    {
+      "at": [
+        0,
+        0
+      ],
+      "zone": "hall",
+      "backdrop": "test-art:hall",
+      "event": "bones",
+      "once": true,
+      "prop": {
+        "sprite": "test-art:bones"
+      }
+    },
+    {
+      "at": [
+        3,
+        1
+      ],
+      "zone": "crypt",
+      "backdrop": "test-art:crypt",
+      "event": "barred_door",
+      "facing": "south"
+    },
+    {
+      "at": [
+        3,
+        2
+      ],
+      "zone": "crypt",
+      "backdrop": "test-art:crypt",
+      "event": "guards",
+      "once": true,
+      "prop": {
+        "sprite": "test-art:skeleton",
+        "hidden": "campaign.var.guards_defeated"
+      }
+    },
+    {
+      "at": [
+        2,
+        1
+      ],
+      "zone": "crypt",
+      "backdrop": "test-art:crypt",
+      "event": "stairs"
+    },
+    {
+      "at": [
+        1,
+        2
+      ],
+      "event": "outfitter"
+    },
+    {
+      "at": [
+        2,
+        2
+      ],
+      "event": "trainer"
+    }
+  ],
+  "entries": {
+    "gate": {
+      "at": [
+        0,
+        2
+      ],
+      "facing": "north"
+    },
+    "stairs_up": {
+      "at": [
+        2,
+        1
+      ],
+      "facing": "west"
+    }
+  }
+}

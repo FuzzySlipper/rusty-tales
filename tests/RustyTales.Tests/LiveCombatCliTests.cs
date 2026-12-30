@@ -46,7 +46,7 @@ public sealed class LiveCombatCliTests
     {
         using StringWriter output = new();
         int code = TalesCli.Run(
-            ["module", "inspect", Path.Combine(Rules.RepositoryRoot, "modules", "tactical-bestiaire"), "combat-behavior", "--trace", "--json"],
+            ["module", "inspect", Path.Combine(Rules.FixturesRoot, "test-tactical-ext"), "combat-behavior", "--trace", "--json"],
             output,
             Rules.RepositoryRoot);
 
@@ -54,8 +54,8 @@ public sealed class LiveCombatCliTests
         using JsonDocument json = JsonDocument.Parse(output.ToString());
         JsonElement first = json.RootElement.GetProperty("definitions")[0];
         Assert.Equal("authored", json.RootElement.GetProperty("mode").GetString());
-        Assert.Equal("tactical-bestiaire", first.GetProperty("source").GetProperty("module").GetString());
-        Assert.StartsWith("modules/tactical-bestiaire/", first.GetProperty("source").GetProperty("file").GetString(), StringComparison.Ordinal);
+        Assert.Equal("test-tactical-ext", first.GetProperty("source").GetProperty("module").GetString());
+        Assert.StartsWith("tests/RustyTales.Tests/Fixtures/test-tactical-ext/", first.GetProperty("source").GetProperty("file").GetString(), StringComparison.Ordinal);
         Assert.Equal("$", first.GetProperty("source").GetProperty("jsonPath").GetString());
         Assert.Equal("Pick the weakest exposed foe", first.GetProperty("name").GetString());
         Assert.Equal("end-turn", first.GetProperty("fallback").GetString());

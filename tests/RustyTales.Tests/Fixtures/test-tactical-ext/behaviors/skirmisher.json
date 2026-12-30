@@ -1,0 +1,61 @@
+{
+  "type": "combat-behavior",
+  "id": "skirmisher",
+  "name": "Skirmish at range",
+  "fallback": "end-turn",
+  "rules": [
+    {
+      "when": "combat.distance <= 2",
+      "priority": "20",
+      "commit": "plan",
+      "steps": [
+        {
+          "destination": {
+            "kind": "away",
+            "distance": "4"
+          },
+          "action": {
+            "action": "test-tactical-ext:withdraw"
+          },
+          "target": "enemy",
+          "target_score": "target.hit_points"
+        },
+        {
+          "action": {
+            "action": "three-action:creature_ranged",
+            "name": "Needle volley",
+            "to_hit": "8",
+            "damage": "1d6 + 2",
+            "deadly": "0",
+            "map": "5",
+            "slashing": "0",
+            "range": "10"
+          },
+          "target": "enemy",
+          "target_score": "target.hit_points"
+        }
+      ],
+      "fallback": "next"
+    },
+    {
+      "priority": "10",
+      "steps": [
+        {
+          "action": {
+            "action": "three-action:creature_ranged",
+            "name": "Needle volley",
+            "to_hit": "8",
+            "damage": "1d6 + 2",
+            "deadly": "0",
+            "map": "5",
+            "slashing": "0",
+            "range": "10"
+          },
+          "target": "enemy",
+          "target_score": "target.hit_points"
+        }
+      ],
+      "fallback": "end-turn"
+    }
+  ]
+}

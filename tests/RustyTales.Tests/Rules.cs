@@ -12,7 +12,29 @@ internal static class Rules
     /// <summary>Product content root (<c>src/RustyTales.Game/Content</c>) holding framework shaders (<c>*.wgsl</c>).</summary>
     public static string GameContentRoot => Path.Combine(RepositoryRoot, "src", "RustyTales.Game", "Content");
 
-    public static string ClassicPath => Path.Combine(RepositoryRoot, "modules", "classic");
+    /// <summary>First-party reference rulesets directory (<c>modules/</c>).</summary>
+    public static string ModulesRoot => Path.Combine(RepositoryRoot, "modules");
+
+    /// <summary>Compact synthetic test fixture modules (<c>tests/RustyTales.Tests/Fixtures/</c>).</summary>
+    public static string FixturesRoot => Path.Combine(RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures");
+
+    /// <summary>Search roots covering compact test fixtures and first-party reference rulesets.</summary>
+    public static string[] TestSearchPaths => [FixturesRoot, ModulesRoot];
+
+    /// <summary>Sibling <c>tales-shorts</c> repository root (used only by optional sibling-repo proofs).</summary>
+    public static string TalesShortsRoot => Path.GetFullPath(Path.Combine(RepositoryRoot, "..", "tales-shorts"));
+
+    /// <summary>Sibling <c>tales-shorts</c> showcase modules directory (used only by optional sibling-repo proofs).</summary>
+    public static string TalesShortsModulesRoot => Path.Combine(TalesShortsRoot, "modules");
+
+    /// <summary>Resolves a test module by ID from compact test fixtures first, else <c>modules/</c>.</summary>
+    public static string TestModulePath(string id)
+    {
+        string fixture = Path.Combine(FixturesRoot, id);
+        return Directory.Exists(fixture) ? fixture : Path.Combine(ModulesRoot, id);
+    }
+
+    public static string ClassicPath => Path.Combine(ModulesRoot, "classic");
 
     public static RuleSet Classic()
     {

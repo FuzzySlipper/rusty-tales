@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "cleric",
+  "class": "three-action:cleric",
+  "sprite": "test-art:cleric",
+  "icon": "test-art:cleric_portrait"
+}

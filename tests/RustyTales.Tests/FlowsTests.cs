@@ -65,7 +65,7 @@ public sealed class FlowsTests
         File.WriteAllBytes(Path.Combine(dir, "brick.png"), TestFiles.SolidPng(4, 4, 120, 70, 60));
         File.WriteAllBytes(Path.Combine(dir, "cooper.png"), TestFiles.SolidPng(24, 16, 90, 90, 60));
         scratch.Write("brewery/module.json", $$"""
-            { "format": 1, "id": "brewery", "kind": "campaign", "version": "0.1.0", "title": "Brewery", "requires": [{{TempModules.Require("classic", "^0.1.0")}}, {{TempModules.Require("placeholder-art", "^0.1.0")}}], "provenance": "Test fixture.", "scripts": { "files": ["scripts/cellar.ts"] } }
+            { "format": 1, "id": "brewery", "kind": "campaign", "version": "0.1.0", "title": "Brewery", "requires": [{{TempModules.Require("classic", "^0.1.0")}}, {{TempModules.Require("test-art", "^0.1.0")}}], "provenance": "Test fixture.", "scripts": { "files": ["scripts/cellar.ts"] } }
             """);
         const string script = """
             command("light-stove", () => { op({ op: "set_smoke", id: "stove", heat: 60, smoke: 1.5, fx: "brewery:embers", seconds: 2 }); });
@@ -145,7 +145,7 @@ public sealed class FlowsTests
               { "type": "campaign", "id": "run", "name": "Run", "clock": { "step_ms": 50 }, "party": { "min": 1, "max": 4 }, "start": { "area": "cellar", "entry": "start" } }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid == valid, string.Join("\n", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
         return set;
     }
@@ -365,10 +365,10 @@ public sealed class FlowsTests
         Load(scratch, Carrying);
         string modules = Path.Combine(Rules.RepositoryRoot, "modules");
         List<string> packs = [];
-        foreach (string dir in new[] { Path.Combine(scratch.Root, "brewery"), Path.Combine(modules, "classic"), Path.Combine(modules, "placeholder-art") })
+        foreach (string dir in new[] { Path.Combine(scratch.Root, "brewery"), Path.Combine(modules, "classic"), Path.Combine(Rules.FixturesRoot, "test-art") })
         {
             packs.Add(Path.Combine(scratch.Root, Path.GetFileName(dir) + ".rpak"));
-            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", dir, "--output", packs[^1], "--modules", modules);
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", dir, "--output", packs[^1], "--modules", modules, "--modules", Rules.FixturesRoot);
             Assert.True(code == 0, printed);
         }
 
@@ -784,10 +784,10 @@ public sealed class FlowsTests
     {
         using TempModules scratch = new();
         ModuleSet set = Load(scratch);
-        string[] ids = ["classic", "placeholder-art"];
+        string[] ids = ["classic", "test-art"];
         foreach (string id in ids)
         {
-            CampaignTests.Copy(Path.Combine(Rules.RepositoryRoot, "modules", id), Path.Combine(scratch.Root, id));
+            CampaignTests.Copy(Rules.TestModulePath(id), Path.Combine(scratch.Root, id));
         }
 
         List<string> containers = [.. ids.Append("brewery").Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))];

@@ -1,0 +1,17 @@
+{
+  "type": "event",
+  "id": "sentries",
+  "kind": "combat",
+  "encounter": "gallery",
+  "combat": "test-tactical-ext:tactical_grid",
+  "party_start": [
+    0,
+    1
+  ],
+  "enemies_start": [
+    9,
+    2
+  ],
+  "on_win": "sentries_down",
+  "on_lose": "retreat"
+}

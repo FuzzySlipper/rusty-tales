@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "skeleton",
+  "character": "classic:skeleton",
+  "sprite": "test-art:skeleton",
+  "icon": "test-art:skull"
+}

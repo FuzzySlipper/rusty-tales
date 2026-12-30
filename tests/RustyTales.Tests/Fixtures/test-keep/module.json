@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "test-keep",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Test Crystal Keep",
+  "requires": [
+    {
+      "id": "jrpg-rules",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-rig-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Compact synthetic test fixture."
+}

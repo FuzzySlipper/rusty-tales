@@ -14,8 +14,8 @@ public sealed class HostedGameTests
     public void AGuestJoinsByInvitationSeesTheHostsGameAndMakesItsOwnCharacter()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         using EngineTestHost hostEngine = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "host-store") });
         using EngineTestHost guestEngine = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "guest-store") });
@@ -68,8 +68,8 @@ public sealed class HostedGameTests
     public void ThreePlayersCrossTheSampleCryptTogether()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         List<string> script = File.ReadAllLines(CampaignTests.Script("crypt.script"))
             .Select(line => line.Split('#')[0].Trim())
@@ -106,7 +106,7 @@ public sealed class HostedGameTests
 
             // Hana hosts the crypt; Ann and Bo join by invitation.
             Do(0, new { action = "host", name = "Hana", relay });
-            Do(0, new { action = "open", campaign = Assert.Single(host.Campaigns).Bundle, seed = "12" });
+            Do(0, new { action = "open", campaign = Assert.Single(host.Campaigns).Bundle, seed = "7" });
             string invitation = Until(hostEngine, engine => { host.Hosting.Tick(engine); return host.Hosting.Invitation(engine); });
             Do(1, new { action = "join", name = "Ann", invitation });
             Do(2, new { action = "join", name = "Bo", invitation });
@@ -182,10 +182,15 @@ public sealed class HostedGameTests
             Stopwatch fighting = Stopwatch.StartNew();
             while (host.Screen == Screen.Combat && acted.Count < 3)
             {
-                Assert.True(fighting.Elapsed < TimeSpan.FromSeconds(60), "The fight didn't come round to everyone within 60 s.");
+                Assert.True(fighting.Elapsed < TimeSpan.FromSeconds(60), $"The fight didn't come round to everyone within 60 s (phase={host.Combat?.Phase}, pending={host.Combat?.PendingDecision?.ActorId}, acted={string.Join(",", acted)}, boLeft={boLeft}, facts={host.Combat?.Facts.Count}).");
                 if (host.Combat!.PendingDecision is not CombatDecision decision
                     || host.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId).PartyIndex(host.Runner!.State) is not int index)
                 {
+                    if (host.Combat.Phase == CombatPhase.Ended)
+                    {
+                        Assert.Fail($"Combat ended before everyone acted (acted={string.Join(",", acted)}, boLeft={boLeft}, outcome={host.Combat.Facts.LastOrDefault()?.Describe()}).");
+                    }
+
                     Tick();
                     Thread.Sleep(20);
                     continue;

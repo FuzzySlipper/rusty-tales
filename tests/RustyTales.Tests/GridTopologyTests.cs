@@ -305,8 +305,8 @@ public sealed class GridTopologyTests
     public void UltimaValeBridgeAmbushAndBarrowDoorwayProjectionWorkEndToEndAndAcrossSaves()
     {
         string modulesRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "modules"));
-        string valeDir = Path.Combine(modulesRoot, "ultima-vale");
-        ModuleSet set = ModuleLoader.Load(valeDir, [modulesRoot]);
+        string valeDir = Path.Combine(Rules.FixturesRoot, "test-terrain");
+        ModuleSet set = ModuleLoader.Load(valeDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
 
@@ -329,7 +329,7 @@ public sealed class GridTopologyTests
         CampaignState state1 = CampaignRunner.NewState(rules, campaign, [MakeHero("Aldric"), MakeHero("Bram"), MakeHero("Cora"), MakeHero("Dain")], seed: 1);
         CampaignRunner runner = new(rules, state1) { DefaultCombatControl = CombatControlMode.Manual };
 
-        Definition bridgeEvent = rules.Find(DefinitionTypes.Event, "ultima-vale:bridge_ambush", out _)!;
+        Definition bridgeEvent = rules.Find(DefinitionTypes.Event, "test-terrain:bridge_ambush", out _)!;
         runner.RunEvent(bridgeEvent, DeterministicRandom.Shared);
         CombatObservation? bridgeObs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(bridgeObs);
@@ -347,9 +347,9 @@ public sealed class GridTopologyTests
         CampaignState state2 = CampaignRunner.NewState(rules, campaign, [MakeHero("Aldric"), MakeHero("Bram"), MakeHero("Cora"), MakeHero("Dain")], seed: 2);
         CampaignRunner barrowRunner = new(rules, state2) { DefaultCombatControl = CombatControlMode.Manual };
 
-        Definition enterBarrow = rules.Find(DefinitionTypes.Event, "ultima-vale:enter_barrow", out _)!;
+        Definition enterBarrow = rules.Find(DefinitionTypes.Event, "test-terrain:enter_barrow", out _)!;
         barrowRunner.RunEvent(enterBarrow, DeterministicRandom.Shared);
-        Assert.Equal("ultima-vale:barrow", barrowRunner.State.Area.QualifiedId);
+        Assert.Equal("test-terrain:barrow", barrowRunner.State.Area.QualifiedId);
         Assert.Equal((1, 0), (barrowRunner.State.X, barrowRunner.State.Y));
         Assert.Equal(Facing.South, barrowRunner.State.Facing);
 
@@ -357,7 +357,7 @@ public sealed class GridTopologyTests
         Assert.Equal((1, 1), (barrowRunner.State.X, barrowRunner.State.Y));
         Assert.NotNull(barrowRunner.State.PendingCombat);
         Assert.NotNull(barrowRunner.State.PendingCombat!.AreaOrigin);
-        Assert.Equal("ultima-vale:barrow", barrowRunner.State.PendingCombat.AreaOrigin!.Value.AreaId);
+        Assert.Equal("test-terrain:barrow", barrowRunner.State.PendingCombat.AreaOrigin!.Value.AreaId);
 
         ProjectedBattlefield? projected = barrowRunner.Fights.ProjectedBattlefieldFor(barrowRunner.State.PendingCombat);
         Assert.NotNull(projected);

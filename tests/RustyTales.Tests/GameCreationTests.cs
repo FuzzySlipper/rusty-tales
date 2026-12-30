@@ -180,7 +180,7 @@ public sealed class GameCreationTests
         {
             GameSession classic = OpenSession(classicScratch, engine,
                 Path.Combine(Rules.RepositoryRoot, "modules", "classic"),
-                Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"));
+                Path.Combine(Rules.FixturesRoot, "test-crypt"));
             JsonObject classicProjection = SessionProjection.Build(classic);
 
             JsonObject campaign = classicProjection["campaigns"]![0]!.AsObject();
@@ -213,7 +213,7 @@ public sealed class GameCreationTests
     private static string ThreeActionCampaign(TempModules scratch)
     {
         string campaign = scratch.Module("three-action-creation-trial", "campaign",
-            requires: $"{TempModules.Require("three-action", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}",
+            requires: $"{TempModules.Require("three-action", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}",
             directory: "three-action-creation-trial");
         scratch.Write("three-action-creation-trial/campaign.json", """
             {
@@ -246,7 +246,7 @@ public sealed class GameCreationTests
     private static GameSession OpenSession(TempModules scratch, IEngineContext engine, string ruleset, string campaign)
     {
         string rules = EngineContentTests.Pack(ruleset, scratch);
-        string art = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), scratch);
+        string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
         string campaignBundle = Path.Combine(scratch.Root, Path.GetFileName(campaign) + ".rpak");
         (int code, string output) = CampaignTests.Run(scratch, "module", "pack", campaign, "--modules", scratch.Root, "--output", campaignBundle);
         Assert.True(code == 0, output);
@@ -263,7 +263,7 @@ public sealed class GameCreationTests
     private static string FifthCampaign(TempModules scratch)
     {
         string campaign = scratch.Module("fifth-creation-trial", "campaign",
-            requires: $"{TempModules.Require("fifth-srd", "^0.1.0")}, {TempModules.Require("placeholder-art", "^0.1.0")}",
+            requires: $"{TempModules.Require("fifth-srd", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}",
             directory: "fifth-creation-trial");
         scratch.Write("fifth-creation-trial/campaign.json", """
             {

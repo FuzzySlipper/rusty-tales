@@ -80,7 +80,7 @@ public sealed class RestTests
         using TempModules modules = new();
         string campaign = FifthCampaign(modules);
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, repositoryModules]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = FifthParty(modules, campaign, set, repositoryModules);
         Definition dead = set.Rules!.Find(DefinitionTypes.Condition, "dead", out _)!;
@@ -246,7 +246,7 @@ public sealed class RestTests
 
     private static string FifthCampaign(TempModules modules)
     {
-        string campaign = modules.Module("camp", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string campaign = modules.Module("camp", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("camp/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("camp/campaign.json", """{ "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "choice" }""");
         modules.Write("camp/choice.json", """{ "type": "event", "id": "choice", "kind": "menu", "text": "Choose care.", "options": [{ "label": "Rest", "next": "rest" }, { "label": "Temple", "next": "temple" }] }""");
@@ -264,7 +264,7 @@ public sealed class RestTests
         {
             string file = name.ToLowerInvariant() + ".json";
             (int code, string output) = CampaignTests.Run(scratch, "character", "new", "--module", campaign,
-                "--modules", repositoryModules, "--class", "fighter", "--race", "human",
+                "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human",
                 "--name", name, "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10",
                 "--feature", "soldier,tough,defense", "--seed", "1", "--out", file);
             Assert.True(code == 0, output);

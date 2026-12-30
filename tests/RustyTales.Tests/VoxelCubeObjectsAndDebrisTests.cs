@@ -60,7 +60,7 @@ public sealed class VoxelCubeObjectsAndDebrisTests
     public void CubeObjectAssetAndPlacementValidation_ReportsExactDiagnostics()
     {
         using TempModules modules = new();
-        string dir = modules.Module("co-bad", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("co-bad", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(dir, "crate.cubeobject"), CrateCubeObject);
         File.WriteAllText(Path.Combine(dir, "bad.txt"), CrateCubeObject);
@@ -90,7 +90,7 @@ public sealed class VoxelCubeObjectsAndDebrisTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "asset.cube_object" && d.Message.Contains(".cubeobject", StringComparison.Ordinal));
         Assert.Contains(set.Diagnostics, d => d.JsonPath?.EndsWith("voxels.objects[0]", StringComparison.Ordinal) == true && d.Message.Contains("not both", StringComparison.Ordinal));
@@ -109,11 +109,11 @@ public sealed class VoxelCubeObjectsAndDebrisTests
         string campDir = scratch.Module(
             "cube-test",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         scratch.Write("cube-test/module.json", """
             {
               "format": 1, "id": "cube-test", "kind": "campaign", "version": "0.1.0", "title": "Cube Test",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "provenance": "Test.",
               "scripts": { "files": ["scripts/main.ts"] }
             }
@@ -197,13 +197,13 @@ public sealed class VoxelCubeObjectsAndDebrisTests
             """);
 
         string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -282,7 +282,7 @@ public sealed class VoxelCubeObjectsAndDebrisTests
         string campDir = scratch.Module(
             "cube-fall",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "wall.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
         File.WriteAllText(Path.Combine(campDir, "crate.cubeobject"), CrateCubeObject);
 
@@ -320,7 +320,7 @@ public sealed class VoxelCubeObjectsAndDebrisTests
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -425,12 +425,12 @@ public sealed class VoxelCubeObjectsAndDebrisTests
         string campDir = scratch.Module(
             "cube-dmg",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         scratch.Write("cube-dmg/module.json", """
             {
               "format": 1, "id": "cube-dmg", "kind": "campaign", "version": "0.1.0", "title": "Cube Damage",
               "provenance": "Test fixture.",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "scripts": { "files": ["scripts/main.ts"] }
             }
             """);
@@ -505,13 +505,13 @@ public sealed class VoxelCubeObjectsAndDebrisTests
             """);
 
         string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 

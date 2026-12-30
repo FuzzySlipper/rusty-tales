@@ -41,6 +41,7 @@ internal static class CliTranscript
     {
         return text
             .Replace(workingDirectory + Path.DirectorySeparatorChar, "", StringComparison.Ordinal)
-            .Replace(Rules.RepositoryRoot + Path.DirectorySeparatorChar, "", StringComparison.Ordinal);
+            .Replace(Rules.RepositoryRoot + Path.DirectorySeparatorChar, "", StringComparison.Ordinal)
+            .Replace(Rules.TalesShortsRoot + Path.DirectorySeparatorChar, "", StringComparison.Ordinal);
     }
 }

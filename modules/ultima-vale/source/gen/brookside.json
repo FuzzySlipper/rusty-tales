@@ -1,7 +1,0 @@
-{
-  "generator": "ultima-vale:brookside",
-  "seed": 6,
-  "instance": "main",
-  "params": {},
-  "out": "areas/brookside.json"
-}

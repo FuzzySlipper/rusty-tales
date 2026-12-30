@@ -20,8 +20,8 @@ public sealed class SessionRecorderTests
     public void LiveSessionRecordingExportsDeterministicReplayScriptThatPassesTalesPlay()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         string sessionsDir = Path.Combine(scratch.Root, "sessions");
@@ -44,7 +44,7 @@ public sealed class SessionRecorderTests
                 session.Recorder.LogDirectory = sessionsDir;
                 TalesDebugModule debug = new(session, engine, () => { });
 
-                Assert.True(debug.Start("sample-crypt", "7").Succeeded);
+                Assert.True(debug.Start("test-crypt", "7").Succeeded);
                 Assert.True(session.Recorder.Active);
                 Assert.NotNull(session.Recorder.LogPath);
                 Assert.True(File.Exists(session.Recorder.LogPath));
@@ -130,7 +130,7 @@ public sealed class SessionRecorderTests
             using JsonDocument listDoc = JsonDocument.Parse(listOut.ToString());
             Assert.True(listDoc.RootElement.GetProperty("ok").GetBoolean());
             JsonElement item = Assert.Single(listDoc.RootElement.GetProperty("sessions").EnumerateArray());
-            Assert.Equal("sample-crypt", item.GetProperty("campaignId").GetString());
+            Assert.Equal("test-crypt", item.GetProperty("campaignId").GetString());
             Assert.Equal("7", item.GetProperty("seed").GetString());
             Assert.Equal(1, item.GetProperty("refusals").GetInt32());
         }
@@ -163,7 +163,7 @@ public sealed class SessionRecorderTests
         int playCode = TalesCli.Run(
             [
                 "play",
-                "--campaign", Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"),
+                "--campaign", Path.Combine(Rules.FixturesRoot, "test-crypt"),
                 "--party", string.Join(',', partyFiles),
                 "--seed", "7",
                 "--combat-control", "manual",
@@ -210,8 +210,8 @@ public sealed class SessionRecorderTests
     public void BranchFilteringSeparatesReloadedAttemptsAndIncludeRefusedFlag()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         string sessionsDir = Path.Combine(scratch.Root, "sessions");
@@ -226,7 +226,7 @@ public sealed class SessionRecorderTests
                 session.Recorder.LogDirectory = sessionsDir;
                 TalesDebugModule debug = new(session, engine, () => { });
 
-                Assert.True(debug.Start("sample-crypt", "2").Succeeded);
+                Assert.True(debug.Start("test-crypt", "2").Succeeded);
                 logPath = session.Recorder.LogPath;
 
                 // Branch 0: one accepted command + one refused command.
@@ -292,8 +292,8 @@ public sealed class SessionRecorderTests
     public void SessionRecorderCapturesHostedChatAndSettledMenuVotesCleanly()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -303,7 +303,7 @@ public sealed class SessionRecorderTests
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
 
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             Assert.True(debug.SeatJoin("sherpa", "2").Succeeded);
 
             // Chat is recorded in JSONL history with empty scriptLines (so replay skips prose).
@@ -361,7 +361,7 @@ public sealed class SessionRecorderTests
         Assert.Equal("ended", ReplayCommand.DetectMilestone(sCombat2, sEnd));
 
         // InferWorkspaceRoot resolves <workspace>/modules/<campaign> -> <workspace>
-        string sampleCampaign = Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt");
+        string sampleCampaign = Path.Combine(Rules.RepositoryRoot, "modules", "classic");
         Assert.Equal(Path.GetFullPath(Rules.RepositoryRoot), ReplayCommand.InferWorkspaceRoot(sampleCampaign));
         Assert.Null(ReplayCommand.InferWorkspaceRoot(Rules.RepositoryRoot));
 

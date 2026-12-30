@@ -17,8 +17,8 @@ public sealed class GuestViewTests
     public void AGuestMirrorsTheHostThroughCreationPlayALiveFightAndItsEnd()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         List<string> script = File.ReadAllLines(CampaignTests.Script("crypt.script"))
             .Select(line => line.Split('#')[0].Trim())
@@ -100,8 +100,8 @@ public sealed class GuestViewTests
     public void AGuestRefusesAViewWhoseRulesetDiffersAndASaveWithoutItsCampaignIsRefused()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         // The guest has the same campaign and art, but a classic 0.1.0 with other content.
@@ -149,7 +149,7 @@ public sealed class GuestViewTests
             without.Refresh();
             Run(without, engine, """{ "action": "load", "slot": "guest-view-no-campaign" }""");
             Assert.Null(without.Runner);
-            Assert.Contains("sample-crypt 0.1.0, which the product doesn't have", without.LastRefusal, StringComparison.Ordinal);
+            Assert.Contains("test-crypt 0.1.0, which the product doesn't have", without.LastRefusal, StringComparison.Ordinal);
         });
     }
 

@@ -109,7 +109,7 @@ public sealed class IconographyAndFontsTests
 
         // Copy a real crisp icon painting to satisfy the scaffolded example_spell entry
         File.Copy(
-            Path.Combine(RepoRoot, "modules", "wizardry-art", "icons", "spell_firebolt.png"),
+            Path.Combine(Rules.FixturesRoot, "test-rig-art", "icons", "spell_firebolt.png"),
             Path.Combine(dir, "source", "icons", "paintings", "example_spell.png"),
             overwrite: true);
 
@@ -130,31 +130,30 @@ public sealed class IconographyAndFontsTests
     [Fact]
     public void Contrasting_Modules_Load_Custom_Fonts_And_Project_Icons_Through_Engine_UiFonts()
     {
-        string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve", "jrpg-rules", "jrpg-art", "crystal-keep" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve", "jrpg-rules", "test-keep" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
 
         // Graph exposes custom fonts & reticles on both contrasting skins
-        ModuleSet wizSet = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
+        ModuleSet wizSet = ModuleLoader.Load(Rules.TestModulePath("test-delve"), Rules.TestSearchPaths);
         ModuleGraph wizGraph = ModuleGraphBuilder.Build(wizSet);
         GraphSkin grimoire = Assert.Single(wizGraph.Skins, s => s.LocalId == "grimoire");
-        Assert.Equal("wizardry-art:grimoire_heading_font", grimoire.HeadingFont);
-        Assert.Equal("wizardry-art:grimoire_body_font", grimoire.BodyFont);
-        Assert.Equal("wizardry-art:reticle_grimoire", grimoire.ReticleAsset);
+        Assert.Equal("test-rig-art:grimoire_heading_font", grimoire.HeadingFont);
+        Assert.Equal("test-rig-art:grimoire_body_font", grimoire.BodyFont);
+        Assert.Equal("test-rig-art:reticle_grimoire", grimoire.ReticleAsset);
 
-        ModuleSet jrpgSet = ModuleLoader.Load(Path.Combine(modulesRoot, "crystal-keep"), [modulesRoot]);
+        ModuleSet jrpgSet = ModuleLoader.Load(Rules.TestModulePath("test-keep"), Rules.TestSearchPaths);
         ModuleGraph jrpgGraph = ModuleGraphBuilder.Build(jrpgSet);
         GraphSkin crystal = Assert.Single(jrpgGraph.Skins, s => s.LocalId == "crystal");
-        Assert.Equal("jrpg-art:crystal_heading_font", crystal.HeadingFont);
-        Assert.Equal("jrpg-art:crystal_body_font", crystal.BodyFont);
-        Assert.Equal("jrpg-art:reticle_crystal", crystal.ReticleAsset);
+        Assert.Equal("test-rig-art:crystal_heading_font", crystal.HeadingFont);
+        Assert.Equal("test-rig-art:crystal_body_font", crystal.BodyFont);
+        Assert.Equal("test-rig-art:reticle_crystal", crystal.ReticleAsset);
 
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
         {
@@ -171,8 +170,8 @@ public sealed class IconographyAndFontsTests
             using UiImages uiImages = new(engine, library);
             using UiFonts uiFonts = new(engine, library);
 
-            // 1. Wizardry Delve (Gothic Grimoire fonts, reticle, spell/action/condition icons)
-            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            // 1. Test Delve (Gothic Grimoire fonts, reticle, spell/action/condition icons)
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "42" }));
             Run(session, engine, """{ "action": "begin" }""");
             session.TriggerEvent(engine, session.Set!.Rules!.Find(DefinitionTypes.Event, "boss_fight", out _)!);
@@ -202,9 +201,9 @@ public sealed class IconographyAndFontsTests
             Assert.NotEmpty(condIcons);
             Assert.NotNull(condIcons[0]!["iconPicture"]?["url"]);
 
-            // 2. Crystal Keep (Space Grotesk fonts, crystal reticle, JRPG spell/action icons)
+            // 2. Test Keep (contrasting fonts, crystal reticle, JRPG action icons)
             session.Quit();
-            CampaignChoice keep = Assert.Single(session.Campaigns, c => c.Id == "crystal-keep");
+            CampaignChoice keep = Assert.Single(session.Campaigns, c => c.Id == "test-keep");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = keep.Bundle, seed = "42" }));
             Run(session, engine, """{ "action": "begin" }""");
             session.TriggerEvent(engine, session.Set!.Rules!.Find(DefinitionTypes.Event, "slime_fight", out _)!);

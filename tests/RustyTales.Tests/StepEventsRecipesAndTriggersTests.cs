@@ -867,7 +867,7 @@ public sealed class StepEventsRecipesAndTriggersTests
               "title": "Classic Alchemy & Triggers",
               "requires": [
                 { "id": "classic", "version": ">=0.1.0" },
-                { "id": "placeholder-art", "version": ">=0.1.0" }
+                { "id": "test-art", "version": ">=0.1.0" }
               ],
               "provenance": "Original test fixture over first-party classic ruleset."
             }
@@ -915,7 +915,7 @@ public sealed class StepEventsRecipesAndTriggersTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];

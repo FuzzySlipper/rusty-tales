@@ -45,7 +45,7 @@ public sealed class FlowSoundTests
         string dir = scratch.Manifest("mill", $$"""
             {
               "format": 1, "id": "mill", "kind": "{{kind}}", "version": "0.1.0", "title": "Mill", "provenance": "Test.",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "scripts": { "files": ["scripts/main.ts"] }
             }
             """);
@@ -73,7 +73,7 @@ public sealed class FlowSoundTests
         return dir;
     }
 
-    private static ModuleSet Load(string dir) => ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+    private static ModuleSet Load(string dir) => ModuleLoader.Load(dir, Rules.TestSearchPaths);
 
     private static CampaignRunner Start(ModuleSet set)
     {
@@ -115,7 +115,7 @@ public sealed class FlowSoundTests
         string tower = scratch.Manifest("tower", """
             {
               "format": 1, "id": "tower", "kind": "campaign", "version": "0.1.0", "title": "Tower", "provenance": "Test.",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }, { "id": "mill", "version": "^0.1.0" }], "scripts": { "files": ["scripts/main.ts"] }
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }, { "id": "mill", "version": "^0.1.0" }], "scripts": { "files": ["scripts/main.ts"] }
             }
             """);
         File.WriteAllBytes(Path.Combine(tower, "quiet.wav"), TestFiles.QuietWav());
@@ -139,7 +139,7 @@ public sealed class FlowSoundTests
             """;
         scratch.Write("tower/scripts/main.ts", script);
         scratch.Write("tower/scripts/out/main.js", script);
-        ModuleSet set = ModuleLoader.Load(tower, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(tower, [scratch.Root, .. Rules.TestSearchPaths]);
         CampaignRunner runner = Start(set);
         RuleSet rules = set.Rules!;
 
@@ -196,7 +196,7 @@ public sealed class FlowSoundTests
         (int Code, string Said) Validate()
         {
             using StringWriter output = new();
-            int result = TalesCli.Run(["module", "validate", dir, "--json", "--modules", Path.Combine(Rules.RepositoryRoot, "modules")], output, scratch.Root, TalesDomains.Default);
+            int result = TalesCli.Run(["module", "validate", dir, "--json", "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot], output, scratch.Root, TalesDomains.Default);
             return (result, output.ToString());
         }
 
@@ -224,7 +224,7 @@ public sealed class FlowSoundTests
     {
         using TempModules scratch = new();
         string dir = Write(scratch);
-        List<string> containers = [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
+        List<string> containers = [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.FixturesRoot, "test-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {

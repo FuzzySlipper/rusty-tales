@@ -18,18 +18,18 @@ public sealed class WorkspaceModulesTests
     {
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
-        List<string> installed = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(repository, id), scratch))
+        List<string> installed = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         // A workspace authoring its own copy of the sample campaign.
         string workspace = Path.Combine(scratch.Root, "workspace");
-        string campaign = Path.Combine(workspace, "modules", "sample-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), campaign);
+        string campaign = Path.Combine(workspace, "modules", "test-crypt");
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), campaign);
         File.WriteAllText(Path.Combine(workspace, "tales.json"), $$"""
             {
-              "modules": [{{System.Text.Json.JsonSerializer.Serialize(repository)}}],
-              "authoring": { "modules": ["modules/sample-crypt"], "staging": ".tales/staged", "exports": "exports" }
+              "modules": [{{System.Text.Json.JsonSerializer.Serialize(repository)}}, {{System.Text.Json.JsonSerializer.Serialize(Rules.FixturesRoot)}}],
+              "authoring": { "modules": ["modules/test-crypt"], "staging": ".tales/staged", "exports": "exports" }
             }
             """);
         Retitle(campaign, "The Edited Crypt");
@@ -54,7 +54,7 @@ public sealed class WorkspaceModulesTests
             Assert.True(library.Load(edited.Bundle, []).IsValid);
 
             // Refresh without an edit keeps the packed container; an edit repacks it.
-            string packed = Path.Combine(workspace, ".tales", "game", "sample-crypt-0.1.0.rpak");
+            string packed = Path.Combine(workspace, ".tales", "game", "test-crypt-0.1.0.rpak");
             DateTime written = File.GetLastWriteTimeUtc(packed);
             Assert.Equal("The Edited Crypt", Assert.Single(library.Campaigns(problems)).Title);
             Assert.Equal(written, File.GetLastWriteTimeUtc(packed));
@@ -70,20 +70,20 @@ public sealed class WorkspaceModulesTests
     {
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
-        List<string> installed = new[] { "classic", "placeholder-art" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(repository, id), scratch))
+        List<string> installed = new[] { "classic", "test-art" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         string workspace = Path.Combine(scratch.Root, "workspace");
         string campA = Path.Combine(workspace, "modules", "camp-a");
         string campB = Path.Combine(workspace, "modules", "camp-b");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), campA);
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), campB);
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), campA);
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), campB);
         ReIdAndTitle(campA, "camp-a", "Campaign Alpha");
         ReIdAndTitle(campB, "camp-b", "Campaign Beta");
         File.WriteAllText(Path.Combine(workspace, "tales.json"), $$"""
             {
-              "modules": [{{System.Text.Json.JsonSerializer.Serialize(repository)}}],
+              "modules": [{{System.Text.Json.JsonSerializer.Serialize(repository)}}, {{System.Text.Json.JsonSerializer.Serialize(Rules.FixturesRoot)}}],
               "authoring": {
                 "modules": ["modules/camp-a", "modules/camp-b"],
                 "staging": ".tales/staged",
@@ -196,7 +196,7 @@ public sealed class WorkspaceModulesTests
         CopyDirectory(Path.Combine(repository, "classic"), newer);
         SetVersion(newer, "0.2.0");
         string later = Path.Combine(scratch.Root, "src", "later-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), later);
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), later);
         ReIdAndTitle(later, "later-crypt", "The Later Crypt");
         JsonNode laterManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(later, "module.json")))!;
         laterManifest["requires"]![0]!["version"] = "^0.2.0";
@@ -208,18 +208,18 @@ public sealed class WorkspaceModulesTests
         List<string> installed =
         [
             EngineContentTests.Pack(newer, scratch, Path.Combine(scratch.Root, "library", "classic-0.2.0.rpak")),
-            EngineContentTests.Pack(Path.Combine(repository, "placeholder-art"), scratch, Path.Combine(scratch.Root, "art", "placeholder-art-0.1.0.rpak")),
-            PackWith(later, scratch, Path.Combine(scratch.Root, "library", "later-crypt-0.1.0.rpak"), Path.Combine(scratch.Root, "src"), repository),
+            EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch, Path.Combine(scratch.Root, "art", "test-art-0.1.0.rpak")),
+            PackWith(later, scratch, Path.Combine(scratch.Root, "library", "later-crypt-0.1.0.rpak"), Path.Combine(scratch.Root, "src"), repository, Rules.FixturesRoot),
         ];
 
         string workspace = Path.Combine(scratch.Root, "workspace");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), Path.Combine(workspace, "modules", "sample-crypt"));
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), Path.Combine(workspace, "modules", "test-crypt"));
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
         EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(workspace, "deps", "classic-0.1.0.rpak"));
         File.WriteAllText(Path.Combine(workspace, "tales.json"), """
             {
               "modules": ["modules", "deps", "../art"],
-              "authoring": { "modules": ["modules/sample-crypt"], "staging": ".tales/staged", "exports": "exports" }
+              "authoring": { "modules": ["modules/test-crypt"], "staging": ".tales/staged", "exports": "exports" }
             }
             """);
 
@@ -240,9 +240,9 @@ public sealed class WorkspaceModulesTests
 
             List<string> problems = [];
             IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
-            Assert.Equal(5, opened); // classic 0.2.0, later-crypt, placeholder-art once, classic 0.1.0, sample-crypt
+            Assert.Equal(5, opened); // classic 0.2.0, later-crypt, test-art once, classic 0.1.0, test-crypt
             Assert.True(problems.Count == 0, string.Join("\n", problems));
-            foreach ((string title, string classic) in new[] { ("The Sample Crypt", "0.1.0"), ("The Later Crypt", "0.2.0") })
+            foreach ((string title, string classic) in new[] { ("The Test Crypt", "0.1.0"), ("The Later Crypt", "0.2.0") })
             {
                 CampaignChoice choice = Assert.Single(campaigns, campaign => campaign.Title == title);
                 ModuleSet set = library.Load(choice.Bundle, []);
@@ -255,18 +255,18 @@ public sealed class WorkspaceModulesTests
     [Fact]
     public void AWebExportCopiesThePageAndListsTheModulesThePageDoesNotCarry()
     {
-        // #11922: sample-crypt is authored, classic 0.1.1 is a packed dependency in deps/, and
-        // placeholder-art is built into the page as it is in the repository, so the export carries only the first two.
+        // #11922: test-crypt is authored, classic 0.1.1 is a packed dependency in deps/, and
+        // test-art is built into the page as it is in the repository, so the export carries only the first two.
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), Path.Combine(workspace, "modules", "sample-crypt"));
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), Path.Combine(workspace, "modules", "test-crypt"));
         string classic = Path.Combine(scratch.Root, "src", "classic");
         CopyDirectory(Path.Combine(repository, "classic"), classic);
         SetVersion(classic, "0.1.1");
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
         EngineContentTests.Pack(classic, scratch, Path.Combine(workspace, "deps", "classic-0.1.1.rpak"));
-        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps", repository);
+        WriteWorkspace(workspace, ["modules/test-crypt"], "modules", "deps", repository, Rules.FixturesRoot);
 
         // A stand-in for `rusty build --web`'s folder: its bootstrap, a file, and the product's built-in modules.
         string page = Path.Combine(scratch.Root, "page");
@@ -275,7 +275,7 @@ public sealed class WorkspaceModulesTests
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         string site = Path.Combine(scratch.Root, "site");
@@ -284,22 +284,22 @@ public sealed class WorkspaceModulesTests
         using (JsonDocument json = JsonDocument.Parse(printed))
         {
             JsonElement web = json.RootElement.GetProperty("web");
-            Assert.Equal(["sample-crypt-0.1.0.rpak", "classic-0.1.1.rpak"], web.GetProperty("containers").EnumerateArray().Select(item => item.GetString()));
-            Assert.Equal("sample-crypt", web.GetProperty("start").GetString());
+            Assert.Equal(["test-crypt-0.1.0.rpak", "classic-0.1.1.rpak"], web.GetProperty("containers").EnumerateArray().Select(item => item.GetString()));
+            Assert.Equal("test-crypt", web.GetProperty("start").GetString());
         }
 
         Assert.Equal("<!doctype html>", File.ReadAllText(Path.Combine(site, "index.html")));
         Assert.True(File.Exists(Path.Combine(site, "_framework", "dotnet.native.a.wasm")));
         Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps", "classic-0.1.1.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "classic-0.1.1.rpak")));
-        Assert.False(File.Exists(Path.Combine(site, "modules", "placeholder-art-0.1.0.rpak")));
+        Assert.False(File.Exists(Path.Combine(site, "modules", "test-art-0.1.0.rpak")));
         JsonNode bootstrap = JsonNode.Parse(File.ReadAllText(Path.Combine(site, "product-bootstrap.json")))!;
         Assert.Equal(
-            ["modules/sample-crypt-0.1.0.rpak", "modules/classic-0.1.1.rpak", "modules/workspace.json"],
+            ["modules/test-crypt-0.1.0.rpak", "modules/classic-0.1.1.rpak", "modules/workspace.json"],
             bootstrap["containers"]!.AsArray().Select(item => item!.GetValue<string>()));
         Assert.False(bootstrap["liveDebug"]!.GetValue<bool>());
         PageWorkspaceList list = PageWorkspace.Read(Path.Combine(site, "modules"))!;
-        Assert.Equal("sample-crypt", list.Start);
-        Assert.Equal(["sample-crypt-0.1.0.rpak"], list.Containers);
+        Assert.Equal("test-crypt", list.Start);
+        Assert.Equal(["test-crypt-0.1.0.rpak"], list.Containers);
         Assert.Equal(["classic-0.1.1.rpak"], list.Required);
 
         // A rebuilt page names its files anew: exporting again removes the earlier export's files and keeps the author's own.
@@ -483,36 +483,36 @@ public sealed class WorkspaceModulesTests
     [Fact]
     public void AWebExportCarriesADependencyWhoseFilesDifferFromThePagesCopyOfThatVersion()
     {
-        // #11922: placeholder-art 0.1.0 with a changed backdrop is the same version as the page's but not its files.
+        // #11922: test-art 0.1.0 with a changed backdrop is the same version as the page's but not its files.
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), Path.Combine(workspace, "modules", "sample-crypt"));
-        string art = Path.Combine(scratch.Root, "src", "placeholder-art");
-        CopyKept(Path.Combine(repository, "placeholder-art"), art);
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), Path.Combine(workspace, "modules", "test-crypt"));
+        string art = Path.Combine(scratch.Root, "src", "test-art");
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), art);
         string picture = Directory.EnumerateFiles(art, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal).First();
         File.AppendAllText(picture, "repainted");
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
         EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(workspace, "deps", "classic-0.1.0.rpak"));
-        EngineContentTests.Pack(art, scratch, Path.Combine(workspace, "deps", "placeholder-art-0.1.0.rpak"));
-        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps");
+        EngineContentTests.Pack(art, scratch, Path.Combine(workspace, "deps", "test-art-0.1.0.rpak"));
+        WriteWorkspace(workspace, ["modules/test-crypt"], "modules", "deps");
 
         string page = Path.Combine(scratch.Root, "page");
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         // The packed copy that differs goes into the site; classic, the page's own files, doesn't.
         string site = Path.Combine(scratch.Root, "site");
         (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
         Assert.True(code == 0, printed);
-        Assert.Equal(["placeholder-art-0.1.0.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required);
+        Assert.Equal(["test-art-0.1.0.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required);
 
         // A loose copy that differs can't go into a site: the export says how to pack it.
-        File.Delete(Path.Combine(workspace, "deps", "placeholder-art-0.1.0.rpak"));
-        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps", Path.Combine(scratch.Root, "src"));
+        File.Delete(Path.Combine(workspace, "deps", "test-art-0.1.0.rpak"));
+        WriteWorkspace(workspace, ["modules/test-crypt"], "modules", "deps", Path.Combine(scratch.Root, "src"));
         (code, printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
         Assert.Equal(TalesCli.Invalid, code);
         Assert.Contains("its files differ from the copy of that version the page carries built in", printed, StringComparison.Ordinal);
@@ -634,11 +634,11 @@ public sealed class WorkspaceModulesTests
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        string first = Path.Combine(workspace, "modules", "sample-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), first);
+        string first = Path.Combine(workspace, "modules", "test-crypt");
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), first);
         RequireClassic(first, "0.1.0");
         string second = Path.Combine(workspace, "modules", "later-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), second);
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), second);
         ReIdAndTitle(second, "later-crypt", "The Later Crypt");
         RequireClassic(second, "0.1.1");
         string classic = Path.Combine(scratch.Root, "src", "classic");
@@ -646,17 +646,17 @@ public sealed class WorkspaceModulesTests
         SetVersion(classic, "0.1.1");
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
         EngineContentTests.Pack(classic, scratch, Path.Combine(workspace, "deps", "classic-0.1.1.rpak"));
-        WriteWorkspace(workspace, ["modules/sample-crypt", "modules/later-crypt"], "modules", "deps", repository);
+        WriteWorkspace(workspace, ["modules/test-crypt", "modules/later-crypt"], "modules", "deps", repository, Rules.FixturesRoot);
 
         string page = Path.Combine(scratch.Root, "page");
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         string site = Path.Combine(scratch.Root, "site");
-        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--start", "sample-crypt");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--start", "test-crypt");
         Assert.True(code == 0, printed);
         string installed = Path.Combine(site, "modules");
         Assert.Equal(["classic-0.1.1.rpak"], PageWorkspace.Read(installed)!.Required);
@@ -666,7 +666,7 @@ public sealed class WorkspaceModulesTests
         List<string> builtIn =
         [
             EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(scratch.Root, "builtin", "classic-0.1.0.rpak")),
-            EngineContentTests.Pack(Path.Combine(repository, "placeholder-art"), scratch, Path.Combine(scratch.Root, "builtin", "placeholder-art-0.1.0.rpak")),
+            EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch, Path.Combine(scratch.Root, "builtin", "test-art-0.1.0.rpak")),
         ];
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -680,7 +680,7 @@ public sealed class WorkspaceModulesTests
             List<string> problems = [];
             IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
             Assert.True(problems.Count == 0, string.Join("\n", problems));
-            foreach ((string title, string version) in new[] { ("The Sample Crypt", "0.1.0"), ("The Later Crypt", "0.1.1") })
+            foreach ((string title, string version) in new[] { ("The Test Crypt", "0.1.0"), ("The Later Crypt", "0.1.1") })
             {
                 ModuleSet set = library.Load(Assert.Single(campaigns, campaign => campaign.Title == title).Bundle, []);
                 Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(diagnostic => diagnostic.Message)));
@@ -692,33 +692,33 @@ public sealed class WorkspaceModulesTests
     [Fact]
     public void AWebExportRefusesACampaignTheBrowserWouldLoadWithANewerBuiltInVersion()
     {
-        // #11922: sample-crypt allows classic >=0.0.9 <0.2.0 and was checked with the packed 0.0.9, but the
+        // #11922: test-crypt allows classic >=0.0.9 <0.2.0 and was checked with the packed 0.0.9, but the
         // page carries 0.1.0, which the browser would pick instead: the export says so rather than writing a page that may not open.
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        string crypt = Path.Combine(workspace, "modules", "sample-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), crypt);
+        string crypt = Path.Combine(workspace, "modules", "test-crypt");
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), crypt);
         RequireClassic(crypt, ">=0.0.9 <0.2.0");
         string classic = Path.Combine(scratch.Root, "src", "classic");
         CopyDirectory(Path.Combine(repository, "classic"), classic);
         SetVersion(classic, "0.0.9");
         Directory.CreateDirectory(Path.Combine(workspace, "deps"));
         EngineContentTests.Pack(classic, scratch, Path.Combine(workspace, "deps", "classic-0.0.9.rpak"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(scratch.Root, "art", "placeholder-art"));
-        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps", Path.Combine(scratch.Root, "art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(scratch.Root, "art", "test-art"));
+        WriteWorkspace(workspace, ["modules/test-crypt"], "modules", "deps", Path.Combine(scratch.Root, "art"));
 
         string page = Path.Combine(scratch.Root, "page");
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         string site = Path.Combine(scratch.Root, "site");
         (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
         Assert.Equal(TalesCli.Invalid, code);
-        Assert.Contains("sample-crypt was checked with classic 0.0.9, but in the browser it would load classic 0.1.0", printed, StringComparison.Ordinal);
+        Assert.Contains("test-crypt was checked with classic 0.0.9, but in the browser it would load classic 0.1.0", printed, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(site, "index.html")));
 
         // Required exactly, it goes beside the page's 0.1.0 and the export writes the page.
@@ -731,47 +731,47 @@ public sealed class WorkspaceModulesTests
     [Fact]
     public void AWebExportNamesEachContainerByItsModuleSoTwoAlikeNamedFilesStayTwo()
     {
-        // #11922: classic and placeholder-art 0.1.1 are both packed as module.rpak, in folders of their own.
+        // #11922: classic and test-art 0.1.1 are both packed as module.rpak, in folders of their own.
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        string crypt = Path.Combine(workspace, "modules", "sample-crypt");
-        CopyDirectory(Path.Combine(repository, "sample-crypt"), crypt);
+        string crypt = Path.Combine(workspace, "modules", "test-crypt");
+        CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), crypt);
         JsonNode manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(crypt, "module.json")))!;
         manifest["requires"]![0]!["version"] = "0.1.1";
         manifest["requires"]![1]!["version"] = "0.1.1";
         File.WriteAllText(Path.Combine(crypt, "module.json"), manifest.ToJsonString());
-        foreach ((string id, string folder) in new[] { ("classic", "deps-rules"), ("placeholder-art", "deps-art") })
+        foreach ((string id, string folder) in new[] { ("classic", "deps-rules"), ("test-art", "deps-art") })
         {
             string copy = Path.Combine(scratch.Root, "src", id);
-            CopyKept(Path.Combine(repository, id), copy);
+            CopyKept(Rules.TestModulePath(id), copy);
             SetVersion(copy, "0.1.1");
             Directory.CreateDirectory(Path.Combine(workspace, folder));
             EngineContentTests.Pack(copy, scratch, Path.Combine(workspace, folder, "module.rpak"));
         }
 
-        WriteWorkspace(workspace, ["modules/sample-crypt"], "modules", "deps-rules", "deps-art");
+        WriteWorkspace(workspace, ["modules/test-crypt"], "modules", "deps-rules", "deps-art");
         string page = Path.Combine(scratch.Root, "page");
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         string site = Path.Combine(scratch.Root, "site");
         (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page);
         Assert.True(code == 0, printed);
-        Assert.Equal(["classic-0.1.1.rpak", "placeholder-art-0.1.1.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required.Order(StringComparer.Ordinal));
+        Assert.Equal(["classic-0.1.1.rpak", "test-art-0.1.1.rpak"], PageWorkspace.Read(Path.Combine(site, "modules"))!.Required.Order(StringComparer.Ordinal));
         Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-rules", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "classic-0.1.1.rpak")));
-        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "placeholder-art-0.1.1.rpak")));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(site, "modules", "test-art-0.1.1.rpak")));
         Assert.False(File.Exists(Path.Combine(site, "modules", "module.rpak")));
 
         // #11967: a playtest page packed from the workspace carries both too, and opens the campaign.
         string packed = Path.Combine(scratch.Root, "playtest", "workspace");
         (code, printed) = CampaignTests.Run(scratch, "workspace", "pack", workspace, "--out", packed);
         Assert.True(code == 0, printed);
-        Assert.Equal(["classic-0.1.1.rpak", "placeholder-art-0.1.1.rpak"], PageWorkspace.Read(packed)!.Required.Order(StringComparer.Ordinal));
-        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(packed, "placeholder-art-0.1.1.rpak")));
+        Assert.Equal(["classic-0.1.1.rpak", "test-art-0.1.1.rpak"], PageWorkspace.Read(packed)!.Required.Order(StringComparer.Ordinal));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(workspace, "deps-art", "module.rpak")), File.ReadAllBytes(Path.Combine(packed, "test-art-0.1.1.rpak")));
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
@@ -784,7 +784,7 @@ public sealed class WorkspaceModulesTests
             List<string> problems = [];
             IReadOnlyList<CampaignChoice> campaigns = library.Campaigns(problems);
             Assert.True(problems.Count == 0, string.Join("\n", problems));
-            ModuleSet set = library.Load(Assert.Single(campaigns, campaign => campaign.Title == "The Sample Crypt").Bundle, []);
+            ModuleSet set = library.Load(Assert.Single(campaigns, campaign => campaign.Title == "The Test Crypt").Bundle, []);
             Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(diagnostic => diagnostic.Message)));
         });
     }
@@ -792,41 +792,41 @@ public sealed class WorkspaceModulesTests
     [Fact]
     public void AWebExportRefusesCampaignsCheckedWithDifferentCopiesOfOneVersion()
     {
-        // #11922: campaign a is checked with the stock placeholder-art 0.1.0 (the page's own, so not carried) and
+        // #11922: campaign a is checked with the stock test-art 0.1.0 (the page's own, so not carried) and
         // campaign b with a repaint of 0.1.0, each from its own tales.json. The page can hold one copy: b's would replace a's.
         using TempModules scratch = new();
         string repository = Path.Combine(Rules.RepositoryRoot, "modules");
         string workspace = Path.Combine(scratch.Root, "workspace");
-        string repaint = Path.Combine(scratch.Root, "src", "placeholder-art");
-        CopyKept(Path.Combine(repository, "placeholder-art"), repaint);
+        string repaint = Path.Combine(scratch.Root, "src", "test-art");
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), repaint);
         File.AppendAllText(Directory.EnumerateFiles(repaint, "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal).First(), "repainted");
-        foreach ((string folder, string id, string art) in new[] { ("a", "sample-crypt", Path.Combine(repository, "placeholder-art")), ("b", "later-crypt", repaint) })
+        foreach ((string folder, string id, string art) in new[] { ("a", "test-crypt", Path.Combine(Rules.FixturesRoot, "test-art")), ("b", "later-crypt", repaint) })
         {
             string campaign = Path.Combine(workspace, folder, id);
-            CopyDirectory(Path.Combine(repository, "sample-crypt"), campaign);
-            if (id != "sample-crypt")
+            CopyDirectory(Path.Combine(Rules.FixturesRoot, "test-crypt"), campaign);
+            if (id != "test-crypt")
             {
                 ReIdAndTitle(campaign, id, "The Later Crypt");
             }
 
             Directory.CreateDirectory(Path.Combine(workspace, folder, "deps"));
             EngineContentTests.Pack(Path.Combine(repository, "classic"), scratch, Path.Combine(workspace, folder, "deps", "classic-0.1.0.rpak"));
-            EngineContentTests.Pack(art, scratch, Path.Combine(workspace, folder, "deps", "placeholder-art-0.1.0.rpak"));
+            EngineContentTests.Pack(art, scratch, Path.Combine(workspace, folder, "deps", "test-art-0.1.0.rpak"));
             scratch.Write(Path.Combine("workspace", folder, "tales.json"), """{ "modules": ["deps"] }""");
         }
 
-        WriteWorkspace(workspace, ["a/sample-crypt", "b/later-crypt"], "a", "b");
+        WriteWorkspace(workspace, ["a/test-crypt", "b/later-crypt"], "a", "b");
         string page = Path.Combine(scratch.Root, "page");
         WritePage(scratch, TalesVersion.EngineVersion);
         string product = Path.Combine(scratch.Root, "product");
         CopyKept(Path.Combine(repository, "classic"), Path.Combine(product, "content", "classic"));
-        CopyKept(Path.Combine(repository, "placeholder-art"), Path.Combine(product, "content", "placeholder-art"));
+        CopyKept(Path.Combine(Rules.FixturesRoot, "test-art"), Path.Combine(product, "content", "test-art"));
         Assert.Null(ContentPacker.Pack(product, Path.Combine(page, "product.rpak")));
 
         string site = Path.Combine(scratch.Root, "site");
-        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--start", "sample-crypt");
+        (int code, string printed) = CampaignTests.Run(scratch, "workspace", "export", workspace, "--web", site, "--page", page, "--start", "test-crypt");
         Assert.Equal(TalesCli.Invalid, code);
-        Assert.Contains("sample-crypt was checked with placeholder-art 0.1.0", printed, StringComparison.Ordinal);
+        Assert.Contains("test-crypt was checked with test-art 0.1.0", printed, StringComparison.Ordinal);
         Assert.Contains("would load another copy of that version", printed, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(site, "index.html")));
     }

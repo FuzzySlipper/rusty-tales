@@ -27,14 +27,33 @@ internal sealed class OptionalSiblingRepoFactAttribute : FactAttribute
 {
     public OptionalSiblingRepoFactAttribute(string siblingRepoName, string relativeMarker)
     {
+        Skip = OptionalSiblingRepoChecks.SkipReason(siblingRepoName, relativeMarker);
+    }
+}
+
+/// <summary>
+/// Custom xUnit <see cref="TheoryAttribute"/> counterpart to <see cref="OptionalSiblingRepoFactAttribute"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
+internal sealed class OptionalSiblingRepoTheoryAttribute : TheoryAttribute
+{
+    public OptionalSiblingRepoTheoryAttribute(string siblingRepoName, string relativeMarker)
+    {
+        Skip = OptionalSiblingRepoChecks.SkipReason(siblingRepoName, relativeMarker);
+    }
+}
+
+internal static class OptionalSiblingRepoChecks
+{
+    public static string? SkipReason(string siblingRepoName, string relativeMarker)
+    {
         string? repoRoot = FindRepoRoot();
         string markerPath = repoRoot is null
             ? string.Empty
             : Path.GetFullPath(Path.Combine(repoRoot, "..", siblingRepoName, relativeMarker));
-        if (string.IsNullOrEmpty(markerPath) || !File.Exists(markerPath))
-        {
-            Skip = $"Optional sibling integration input '../{siblingRepoName}/{relativeMarker}' is not present in this checkout.";
-        }
+        return string.IsNullOrEmpty(markerPath) || !File.Exists(markerPath)
+            ? $"Optional sibling integration input '../{siblingRepoName}/{relativeMarker}' is not present in this checkout."
+            : null;
     }
 
     private static string? FindRepoRoot()

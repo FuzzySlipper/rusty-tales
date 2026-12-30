@@ -1,0 +1,18 @@
+{
+  "type": "campaign",
+  "id": "tactical_expedition",
+  "name": "The Tactical Gallery",
+  "start": {
+    "area": "gallery",
+    "entry": "gate"
+  },
+  "party": {
+    "min": 1,
+    "max": 12
+  },
+  "intro": "intro",
+  "skin": "test-art:stone",
+  "import": {
+    "allow_higher_level": true
+  }
+}

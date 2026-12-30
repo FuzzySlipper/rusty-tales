@@ -24,7 +24,7 @@ public sealed class LockedDoorTests
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "doors": [{ "id": "gate", "at": [0, 0], "facing": "east" }], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } }""");
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
 
         Assert.Contains(set.Diagnostics, diagnostic => diagnostic.Rule == "area.door" && diagnostic.Message.Contains("locked door needs", StringComparison.Ordinal));
     }
@@ -33,7 +33,7 @@ public sealed class LockedDoorTests
     public void KeyChecksAndEventsOpenDoorsAndPersist()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("tale/key.json", """{ "type": "item", "id": "key", "name": "Iron key", "kind": "key", "currency": "classic:gold", "cost": 1, "weight": 0 }""");
         modules.Write("tale/pick_lock.json", """{ "type": "check", "id": "pick_lock", "name": "Pick lock", "roll": "20", "target": "1", "succeeds": "at-least" }""");
         modules.Write("tale/force_door.json", """{ "type": "check", "id": "force_door", "name": "Force door", "roll": "20", "target": "1", "succeeds": "at-least" }""");
@@ -52,7 +52,7 @@ public sealed class LockedDoorTests
             }
             """);
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
 
         using TempModules scratch = new();
@@ -99,11 +99,11 @@ public sealed class LockedDoorTests
     public void DoorCheckFailuresNameTheCheckDefinition()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("tale/pick_lock.json", """{ "type": "check", "id": "pick_lock", "name": "Pick lock", "roll": "1", "bonus": "1 / (self.str - self.str)", "target": "1", "succeeds": "at-least" }""");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|  D  |", "+--+--+"], "doors": [{ "id": "gate", "at": [0, 0], "facing": "east", "pick": "pick_lock" }], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
 
         using TempModules scratch = new();
@@ -208,7 +208,7 @@ public sealed class LockedDoorTests
 
     private static (ModuleSet Set, Character Party) LoadEventDoorParty(TempModules modules, string campaign)
     {
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         using TempModules scratch = new();
         CampaignTests.WriteParty(scratch, Rules.ClassicPath);

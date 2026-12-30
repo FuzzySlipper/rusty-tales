@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "tactics-art",
+  "kind": "assets",
+  "version": "0.1.0",
+  "title": "Tactics Art (test fixture)",
+  "requires": [],
+  "provenance": "Minimal synthetic assets module for tactics test fixtures."
+}

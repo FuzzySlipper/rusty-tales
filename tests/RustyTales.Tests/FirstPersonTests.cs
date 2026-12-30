@@ -141,8 +141,8 @@ public sealed class FirstPersonTests
     public void TheViewBuildsThroughTheEngine()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>

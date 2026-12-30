@@ -66,8 +66,8 @@ public sealed class ConsoleParityTests
     public void CoreSupportsEquipUnequipMoveDiscardAndUseWithGridCoordsAndMemberAliases()
     {
         ModuleSet set = ModuleLoader.Load(
-            Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"),
-            [Path.Combine(Rules.RepositoryRoot, "modules")]);
+            Path.Combine(Rules.FixturesRoot, "test-crypt"),
+            Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics));
         RuleSet rules = set.Rules!;
 
@@ -186,8 +186,8 @@ public sealed class ConsoleParityTests
     public void HostedPartyTableHonoursMemberAliasesForCharacterCommands()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -196,7 +196,7 @@ public sealed class ConsoleParityTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             PartyTable table = new();
             table.Join(PartyTable.HostMember, "host-key", "Host");
@@ -219,8 +219,8 @@ public sealed class ConsoleParityTests
     public void UnifiedConsoleDrivesInventorySaveLoadAndFullLiveCombatByText()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -229,7 +229,7 @@ public sealed class ConsoleParityTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             static void Console(GameSession s, IEngineContext e, string cmd)
             {
@@ -290,8 +290,8 @@ public sealed class ConsoleParityTests
     public void LivePlaytestFindingsAreFixedCompactSummaryInlineLogInvSummaryAndMultiWordTargets()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -300,7 +300,7 @@ public sealed class ConsoleParityTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             // `inv` reports a concrete text summary of worn items & pack contents, not silent output.
             DebugCommandResult inv = debug.Play("inv party1");
@@ -360,8 +360,8 @@ public sealed class ConsoleParityTests
     public void PlaytestFeedbackFixesCoverSummaryComboInspectDirectionsAndWalkMovePriority()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -370,7 +370,7 @@ public sealed class ConsoleParityTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             // `observe summary,commands` combines the compact summary with extra explicit sections.
             DebugCommandResult combo = debug.Observe("summary,commands");
@@ -442,8 +442,8 @@ public sealed class ConsoleParityTests
     public void ErgonomicSweepCoversMoveDirectionsCoordHintCombatEndTurnCastActorAndCompactFight()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -452,7 +452,7 @@ public sealed class ConsoleParityTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             // Exploration `move <direction>` executes that step directly instead of failing.
             DebugCommandResult moveDir = debug.Play("move right");

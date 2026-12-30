@@ -53,7 +53,7 @@ public sealed class ImpactSoundTests
         string dir = scratch.Manifest("yard", """
             {
               "format": 1, "id": "yard", "kind": "campaign", "version": "0.1.0", "title": "Yard", "provenance": "Test.",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "scripts": { "files": ["scripts/main.ts"] }
             }
             """);
@@ -92,7 +92,7 @@ public sealed class ImpactSoundTests
         return dir;
     }
 
-    private static ModuleSet Load(string dir) => ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+    private static ModuleSet Load(string dir) => ModuleLoader.Load(dir, Rules.TestSearchPaths);
 
     private static CampaignRunner Start(ModuleSet set, IEngineContext? engine = null)
     {
@@ -136,7 +136,7 @@ public sealed class ImpactSoundTests
         using TempModules scratch = new();
         string dir = Write(scratch, Sounding);
         File.WriteAllText(Path.Combine(scratch.Root, "knock.script"), "knock-iron\n");
-        string[] play = ["play", "--campaign", dir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--seed", "1", "--script", "knock.script"];
+        string[] play = ["play", "--campaign", dir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--seed", "1", "--script", "knock.script"];
         (int code, string output) = CampaignTests.Run(scratch, play);
         Assert.True(code == 0, output);
         Assert.Contains("> knock-iron", output);
@@ -209,7 +209,7 @@ public sealed class ImpactSoundTests
     }
 
     private static List<string> Pack(TempModules scratch, string dir) =>
-        [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
+        [.. ((string[])[Path.Combine(Rules.RepositoryRoot, "modules", "classic"), Path.Combine(Rules.FixturesRoot, "test-art"), dir]).Select(path => EngineContentTests.Pack(path, scratch))];
 
     /// <summary>Shows the yard in a running Engine.</summary>
     private static void Show(string surfaces, Action<IEngineContext, ModuleSet, CampaignRunner, VoxelAreaRenderer, ImpactSounds, Action> play)

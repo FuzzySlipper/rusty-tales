@@ -1,0 +1,21 @@
+{
+  "type": "encounter",
+  "id": "phase",
+  "name": "The wounded watcher",
+  "members": [
+    {
+      "character": "test-tactical-ext:phase_watcher",
+      "count": "1"
+    }
+  ],
+  "terrain": [
+    "............",
+    "....##......",
+    "............",
+    "......##....",
+    "............",
+    "....##......",
+    "............",
+    "............"
+  ]
+}

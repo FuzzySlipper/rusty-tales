@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "wizard",
+  "class": "three-action:wizard",
+  "sprite": "test-art:magic_user",
+  "icon": "test-art:magic_user_portrait"
+}

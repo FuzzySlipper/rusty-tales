@@ -21,11 +21,11 @@ public sealed class SearchTests
     public void SearchUsesTheAreaCheckRevealsASecretAndSavesIt()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("tale/search.json", """{ "type": "check", "id": "search", "name": "Search", "roll": "1", "target": "1", "succeeds": "at-least" }""");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|  S  |", "+--+--+"], "search": "search", "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
 
         using TempModules scratch = new();
@@ -99,11 +99,11 @@ public sealed class SearchTests
     public void SearchCheckFailuresNameTheCheckDefinition()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("test-art", "*")}");
         modules.Write("tale/search.json", """{ "type": "check", "id": "search", "name": "Search", "roll": "1", "bonus": "1 / (self.str - self.str)", "target": "1", "succeeds": "at-least" }""");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|  S  |", "+--+--+"], "search": "search", "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
 
         using TempModules scratch = new();

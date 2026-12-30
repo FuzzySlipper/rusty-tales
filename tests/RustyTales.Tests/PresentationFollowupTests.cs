@@ -214,8 +214,8 @@ public sealed class PresentationFollowupTests
     public void SceneView_RetiresAreaRendererAndFigures_AcrossFxPreviewCombatAndTitle()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(ModulesRoot, id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -225,7 +225,7 @@ public sealed class PresentationFollowupTests
             GameSession session = new(library);
             session.Refresh();
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
 
             using SceneView view = new(engine, library);
             view.Show(session);
@@ -292,8 +292,8 @@ public sealed class PresentationFollowupTests
     public void SessionProjection_KeepsCursorModeUnlockedOnPartyScreen_AndConfinedDuringPlay()
     {
         using TempModules scratch = new();
-        string campCopy = Path.Combine(scratch.Root, "sample-crypt");
-        CampaignTests.Copy(Path.Combine(ModulesRoot, "sample-crypt"), campCopy);
+        string campCopy = Path.Combine(scratch.Root, "test-crypt");
+        CampaignTests.Copy(Path.Combine(Rules.FixturesRoot, "test-crypt"), campCopy);
         string campFile = Path.Combine(campCopy, "campaign.json");
         JsonNode root = JsonNode.Parse(File.ReadAllText(campFile))!;
         JsonObject campDef = root is JsonArray arr
@@ -305,7 +305,7 @@ public sealed class PresentationFollowupTests
         List<string> containers = new[]
         {
             Path.Combine(ModulesRoot, "classic"),
-            Path.Combine(ModulesRoot, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campCopy,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -316,14 +316,14 @@ public sealed class PresentationFollowupTests
             session.Refresh();
             string bundle = Assert.Single(session.Campaigns).Bundle;
 
-            // Open lands on Screen.Party (sample-crypt has no fixed starting_party): cursorMode must stay "unlocked".
+            // Open lands on Screen.Party (test-crypt has no fixed starting_party): cursorMode must stay "unlocked".
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "3" }));
             Assert.Equal(Screen.Party, session.Screen);
             Assert.Equal("unlocked", SessionProjection.Build(session)["cursorMode"]!.GetValue<string>());
 
             // Start play: cursorMode switches to the campaign's "confined".
             TalesDebugModule debug = new(session, engine, () => { });
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             Assert.Equal(Screen.Play, session.Screen);
             Assert.Equal("confined", SessionProjection.Build(session)["cursorMode"]!.GetValue<string>());
         });

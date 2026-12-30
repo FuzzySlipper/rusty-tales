@@ -113,14 +113,14 @@ public sealed class MerchantCashTests
     public void FifthSrdShopUsesGlobalMerchantVariableShape()
     {
         using TempModules modules = new();
-        string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "store" }""");
         modules.Write("tale/merchant_cash.json", """{ "type": "variable", "id": "merchant_cash", "value_type": "number", "initial": "1400" }""");
         modules.Write("tale/gem.json", """{ "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 100, "currency": "fifth-srd:gold", "weight": 1 }""");
         modules.Write("tale/store.json", """{ "type": "event", "id": "store", "kind": "shop", "text": "Goodall.", "items": [], "buying": { "fraction": 0.9, "currency": "fifth-srd:gold", "balance": "merchant_cash" } }""");
 
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         Definition store = set.Rules!.Find(DefinitionTypes.Event, "tale:store", out _)!;
         Assert.Equal("fifth-srd:gold", set.Rules.Reference(store, "$.buying.currency").QualifiedId);
@@ -128,7 +128,7 @@ public sealed class MerchantCashTests
 
         string library = Path.Combine(Rules.RepositoryRoot, "modules");
         (int code, string output) = CampaignTests.Run(modules, "character", "new", "--module", campaign,
-            "--modules", library, "--class", "fighter", "--race", "human",
+            "--modules", library, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human",
             "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense",
             "--out", "hero.json", "--json");
         Assert.True(code == 0, output);

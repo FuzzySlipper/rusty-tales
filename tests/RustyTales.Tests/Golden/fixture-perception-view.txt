@@ -1,4 +1,4 @@
-$ tales character new --module tale --modules . --modules modules --class fighter --race human --name Ada --priority int,con,dex,wis,cha,str --feature soldier,savage_attacker,defense --seed 1 --out ada.json
+$ tales character new --module tale --modules . --modules modules --modules tests/RustyTales.Tests/Fixtures --class fighter --race human --name Ada --priority int,con,dex,wis,cha,str --feature soldier,savage_attacker,defense --seed 1 --out ada.json
 Ada: Human Fighter 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
@@ -45,7 +45,7 @@ Saved to ada.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales play --campaign tale --modules . --modules modules --party ada.json --seed 7 --script view.script --save after.json
+$ tales play --campaign tale --modules . --modules modules --modules tests/RustyTales.Tests/Fixtures --party ada.json --seed 7 --script view.script --save after.json
 seed 7
   The party is in Hall at [0, 0], facing east.
 > forward
@@ -55,7 +55,7 @@ seed 7
 > look
   Hall [1, 0], facing east. east: open; south: wall; west: open; north: wall.
 > view 1
-  Ada's truth view: The buried halls are real. [picture placeholder-art:altar]
+  Ada's truth view: The buried halls are real. [picture test-art:altar]
 > look
   Hall [1, 0], facing east. east: open; south: wall; west: open; north: wall.
 [exit 0]

@@ -446,7 +446,7 @@ public sealed class CombatFormationTests
         using TempModules modules = new();
         modules.Write("tale/module.json", """
             { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Summon Tale",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }], "provenance": "Test" }
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }], "provenance": "Test" }
             """);
         modules.Write("tale/campaign.json", """
             [
@@ -483,7 +483,7 @@ public sealed class CombatFormationTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root, Path.Combine(RepoRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
 
@@ -792,7 +792,7 @@ public sealed class CombatFormationTests
         // Second ruleset shape: jrpg-rules side_view on boards of width 2.
         modules.Write("jrpg-ext/module.json", """
             { "format": 1, "id": "jrpg-ext", "kind": "campaign", "version": "0.1.0", "title": "JRPG Rows",
-              "requires": [{ "id": "jrpg-rules", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }], "provenance": "Test" }
+              "requires": [{ "id": "jrpg-rules", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }], "provenance": "Test" }
             """);
         modules.Write("jrpg-ext/campaign.json", """
             [
@@ -812,7 +812,7 @@ public sealed class CombatFormationTests
             ]
             """);
 
-        ModuleSet jrpgSet = ModuleLoader.Load(Path.Combine(modules.Root, "jrpg-ext"), [modules.Root, Path.Combine(RepoRoot, "modules")]);
+        ModuleSet jrpgSet = ModuleLoader.Load(Path.Combine(modules.Root, "jrpg-ext"), [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(jrpgSet.Diagnostics);
         RuleSet jrpgRules = jrpgSet.Rules!;
 

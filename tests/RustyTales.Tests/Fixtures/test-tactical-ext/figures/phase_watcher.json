@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "phase_watcher",
+  "character": "test-tactical-ext:phase_watcher",
+  "sprite": "test-art:magic_user",
+  "icon": "test-art:magic_user_portrait"
+}

@@ -85,7 +85,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         string dir = scratch.Module(
             "fig-icon-test",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllText(Path.Combine(dir, "crate.cubeobject"), LightCrateCubeObject);
         scratch.Write("fig-icon-test/all.json", """
             [
@@ -106,7 +106,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [repoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         RuleSet rules = set.Rules!;
         Definition crateAsset = rules.Find(DefinitionTypes.Asset, "fig-icon-test:crate", out _)!;
@@ -115,7 +115,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             dir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -140,13 +140,13 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         string dir = scratch.Module(
             "flows-ext",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 150, 150, 150));
         File.WriteAllBytes(Path.Combine(dir, "hiss.wav"), SilentWav());
         scratch.Write("flows-ext/module.json", """
             {
               "format": 1, "id": "flows-ext", "kind": "campaign", "version": "0.1.0", "title": "Flows Ext",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "provenance": "Test.",
               "scripts": { "files": ["scripts/main.ts"] }
             }
@@ -208,10 +208,10 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
             });
             """);
 
-        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
-        ModuleSet set = ModuleLoader.Load(dir, [repoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         CampaignRunner runner = StartRunner(set, 7);
         Definition area = runner.State.Area;
@@ -263,7 +263,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         string dir = scratch.Module(
             "fire-phys",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 150, 140, 130));
         File.WriteAllBytes(Path.Combine(dir, "hiss.wav"), SilentWav());
         File.WriteAllText(Path.Combine(dir, "wood.cubeobject"), LightCrateCubeObject);
@@ -271,7 +271,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         scratch.Write("fire-phys/module.json", """
             {
               "format": 1, "id": "fire-phys", "kind": "campaign", "version": "0.1.0", "title": "Fire Phys",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "provenance": "Test.",
               "scripts": { "files": ["scripts/main.ts"] }
             }
@@ -342,13 +342,13 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
             });
             """);
 
-        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", dir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             dir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -588,7 +588,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         string dir = scratch.Module(
             "walk-push",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 140, 140, 140));
         File.WriteAllText(Path.Combine(dir, "wood.cubeobject"), LightCrateCubeObject);
         scratch.Write("walk-push/all.json", """
@@ -619,7 +619,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             dir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 
@@ -666,7 +666,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
         string dir = scratch.Module(
             "drift-wind",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(4, 4, 150, 150, 150));
         scratch.Write("drift-wind/all.json", """
             [
@@ -696,7 +696,7 @@ public sealed class VoxelFlowsAndPhysicsExtensionsTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [repoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         CampaignRunner runner = StartRunner(set, 1);
         Definition atmoOnly = set.Rules!.Find(DefinitionTypes.Area, "drift-wind:atmo_only", out _)!;

@@ -6,7 +6,7 @@
   "title": "Large party original fixture",
   "requires": [
     { "id": "classic", "version": "^0.1.0" },
-    { "id": "placeholder-art", "version": "^0.1.0" }
+    { "id": "test-art", "version": "^0.1.0" }
   ],
   "provenance": "Original test fixture written for Rusty Tales; see PROVENANCE.md."
 }

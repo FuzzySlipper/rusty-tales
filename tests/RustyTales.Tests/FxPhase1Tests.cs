@@ -598,9 +598,8 @@ public sealed class FxPhase1Tests
         Assert.Contains("lights", text.ToString(), StringComparison.Ordinal);
         Assert.Contains("decals", text.ToString(), StringComparison.Ordinal);
 
-        string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-        Assert.Empty(ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]).Diagnostics);
-        Assert.Empty(ModuleLoader.Load(Path.Combine(modulesRoot, "ultima-vale"), [modulesRoot]).Diagnostics);
+        Assert.Empty(ModuleLoader.Load(Rules.TestModulePath("test-delve"), Rules.TestSearchPaths).Diagnostics);
+        Assert.Empty(ModuleLoader.Load(Rules.TestModulePath("test-terrain"), Rules.TestSearchPaths).Diagnostics);
     }
 
     private static void Run(GameSession session, IEngineContext engine, string payload)

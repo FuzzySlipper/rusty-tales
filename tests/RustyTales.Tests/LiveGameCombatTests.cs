@@ -28,7 +28,7 @@ public sealed class LiveGameCombatTests
         string[] containers =
         [
             EngineContentTests.Pack(Rules.ClassicPath, scratch),
-            EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), scratch),
+            EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch),
             PackCampaign(campaign, modules, scratch),
         ];
 
@@ -134,7 +134,7 @@ public sealed class LiveGameCombatTests
     public void GamePayloadAndCliScriptKeepTheSamePackagedCombatContinuation()
     {
         using TempModules scratch = new();
-        string campaign = Path.Combine(Rules.RepositoryRoot, "modules", "tactical-expedition");
+        string campaign = Path.Combine(Rules.FixturesRoot, "test-tactical");
         string moduleLibrary = Path.Combine(Rules.RepositoryRoot, "modules");
         ModuleSet taSet = ModuleLoader.Load(Path.Combine(moduleLibrary, "three-action"), [moduleLibrary]);
         Assert.Empty(taSet.Diagnostics);
@@ -175,7 +175,7 @@ public sealed class LiveGameCombatTests
         Assert.Equal(0, setupCode);
         Assert.True(File.Exists(beforePath), setupOutput);
 
-        string[] moduleIds = ["three-action", "placeholder-art", "tactical-bestiaire", "tactical-expedition"];
+        string[] moduleIds = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
         {
             PersistenceRoot = Path.Combine(scratch.Root, "persistence"),
@@ -184,7 +184,7 @@ public sealed class LiveGameCombatTests
         (string Payload, CombatCommand.UseAction Command) bridge = host.Call(engine =>
         {
             List<string> containers = moduleIds
-                .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+                .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
                 .ToList();
             using SaveSlots slots = new(new EngineStateStore(engine, SaveSlots.Scope));
             slots.Write("bridge-before", File.ReadAllText(beforePath));
@@ -242,7 +242,7 @@ public sealed class LiveGameCombatTests
         host.Call(engine =>
         {
             List<string> containers = moduleIds
-                .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+                .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
                 .ToList();
             using SaveSlots slots = new(new EngineStateStore(engine, SaveSlots.Scope));
             slots.Write("bridge-before", File.ReadAllText(beforePath));
@@ -276,9 +276,9 @@ public sealed class LiveGameCombatTests
         });
         host.Call(engine =>
         {
-            string[] moduleIds = ["three-action", "placeholder-art", "tactical-bestiaire", "tactical-expedition"];
+            string[] moduleIds = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
             List<string> containers = moduleIds
-                .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+                .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
                 .ToList();
             GameSession session = new(new ModuleLibrary(_ => containers
                 .Select(path => ProductContentBundle.OpenContainer(engine.Content, path))
@@ -353,9 +353,9 @@ public sealed class LiveGameCombatTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            string[] moduleIds = ["three-action", "placeholder-art", "tactical-bestiaire", "tactical-expedition"];
+            string[] moduleIds = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
             List<string> containers = moduleIds
-                .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+                .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
                 .ToList();
             GameSession session = new(new ModuleLibrary(_ => containers
                 .Select(path => ProductContentBundle.OpenContainer(engine.Content, path))
@@ -440,7 +440,7 @@ public sealed class LiveGameCombatTests
         string output = Path.Combine(scratch.Root, "tale.rpak");
         (int code, string printed) = CampaignTests.Run(scratch,
             "module", "pack", campaign,
-            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"),
+            "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--modules", modules.Root,
             "--output", output);
         Assert.Equal(0, code);

@@ -1,0 +1,6 @@
+{
+  "type": "figure",
+  "id": "cleric",
+  "class": "classic:cleric",
+  "sprite": "test-art:cleric"
+}

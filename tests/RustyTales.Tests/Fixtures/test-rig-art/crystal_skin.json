@@ -1,0 +1,66 @@
+[
+  {
+    "type": "asset",
+    "id": "crystal_tile",
+    "media": "image",
+    "file": "skins/crystal_tile.png"
+  },
+  {
+    "type": "asset",
+    "id": "crystal_frame",
+    "media": "image",
+    "file": "skins/crystal_frame.png"
+  },
+  {
+    "type": "asset",
+    "id": "crystal_button",
+    "media": "image",
+    "file": "skins/crystal_button.png"
+  },
+  {
+    "type": "asset",
+    "id": "crystal_heading_font",
+    "media": "font",
+    "file": "fonts/DMMono-Regular.ttf"
+  },
+  {
+    "type": "asset",
+    "id": "crystal_body_font",
+    "media": "font",
+    "file": "fonts/DMMono-Regular.ttf"
+  },
+  {
+    "type": "asset",
+    "id": "reticle_crystal",
+    "media": "image",
+    "file": "icons/reticle_crystal.png",
+    "sampling": "linear"
+  },
+  {
+    "type": "skin",
+    "id": "crystal",
+    "name": "Crystal",
+    "colors": {
+      "background": "#101828ee",
+      "text": "#eef4ff",
+      "muted": "#9aa8c4",
+      "accent": "#4cc2ff",
+      "border": "#3a5a8a",
+      "inset": "#ffffff10",
+      "button": "#22345500",
+      "button_text": "#eef4ff"
+    },
+    "body_font": "crystal_body_font",
+    "heading_font": "crystal_heading_font",
+    "reticle": "reticle_crystal",
+    "panel": "crystal_tile",
+    "frame": {
+      "picture": "crystal_frame",
+      "slice": 8
+    },
+    "button": {
+      "picture": "crystal_button",
+      "slice": 4
+    }
+  }
+]

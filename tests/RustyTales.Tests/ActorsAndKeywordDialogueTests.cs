@@ -588,7 +588,7 @@ public sealed class ActorsAndKeywordDialogueTests
               "title": "Classic Town Dialogue",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test campaign over licensed classic ruleset."
             }
@@ -645,7 +645,7 @@ public sealed class ActorsAndKeywordDialogueTests
                     "id": "elder",
                     "name": "Elder Merin",
                     "position": { "at": [1, 0] },
-                    "look": { "sprite": "placeholder-art:cleric" },
+                    "look": { "sprite": "test-art:cleric" },
                     "services": { "talk": "elder_chat" }
                   }
                 ],
@@ -663,7 +663,7 @@ public sealed class ActorsAndKeywordDialogueTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
 
         RuleSet rules = set.Rules!;

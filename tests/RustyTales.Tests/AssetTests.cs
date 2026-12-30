@@ -223,7 +223,7 @@ public sealed class AssetTests
         modules.Module("rules", "ruleset");
         string art = modules.Module("art", "assets");
         File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "a.png"));
-        File.Copy(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art", "sounds", "bones.wav"), Path.Combine(art, "crack.wav"));
+        File.Copy(Path.Combine(Rules.FixturesRoot, "test-art", "sounds", "bones.wav"), Path.Combine(art, "crack.wav"));
         modules.Write("art/picture.json", """{ "type": "asset", "id": "picture", "media": "image", "file": "a.png" }""");
         modules.Write("art/crack.json", """{ "type": "asset", "id": "crack", "media": "audio", "file": "crack.wav" }""");
         Assert.Empty(ModuleLoader.Load(art, []).Diagnostics);
@@ -354,9 +354,9 @@ public sealed class AssetTests
     [Fact]
     public void TheSampleSpriteBecomesAnEngineAtlasWithAnimations()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), []);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-art"), []);
         Definition skeleton = set.Rules!.Find(Core.Definitions.DefinitionTypes.Asset, "skeleton", out _)!;
-        byte[] png = File.ReadAllBytes(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art", "sprites", "skeleton.png"));
+        byte[] png = File.ReadAllBytes(Path.Combine(Rules.FixturesRoot, "test-art", "sprites", "skeleton.png"));
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -385,8 +385,8 @@ public sealed class AssetTests
     [Fact]
     public void AnyPictureBecomesAViewWindowSpriteAndASheetPlaysItsFirstAnimation()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), []);
-        string root = Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art");
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-art"), []);
+        string root = Path.Combine(Rules.FixturesRoot, "test-art");
 
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -417,7 +417,7 @@ public sealed class AssetTests
         modules.Write("art/picture.json", """{ "type": "asset", "id": "picture", "media": "image", "file": "a.png" }""");
         string house = modules.Module("house", "extension", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("house/rat.json", """{ "type": "figure", "id": "rat", "character": "classic:giant_rat", "sprite": "art:rat" }""");
-        string[] search = [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")];
+        string[] search = [modules.Root, .. Rules.TestSearchPaths];
 
         ModuleSet set = ModuleLoader.Load(house, search);
         Assert.Empty(set.Diagnostics);
@@ -441,18 +441,18 @@ public sealed class AssetTests
     public void AFigureCanDrawACombatFieldsTerrain()
     {
         // The sample crypt draws classic's pillars with the placeholder pillar.
-        ModuleSet crypt = ModuleLoader.Load(Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"), []);
+        ModuleSet crypt = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-crypt"), []);
         Assert.Empty(crypt.Diagnostics);
         ((Definition combat, char key), Definition sprite) = crypt.Rules!.TerrainFigures.Single();
-        Assert.Equal(("classic:standard", '#', "placeholder-art:pillar"), (combat.QualifiedId, key, sprite.QualifiedId));
+        Assert.Equal(("classic:standard", '#', "test-art:pillar"), (combat.QualifiedId, key, sprite.QualifiedId));
 
         using TempModules modules = new();
-        string house = modules.Module("house", "extension", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
-        modules.Write("house/mud.json", """{ "type": "figure", "id": "mud", "combat": "classic:standard", "terrain": "~", "sprite": "placeholder-art:pillar" }""");
-        modules.Write("house/loose.json", """{ "type": "figure", "id": "loose", "terrain": "#", "sprite": "placeholder-art:pillar" }""");
+        string house = modules.Module("house", "extension", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")}");
+        modules.Write("house/mud.json", """{ "type": "figure", "id": "mud", "combat": "classic:standard", "terrain": "~", "sprite": "test-art:pillar" }""");
+        modules.Write("house/loose.json", """{ "type": "figure", "id": "loose", "terrain": "#", "sprite": "test-art:pillar" }""");
         Assert.Equal(
             [("loose.json", "$.combat"), ("mud.json", "$.terrain")],
-            ModuleLoader.Load(house, [Path.Combine(Rules.RepositoryRoot, "modules")]).Diagnostics
+            ModuleLoader.Load(house, Rules.TestSearchPaths).Diagnostics
                 .Select(diagnostic => (Path.GetFileName(diagnostic.File!), diagnostic.JsonPath!)).Order());
     }
 

@@ -19,7 +19,7 @@ public sealed class TrainingTests
     [Fact]
     public void EligibleClassChangePaysForOneLevelWithoutMoreOldClassExperience()
     {
-        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"), []);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-crypt"), []);
         Assert.Empty(set.Diagnostics);
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>

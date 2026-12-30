@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "test-tactical",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Test Tactical Expedition",
+  "requires": [
+    {
+      "id": "three-action",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-tactical-ext",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Compact synthetic test fixture."
+}

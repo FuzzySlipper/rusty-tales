@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Tales Workbench as a systemd user service: one Studio for every
-# module in modules/, each at http://HOST:4173/m/<id>/ with a module menu.
+# module in modules/ (plus any --modules <dir> roots such as ../tales-shorts/modules),
+# each at http://HOST:4173/m/<id>/ with a module menu.
 #
 #   scripts/workbench-service.sh install [--port N] [--host ADDR]
 #       Writes ~/.config/systemd/user/rusty-tales-workbench.service and starts it

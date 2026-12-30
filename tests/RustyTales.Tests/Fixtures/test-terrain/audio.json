@@ -1,0 +1,34 @@
+[
+  {
+    "type": "sound_cue",
+    "id": "combat_defaults",
+    "defaults": true,
+    "swing": "test-art:weapon_swing",
+    "cast": "test-art:cast",
+    "hit": "test-art:weapon_hit",
+    "miss": "test-art:miss",
+    "crit": "test-art:crit",
+    "heal": "test-art:cast",
+    "defeat": "test-art:defeat",
+    "footstep": "test-art:footsteps",
+    "door": "test-art:ui_open",
+    "equip": "test-art:ui_click",
+    "use": "test-art:cast"
+  },
+  {
+    "type": "sound_cue",
+    "id": "melee_attack_cue",
+    "action": "classic:melee_attack",
+    "swing": "test-art:weapon_swing",
+    "hit": "test-art:weapon_hit",
+    "miss": "test-art:miss",
+    "crit": "test-art:crit"
+  },
+  {
+    "type": "sound_cue",
+    "id": "spell_damage_cue",
+    "action": "classic:spell_damage",
+    "cast": "test-art:cast",
+    "impact": "test-art:crit"
+  }
+]

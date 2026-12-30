@@ -51,7 +51,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
           "provenance": "Original test fixture.",
           "requires": [
             { "id": "classic", "version": "^0.1.0" },
-            { "id": "placeholder-art", "version": "^0.1.0" }
+            { "id": "test-art", "version": "^0.1.0" }
           ]{{(scriptJs is not null ? ",\n          \"scripts\": { \"files\": [\"scripts/main.ts\"] }" : "")}}
         }
         """,
@@ -147,7 +147,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
     {
         using TempModules modules = new();
         string validDir = WriteVoxelFixture(modules);
-        ModuleSet valid = ModuleLoader.Load(validDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet valid = ModuleLoader.Load(validDir, Rules.TestSearchPaths);
         Assert.True(valid.IsValid, string.Join("\n", valid.Diagnostics.Select(d => d.Message)));
 
         // Verify VoxelArchitecture resolves per-door leaf & jamb surfaces and paints jamb lintel + posts.
@@ -184,7 +184,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         // Unknown surface / jamb_surface fails validation with exact JSON paths.
         using TempModules badModules = new();
         string badDir = WriteVoxelFixture(badModules, doorExtraJson: """ "surface": "no_such_leaf", "jamb_surface": "no_such_jamb" """);
-        ModuleSet bad = ModuleLoader.Load(badDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet bad = ModuleLoader.Load(badDir, Rules.TestSearchPaths);
         Assert.False(bad.IsValid);
         Assert.Contains(bad.Diagnostics, d => d.JsonPath == "$.doors[0].surface" && d.Message.Contains("no_such_leaf"));
         Assert.Contains(bad.Diagnostics, d => d.JsonPath == "$.doors[0].jamb_surface" && d.Message.Contains("no_such_jamb"));
@@ -204,7 +204,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
           "provenance": "Original test fixture.",
           "requires": [
             { "id": "classic", "version": "^0.1.0" },
-            { "id": "placeholder-art", "version": "^0.1.0" }
+            { "id": "test-art", "version": "^0.1.0" }
           ]
         }
         """,
@@ -281,7 +281,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         File.WriteAllBytes(Path.Combine(texDir, "exit.png"), SolidPng(4, 4, 220, 200, 40));
         File.WriteAllBytes(Path.Combine(texDir, "trim.png"), SolidPng(4, 4, 220, 80, 40));
 
-        ModuleSet loaded = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet loaded = ModuleLoader.Load(moduleDir, Rules.TestSearchPaths);
         Assert.True(loaded.IsValid, string.Join("\n", loaded.Diagnostics.Select(d => d.Message)));
 
         // Loading the module with generate.generator runs GenEmitter AND validates the emitted area.
@@ -337,7 +337,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
               { "id": "bad_light", "pos": [0.5, 0.5, 0.8], "mode": "pulse", "speed": 0, "min_intensity": 1.5 }
             ]
             """);
-        ModuleSet bad = ModuleLoader.Load(badDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet bad = ModuleLoader.Load(badDir, Rules.TestSearchPaths);
         Assert.False(bad.IsValid);
         Assert.Contains(bad.Diagnostics, d => d.JsonPath == "$.lights[0].speed");
         Assert.Contains(bad.Diagnostics, d => d.JsonPath == "$.lights[0].min_intensity");
@@ -370,7 +370,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
 
         using TempModules modules = new();
         string moduleDir = WriteVoxelFixture(modules, scriptJs: script);
-        ModuleSet set = ModuleLoader.Load(moduleDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(moduleDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
 
         // Verify generated tales.d.ts surfaces all four new primitives cleanly.
@@ -449,7 +449,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         List<string> containers =
         [
             EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "classic"), modules),
-            EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), modules),
+            EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), modules),
             EngineContentTests.Pack(moduleDir, modules),
         ];
 

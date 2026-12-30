@@ -21,7 +21,7 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class GameTests
 {
-    private static readonly string[] SampleSet = ["classic", "placeholder-art", "sample-crypt"];
+    private static readonly string[] SampleSet = ["classic", "test-art", "test-crypt"];
 
     [Theory]
     [InlineData("""{ "action": "equip", "member": 0, "item": null }""", "\"item\" must be non-empty text")]
@@ -53,7 +53,7 @@ public sealed class GameTests
     public void GameRollPassesStagedCreationChoicesToCore()
     {
         using TempModules scratch = new();
-        string campaign = scratch.Module("staged-campaign", "campaign", requires: $"{TempModules.Require("universal-d100", "0.1.0")}, {TempModules.Require("placeholder-art", "0.1.0")}", directory: "staged-campaign");
+        string campaign = scratch.Module("staged-campaign", "campaign", requires: $"{TempModules.Require("universal-d100", "0.1.0")}, {TempModules.Require("test-art", "0.1.0")}", directory: "staged-campaign");
         scratch.Write("staged-campaign/campaign.json", """
             {
               "type": "campaign",
@@ -77,7 +77,7 @@ public sealed class GameTests
         host.Call(engine =>
         {
             string ruleset = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "universal-d100"), scratch);
-            string art = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"), scratch);
+            string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
             string campaignBundle = EngineContentTests.Pack(campaign, scratch);
             GameSession session = new(new ModuleLibrary(_ =>
             [
@@ -150,11 +150,11 @@ public sealed class GameTests
         string library = Path.Combine(scratch.Root, "library");
         foreach (string id in SampleSet)
         {
-            EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch, Path.Combine(library, $"{id}-0.1.0.rpak"));
+            EngineContentTests.Pack(Rules.TestModulePath(id), scratch, Path.Combine(library, $"{id}-0.1.0.rpak"));
         }
 
         // A second copy of the same campaign (as when the product ships it and it is also installed).
-        File.Copy(Path.Combine(library, "sample-crypt-0.1.0.rpak"), Path.Combine(library, "sample-crypt-copy.rpak"));
+        File.Copy(Path.Combine(library, "test-crypt-0.1.0.rpak"), Path.Combine(library, "test-crypt-copy.rpak"));
         scratch.Write("library/zzz-broken-0.1.0.rpak", "not a container");
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
@@ -167,7 +167,7 @@ public sealed class GameTests
             }));
             session.Refresh();
 
-            Assert.Equal("sample-crypt", Assert.Single(session.Campaigns).Id);
+            Assert.Equal("test-crypt", Assert.Single(session.Campaigns).Id);
             Assert.Contains("zzz-broken-0.1.0.rpak isn't a usable module container", Assert.Single(session.Notes), StringComparison.Ordinal);
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = session.Campaigns[0].Bundle, seed = "1" }));
             Assert.Equal(Screen.Party, session.Screen);
@@ -257,7 +257,7 @@ public sealed class GameTests
 
             // The Game's own, then the parchment skin's, then the player's.
             Assert.Equal(0.36, LogShare());
-            Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:parchment" }""");
+            Run(session, engine, """{ "action": "skin", "skin": "test-art:parchment" }""");
         });
         host.Call(engine =>
         {
@@ -285,7 +285,7 @@ public sealed class GameTests
             session = OpenSession(scratch, engine);
             session.Choices = new PlayerChoices(engine, session);
             session.Choices.Follow();
-            Assert.Equal("placeholder-art:parchment", session.PickedSkin?.Choice.Id);
+            Assert.Equal("test-art:parchment", session.PickedSkin?.Choice.Id);
             Assert.Equal(0.5, LogShare());
             Assert.Equal(28, SessionProjection.Build(session)["layout"]!["side_width"]!.GetValue<double>());
 
@@ -363,7 +363,7 @@ public sealed class GameTests
             using UiImages images = new(engine, new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
             for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
             {
-                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "placeholder-art:cleric_portrait" }""");
+                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:cleric_portrait" }""");
             }
 
             JsonObject projection = SessionProjection.Build(session, (set, asset) => images.Url(set, asset));
@@ -417,23 +417,23 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            Assert.Contains("placeholder-art:cleric_portrait", SessionProjection.Build(session)["portraits"]!.ToJsonString(), StringComparison.Ordinal);
+            Assert.Contains("test-art:cleric_portrait", SessionProjection.Build(session)["portraits"]!.ToJsonString(), StringComparison.Ordinal);
             for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
             {
-                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "placeholder-art:cleric_portrait" }""");
+                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:cleric_portrait" }""");
             }
 
-            Assert.Equal("placeholder-art:cleric_portrait", session.Party.Single().Portrait!.QualifiedId);
-            Assert.Equal("placeholder-art:cleric_portrait", SessionProjection.Build(session)["party"]![0]!["portrait"]!.GetValue<string>());
+            Assert.Equal("test-art:cleric_portrait", session.Party.Single().Portrait!.QualifiedId);
+            Assert.Equal("test-art:cleric_portrait", SessionProjection.Build(session)["party"]![0]!["portrait"]!.GetValue<string>());
 
-            Run(session, engine, """{ "action": "roll", "name": "Cid", "race": "classic:human", "class": "classic:fighter", "portrait": "placeholder-art:nowhere" }""");
+            Run(session, engine, """{ "action": "roll", "name": "Cid", "race": "classic:human", "class": "classic:fighter", "portrait": "test-art:nowhere" }""");
             Assert.Single(session.Party);
-            Assert.Contains(session.Notes, note => note.Contains("placeholder-art:nowhere", StringComparison.Ordinal));
+            Assert.Contains(session.Notes, note => note.Contains("test-art:nowhere", StringComparison.Ordinal));
 
             // Any picture media is a portrait: a sheet's projected picture names the frame the panels crop.
             for (int attempt = 0; attempt < 50 && session.Party.Count == 1; attempt++)
             {
-                Run(session, engine, """{ "action": "roll", "name": "Bones", "race": "classic:human", "class": "classic:cleric", "portrait": "placeholder-art:skeleton" }""");
+                Run(session, engine, """{ "action": "roll", "name": "Bones", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:skeleton" }""");
             }
 
             JsonNode party = SessionProjection.Build(session, (_, _) => "url")["party"]!;
@@ -487,20 +487,20 @@ public sealed class GameTests
             GameSession session = OpenSession(scratch, engine);
             JsonObject Projected() => SessionProjection.Build(session, (_, asset) => $"url:{asset.QualifiedId}");
 
-            Assert.Equal(["placeholder-art:parchment", "placeholder-art:stone"], session.Skins.Select(skin => skin.Id).Order());
+            Assert.Equal(["test-art:parchment", "test-art:stone"], session.Skins.Select(skin => skin.Id).Order());
             JsonNode stone = Projected()["skin"]!;
-            Assert.Equal("placeholder-art:stone", stone["id"]!.GetValue<string>());
+            Assert.Equal("test-art:stone", stone["id"]!.GetValue<string>());
             Assert.Equal("#e8b04a", stone["colors"]!["accent"]!.GetValue<string>());
-            Assert.Equal("url:placeholder-art:stone_frame", stone["frame"]!["picture"]!["url"]!.GetValue<string>());
+            Assert.Equal("url:test-art:stone_frame", stone["frame"]!["picture"]!["url"]!.GetValue<string>());
             Assert.Equal(8, stone["frame"]!["slice"]!.GetValue<int>());
 
-            Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:parchment" }""");
-            Assert.Equal("placeholder-art:parchment", Projected()["skin"]!["id"]!.GetValue<string>());
-            Assert.Equal("placeholder-art:parchment", session.PickedSkin?.Choice.Id);
-            Run(session, engine, """{ "action": "skin", "skin": "placeholder-art:velvet" }""");
-            Assert.Contains("'placeholder-art:velvet' is not an installed skin", Assert.Single(session.Notes), StringComparison.Ordinal);
+            Run(session, engine, """{ "action": "skin", "skin": "test-art:parchment" }""");
+            Assert.Equal("test-art:parchment", Projected()["skin"]!["id"]!.GetValue<string>());
+            Assert.Equal("test-art:parchment", session.PickedSkin?.Choice.Id);
+            Run(session, engine, """{ "action": "skin", "skin": "test-art:velvet" }""");
+            Assert.Contains("'test-art:velvet' is not an installed skin", Assert.Single(session.Notes), StringComparison.Ordinal);
             Run(session, engine, """{ "action": "skin", "skin": null }""");
-            Assert.Equal("placeholder-art:stone", Projected()["skin"]!["id"]!.GetValue<string>());
+            Assert.Equal("test-art:stone", Projected()["skin"]!["id"]!.GetValue<string>());
 
             // The title screen has no campaign: no skin unless the player picks one.
             session.Quit();
@@ -527,7 +527,7 @@ public sealed class GameTests
         string Pack(string directory)
         {
             string output = Path.Combine(scratch.Root, Path.GetFileName(directory) + ".rpak");
-            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", directory, "--output", output, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            (int code, string printed) = CampaignTests.Run(scratch, "module", "pack", directory, "--output", output, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
             Assert.True(code == 0, printed);
             return output;
         }
@@ -632,7 +632,7 @@ public sealed class GameTests
         using TempModules scratch = new();
         string store = Path.Combine(scratch.Root, "persistence");
         CampaignTests.WriteParty(scratch, Rules.ClassicPath);
-        string[] lines = File.ReadAllLines(CampaignTests.Script("crypt-catacombs.script"));
+        string[] lines = File.ReadAllLines(CampaignTests.Script("test-crypt-catacombs.script"));
         int split = Array.FindIndex(lines, line => line.Contains("into generated floor 2", StringComparison.Ordinal)) + 1;
         File.WriteAllLines(Path.Combine(scratch.Root, "down.script"), lines[..split]);
         (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", CampaignTests.SampleCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", "down.script", "--store", store, "--save", "deep");
@@ -646,16 +646,16 @@ public sealed class GameTests
             session.Refresh();
             Run(session, engine, """{ "action": "load", "slot": "deep" }""");
             Assert.True(session.Screen == Screen.Play, string.Join(" ", session.Notes));
-            Assert.Equal("sample-crypt:catacombs_2", session.Runner!.State.Area.QualifiedId);
-            Assert.Equal("sample-crypt:catacombs_2", SessionProjection.Build(session)["position"]!["area"]!.GetValue<string>());
+            Assert.Equal("test-crypt:catacombs_2", session.Runner!.State.Area.QualifiedId);
+            Assert.Equal("test-crypt:catacombs_2", SessionProjection.Build(session)["position"]!["area"]!.GetValue<string>());
 
             // Off the stair and back onto it: up to floor 1, which the save made again from its seed.
             Run(session, engine, """{ "action": "play", "command": "east" }""");
             Run(session, engine, """{ "action": "play", "command": "west" }""");
-            Assert.Equal("sample-crypt:catacombs_1", session.Runner.State.Area.QualifiedId);
-            Assert.Equal((1, 8), (session.Runner.State.X, session.Runner.State.Y));
-            Assert.Same(session.Runner.State.Area, session.Rules!.Find(DefinitionTypes.Area, "sample-crypt:catacombs_1", out _));
-            Assert.Null(session.Set!.Rules!.Find(DefinitionTypes.Area, "sample-crypt:catacombs_1", out _));
+            Assert.Equal("test-crypt:catacombs_1", session.Runner.State.Area.QualifiedId);
+            Assert.Equal((11, 6), (session.Runner.State.X, session.Runner.State.Y));
+            Assert.Same(session.Runner.State.Area, session.Rules!.Find(DefinitionTypes.Area, "test-crypt:catacombs_1", out _));
+            Assert.Null(session.Set!.Rules!.Find(DefinitionTypes.Area, "test-crypt:catacombs_1", out _));
             JsonObject projection = SessionProjection.Build(session);
             Assert.Equal("Catacombs", projection["position"]!["name"]!.GetValue<string>());
             Assert.NotNull(projection["map"]);
@@ -663,7 +663,7 @@ public sealed class GameTests
             Run(session, engine, """{ "action": "save", "slot": "upper" }""");
             Run(session, engine, """{ "action": "quit" }""");
             Run(session, engine, """{ "action": "load", "slot": "upper" }""");
-            Assert.Equal("sample-crypt:catacombs_1", session.Runner!.State.Area.QualifiedId);
+            Assert.Equal("test-crypt:catacombs_1", session.Runner!.State.Area.QualifiedId);
         });
     }
 
@@ -678,7 +678,7 @@ public sealed class GameTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            GameSession session = OpenSession(scratch, engine, 5);
+            GameSession session = OpenSession(scratch, engine, 3);
             for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
             {
                 Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
@@ -889,7 +889,7 @@ public sealed class GameTests
 
             Assert.Equal(2, session.Runner!.State.Party.Count);
             JsonObject projection = SessionProjection.Build(session);
-            Assert.Equal("sample-crypt:guide", projection["party"]![1]!["definition"]!.GetValue<string>());
+            Assert.Equal("test-crypt:guide", projection["party"]![1]!["definition"]!.GetValue<string>());
             var guide = session.Runner.State.Party[1];
             guide.Tracks["hit_points"].Current = 1;
             guide.Equipment.Clear();
@@ -927,7 +927,7 @@ public sealed class GameTests
         return SampleSet
             .Select(id => File.Exists(Path.Combine(scratch.Root, id + ".rpak"))
                 ? Path.Combine(scratch.Root, id + ".rpak")
-                : EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+                : EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
     }
 

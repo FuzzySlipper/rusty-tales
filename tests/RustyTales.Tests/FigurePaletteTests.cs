@@ -22,7 +22,7 @@ namespace RustyTales.Tests;
 public sealed class FigurePaletteTests
 {
     private static readonly string ModulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
-    private static readonly string Sentinel = Path.Combine(ModulesRoot, "wizardry-art", "models", "clockwork_sentinel.glb");
+    private static readonly string Sentinel = Path.Combine(Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     [Fact]
     public void AMaterialIsInTheZoneItsNameStartsWithAndAColourIsLinear()

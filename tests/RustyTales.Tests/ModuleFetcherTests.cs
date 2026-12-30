@@ -238,10 +238,10 @@ public sealed class ModuleReleaseAndGetTests
     {
         using TempModules scratch = new();
         string releases = Path.Combine(scratch.Root, "releases");
-        foreach (string id in new[] { "classic", "placeholder-art", "sample-crypt" })
+        foreach (string id in new[] { "classic", "test-art", "test-crypt" })
         {
-            (int code, string printed) = Run(scratch, "module", "release", Path.Combine(Rules.RepositoryRoot, "modules", id),
-                "--output", Path.Combine(releases, id), "--modules", Path.Combine(Rules.RepositoryRoot, "modules"));
+            (int code, string printed) = Run(scratch, "module", "release", Rules.TestModulePath(id),
+                "--output", Path.Combine(releases, id), "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot);
             Assert.True(code == TalesCli.Ok, printed);
         }
 
@@ -253,16 +253,16 @@ public sealed class ModuleReleaseAndGetTests
             (int code, string printed) = Run(scratch, "module", "get", releases, "--json");
             Assert.True(code == TalesCli.Ok, printed);
             using JsonDocument json = JsonDocument.Parse(printed);
-            Assert.Equal(["sample-crypt", "classic", "placeholder-art"], json.RootElement.GetProperty("installed").EnumerateArray().Select(module => module.GetProperty("id").GetString()));
+            Assert.Equal(["test-crypt", "classic", "test-art"], json.RootElement.GetProperty("installed").EnumerateArray().Select(module => module.GetProperty("id").GetString()));
 
             // Everything is now here, so a second get installs nothing.
             (int againCode, string again) = Run(scratch, "module", "get", releases, "--json");
             Assert.True(againCode == TalesCli.Ok, again);
             using JsonDocument second = JsonDocument.Parse(again);
             Assert.Equal(0, second.RootElement.GetProperty("installed").GetArrayLength());
-            Assert.Contains("sample-crypt 0.1.0", second.RootElement.GetProperty("present").EnumerateArray().Select(entry => entry.GetString()));
+            Assert.Contains("test-crypt 0.1.0", second.RootElement.GetProperty("present").EnumerateArray().Select(entry => entry.GetString()));
 
-            (int validateCode, string validated) = Run(scratch, "module", "validate", Path.Combine(library, "sample-crypt-0.1.0.rpak"), "--modules", library);
+            (int validateCode, string validated) = Run(scratch, "module", "validate", Path.Combine(library, "test-crypt-0.1.0.rpak"), "--modules", library);
             Assert.True(validateCode == TalesCli.Ok, validated);
         }
         finally
@@ -287,13 +287,13 @@ public sealed class ModuleUpdateTests
     public void ASaveKeepsItsRequiredVersionBesideANewerOne()
     {
         using TempModules scratch = new();
-        foreach (string module in new[] { "classic", "placeholder-art", "sample-crypt" })
+        foreach (string module in new[] { "classic", "test-art", "test-crypt" })
         {
-            CopyDirectory(Path.Combine(Rules.RepositoryRoot, "modules", module), Path.Combine(scratch.Root, "modules", module));
+            CopyDirectory(Rules.TestModulePath(module), Path.Combine(scratch.Root, "modules", module));
         }
 
         scratch.Write("tales.json", """{ "modules": ["modules"] }""");
-        string campaign = Path.Combine(scratch.Root, "modules", "sample-crypt");
+        string campaign = Path.Combine(scratch.Root, "modules", "test-crypt");
         CampaignTests.WriteParty(scratch, Path.Combine(scratch.Root, "modules", "classic"));
         (int saveCode, string saved) = CampaignTests.Run(scratch, "play", "--campaign", campaign, "--party", "ada.json,brom.json", "--script", CampaignTests.Script("crypt-early-stairs.script"), "--save", "game.json");
         Assert.True(saveCode == TalesCli.Ok, saved);

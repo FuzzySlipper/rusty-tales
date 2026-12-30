@@ -22,7 +22,7 @@ namespace RustyTales.Tests;
 /// </summary>
 public sealed class BatchDFpsPresentationTests
 {
-    private static readonly string SentinelGlb = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+    private static readonly string SentinelGlb = Path.Combine(Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     private static string WriteModule(TempModules scratch, string id, string manifestJson, params (string Path, string Content)[] files)
     {

@@ -1,0 +1,6 @@
+{
+  "type": "figure",
+  "id": "fighter",
+  "class": "classic:fighter",
+  "sprite": "test-art:fighter"
+}

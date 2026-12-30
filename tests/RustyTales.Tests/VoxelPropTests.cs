@@ -26,7 +26,7 @@ public sealed class VoxelPropTests
 {
     private static ModuleSet Load(TempModules modules, string moreProps = "", bool valid = true, string lights = "")
     {
-        string dir = modules.Module("prop-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("prop-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 90, 90, 95));
         modules.Write("prop-test/all.json", $$"""
             [
@@ -55,7 +55,7 @@ public sealed class VoxelPropTests
               { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "hall", "entry": "start" } }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid == valid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         return set;
     }
@@ -238,7 +238,7 @@ public sealed class VoxelPropTests
     public void BrokenDiscoveredSecretDoor_SurvivesSaveAndReload()
     {
         using TempModules modules = new();
-        string dir = modules.Module("sec-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("sec-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 90, 90, 95));
         modules.Write("sec-test/all.json", """
             [
@@ -257,7 +257,7 @@ public sealed class VoxelPropTests
               { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "crypt", "entry": "start" } }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         Definition area = rules.OfType(DefinitionTypes.Area).Single();
@@ -293,7 +293,7 @@ public sealed class VoxelPropTests
     public void PressurePlateRelease_DoesNotCloseOrRestoreCollisionOnBrokenDoor()
     {
         using TempModules modules = new();
-        string dir = modules.Module("plate-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("plate-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 90, 90, 95));
         modules.Write("plate-test/all.json", """
             [
@@ -315,7 +315,7 @@ public sealed class VoxelPropTests
               { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "hall", "entry": "start" } }
             ]
             """);
-        ModuleSet set = ModuleLoader.Load(dir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(dir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         Definition area = rules.OfType(DefinitionTypes.Area).Single();
@@ -364,12 +364,12 @@ public sealed class VoxelPropTests
     public void CrossAreaCarve_AndProtectedCeilingOuterVoxels_StayConsistentBeforeAndAfterReload()
     {
         using TempModules scratch = new();
-        string campDir = scratch.Module("brk-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string campDir = scratch.Module("brk-test", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "wall.png"), TestFiles.SolidPng(4, 4, 90, 90, 95));
         scratch.Write("brk-test/module.json", """
             {
               "format": 1, "id": "brk-test", "kind": "campaign", "version": "0.1.0", "title": "Break Test",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "provenance": "Test.",
               "scripts": { "files": ["scripts/carve.ts"] }
             }
@@ -426,13 +426,13 @@ public sealed class VoxelPropTests
             """);
 
         string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
         List<string> containers = new[]
         {
             Path.Combine(repoModules, "classic"),
-            Path.Combine(repoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
 

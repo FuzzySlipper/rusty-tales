@@ -26,12 +26,12 @@ public sealed class CombatPresentationAndStartingPartyTests
 
         // Duplicate NPC in starting_party fails validation.
         string dupCampaign = WriteCampaign(scratch, "dup", heroJson, """["hero_ada", "hero_ada"]""", min: 1, max: 2);
-        ModuleSet dupSet = ModuleLoader.Load(dupCampaign, [scratch.Root, repoModules]);
+        ModuleSet dupSet = ModuleLoader.Load(dupCampaign, [scratch.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(dupSet.Diagnostics, d => d.Rule == "campaign.starting-party" && d.JsonPath == "$.starting_party[1]");
 
         // Fewer starting members than party.min fails validation.
         string smallCampaign = WriteCampaign(scratch, "small", heroJson, """["hero_ada"]""", min: 2, max: 4);
-        ModuleSet smallSet = ModuleLoader.Load(smallCampaign, [scratch.Root, repoModules]);
+        ModuleSet smallSet = ModuleLoader.Load(smallCampaign, [scratch.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(smallSet.Diagnostics, d => d.Rule == "campaign.starting-party" && d.JsonPath == "$.starting_party");
     }
 
@@ -47,7 +47,7 @@ public sealed class CombatPresentationAndStartingPartyTests
         string scriptPath = Path.Combine(scratch.Root, "walk.script");
         File.WriteAllText(scriptPath, "status\nforward\n");
         using StringWriter cliOut = new();
-        int code = TalesCli.Run(["play", "--campaign", campaignDir, "--modules", repoModules, "--seed", "7", "--script", scriptPath], cliOut, scratch.Root);
+        int code = TalesCli.Run(["play", "--campaign", campaignDir, "--modules", repoModules, "--modules", Rules.FixturesRoot, "--seed", "7", "--script", scriptPath], cliOut, scratch.Root);
         Assert.Equal(TalesCli.Ok, code);
         Assert.Contains("Ada", cliOut.ToString(), StringComparison.Ordinal);
 
@@ -56,7 +56,7 @@ public sealed class CombatPresentationAndStartingPartyTests
         host.Call(engine =>
         {
             string classic = EngineContentTests.Pack(Path.Combine(repoModules, "classic"), scratch);
-            string art = EngineContentTests.Pack(Path.Combine(repoModules, "placeholder-art"), scratch);
+            string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
             string camp = EngineContentTests.Pack(campaignDir, scratch);
             ModuleLibrary library = new(_ =>
             [
@@ -138,7 +138,7 @@ public sealed class CombatPresentationAndStartingPartyTests
               "title": "Test {{id}}",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Original test fixture."
             }
@@ -160,7 +160,7 @@ public sealed class CombatPresentationAndStartingPartyTests
               "type": "area",
               "id": "hall",
               "name": "Hall",
-              "wall_set": "placeholder-art:stone_wall",
+              "wall_set": "test-art:stone_wall",
               "map": ["+--+--+", "|     |", "+--+--+"],
               "cells": [{ "at": [1, 0], "event": "fight" }],
               "entries": { "in": { "at": [0, 0], "facing": "east" } }

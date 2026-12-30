@@ -12,7 +12,7 @@ tales schema prop_set
 tales schema area
 ```
 
-For a complete first-party worked example in this repo, inspect [crypt_relief.json](../modules/wizardry-art/crypt_relief.json) and its Python generator [make_kit.py](../modules/wizardry-art/source/relief/make_kit.py) + [draw.py](../modules/wizardry-art/source/relief/draw.py).
+For a complete worked example in the sibling `tales-shorts` showcase repo, inspect `../tales-shorts/modules/wizardry-art/crypt_relief.json` and its Python generator `../tales-shorts/modules/wizardry-art/source/relief/{make_kit.py,draw.py}` (or the compact test copy in [crypt_relief.json](../tests/RustyTales.Tests/Fixtures/test-rig-art/crypt_relief.json)).
 
 ---
 
@@ -112,7 +112,7 @@ A piece is a small depth-layered elevation view:
 
 ### Don't hand-edit complex ASCII `rows`
 
-Hand-editing multi-layer ASCII strings and legends gets error-prone quickly. Keep a small Python generator in `modules/<id>/source/relief/` (excluded from `.rpak` via `.rusty-exclude`) using the `Piece` helper pattern from [draw.py](../modules/wizardry-art/source/relief/draw.py):
+Hand-editing multi-layer ASCII strings and legends gets error-prone quickly. Keep a small Python generator in `modules/<id>/source/relief/` (excluded from `.rpak` via `.rusty-exclude`) using the `Piece` helper pattern from `../tales-shorts/modules/wizardry-art/source/relief/draw.py`:
 
 ```python
 from draw import Piece

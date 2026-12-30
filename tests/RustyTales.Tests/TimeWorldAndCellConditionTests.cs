@@ -490,7 +490,7 @@ public sealed class TimeWorldAndCellConditionTests
               "title": "Classic Timed Gate",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test campaign over licensed classic ruleset."
             }
@@ -507,7 +507,7 @@ public sealed class TimeWorldAndCellConditionTests
                 "type": "area",
                 "id": "hall",
                 "name": "Clock Hall",
-                "wall_set": "placeholder-art:stone_wall",
+                "wall_set": "test-art:stone_wall",
                 "map": [
                   "+--+--+",
                   "|     |",
@@ -516,7 +516,7 @@ public sealed class TimeWorldAndCellConditionTests
                 "cells": [
                   {
                     "at": [1, 0],
-                    "prop": { "sprite": "placeholder-art:pillar", "when": "campaign.steps % 2 == 0" },
+                    "prop": { "sprite": "test-art:pillar", "when": "campaign.steps % 2 == 0" },
                     "event": "chime",
                     "when": "campaign.steps % 2 == 0"
                   }
@@ -535,7 +535,7 @@ public sealed class TimeWorldAndCellConditionTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         Definition hall = rules.Find(DefinitionTypes.Area, "classic-clock:hall", out _)!;

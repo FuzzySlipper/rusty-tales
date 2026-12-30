@@ -31,13 +31,13 @@ public sealed class PropSetTests
     private static readonly string RepoModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
     private static readonly string SampleGlb = Path.Combine(
-        Rules.RepositoryRoot, "modules", "wizardry-art", "models", "clockwork_sentinel.glb");
+        Rules.FixturesRoot, "test-rig-art", "models", "clockwork_sentinel.glb");
 
     [Fact]
     public void PropSetValidationAndExtendsMergesEntryByEntry()
     {
         using TempModules modules = new();
-        string dir = modules.Module("ps-valid", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("ps-valid", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(dir, "crate.cubeobject"), CrateCubeObject);
         File.Copy(SampleGlb, Path.Combine(dir, "statue.glb"));
@@ -113,7 +113,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, RepoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = set.Rules!;
         Definition labDef = rules.Find(VoxelDomain.PropSet, "ps-valid:lab_props", out _)!;
@@ -142,7 +142,7 @@ public sealed class PropSetTests
     public void PropSetValidation_RejectsInvalidBackingsAndOptions()
     {
         using TempModules modules = new();
-        string dir = modules.Module("ps-bad", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("ps-bad", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(dir, "crate.cubeobject"), CrateCubeObject);
         File.Copy(SampleGlb, Path.Combine(dir, "statue.glb"));
@@ -173,7 +173,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, RepoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Message.Contains("exactly one backing form", StringComparison.Ordinal));
         Assert.Contains(set.Diagnostics, d => d.Message.Contains("non-breakable and do not trigger", StringComparison.Ordinal));
@@ -191,12 +191,12 @@ public sealed class PropSetTests
         string campDir = modules.Module(
             "ps-area",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         modules.Write("ps-area/module.json", """
             {
               "format": 1, "id": "ps-area", "kind": "campaign", "version": "0.1.0", "title": "Prop Set Area",
               "provenance": "Test fixture.",
-              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }],
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
               "scripts": { "files": ["scripts/main.ts"] }
             }
             """);
@@ -310,10 +310,10 @@ public sealed class PropSetTests
             });
             """);
 
-        (int valCode, string valOut) = CampaignTests.Run(modules, "module", "validate", campDir, "--modules", RepoModules);
+        (int valCode, string valOut) = CampaignTests.Run(modules, "module", "validate", campDir, "--modules", RepoModules, "--modules", Rules.FixturesRoot);
         Assert.True(valCode == 0, valOut);
 
-        ModuleSet loadedSet = ModuleLoader.Load(campDir, [modules.Root, RepoModules]);
+        ModuleSet loadedSet = ModuleLoader.Load(campDir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(loadedSet.IsValid, string.Join("\n", loadedSet.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = loadedSet.Rules!;
         Definition areaDef = rules.Find(DefinitionTypes.Area, "ps-area:hall", out _)!;
@@ -340,7 +340,7 @@ public sealed class PropSetTests
         List<string> containers = new[]
         {
             Path.Combine(RepoModules, "classic"),
-            Path.Combine(RepoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, modules)).ToList();
 
@@ -381,7 +381,7 @@ public sealed class PropSetTests
     public void GeneratorPlaceProps_MatchesRoomTagsAnchorsAndEmitsCompactArea()
     {
         using TempModules modules = new();
-        string dir = modules.Module("ps-gen", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("ps-gen", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 140, 140, 140));
         File.WriteAllText(Path.Combine(dir, "crate.cubeobject"), CrateCubeObject);
         File.Copy(SampleGlb, Path.Combine(dir, "statue.glb"));
@@ -525,7 +525,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, RepoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = set.Rules!;
         Definition gen = rules.Find(DefinitionTypes.Generator, "ps-gen:themed_level", out _)!;
@@ -581,7 +581,7 @@ public sealed class PropSetTests
     {
         // R12816-2: incomplete prop entry (no backing) referenced by an area's prop_sets must diagnose cleanly without throwing.
         using TempModules modules = new();
-        string dir = modules.Module("ps-inc", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("ps-inc", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(dir, "content.json"), """
         [
@@ -613,7 +613,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, RepoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "prop_set" && d.Message.Contains("exactly one backing form", StringComparison.Ordinal));
     }
@@ -623,7 +623,7 @@ public sealed class PropSetTests
     {
         // R12816-3: overriding a catalog material mapping (oak -> pine) in a pine-only area validates cleanly; missing override fails.
         using TempModules modules = new();
-        string okDir = modules.Module("ps-mat-ok", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string okDir = modules.Module("ps-mat-ok", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(okDir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(okDir, "crate.cubeobject"), CrateCubeObject);
         File.WriteAllText(Path.Combine(okDir, "content.json"), """
@@ -657,11 +657,11 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet okSet = ModuleLoader.Load(okDir, [modules.Root, RepoModules]);
+        ModuleSet okSet = ModuleLoader.Load(okDir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(okSet.IsValid, string.Join("\n", okSet.Diagnostics.Select(d => d.ToString())));
 
         // Without the override, oak_default is rejected in pine_set.
-        string badDir = modules.Module("ps-mat-bad", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string badDir = modules.Module("ps-mat-bad", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(badDir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(badDir, "crate.cubeobject"), CrateCubeObject);
         File.WriteAllText(Path.Combine(badDir, "content.json"), """
@@ -695,7 +695,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet badSet = ModuleLoader.Load(badDir, [modules.Root, RepoModules]);
+        ModuleSet badSet = ModuleLoader.Load(badDir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.False(badSet.IsValid);
         Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("oak_default", StringComparison.Ordinal));
     }
@@ -706,7 +706,7 @@ public sealed class PropSetTests
         // R12816-4: duplicate cube-object IDs across props & objects are caught; colliding inherited floor on_break is caught;
         // floor + ceiling shapes props with inherited on_break in the same cell get distinct keys and pass cleanly.
         using TempModules modules = new();
-        string badDir = modules.Module("ps-id-bad", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string badDir = modules.Module("ps-id-bad", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(badDir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(badDir, "crate.cubeobject"), CrateCubeObject);
         File.WriteAllText(Path.Combine(badDir, "content.json"), """
@@ -752,14 +752,14 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet badSet = ModuleLoader.Load(badDir, [modules.Root, RepoModules]);
+        ModuleSet badSet = ModuleLoader.Load(badDir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.False(badSet.IsValid);
         Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("Duplicate cube object id 'shared_id'", StringComparison.Ordinal));
         Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("Duplicate cube object id 'cross_id'", StringComparison.Ordinal));
         Assert.Contains(badSet.Diagnostics, d => d.Message.Contains("shares the same break identity", StringComparison.Ordinal));
 
         // Floor + ceiling inherited on_break in the SAME cell are distinct and valid.
-        string okDir = modules.Module("ps-id-ok", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string okDir = modules.Module("ps-id-ok", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(okDir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(okDir, "content.json"), """
         [
@@ -798,7 +798,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet okSet = ModuleLoader.Load(okDir, [modules.Root, RepoModules]);
+        ModuleSet okSet = ModuleLoader.Load(okDir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(okSet.IsValid, string.Join("\n", okSet.Diagnostics.Select(d => d.ToString())));
     }
 
@@ -814,7 +814,7 @@ public sealed class PropSetTests
         // R12816-5 & R12816-6: Layer 1 places a clearance-1, spacing-3, [2,1] bench in an open room;
         // Layer 2 fills the room with default props and must respect Layer 1's clearance, spacing, and rotated cells.
         using TempModules modules = new();
-        string dir = modules.Module("ps-layers", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+        string dir = modules.Module("ps-layers", "extension", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(dir, "wall.png"), TestFiles.SolidPng(4, 4, 120, 120, 120));
         File.WriteAllText(Path.Combine(dir, "content.json"), """
         [
@@ -874,7 +874,7 @@ public sealed class PropSetTests
         ]
         """);
 
-        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, RepoModules]);
+        ModuleSet set = ModuleLoader.Load(dir, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = set.Rules!;
         Definition gen = rules.Find(DefinitionTypes.Generator, "ps-layers:open_hall", out _)!;
@@ -915,7 +915,7 @@ public sealed class PropSetTests
         string campDir = modules.Module(
             "ps-solid",
             "campaign",
-            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("placeholder-art", "^0.1.0"));
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
         File.WriteAllBytes(Path.Combine(campDir, "wall.png"), TestFiles.SolidPng(4, 4, 140, 140, 140));
         File.Copy(SampleGlb, Path.Combine(campDir, "statue.glb"));
 
@@ -981,7 +981,7 @@ public sealed class PropSetTests
         List<string> containers = new[]
         {
             Path.Combine(RepoModules, "classic"),
-            Path.Combine(RepoModules, "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
             campDir,
         }.Select(path => EngineContentTests.Pack(path, modules)).ToList();
 

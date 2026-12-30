@@ -759,7 +759,7 @@ public sealed class OverheadTerrainAndTransportTests
     [Fact]
     public void ClassicRulesetOverheadCampaignSupportsShipSwampLavaAndSchemaDocs()
     {
-        // Prove the capability on the first-party licensed classic ruleset + placeholder-art too.
+        // Prove the capability on the first-party licensed classic ruleset + test-art too.
         using TempModules scratch = new();
         string campDir = Path.Combine(scratch.Root, "classic-sea");
         Directory.CreateDirectory(Path.Combine(campDir, "art"));
@@ -774,7 +774,7 @@ public sealed class OverheadTerrainAndTransportTests
               "title": "Classic Sea Crossing",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test campaign over licensed classic ruleset."
             }
@@ -884,13 +884,13 @@ public sealed class OverheadTerrainAndTransportTests
                 "party": { "min": 1, "max": 4 },
                 "starting_party": ["paladin"],
                 "party_sprites": [
-                  { "when": "campaign.var.transport == 'ship'", "sprite": "placeholder-art:fighter" }
+                  { "when": "campaign.var.transport == 'ship'", "sprite": "test-art:fighter" }
                 ]
               }
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
 
         RuleSet rules = set.Rules!;
@@ -914,7 +914,7 @@ public sealed class OverheadTerrainAndTransportTests
 
         // Step East onto Dock [3, 0]: boards ship, sprite switches, ocean [4, 0] opens.
         runner.Execute("east", DeterministicRandom.Shared);
-        Assert.Equal("placeholder-art:fighter", runner.Grid.ActivePartySprite()?.QualifiedId);
+        Assert.Equal("test-art:fighter", runner.Grid.ActivePartySprite()?.QualifiedId);
         runner.Execute("east", DeterministicRandom.Shared);
         Assert.Equal((4, 0), (state.X, state.Y));
 

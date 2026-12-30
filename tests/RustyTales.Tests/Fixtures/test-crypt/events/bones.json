@@ -1,0 +1,7 @@
+{
+  "type": "event",
+  "id": "bones",
+  "kind": "text",
+  "text": "Bones crunch underfoot. Scratches on the wall point east.",
+  "sound": "test-art:bones_crunch"
+}

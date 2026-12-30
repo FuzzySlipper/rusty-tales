@@ -74,7 +74,7 @@ using the CLI**, not someone working in a visual editor. So:
 | `src/RustyTales.Game/` | The Engine product: module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the Core-aware scene/audio/video renderers (`Presentation/`: `SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`, `AreaMesh.cs`, `CombatScene.cs`, `Paperdoll.cs`, `PrefabRenderer.cs`, `EnvironmentalFx.cs`, `SocketAttachments.cs`, `VignettePlayer.cs`, and `Presentation/Scene/` built-in area renderers and `GameRenderers`). |
 | `src/RustyTales.Presentation/` | Generic Core-free Engine presentation layer the Game and baked domains compose: sprites, pictures, VDTM puppets, rigged glTF & `parahuman` figures, directional stills, physics ragdolls & severed parts (`RagdollController`), meshes (`BoxMesh`, `GlbMesh`), `EngineSpatialBackend`, the adapters that fill the Kernel's host seams for the Game and the CLI (`EngineAdapters.cs`), and the renderer contracts & registry (`Scene/`). References only `Rusty.Engine`, `Kernel`, and `Sdk` (zero `RustyTales.Core`). |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
-| `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
+| `modules/<id>/` | First-party pure-JSON reference rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), each with `module.json`, provenance, and licence. Playable showcase demos and art packs live in the sibling `tales-shorts` workspace (`../tales-shorts`). |
 | `modules/<id>/native/` | A module's own C# domain, baked into Tales at build time (`native/game/`: its Game renderers). Part of the module and its identity. |
 | `modules/<id>/source/` | What made that module but doesn't run: generation prompts and scripts, source paintings, rig workspaces, with a `README.md` on regenerating the runtime files. Never loaded or referenced. |
 | `tests/` | Focused checks and golden transcripts. |
@@ -168,8 +168,9 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   `tales schema puppets` (`tales puppet new`, `pick`, `export-sheet --puppet`,
   `rebuild`). Ship rigs whose audit is `ok`; record fixes with `pick --pivot`
   instead of editing measured numbers.
-- **Asset Studio (`studio` CLI & Unified Hub)**: Art modules (`wizardry-art`,
-  `jrpg-art`, `placeholder-art`) include an `asset-studio.json` manifest (excluded
+- **Asset Studio (`studio` CLI & Unified Hub)**: Art modules (such as
+  `wizardry-art`, `jrpg-art`, `placeholder-art` in `../tales-shorts`, and
+  external game art modules) include an `asset-studio.json` manifest (excluded
   from `.rpak` bundles via `.rusty-exclude`) for the unified Asset Studio Hub
   (`http://192.168.1.10:7860/`) and `studio` CLI (`studio style`, `studio icon`,
   `studio portrait`, `studio attachment`, `studio fx`, `studio serve`).
@@ -314,6 +315,12 @@ node --test tests/ui/*.test.mjs tests/scripts/*.test.mjs
 dotnet run --project src/RustyTales.Cli -- module validate modules/<id>
 rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 ```
+
+For periodic or pre-release verification of the extracted showcase campaigns
+(`sample-crypt`, `wizardry-delve`, `crystal-keep`, `tactical-expedition`,
+`ultima-vale`) and escape rooms, run `../tales-shorts/scripts/smoke.sh` (and
+when `../tales-shorts` is checked out beside this repository, the optional
+sibling-repo showcase tests in `RustyTales.Tests` also execute automatically).
 
 When you change baking, the Sdk or a contract a native domain fills, also
 build a baked `tales` from the fixture workspace (the default build bakes

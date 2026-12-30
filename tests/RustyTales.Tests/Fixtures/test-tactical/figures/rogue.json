@@ -1,0 +1,7 @@
+{
+  "type": "figure",
+  "id": "rogue",
+  "class": "three-action:rogue",
+  "sprite": "test-art:thief",
+  "icon": "test-art:thief_portrait"
+}

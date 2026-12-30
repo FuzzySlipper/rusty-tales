@@ -117,10 +117,10 @@ public sealed class WardrobeTests
         Assert.Contains("elder, braided", problem.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-delve/module.json")]
     public void TheWizardryPartyIsDressedByItsArmourOnWardrobePuppets()
     {
-        string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
+        string modulesRoot = Rules.TalesShortsModulesRoot;
         ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = CampaignRunner.StartingParty(set.Rules!, set.Rules!.OfType(DefinitionTypes.Campaign).Single())!;

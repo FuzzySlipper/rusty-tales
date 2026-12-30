@@ -96,7 +96,7 @@ public sealed class AudioSoundscapesTests
     public void UltimaValeValidatesAndExportsSoundBanksInModuleGraph()
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "ultima-vale"), [modulesRoot]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-terrain"), Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         Assert.NotNull(set.Rules);
 
@@ -105,9 +105,9 @@ public sealed class AudioSoundscapesTests
 
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
         Assert.NotNull(graph.SoundBanks);
-        Assert.Contains(graph.SoundBanks!, b => b.Id == "placeholder-art:weapon_swing" && b.Clips.Count == 2 && b.UsedBy.Count > 0);
-        Assert.Contains(graph.SoundBanks!, b => b.Id == "placeholder-art:weapon_hit" && b.Clips.Count == 2);
-        Assert.Contains(graph.SoundBanks!, b => b.Id == "placeholder-art:footsteps" && b.Clips.Count == 2);
+        Assert.Contains(graph.SoundBanks!, b => b.Id == "test-art:weapon_swing" && b.Clips.Count == 2 && b.UsedBy.Count > 0);
+        Assert.Contains(graph.SoundBanks!, b => b.Id == "test-art:weapon_hit" && b.Clips.Count == 2);
+        Assert.Contains(graph.SoundBanks!, b => b.Id == "test-art:footsteps" && b.Clips.Count == 2);
     }
 
     [Fact]
@@ -115,9 +115,9 @@ public sealed class AudioSoundscapesTests
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> moduleIds = ["classic", "placeholder-art", "ultima-vale"];
+        List<string> moduleIds = ["classic", "test-art", "test-terrain"];
         List<string> containers = moduleIds
-            .Select(id => PackModule(Path.Combine(modulesRoot, id), Path.Combine(scratch.Root, $"{id}.rpak")))
+            .Select(id => PackModule(Rules.TestModulePath(id), Path.Combine(scratch.Root, $"{id}.rpak")))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "persistence") });
@@ -129,7 +129,7 @@ public sealed class AudioSoundscapesTests
             using GameAudio audio = new(engine, library);
 
             // Start Ultima Vale (starts in oakvale [4,5] facing east).
-            CampaignChoice vale = Assert.Single(session.Campaigns, c => c.Id == "ultima-vale");
+            CampaignChoice vale = Assert.Single(session.Campaigns, c => c.Id == "test-terrain");
             StartVale(session, engine, vale.Bundle);
             Assert.Equal(Screen.Play, session.Screen);
 
@@ -142,7 +142,7 @@ public sealed class AudioSoundscapesTests
 
             // Stepping triggers footsteps sound_bank; opening overlay + clicking triggers skin UI cues on Ui bus.
             session.Execute(engine, "east");
-            session.PickSkin("placeholder-art:stone");
+            session.PickSkin("test-art:stone");
             session.SetOverlayOpen(true);
             session.QueueUiSound("click");
             audio.Update(session);

@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "test-crypt",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "The Test Crypt",
+  "requires": [
+    {
+      "id": "classic",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Compact synthetic test fixture."
+}

@@ -453,13 +453,13 @@ public sealed class ScriptTests
     private const string EventTactics = """
         // The gallery's sentries, scripted beside their authored behaviors.
         on("campaign.event", (e, state) => {
-            if (e.event === "tactical-expedition:sentries") {
+            if (e.event === "test-tactical:sentries") {
                 set("policy", "hold");
             }
 
-            if (e.event === "tactical-expedition:sentries_down") {
+            if (e.event === "test-tactical:sentries_down") {
                 set("cleared", state.cleared + 1);
-                op({ op: "set_variable", variable: "tactical-expedition:sentries_cleared", value: true });
+                op({ op: "set_variable", variable: "test-tactical:sentries_cleared", value: true });
             }
         });
 
@@ -469,24 +469,24 @@ public sealed class ScriptTests
         // While the policy holds, the skirmisher holds its fire: its volley rule is vetoed,
         // so it waits until the party closes and then withdraws.
         hook("combat.guard", (rule, state) =>
-            state.policy === "hold" && rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 ? false : undefined);
+            state.policy === "hold" && rule.behavior === "test-tactical-ext:skirmisher" && rule.rule === 1 ? false : undefined);
         """;
 
     private const string RankTactics = EventTactics + """
         // The skirmisher holds its fire for the first round only...
         hook("combat.guard", (rule, state) =>
-            state.policy === "hold" && rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 && rule.round === 1 ? false : undefined);
+            state.policy === "hold" && rule.behavior === "test-tactical-ext:skirmisher" && rule.rule === 1 && rule.round === 1 ? false : undefined);
 
         // ... and then ranks its volley above withdrawing, so it never withdraws.
         hook("combat.rank", (rule) =>
-            rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 ? 50 : undefined);
+            rule.behavior === "test-tactical-ext:skirmisher" && rule.rule === 1 ? 50 : undefined);
         """;
 
     [Fact]
     public void A_script_guards_or_ranks_combat_behavior_rules_and_handles_campaign_events()
     {
         string modules = Path.Combine(Rules.RepositoryRoot, "modules");
-        (FightFact baseline, _) = Gallery(ModuleLoader.Load(Path.Combine(modules, "tactical-expedition"), [modules]));
+        (FightFact baseline, _) = Gallery(ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths));
         Assert.Contains(baseline.Facts.OfType<ActionFact>(), fact => fact.Who == "Glasswing" && fact.Action == "Needle volley");
         Assert.DoesNotContain(baseline.Facts.OfType<ActionFact>(), fact => fact.Who == "Glasswing" && fact.Action == "Withdraw");
 
@@ -495,10 +495,10 @@ public sealed class ScriptTests
         foreach ((string name, string script) in new[] { ("guard", GuardTactics), ("rank", RankTactics) })
         {
             string tale = ScriptedGallery(scratch, name, script);
-            (int code, string validated) = Tales(scratch, "module", "validate", tale, "--modules", modules);
+            (int code, string validated) = Tales(scratch, "module", "validate", tale, "--modules", modules, "--modules", Rules.FixturesRoot);
             Assert.True(code == 0, validated);
 
-            ModuleSet set = ModuleLoader.Load(tale, [modules]);
+            ModuleSet set = ModuleLoader.Load(tale, Rules.TestSearchPaths);
             Assert.Empty(set.Diagnostics);
             (FightFact fight, List<PlayFact> facts) = Gallery(set);
             Assert.Equal(FightOutcome.Won, fight.Outcome);
@@ -506,7 +506,7 @@ public sealed class ScriptTests
             Assert.Contains(facts, fact => fact is ScriptStateFact { Field: "cleared" });
 
             transcript.AppendLine($"== {name}: {fight.Outcome}");
-            foreach (CombatBehaviorTrace trace in fight.Ending.BehaviorTraces.Where(trace => trace.BehaviorId == "tactical-bestiaire:skirmisher").Take(3))
+            foreach (CombatBehaviorTrace trace in fight.Ending.BehaviorTraces.Where(trace => trace.BehaviorId == "test-tactical-ext:skirmisher").Take(3))
             {
                 transcript.AppendLine($"round {trace.Round}: {trace.ActionId} (rule {trace.RuleIndex}, rank {trace.Rank})");
                 foreach (CombatBehaviorAlternativeTrace alternative in trace.Alternatives)
@@ -534,9 +534,8 @@ public sealed class ScriptTests
     [Fact]
     public void A_csharp_domain_guards_combat_behavior_rules_and_handles_campaign_events_like_a_script()
     {
-        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
         DomainRegistry holding = TalesDomains.Build([new HoldFire()]);
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modules, "tactical-expedition"), [modules], domains: holding);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-tactical"), Rules.TestSearchPaths, domains: holding);
         Assert.Empty(set.Diagnostics);
 
         (FightFact fight, List<PlayFact> facts) = Gallery(set);
@@ -545,7 +544,7 @@ public sealed class ScriptTests
         Assert.DoesNotContain("Needle volley", glasswing);
         Assert.Contains("Withdraw", glasswing);
         Assert.Contains(fight.Ending.BehaviorTraces.SelectMany(trace => trace.Alternatives), alternative => alternative.Script == "combat.guard answered false");
-        Assert.Contains(facts, fact => fact is EventSeenFact { Event: "tactical-expedition:sentries" });
+        Assert.Contains(facts, fact => fact is EventSeenFact { Event: "test-tactical:sentries" });
     }
 
     /// <summary>A native-style domain: the skirmisher holds its volley (combat.guard), and every authored event is noted (campaign.event).</summary>
@@ -558,7 +557,7 @@ public sealed class ScriptTests
         public void Register(DomainRegistration domain)
         {
             domain.Hook(RpgHooks.CombatGuard, "combat.guard.hold-fire", "The skirmisher's volley rule never applies.", (_, query) =>
-                query.Rule.Behavior == "tactical-bestiaire:skirmisher" && query.Rule.Rule == 1 ? new CombatGuardAnswer(false) : null);
+                query.Rule.Behavior == "test-tactical-ext:skirmisher" && query.Rule.Rule == 1 ? new CombatGuardAnswer(false) : null);
             domain.On(RpgHooks.CampaignEvent, "campaign.event.seen", "Notes every authored event.", (context, raised) => context.Emit(new EventSeenFact(raised.Event)));
         }
     }
@@ -573,11 +572,10 @@ public sealed class ScriptTests
     [Fact]
     public void A_query_hook_may_only_read_and_its_failure_leaves_the_rule_its_own_guard()
     {
-        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
         using TempModules scratch = new();
         string tale = ScriptedGallery(scratch, "query", "");
         File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
-        scratch.Write(Path.Combine("query", "tactical-expedition", "scripts", "out", "tactics.js"), """
+        scratch.Write(Path.Combine("query", "test-tactical", "scripts", "out", "tactics.js"), """
             "use strict";
             hook("combat.guard", function (rule) {
                 set("policy", "changed");
@@ -585,7 +583,7 @@ public sealed class ScriptTests
             });
             """);
 
-        ModuleSet set = ModuleLoader.Load(tale, [modules]);
+        ModuleSet set = ModuleLoader.Load(tale, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         (FightFact fight, List<PlayFact> facts) = Gallery(set);
 
@@ -599,28 +597,27 @@ public sealed class ScriptTests
     [Fact]
     public void Operation_numbers_convert_like_set_and_an_unrepresentable_one_fails_the_call()
     {
-        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
         using TempModules scratch = new();
         string tale = ScriptedGallery(scratch, "numbers", "");
         File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
         File.WriteAllText(Path.Combine(tale, "module.json"), File.ReadAllText(Path.Combine(tale, "module.json")).Replace("\"policy\": \"\"", "\"policy\": 0", StringComparison.Ordinal));
-        scratch.Write(Path.Combine("numbers", "tactical-expedition", "variables", "third.json"), """{ "type": "variable", "id": "third", "value_type": "number", "initial": "0" }""");
-        scratch.Write(Path.Combine("numbers", "tactical-expedition", "scripts", "out", "tactics.js"), """
+        scratch.Write(Path.Combine("numbers", "test-tactical", "variables", "third.json"), """{ "type": "variable", "id": "third", "value_type": "number", "initial": "0" }""");
+        scratch.Write(Path.Combine("numbers", "test-tactical", "scripts", "out", "tactics.js"), """
             "use strict";
             on("campaign.event", function (e) {
-                if (e.event === "tactical-expedition:sentries") {
+                if (e.event === "test-tactical:sentries") {
                     set("policy", 1 / 3);
-                    op({ op: "set_variable", variable: "tactical-expedition:third", value: 1 / 3 });
+                    op({ op: "set_variable", variable: "test-tactical:third", value: 1 / 3 });
                 }
 
-                if (e.event === "tactical-expedition:sentries_down") {
+                if (e.event === "test-tactical:sentries_down") {
                     set("cleared", 1);
-                    op({ op: "set_variable", variable: "tactical-expedition:third", value: Math.pow(10, 100) });
+                    op({ op: "set_variable", variable: "test-tactical:third", value: Math.pow(10, 100) });
                 }
             });
             """);
 
-        ModuleSet set = ModuleLoader.Load(tale, [modules]);
+        ModuleSet set = ModuleLoader.Load(tale, Rules.TestSearchPaths);
         Assert.Empty(set.Diagnostics);
         List<PlayFact> facts = Gallery(set).Facts;
 
@@ -632,14 +629,14 @@ public sealed class ScriptTests
 
         // The failed call applied nothing: neither its set() nor its operation.
         Assert.DoesNotContain(facts, fact => fact is ScriptStateFact { Field: "cleared" });
-        Assert.Equal("""{"op":"set_variable","variable":"tactical-expedition:third","value":0.333333}""", Assert.Single(facts.OfType<ScriptOperationFact>()).Json);
+        Assert.Equal("""{"op":"set_variable","variable":"test-tactical:third","value":0.333333}""", Assert.Single(facts.OfType<ScriptOperationFact>()).Json);
     }
 
     /// <summary>A copy of the tactical gallery campaign named <paramref name="name"/> carrying <paramref name="script"/> and a variable for it to set.</summary>
     private static string ScriptedGallery(TempModules scratch, string name, string script)
     {
-        string from = Path.Combine(Rules.RepositoryRoot, "modules", "tactical-expedition");
-        string tale = Path.Combine(scratch.Root, name, "tactical-expedition");
+        string from = Path.Combine(Rules.FixturesRoot, "test-tactical");
+        string tale = Path.Combine(scratch.Root, name, "test-tactical");
         foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
             string target = Path.Combine(tale, Path.GetRelativePath(from, file));
@@ -654,8 +651,8 @@ public sealed class ScriptTests
               "scripts": { "files": ["scripts/tactics.ts"], "state": { "policy": "", "cleared": 0 } }
             }
             """);
-        scratch.Write(Path.Combine(name, "tactical-expedition", "variables", "sentries_cleared.json"), """{ "type": "variable", "id": "sentries_cleared", "value_type": "boolean", "initial": "false" }""");
-        scratch.Write(Path.Combine(name, "tactical-expedition", "scripts", "tactics.ts"), script);
+        scratch.Write(Path.Combine(name, "test-tactical", "variables", "sentries_cleared.json"), """{ "type": "variable", "id": "sentries_cleared", "value_type": "boolean", "initial": "false" }""");
+        scratch.Write(Path.Combine(name, "test-tactical", "scripts", "tactics.ts"), script);
         return tale;
     }
 
@@ -663,8 +660,8 @@ public sealed class ScriptTests
     private static (FightFact Fight, List<PlayFact> Facts) Gallery(ModuleSet set)
     {
         List<Character> party = AuthoredTacticsTests.BuildThreeActionParty(set, 11);
-        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
-        CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, party, 9345);
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "test-tactical:tactical_expedition", out _)!;
+        CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, party, 28);
         CampaignRunner runner = new(set.Rules!, state) { CollectCombatBehaviorTraces = true };
         runner.Begin(DeterministicRandom.Shared);
         runner.Execute("choose 1", DeterministicRandom.Shared);
@@ -807,11 +804,10 @@ public sealed class ScriptTests
     [Fact]
     public void Combat_behavior_hooks_surface_script_failures_and_receive_campaign_context()
     {
-        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
         using TempModules scratch = new();
         string tale = ScriptedGallery(scratch, "combat-hook", "");
         File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
-        scratch.Write(Path.Combine("combat-hook", "tactical-expedition", "scripts", "out", "tactics.js"), """
+        scratch.Write(Path.Combine("combat-hook", "test-tactical", "scripts", "out", "tactics.js"), """
             "use strict";
             hook("combat.guard", function () {
                 set("policy", "illegal");
@@ -821,14 +817,14 @@ public sealed class ScriptTests
 
         bool evaluated = false;
         DomainRegistry withHook = TalesDomains.Build([new EvaluatingCombatHook(v => evaluated = v)]);
-        ModuleSet set = ModuleLoader.Load(tale, [modules], domains: withHook);
+        ModuleSet set = ModuleLoader.Load(tale, Rules.TestSearchPaths, domains: withHook);
         Assert.Empty(set.Diagnostics);
 
         (FightFact fight, _) = Gallery(set);
 
         Assert.True(evaluated);
         Assert.Contains(fight.Facts.OfType<CombatScriptFailedFact>(), failed =>
-            failed.Module == "tactical-expedition"
+            failed.Module == "test-tactical"
             && failed.Call == "hook combat.guard"
             && failed.Reason.Contains("set() can't run here", StringComparison.Ordinal));
     }

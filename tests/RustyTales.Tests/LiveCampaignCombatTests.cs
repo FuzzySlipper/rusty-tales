@@ -23,7 +23,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition definition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -53,7 +53,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         Definition definition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
 
@@ -86,7 +86,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         Definition definition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
         using EngineTestHost host = EngineTestHost.Create();
@@ -119,7 +119,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -180,7 +180,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -211,7 +211,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -259,7 +259,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules, withGuardReaction: true);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -319,7 +319,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -360,7 +360,7 @@ public sealed class LiveCampaignCombatTests
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
         modules.Write("tale/gate.json", """{ "type": "event", "id": "gate", "kind": "menu", "text": "Gate", "options": [{ "label": "Leave" }] }""");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -396,7 +396,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -434,7 +434,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, Party(modules, campaign, set), 41);
         CampaignRunner runner = new(set.Rules, state) { DefaultCombatControl = CombatControlMode.Manual };
@@ -452,7 +452,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -481,7 +481,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -508,7 +508,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -535,7 +535,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -569,7 +569,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -599,7 +599,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -633,7 +633,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -683,7 +683,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -743,7 +743,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -813,7 +813,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -875,7 +875,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -908,7 +908,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules, withBehavior: true);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -957,7 +957,7 @@ public sealed class LiveCampaignCombatTests
     {
         using TempModules modules = new();
         string campaign = CampaignFixture(modules);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
         List<Character> party = Party(modules, campaign, set);
         Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -1060,7 +1060,7 @@ public sealed class LiveCampaignCombatTests
 
     internal static string CampaignFixture(TempModules modules, bool withGuardReaction = false, bool withBehavior = false)
     {
-        string requires = $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")} ";
+        string requires = $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")} ";
         if (withBehavior)
         {
             modules.Module("behavior-rules", "extension", requires: TempModules.Require("classic", "*"));

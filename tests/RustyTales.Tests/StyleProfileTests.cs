@@ -140,7 +140,7 @@ public sealed class StyleProfileTests
         }
     }
 
-    [Fact]
+    [OptionalSiblingRepoFact("tales-shorts", "modules/wizardry-art/source/style.json")]
     public void FirstPartyArtModulesHaveValidContrastingStyleProfiles()
     {
         (string ModuleId, string ExpectedSampling, bool ExpectedPixelArt)[] expected =
@@ -152,7 +152,7 @@ public sealed class StyleProfileTests
 
         foreach ((string moduleId, string sampling, bool pixelArt) in expected)
         {
-            string moduleDir = Path.Combine(Rules.RepositoryRoot, "modules", moduleId);
+            string moduleDir = Path.Combine(Rules.TalesShortsModulesRoot, moduleId);
             StyleProfileResult result = StyleProfileReader.Load(moduleDir);
             Assert.True(result.Found, $"{moduleId} should have source/style.json");
             Assert.Empty(result.Diagnostics);

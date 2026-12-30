@@ -30,7 +30,7 @@ public sealed class PerceptionTests
             ] }
             """);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.views" && problem.JsonPath == "$.views[1].mode");
     }
 
@@ -39,7 +39,7 @@ public sealed class PerceptionTests
     {
         using TempModules modules = new();
         string campaign = Fixture(modules, "fifth-srd", "int_save");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -67,7 +67,7 @@ public sealed class PerceptionTests
             ViewFact selected = Assert.Single(facts.OfType<ViewFact>());
             Assert.Equal(first.Perception.Mode, selected.Mode);
             Assert.Equal(first.Perception.Mode == "truth" ? "The buried halls are real." : "The palace is a lie.", selected.Text);
-            Assert.Equal("placeholder-art:altar", runner.State.Picture!.QualifiedId);
+            Assert.Equal("test-art:altar", runner.State.Picture!.QualifiedId);
             int x = runner.State.X;
             int commands = runner.State.Commands;
             PerceptionState firstResult = first.Perception;
@@ -104,7 +104,7 @@ public sealed class PerceptionTests
             ViewFact resumedView = Assert.Single(facts.OfType<ViewFact>());
             Assert.Equal(restored.Party[1].Perception!.Mode, resumedView.Mode);
             Assert.Equal(restored.Party[1].Perception!.Mode == "truth" ? "The buried halls are real." : "The palace is a lie.", resumedView.Text);
-            Assert.Equal("placeholder-art:altar", restored.Picture!.QualifiedId);
+            Assert.Equal("test-art:altar", restored.Picture!.QualifiedId);
         });
     }
 
@@ -113,7 +113,7 @@ public sealed class PerceptionTests
     {
         using TempModules modules = new();
         string campaign = Fixture(modules, "fifth-srd", "int_save", reset: true);
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -123,7 +123,7 @@ public sealed class PerceptionTests
             modules.Write("tale/guide.json", CharacterDefinitions.ToJson(npcTemplate, "guide"));
             modules.Write("tale/recruit.json", """{ "type": "event", "id": "recruit", "kind": "join", "character": "guide" }""");
             modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "intro": "recruit" }""");
-            set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+            set = ModuleLoader.Load(campaign, [modules.Root, .. Rules.TestSearchPaths]);
             Assert.Empty(set.Diagnostics);
 
             Character player = Create(set, engine.Random, "Ada", 8);
@@ -165,8 +165,8 @@ public sealed class PerceptionTests
         modules.Write("view.script", "forward\nlook\nview 1\nlook\n");
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         string transcript = CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--class", "fighter", "--race", "human", "--name", "Ada", "--priority", "int,con,dex,wis,cha,str", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "ada.json"],
-            ["play", "--campaign", campaign, "--modules", ".", "--modules", repositoryModules, "--party", "ada.json", "--seed", "7", "--script", "view.script", "--save", "after.json"]);
+            ["character", "new", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Ada", "--priority", "int,con,dex,wis,cha,str", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "ada.json"],
+            ["play", "--campaign", campaign, "--modules", ".", "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--party", "ada.json", "--seed", "7", "--script", "view.script", "--save", "after.json"]);
 
         Golden.Verify("fixture-perception-view.txt", transcript);
         using JsonDocument save = JsonDocument.Parse(File.ReadAllText(Path.Combine(modules.Root, "after.json")));
@@ -189,9 +189,9 @@ public sealed class PerceptionTests
         using TempModules containers = new();
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         string fifthBundle = EngineContentTests.Pack(Path.Combine(repositoryModules, "fifth-srd"), containers);
-        string artBundle = EngineContentTests.Pack(Path.Combine(repositoryModules, "placeholder-art"), containers);
+        string artBundle = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), containers);
         string campaignBundle = Path.Combine(containers.Root, "tale.rpak");
-        (int code, string output) = CampaignTests.Run(containers, "module", "pack", campaign, "--modules", repositoryModules, "--output", campaignBundle);
+        (int code, string output) = CampaignTests.Run(containers, "module", "pack", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--output", campaignBundle);
         Assert.True(code == 0, output);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -248,7 +248,7 @@ public sealed class PerceptionTests
     {
         using TempModules modules = new();
         string campaign = Fixture(modules, "degrees", "mind_save");
-        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures"), Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures"), .. Rules.TestSearchPaths]);
         Assert.Empty(set.Diagnostics);
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -296,8 +296,8 @@ public sealed class PerceptionTests
 
     private static string Fixture(TempModules modules, string ruleset, string check, bool reset = false)
     {
-        string art = Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art");
-        string campaign = modules.Module("tale", "campaign", requires: $"{Require(ruleset, "*")}, {Require("placeholder-art", "*")}");
+        string art = Path.Combine(Rules.FixturesRoot, "test-art");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require(ruleset, "*")}, {Require("test-art", "*")}");
         modules.Write("tale/hall.json", """
             {
               "type": "area", "id": "hall", "name": "Hall",
@@ -317,8 +317,8 @@ public sealed class PerceptionTests
             {
               "type": "event", "id": "mirror", "kind": "text", "text": "The room waits.",
               "views": [
-                { "mode": "truth", "text": "The buried halls are real.", "picture": "placeholder-art:altar" },
-                { "mode": "glamour", "text": "The palace is a lie.", "picture": "placeholder-art:altar" }
+                { "mode": "truth", "text": "The buried halls are real.", "picture": "test-art:altar" },
+                { "mode": "glamour", "text": "The palace is a lie.", "picture": "test-art:altar" }
               ]
             }
             """);

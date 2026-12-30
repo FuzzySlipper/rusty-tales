@@ -1,0 +1,53 @@
+[
+  {
+    "type": "campaign",
+    "id": "keep",
+    "name": "Test Crystal Keep",
+    "start": { "area": "hall", "entry": "start" },
+    "party": { "min": 1, "max": 4 },
+    "starting_party": ["hero"],
+    "combat_presentation": "side_view",
+    "skin": "test-rig-art:crystal"
+  },
+  {
+    "type": "character",
+    "id": "hero",
+    "name": "Kestrel",
+    "portrait": "test-rig-art:knight_portrait",
+    "vitals": { "tracks": { "hp": { "current": 28, "max": 28 }, "mp": { "current": 14 } } },
+    "stats": { "atk": 11, "def": 9, "mag": 6, "spd": 9 },
+    "progression": {
+      "creation": "jrpg-rules:standard",
+      "levels": [{ "class": "jrpg-rules:blade", "gain": 28 }],
+      "experience": 0
+    },
+    "belongings": { "balances": { "coins": 60 }, "equipment": ["jrpg-rules:crystal_blade", "jrpg-rules:azure_mail"] }
+  },
+  {
+    "type": "area",
+    "id": "hall",
+    "name": "Crystal Hall",
+    "wall_set": "test-rig-art:catacomb_wall",
+    "map": [
+      "+--+--+",
+      "|.. ..|",
+      "+--+--+"
+    ],
+    "entries": { "start": { "at": [0, 0], "facing": "east" } }
+  },
+  {
+    "type": "encounter",
+    "id": "slime_ambush",
+    "name": "Crystal Slimes",
+    "members": [{ "character": "jrpg-rules:crystal_slime", "count": "2" }]
+  },
+  {
+    "type": "event",
+    "id": "slime_fight",
+    "kind": "combat",
+    "encounter": "slime_ambush"
+  },
+  { "type": "figure", "id": "blade_fig", "class": "jrpg-rules:blade", "sprite": "test-rig-art:adventurer_m" },
+  { "type": "figure", "id": "slime_fig", "character": "jrpg-rules:crystal_slime", "sprite": "test-rig-art:bone_guard", "icon": "test-rig-art:skull_icon" },
+  { "type": "figure", "id": "slash_icon", "action": "jrpg-rules:attack", "icon": "test-rig-art:action_strike_icon" }
+]

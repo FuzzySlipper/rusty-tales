@@ -15,8 +15,8 @@ public sealed class DebugConsoleTests
     public void StartTeleportPlayEventHealAndQuitWorkThroughTheDebugModule()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -30,10 +30,10 @@ public sealed class DebugConsoleTests
             Assert.True(debug.Help().Succeeded);
             DebugCommandResult campaigns = debug.Campaigns();
             Assert.True(campaigns.Succeeded);
-            Assert.Contains("sample-crypt", campaigns.Message, StringComparison.Ordinal);
+            Assert.Contains("test-crypt", campaigns.Message, StringComparison.Ordinal);
 
             // Quickstart Sample Crypt from title straight into play.
-            DebugCommandResult started = debug.Start("sample-crypt", "3");
+            DebugCommandResult started = debug.Start("test-crypt", "3");
             Assert.True(started.Succeeded, started.Message);
             Assert.Equal(Screen.Play, session.Screen);
             Assert.Equal(1, publishes);
@@ -81,8 +81,8 @@ public sealed class DebugConsoleTests
     public void WorkbenchBridgeCommandsAndProjectionExposeLiveStateAndJumps()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -111,21 +111,21 @@ public sealed class DebugConsoleTests
             Assert.Contains(session.Notes, n => n.Contains("http://", StringComparison.Ordinal));
 
             // Start Sample Crypt and check SessionProjection["workbench"].
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             using (JsonDocument doc = JsonDocument.Parse(SessionProjection.Build(session).ToJsonString()))
             {
                 JsonElement wb = doc.RootElement.GetProperty("workbench");
                 Assert.Equal("http://127.0.0.1:4188", wb.GetProperty("url").GetString());
                 Assert.Equal("play", wb.GetProperty("screen").GetString());
-                Assert.Equal("sample-crypt", wb.GetProperty("module").GetString());
-                Assert.Equal("sample-crypt:entrance", wb.GetProperty("area").GetString());
+                Assert.Equal("test-crypt", wb.GetProperty("module").GetString());
+                Assert.Equal("test-crypt:entrance", wb.GetProperty("area").GetString());
                 Assert.Equal(0, wb.GetProperty("x").GetInt32());
                 Assert.Equal(2, wb.GetProperty("y").GetInt32());
                 Assert.Equal("north", wb.GetProperty("facing").GetString());
             }
 
             // Jump live from Workbench via debug-goto command.
-            using (JsonDocument gotoCmd = JsonDocument.Parse("""{"action":"debug-goto","area":"sample-crypt:entrance","x":3,"y":1,"facing":"east"}"""))
+            using (JsonDocument gotoCmd = JsonDocument.Parse("""{"action":"debug-goto","area":"test-crypt:entrance","x":3,"y":1,"facing":"east"}"""))
             {
                 GameCommands.Run(session, engine, gotoCmd.RootElement);
             }
@@ -142,7 +142,7 @@ public sealed class DebugConsoleTests
             }
 
             // Trigger an event live from Workbench via debug-event command.
-            using (JsonDocument evtCmd = JsonDocument.Parse("""{"action":"debug-event","event":"sample-crypt:guards"}"""))
+            using (JsonDocument evtCmd = JsonDocument.Parse("""{"action":"debug-event","event":"test-crypt:guards"}"""))
             {
                 GameCommands.Run(session, engine, evtCmd.RootElement);
             }
@@ -161,8 +161,8 @@ public sealed class DebugConsoleTests
     public void RollDraftScoresPopulatesPartyProjectionAndRerollsDeterministically()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -171,7 +171,7 @@ public sealed class DebugConsoleTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = new(library);
             session.Refresh();
-            CampaignChoice crypt = Assert.Single(session.Campaigns, c => c.Id == "sample-crypt");
+            CampaignChoice crypt = Assert.Single(session.Campaigns, c => c.Id == "test-crypt");
 
             session.Open(crypt.Bundle, seed: 42);
             Assert.Equal(Screen.Party, session.Screen);
@@ -202,8 +202,8 @@ public sealed class DebugConsoleTests
     public void ObserveAndActDriveRunningGameThroughExplorationAndManualCombat()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -233,13 +233,13 @@ public sealed class DebugConsoleTests
             }
 
             // Quickstart Sample Crypt and inspect filtered play projection.
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             DebugCommandResult playObs = debug.Observe("position,party,log,menu");
             Assert.True(playObs.Succeeded, playObs.Message);
             using (JsonDocument doc = JsonDocument.Parse(playObs.Message))
             {
                 Assert.Equal("play", doc.RootElement.GetProperty("screen").GetString());
-                Assert.Equal("sample-crypt:entrance", doc.RootElement.GetProperty("position").GetProperty("area").GetString());
+                Assert.Equal("test-crypt:entrance", doc.RootElement.GetProperty("position").GetProperty("area").GetString());
                 Assert.True(doc.RootElement.GetProperty("party").GetArrayLength() >= 1);
             }
 
@@ -289,8 +289,8 @@ public sealed class DebugConsoleTests
     {
         List<PlaytestSession.SessionInfo> sessions =
         [
-            new("sess-1", "http://127.0.0.1:8787", 8787, 1001, "alpha", "workbench:sample-crypt", false),
-            new("sess-2", "http://127.0.0.1:8788", 8788, 1002, "beta", "workbench:ultima-vale", false),
+            new("sess-1", "http://127.0.0.1:8787", 8787, 1001, "alpha", "workbench:test-crypt", false),
+            new("sess-2", "http://127.0.0.1:8788", 8788, 1002, "beta", "workbench:test-terrain", false),
         ];
 
         // Explicit origin wins and strips trailing slash.
@@ -313,7 +313,7 @@ public sealed class DebugConsoleTests
         Assert.Contains("Multiple", LiveCommand.ResolveOrigin(null, null, sessions).Error, StringComparison.Ordinal);
         Assert.Equal("http://127.0.0.1:8788", LiveCommand.ResolveOrigin(null, "beta", sessions).Origin);
         Assert.Equal("http://127.0.0.1:8787", LiveCommand.ResolveOrigin(null, "sess-1", sessions).Origin);
-        Assert.Equal("http://127.0.0.1:8788", LiveCommand.ResolveOrigin(null, "workbench:ultima-vale", sessions).Origin);
+        Assert.Equal("http://127.0.0.1:8788", LiveCommand.ResolveOrigin(null, "workbench:test-terrain", sessions).Origin);
 
         // JSON payload quoted with QuoteDebugArg round-trips cleanly through Engine's DebugCommandLine tokenizer.
         string json = """{"action":"play","command":"say \"hello\\world\""}""";

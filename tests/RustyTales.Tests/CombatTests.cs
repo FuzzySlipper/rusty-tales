@@ -679,12 +679,12 @@ public sealed class CombatTests
     public void CombatEventAnchorsMustBePassableForTheSelectedEncounter()
     {
         using TempModules licensed = new();
-        string sample = CopyModule(licensed, Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt"), "sample-crypt");
-        string guards = Path.Combine(licensed.Root, "sample-crypt", "events", "guards.json");
+        string sample = CopyModule(licensed, Path.Combine(Rules.FixturesRoot, "test-crypt"), "test-crypt");
+        string guards = Path.Combine(licensed.Root, "test-crypt", "events", "guards.json");
         string[] dependencies =
         [
             Path.Combine(Rules.RepositoryRoot, "modules", "classic"),
-            Path.Combine(Rules.RepositoryRoot, "modules", "placeholder-art"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
         ];
         File.WriteAllText(guards, """
             { "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "party_start": [4, 1], "enemies_start": [4, 4], "on_win": "guards_down", "on_lose": "guards_down", "on_draw": "guards_down" }

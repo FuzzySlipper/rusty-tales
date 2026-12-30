@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "test-tactical-ext",
+  "kind": "extension",
+  "version": "0.1.0",
+  "title": "Test Tactical Extension",
+  "requires": [
+    {
+      "id": "three-action",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "test-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Compact synthetic test fixture."
+}

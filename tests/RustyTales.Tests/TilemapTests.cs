@@ -139,7 +139,7 @@ public sealed class TilemapTests
               "title": "Mixed 2D/3D Test",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Unit test fixture."
             }
@@ -200,7 +200,7 @@ public sealed class TilemapTests
                 "type": "area",
                 "id": "crypt",
                 "name": "Crypt 3D",
-                "wall_set": "placeholder-art:stone_wall",
+                "wall_set": "test-art:stone_wall",
                 "map": [
                   "+--+",
                   "|  |",
@@ -246,7 +246,7 @@ public sealed class TilemapTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
 
@@ -330,7 +330,7 @@ public sealed class TilemapTests
               "title": "Invalid Tilemap",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Unit test fixture."
             }
@@ -366,7 +366,7 @@ public sealed class TilemapTests
             ]
             """);
 
-        ModuleSet set = ModuleLoader.Load(campDir, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campDir, Rules.TestSearchPaths);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "area.entry" && d.Message.Contains("impassable", StringComparison.OrdinalIgnoreCase));
     }
@@ -374,8 +374,8 @@ public sealed class TilemapTests
     [Fact]
     public void FirstPartyUltimaValeShowcaseValidatesAndTransitionsBetween2DVillageAnd3DBarrow()
     {
-        string modulePath = Path.Combine(Rules.RepositoryRoot, "modules", "ultima-vale");
-        ModuleSet set = ModuleLoader.Load(modulePath, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        string modulePath = Path.Combine(Rules.FixturesRoot, "test-terrain");
+        ModuleSet set = ModuleLoader.Load(modulePath, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
 
         RuleSet rules = set.Rules!;

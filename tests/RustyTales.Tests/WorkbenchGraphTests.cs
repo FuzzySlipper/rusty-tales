@@ -20,25 +20,25 @@ public sealed class WorkbenchGraphTests
     {
         using TempModules scratch = new();
 
-        // 1. sample-crypt
+        // 1. test-crypt
         (int cryptCode, string cryptJson) = CampaignTests.Run(scratch, "module", "graph", CampaignTests.SampleCrypt, "--json");
         Assert.Equal(TalesCli.Ok, cryptCode);
         using JsonDocument cryptDoc = JsonDocument.Parse(cryptJson);
         JsonElement cryptRoot = cryptDoc.RootElement;
-        Assert.Equal("sample-crypt", cryptRoot.GetProperty("module").GetProperty("id").GetString());
+        Assert.Equal("test-crypt", cryptRoot.GetProperty("module").GetProperty("id").GetString());
         Assert.True(cryptRoot.GetProperty("module").GetProperty("isValid").GetBoolean());
         Assert.True(cryptRoot.GetProperty("counts").GetProperty("areas").GetInt32() >= 2);
         Assert.True(cryptRoot.GetProperty("navigationLinks").GetArrayLength() >= 1);
         Assert.Contains(cryptRoot.GetProperty("areas").EnumerateArray(),
             area => area.GetProperty("isStartArea").GetBoolean() && area.GetProperty("reachable").GetBoolean());
 
-        // 2. wizardry-delve (includes lowered `scene` dialogue graphs)
-        string wizardry = Path.Combine(Rules.RepositoryRoot, "modules", "wizardry-delve");
+        // 2. test-delve (includes lowered `scene` dialogue graphs)
+        string wizardry = Path.Combine(Rules.FixturesRoot, "test-delve");
         (int wizCode, string wizJson) = CampaignTests.Run(scratch, "module", "graph", wizardry, "--json");
         Assert.Equal(TalesCli.Ok, wizCode);
         using JsonDocument wizDoc = JsonDocument.Parse(wizJson);
         JsonElement wizRoot = wizDoc.RootElement;
-        Assert.Equal("wizardry-delve", wizRoot.GetProperty("module").GetProperty("id").GetString());
+        Assert.Equal("test-delve", wizRoot.GetProperty("module").GetProperty("id").GetString());
         Assert.True(wizRoot.GetProperty("counts").GetProperty("scenes").GetInt32() >= 1);
         Assert.Contains(wizRoot.GetProperty("events").EnumerateArray(),
             evt => evt.TryGetProperty("sceneId", out JsonElement sid) && sid.ValueKind == JsonValueKind.String);
@@ -49,7 +49,7 @@ public sealed class WorkbenchGraphTests
     {
         using TempModules modules = new();
         string campaign = modules.Module("diag-camp", "campaign",
-            requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
+            requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")}");
 
         modules.Write("diag-camp/items.json", """
             { "type": "item", "id": "brass_key", "name": "Brass Key", "kind": "gear", "cost": 1, "currency": "classic:gold", "weight": 0 }
@@ -126,7 +126,7 @@ public sealed class WorkbenchGraphTests
             }
             """);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("; ", set.Diagnostics.Select(d => d.Message)));
 
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
@@ -149,7 +149,7 @@ public sealed class WorkbenchGraphTests
         using TempModules modules = new();
         string campaign = modules.Manifest("ref-camp", $$"""
             { "format": 1, "id": "ref-camp", "kind": "campaign", "version": "0.1.0", "title": "References",
-              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("placeholder-art", "*")}}], "provenance": "Test",
+              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("test-art", "*")}}], "provenance": "Test",
               "scripts": { "files": ["scripts/world.ts"], "state": { "n": 0 } } }
             """);
         modules.Write("ref-camp/scripts/out/world.js", """
@@ -197,7 +197,7 @@ public sealed class WorkbenchGraphTests
               "party": { "min": 1, "max": 4 }, "wipe": { "area": "hall", "entry": "start", "event": "rescued" } }
             """);
 
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("; ", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
 
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
@@ -217,7 +217,7 @@ public sealed class WorkbenchGraphTests
     public void GraphFollowsPitsAndEncounterTriggersOnlyFromReachablePlaces(bool openWall, bool startFight)
     {
         using TempModules modules = new();
-        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("pit-camp/world.json", $$"""
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|  {{(openWall ? " " : "|")}}  |", "+--+--+"],
@@ -335,7 +335,7 @@ public sealed class WorkbenchGraphTests
     public void GraphWalksAnAreaFromTheCellThePartyLandsOn(string cell, string exits)
     {
         using TempModules modules = new();
-        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("placeholder-art", "*")}");
+        string campaign = modules.Module("pit-camp", "campaign", requires: $"{TempModules.Require("classic", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("pit-camp/world.json", $$"""
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|      ", "+--+--+"],
@@ -359,17 +359,17 @@ public sealed class WorkbenchGraphTests
         using TempModules modules = new();
         string campaign = ScriptedCampaign(modules, """command("ring", () => { op({ op: "run_event", event: "ref-camp:whole" }); });""");
         string builtIn = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int looseCode, string loose) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn, "--json");
+        (int looseCode, string loose) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn, "--modules", Rules.FixturesRoot, "--json");
         string container = Path.Combine(modules.Root, "ref-camp.rpak");
-        (int packCode, string printed) = CampaignTests.Run(modules, "module", "pack", campaign, "--modules", builtIn, "--output", container);
+        (int packCode, string printed) = CampaignTests.Run(modules, "module", "pack", campaign, "--modules", builtIn, "--modules", Rules.FixturesRoot, "--output", container);
         Assert.True(packCode == 0, printed);
-        (int packedCode, string packed) = CampaignTests.Run(modules, "module", "graph", container, "--modules", builtIn, "--json");
+        (int packedCode, string packed) = CampaignTests.Run(modules, "module", "graph", container, "--modules", builtIn, "--modules", Rules.FixturesRoot, "--json");
         Assert.True(looseCode == 0 && packedCode == 0, loose + packed);
         Assert.Equal(UnreachedIds(loose), UnreachedIds(packed));
         Assert.DoesNotContain("ref-camp:whole", UnreachedIds(packed));
 
         Directory.Delete(Path.Combine(campaign, "scripts", "out"), recursive: true);
-        (int code, string output) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn);
+        (int code, string output) = CampaignTests.Run(modules, "module", "graph", campaign, "--modules", builtIn, "--modules", Rules.FixturesRoot);
         Assert.Equal(TalesCli.Invalid, code);
         Assert.Contains("script.not-compiled", output, StringComparison.Ordinal);
     }
@@ -378,7 +378,7 @@ public sealed class WorkbenchGraphTests
     {
         string campaign = modules.Manifest("ref-camp", $$"""
             { "format": 1, "id": "ref-camp", "kind": "campaign", "version": "0.1.0", "title": "Scripted",
-              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("placeholder-art", "*")}}], "provenance": "Test",
+              "requires": [{{TempModules.Require("classic", "*")}}, {{TempModules.Require("test-art", "*")}}], "provenance": "Test",
               "scripts": { "files": ["scripts/world.ts"], "state": { "n": 0 } } }
             """);
         modules.Write("ref-camp/scripts/world.ts", javaScript);
@@ -398,7 +398,7 @@ public sealed class WorkbenchGraphTests
 
     private static ModuleGraph Graph(string campaign)
     {
-        ModuleSet set = ModuleLoader.Load(campaign, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(campaign, Rules.TestSearchPaths);
         Assert.True(set.IsValid, string.Join("; ", set.Diagnostics.Select(d => $"{d.JsonPath}: {d.Message}")));
         return ModuleGraphBuilder.Build(set);
     }
@@ -429,7 +429,7 @@ public sealed class WorkbenchGraphTests
               "title": "Live Camp v1",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test fixture."
             }
@@ -440,7 +440,7 @@ public sealed class WorkbenchGraphTests
                 "type": "area",
                 "id": "hall",
                 "name": "Hall",
-                "wall_set": "placeholder-art:crypt",
+                "wall_set": "test-art:crypt",
                 "map": ["+--+", "|  |", "+--+"],
                 "entries": { "in": { "at": [0, 0], "facing": "north" } }
               },
@@ -456,7 +456,7 @@ public sealed class WorkbenchGraphTests
 
         using WorkbenchServer server = new(
             campDir,
-            [Path.Combine(Rules.RepositoryRoot, "modules")],
+            Rules.TestSearchPaths,
             [],
             TalesDomains.Default,
             "127.0.0.1",
@@ -487,7 +487,7 @@ public sealed class WorkbenchGraphTests
         Assert.Equal("Hall", def.RootElement.GetProperty("name").GetString());
 
         // 4. Asset serving endpoint returns real PNG bytes
-        using HttpResponseMessage pngResp = await http.GetAsync("/api/asset/placeholder-art/crypt");
+        using HttpResponseMessage pngResp = await http.GetAsync("/api/asset/test-art/crypt");
         Assert.Equal(HttpStatusCode.OK, pngResp.StatusCode);
         Assert.Equal("image/png", pngResp.Content.Headers.ContentType?.MediaType);
         byte[] pngBytes = await pngResp.Content.ReadAsByteArrayAsync();
@@ -505,7 +505,7 @@ public sealed class WorkbenchGraphTests
               "title": "Live Camp v2 Reloaded",
               "requires": [
                 { "id": "classic", "version": "^0.1.0" },
-                { "id": "placeholder-art", "version": "^0.1.0" }
+                { "id": "test-art", "version": "^0.1.0" }
               ],
               "provenance": "Test fixture."
             }
@@ -524,19 +524,19 @@ public sealed class WorkbenchGraphTests
         Assert.Equal(TalesCli.Ok, code);
         using JsonDocument doc = JsonDocument.Parse(output);
         Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
-        Assert.Equal("sample-crypt", doc.RootElement.GetProperty("module").GetString());
+        Assert.Equal("test-crypt", doc.RootElement.GetProperty("module").GetString());
         Assert.StartsWith("http://127.0.0.1:", doc.RootElement.GetProperty("url").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public void GraphAssetAndSkinMetadataCoversWallSetsAnimatedSpritesAudioAndSkins()
     {
-        ModuleSet set = ModuleLoader.Load(CampaignTests.SampleCrypt, [Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = ModuleLoader.Load(CampaignTests.SampleCrypt, Rules.TestSearchPaths);
         Assert.True(set.IsValid);
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
 
         // Wall set carries named regions (wall, door, floor, ceiling) and pixel dimensions.
-        GraphAsset wallSet = Assert.Single(graph.Assets, a => a.Id == "placeholder-art:stone_wall");
+        GraphAsset wallSet = Assert.Single(graph.Assets, a => a.Id == "test-art:stone_wall");
         Assert.Equal("wall_set", wallSet.Category);
         Assert.NotNull(wallSet.Regions);
         Assert.True(wallSet.Regions!.ContainsKey("wall"));
@@ -544,7 +544,7 @@ public sealed class WorkbenchGraphTests
         Assert.True(wallSet.Width > 0 && wallSet.Height > 0);
 
         // Animated sprite carries frame size, animations, faces, and height.
-        GraphAsset skeleton = Assert.Single(graph.Assets, a => a.Id == "placeholder-art:skeleton");
+        GraphAsset skeleton = Assert.Single(graph.Assets, a => a.Id == "test-art:skeleton");
         Assert.Equal("sprite", skeleton.Category);
         Assert.NotNull(skeleton.FrameSize);
         Assert.NotNull(skeleton.Animations);
@@ -557,10 +557,10 @@ public sealed class WorkbenchGraphTests
 
         // Skins include the campaign default skin plus optional skins with colors & 9-slice art.
         Assert.True(graph.Skins.Count >= 2);
-        GraphSkin stone = Assert.Single(graph.Skins, s => s.Id == "placeholder-art:stone");
+        GraphSkin stone = Assert.Single(graph.Skins, s => s.Id == "test-art:stone");
         Assert.True(stone.IsCampaignSkin);
         Assert.True(stone.Colors.ContainsKey("accent"));
-        Assert.Equal("placeholder-art:stone_frame", stone.FrameAsset);
+        Assert.Equal("test-art:stone_frame", stone.FrameAsset);
         Assert.Equal(8, stone.FrameSlice);
 
         // Reviewing a skin via ReviewResolver resolves provenance and revision cleanly.
@@ -577,7 +577,7 @@ public sealed class WorkbenchGraphTests
         string reviewsPath = Path.Combine(scratch.Root, "reviews.json");
         using WorkbenchServer server = new(
             CampaignTests.SampleCrypt,
-            [Path.Combine(Rules.RepositoryRoot, "modules")],
+            Rules.TestSearchPaths,
             [],
             TalesDomains.Default,
             "127.0.0.1",
@@ -591,7 +591,7 @@ public sealed class WorkbenchGraphTests
         Assert.False(before.RootElement.GetProperty("connected").GetBoolean());
 
         using StringContent body = new(
-            """{"screen":"play","module":"sample-crypt","area":"sample-crypt:entrance","x":3,"y":1,"facing":"east","activeEvent":"sample-crypt:barred_door"}""",
+            """{"screen":"play","module":"test-crypt","area":"test-crypt:entrance","x":3,"y":1,"facing":"east","activeEvent":"test-crypt:barred_door"}""",
             System.Text.Encoding.UTF8,
             "application/json");
         using HttpResponseMessage post = await http.PostAsync("/api/live-state", body);
@@ -599,52 +599,54 @@ public sealed class WorkbenchGraphTests
 
         using JsonDocument after = JsonDocument.Parse(await http.GetStringAsync("/api/live-state"));
         JsonElement live = after.RootElement;
-        Assert.Equal("sample-crypt:entrance", live.GetProperty("area").GetString());
+        Assert.Equal("test-crypt:entrance", live.GetProperty("area").GetString());
         Assert.Equal(3, live.GetProperty("x").GetInt32());
         Assert.Equal(1, live.GetProperty("y").GetInt32());
         Assert.Equal("east", live.GetProperty("facing").GetString());
-        Assert.Equal("sample-crypt:barred_door", live.GetProperty("activeEvent").GetString());
+        Assert.Equal("test-crypt:barred_door", live.GetProperty("activeEvent").GetString());
     }
 
     [Fact]
     public async Task OneWorkbenchServesEveryModuleInItsSearchDirectoriesEachWithItsOwnState()
     {
-        using WorkbenchServer server = new(null, [Path.Combine(Rules.RepositoryRoot, "modules")], [], TalesDomains.Default, "127.0.0.1", port: 0);
+        using WorkbenchServer server = new(null, Rules.TestSearchPaths, [], TalesDomains.Default, "127.0.0.1", port: 0);
         server.Start();
         using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(server.Url) };
 
         // With no module named, the first campaign by folder name is the default, and / opens its Studio.
         using JsonDocument listing = JsonDocument.Parse(await http.GetStringAsync("/api/modules"));
-        Assert.Equal("crystal-keep", listing.RootElement.GetProperty("defaultModule").GetString());
+        string defaultModule = listing.RootElement.GetProperty("defaultModule").GetString()!;
+        Assert.False(string.IsNullOrWhiteSpace(defaultModule));
         List<string?> ids = [.. listing.RootElement.GetProperty("modules").EnumerateArray().Select(module => module.GetProperty("id").GetString())];
-        Assert.Contains("wizardry-delve", ids);
+        Assert.Contains("test-delve", ids);
+        Assert.Contains("test-crypt", ids);
         Assert.Contains("classic", ids);
         using HttpResponseMessage root = await http.GetAsync("/?embed=1");
         Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
-        Assert.Equal("/m/crystal-keep/?embed=1", root.Headers.Location?.OriginalString);
-        using HttpResponseMessage bare = await http.GetAsync("/m/wizardry-delve");
-        Assert.Equal("/m/wizardry-delve/", bare.Headers.Location?.OriginalString);
+        Assert.Equal($"/m/{defaultModule}/?embed=1", root.Headers.Location?.OriginalString);
+        using HttpResponseMessage bare = await http.GetAsync("/m/test-delve");
+        Assert.Equal("/m/test-delve/", bare.Headers.Location?.OriginalString);
 
         // Another module opens on first use, under its own prefix, with the same SPA and the module menu.
-        string html = await http.GetStringAsync("/m/wizardry-delve/");
+        string html = await http.GetStringAsync("/m/test-delve/");
         Assert.Contains("id=\"module-switch\"", html, StringComparison.Ordinal);
         Assert.Contains("src=\"workbench.js\"", html, StringComparison.Ordinal);
-        using JsonDocument health = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/health"));
-        Assert.Equal("wizardry-delve", health.RootElement.GetProperty("module").GetString());
-        using JsonDocument asset = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/definition?id=wizardry-art:tonic_icon&type=asset"));
-        Assert.Equal("wizardry-art", asset.RootElement.GetProperty("module").GetString());
+        using JsonDocument health = JsonDocument.Parse(await http.GetStringAsync("/m/test-delve/api/health"));
+        Assert.Equal("test-delve", health.RootElement.GetProperty("module").GetString());
+        using JsonDocument asset = JsonDocument.Parse(await http.GetStringAsync("/m/test-delve/api/definition?id=test-rig-art:tonic_icon&type=asset"));
+        Assert.Equal("test-rig-art", asset.RootElement.GetProperty("module").GetString());
 
-        // Live state belongs to one module: a post to Sample Crypt leaves Wizardry's untouched.
-        using StringContent live = new("""{ "connected": true, "area": "sample-crypt:entry_hall" }""", Encoding.UTF8, "application/json");
-        using HttpResponseMessage posted = await http.PostAsync("/m/sample-crypt/api/live-state", live);
+        // Live state belongs to one module: a post to Test Crypt leaves Test Delve's untouched.
+        using StringContent live = new("""{ "connected": true, "area": "test-crypt:entry_hall" }""", Encoding.UTF8, "application/json");
+        using HttpResponseMessage posted = await http.PostAsync("/m/test-crypt/api/live-state", live);
         posted.EnsureSuccessStatusCode();
-        using JsonDocument crypt = JsonDocument.Parse(await http.GetStringAsync("/m/sample-crypt/api/live-state"));
-        using JsonDocument wizardry = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/live-state"));
+        using JsonDocument crypt = JsonDocument.Parse(await http.GetStringAsync("/m/test-crypt/api/live-state"));
+        using JsonDocument wizardry = JsonDocument.Parse(await http.GetStringAsync("/m/test-delve/api/live-state"));
         Assert.True(crypt.RootElement.GetProperty("connected").GetBoolean());
         Assert.False(wizardry.RootElement.GetProperty("connected").GetBoolean());
         using JsonDocument opened = JsonDocument.Parse(await http.GetStringAsync("/api/modules"));
         Assert.Equal(
-            ["crystal-keep", "sample-crypt", "wizardry-delve"],
+            new[] { defaultModule, "test-crypt", "test-delve" }.Distinct().Order(),
             opened.RootElement.GetProperty("modules").EnumerateArray().Where(module => module.GetProperty("open").GetBoolean()).Select(module => module.GetProperty("id").GetString()).Order());
 
         // An unknown ID says where to look.
@@ -660,7 +662,7 @@ public sealed class WorkbenchGraphTests
         string reviewsPath = Path.Combine(scratch.Root, "reviews.json");
         using WorkbenchServer server = new(
             CampaignTests.SampleCrypt,
-            [Path.Combine(Rules.RepositoryRoot, "modules")],
+            Rules.TestSearchPaths,
             [],
             TalesDomains.Default,
             "127.0.0.1",
@@ -688,7 +690,7 @@ public sealed class WorkbenchGraphTests
         Assert.True(st.GetProperty("available").GetBoolean());
         Assert.False(st.GetProperty("running").GetBoolean());
         Assert.True(st.GetProperty("isCampaign").GetBoolean());
-        Assert.Equal("sample-crypt", st.GetProperty("moduleId").GetString());
+        Assert.Equal("test-crypt", st.GetProperty("moduleId").GetString());
 
         // 3. Running a live-debug command before starting returns 400 with a clear hint
         using StringContent cmdBody = new("""{"command":"tales.state"}""", System.Text.Encoding.UTF8, "application/json");
@@ -706,7 +708,7 @@ public sealed class WorkbenchGraphTests
         Assert.False(stopJson.RootElement.GetProperty("stopped").GetBoolean());
 
         // 5. Asset Studio Hub playtest plugin ESM module is served under /m/<id>/plugin/playtest.mjs
-        using HttpResponseMessage pluginResp = await http.GetAsync("/m/sample-crypt/plugin/playtest.mjs");
+        using HttpResponseMessage pluginResp = await http.GetAsync("/m/test-crypt/plugin/playtest.mjs");
         Assert.Equal(HttpStatusCode.OK, pluginResp.StatusCode);
         Assert.Equal("text/javascript", pluginResp.Content.Headers.ContentType?.MediaType);
         string pluginJs = await pluginResp.Content.ReadAsStringAsync();
@@ -771,7 +773,7 @@ public sealed class WorkbenchGraphTests
 
         using WorkbenchServer server = new(
             art,
-            [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")],
+            [scratch.Root, .. Rules.TestSearchPaths],
             [],
             TalesDomains.Default,
             "127.0.0.1",
@@ -798,8 +800,8 @@ public sealed class WorkbenchGraphTests
         Assert.Equal("source/wall_sets.json", draft.GetProperty("source").GetString());
         Assert.Equal([8, 0, 8, 8], draft.GetProperty("regions").GetProperty("door").EnumerateArray().Select(n => n.GetInt32()).ToArray());
 
-        // Built-in modules in search directories are also discovered (e.g. wizardry-art:catacomb_wall).
-        Assert.Contains(list.EnumerateArray(), e => e.GetProperty("qualifiedId").GetString() == "wizardry-art:catacomb_wall");
+        // Built-in modules in search directories are also discovered (e.g. test-rig-art:catacomb_wall).
+        Assert.Contains(list.EnumerateArray(), e => e.GetProperty("qualifiedId").GetString() == "test-rig-art:catacomb_wall");
 
         // 2. Image URL returned by /api/wall-sets serves the PNG bytes directly.
         string imageUrl = castle.GetProperty("imageUrl").GetString()!;

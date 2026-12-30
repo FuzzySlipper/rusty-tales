@@ -50,7 +50,7 @@ public sealed class StatefulPrefabsTests
           "provenance": "Test",
           "requires": [
             { "id": "wizardry-rules", "version": ">=0.1.0" },
-            { "id": "wizardry-art", "version": ">=0.1.0" }
+            { "id": "test-rig-art", "version": ">=0.1.0" }
           ]
         }
         """);
@@ -62,8 +62,8 @@ public sealed class StatefulPrefabsTests
             "default_state": "missing_state",
             "scale": 0,
             "states": [
-              { "id": "lit", "sprite": "wizardry-art:brazier_lit", "light": { "color": "nothex", "intensity": -1, "range": 0 } },
-              { "id": "lit", "sprite": "wizardry-art:brazier_unlit" }
+              { "id": "lit", "sprite": "test-rig-art:brazier_lit", "light": { "color": "nothex", "intensity": -1, "range": 0 } },
+              { "id": "lit", "sprite": "test-rig-art:brazier_unlit" }
             ]
           },
           {
@@ -74,7 +74,7 @@ public sealed class StatefulPrefabsTests
             "type": "area",
             "id": "test_area",
             "name": "Test Area",
-            "wall_set": "wizardry-art:catacomb_wall",
+            "wall_set": "test-rig-art:catacomb_wall",
             "map": [
               "+--+",
               "|  |",
@@ -88,7 +88,7 @@ public sealed class StatefulPrefabsTests
         ]
         """);
 
-        ModuleSet badCamp = ModuleLoader.Load(Path.Combine(temp.Root, "badpref"), [temp.Root, modulesRoot]);
+        ModuleSet badCamp = ModuleLoader.Load(Path.Combine(temp.Root, "badpref"), [temp.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.scale");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.state-duplicate");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.default-state");
@@ -99,12 +99,12 @@ public sealed class StatefulPrefabsTests
         // An area's cell prefabs are checked with the world features, once the prefabs themselves hold.
         temp.Write("badpref/prefabs.json", """
         [
-          { "type": "prefab", "id": "brazier", "states": [{ "id": "lit", "sprite": "wizardry-art:brazier_lit" }] },
+          { "type": "prefab", "id": "brazier", "states": [{ "id": "lit", "sprite": "test-rig-art:brazier_lit" }] },
           {
             "type": "area",
             "id": "test_area",
             "name": "Test Area",
-            "wall_set": "wizardry-art:catacomb_wall",
+            "wall_set": "test-rig-art:catacomb_wall",
             "map": ["+--+", "|  |", "+--+"],
             "cells": [{ "at": [0, 0], "prefab": { "prefab": "brazier", "state": "nope", "var": "undeclared_var" } }],
             "entries": { "start": { "at": [0, 0], "facing": "north" } }
@@ -112,7 +112,7 @@ public sealed class StatefulPrefabsTests
           { "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "test_area", "entry": "start" }, "party": { "min": 1, "max": 6 } }
         ]
         """);
-        ModuleSet badPlacement = ModuleLoader.Load(Path.Combine(temp.Root, "badpref"), [temp.Root, modulesRoot]);
+        ModuleSet badPlacement = ModuleLoader.Load(Path.Combine(temp.Root, "badpref"), [temp.Root, .. Rules.TestSearchPaths]);
         Assert.Contains(badPlacement.Diagnostics, d => d.Rule == "area.prefab-state");
         Assert.Contains(badPlacement.Diagnostics, d => d.Rule == "area.prefab-var");
     }
@@ -121,7 +121,7 @@ public sealed class StatefulPrefabsTests
     public void ModuleGraphExportsStatefulPrefabsAndAreaPlacements()
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
-        ModuleSet delve = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
+        ModuleSet delve = ModuleLoader.Load(Path.Combine(Rules.FixturesRoot, "test-delve"), Rules.TestSearchPaths);
         Assert.Empty(delve.Diagnostics);
 
         ModuleGraph graph = ModuleGraphBuilder.Build(delve);
@@ -130,8 +130,8 @@ public sealed class StatefulPrefabsTests
         Assert.Contains(graph.Prefabs!, p => p.LocalId == "oracle_shrine_prefab" && p.States.Count == 2 && p.PlacedIn.Any(pl => pl.Contains("[1,2]")));
 
         GraphArea catacombs = Assert.Single(graph.Areas, a => a.LocalId == "catacombs");
-        Assert.Contains(catacombs.Cells, c => c.X == 0 && c.Y == 1 && c.PrefabId == "wizardry-delve:catacomb_brazier");
-        Assert.Contains(catacombs.Cells, c => c.X == 1 && c.Y == 2 && c.PrefabId == "wizardry-delve:oracle_shrine_prefab");
+        Assert.Contains(catacombs.Cells, c => c.X == 0 && c.Y == 1 && c.PrefabId == "test-delve:catacomb_brazier");
+        Assert.Contains(catacombs.Cells, c => c.X == 1 && c.Y == 2 && c.PrefabId == "test-delve:oracle_shrine_prefab");
     }
 
     [Fact]
@@ -139,11 +139,11 @@ public sealed class StatefulPrefabsTests
     {
         string modulesRoot = Path.Combine(RepoRoot, "modules");
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
+        List<string> containers = new[] { "wizardry-rules", "test-rig-art", "test-delve" }
             .Select(id =>
             {
                 string rpak = Path.Combine(scratch.Root, $"{id}.rpak");
-                Assert.Null(ContentPacker.Pack(Path.Combine(modulesRoot, id), rpak));
+                Assert.Null(ContentPacker.Pack(Rules.TestModulePath(id), rpak));
                 return rpak;
             })
             .ToList();
@@ -162,7 +162,7 @@ public sealed class StatefulPrefabsTests
             session.Refresh();
             using SceneView view = new(engine, library);
 
-            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "wizardry-delve");
+            CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));
             Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);

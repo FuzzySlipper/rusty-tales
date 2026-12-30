@@ -20,8 +20,8 @@ public sealed class TurnWakeTests
     public void TurnWakeTracksMonotonicTurnsAndValidatesLoopbackUrls()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+        List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+            .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
             .ToList();
 
         using EngineTestHost host = EngineTestHost.Create();
@@ -42,11 +42,11 @@ public sealed class TurnWakeTests
             Assert.Equal(1UL, session.Wake.Observe(session).TurnId);
 
             // Starting a campaign advances turnId and reports play kind.
-            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            Assert.True(debug.Start("test-crypt", "3").Succeeded);
             PendingTurn tPlay = session.Wake.Observe(session);
             Assert.True(tPlay.TurnId > t1.TurnId);
             Assert.Equal("play", tPlay.Kind);
-            Assert.Equal("sample-crypt:crypt", tPlay.Campaign);
+            Assert.Equal("test-crypt:crypt", tPlay.Campaign);
 
             // Hosted table populates seat ownership on pendingTurn.
             PartyTable table = new();
@@ -134,8 +134,8 @@ public sealed class TurnWakeTests
         try
         {
             using TempModules scratch = new();
-            List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
-                .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+            List<string> containers = new[] { "classic", "test-art", "test-crypt" }
+                .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
                 .ToList();
 
             using EngineTestHost host = EngineTestHost.Create();
@@ -149,7 +149,7 @@ public sealed class TurnWakeTests
                 debug = new TalesDebugModule(session, engine, () => { });
 
                 Assert.True(debug.Wake($"http://127.0.0.1:{port}/wake").Succeeded);
-                Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+                Assert.True(debug.Start("test-crypt", "3").Succeeded);
                 Assert.True(debug.Event("guards").Succeeded);
                 combatTurn = session.Wake.Observe(session);
                 session.Wake.Tick(engine);
