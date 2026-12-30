@@ -271,16 +271,16 @@ public sealed class CubeObjectTerrainAndPrefabTests
             32, 6, 2, -16, 0, 14,
             (x, y, _) => (y >= 1 && (x < 10 || x > 21)) ? 1 : 0);
 
-        // Upper story wall band sitting above y = 32 cubes (4.0 cells = 2.0 m).
+        // Upper story at 3.0 m (48 cubes = 6.0 cells above base): solid floor slab spanning the center + perimeter walls.
         string upperJson = PackCubeObject(
             "cottage_upper", 0.0625, ["timber"],
-            32, 16, 32, -16, 32, -16,
-            (x, _, z) => (x < 2 || x >= 30 || z < 2 || z >= 30) ? 1 : 0);
+            32, 16, 32, -16, 48, -16,
+            (x, y, z) => (y == 0 || x < 2 || x >= 30 || z < 2 || z >= 30) ? 1 : 0);
 
-        // Pitched roof sitting above y = 48 cubes (6.0 cells = 3.0 m).
+        // Pitched roof sitting above upper story at y = 64 cubes (8.0 cells = 4.0 m).
         string roofJson = PackCubeObject(
             "cottage_roof", 0.0625, ["thatch"],
-            32, 8, 32, -16, 48, -16,
+            32, 8, 32, -16, 64, -16,
             (_, _, _) => 1);
 
         // Multi-tile annex placed 2.0 m (= 4.0 cells at cell_size 0.5 m) east via offset_metres.
@@ -425,10 +425,18 @@ public sealed class CubeObjectTerrainAndPrefabTests
             Assert.True(eastWallRay.Hit, "Expected solid east wall of ground shell to block exit.");
             Assert.InRange(eastWallRay.Point.X, 13.6, 13.9);
 
-            // Non-solid pitched roof does not block rays at roof height.
-            double roofMidY = cottage.AnchorPosTales.Z + (52 * 0.125);
+            // Non-solid pitched roof does not block rays at roof height (y = 64..72 cubes).
+            double roofMidY = cottage.AnchorPosTales.Z + (68 * 0.125);
             SpatialSegmentHit roofRay = spatial.CastSegment(new SpatialVec3(9.0, roofMidY, 12.0), new SpatialVec3(15.0, roofMidY, 12.0));
             Assert.False(roofRay.Hit, "Expected cutaway role: roof (default solid: false) not to add collision.");
+
+            // Solid upper-story floor slab at 3.0 m (48 cubes = 6.0 cells, top at 6.125 cells) really exists in collision!
+            double upperFloorTop = cottage.AnchorPosTales.Z + (49 * 0.125);
+            SpatialSegmentHit upperFloorDownRay = spatial.CastSegment(
+                new SpatialVec3(12.0, upperFloorTop + 1.0, 12.0),
+                new SpatialVec3(12.0, floorTopY + 0.5, 12.0));
+            Assert.True(upperFloorDownRay.Hit, "Expected solid upper-story floor slab at 3 m to be hit by downward ray.");
+            Assert.Equal(upperFloorTop, upperFloorDownRay.Point.Y, 2);
 
             // Walk through the open south doorway into the interior using ProposeCharacterStep.
             ContinuousAreaConfig contCfg = ContinuousAreaConfig.Read(village);
@@ -504,14 +512,20 @@ public sealed class CubeObjectTerrainAndPrefabTests
             Assert.Equal(false, sceneView.CubeStructures.IsPartVisible("cottage", "south_wall"));
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "south_stub"));
 
-            // Climb up 3.0 metres (= 6.0 cells at cell_size 0.5) to story 1 -> upper_story reveals while roof stays cut away!
-            pose.Z = terrain.GroundAt(12.0, 12.0) + 6.2;
+            // Stand directly on the real solid upper-story floor slab at 3.0 m (R13251-2):
+            // Grid.GroundAt raycasts onto this slab, but story calculation uses the building's base datum,
+            // so upper_story reveals while roof stays cut away!
+            pose.Z = upperFloorTop;
             sceneView.Show(session);
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "upper"));
             Assert.Equal(false, sceneView.CubeStructures.IsPartVisible("cottage", "roof"));
 
-            // Rotate camera to yaw = 180° (camera sits to the north looking south -> south wall faces AWAY from camera).
+            // Return to the ground floor -> upper story hides again while inside cottage_roof.
             pose.Z = floorTopY;
+            sceneView.Show(session);
+            Assert.Equal(false, sceneView.CubeStructures.IsPartVisible("cottage", "upper"));
+
+            // Rotate camera to yaw = 180° (camera sits to the north looking south -> south wall faces AWAY from camera).
             WorldCameraDomain.StateOf(state.Domains).YawOverride = 180.0;
             sceneView.Show(session);
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("cottage", "south_wall"));
@@ -720,6 +734,246 @@ public sealed class CubeObjectTerrainAndPrefabTests
             Assert.Equal(1, sceneView.CubeStructures.ActiveStructureCount);
             Assert.Null(sceneView.CubeStructures.IsPartVisible("near_dome", "main"));
             Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("far_dome", "main"));
+        });
+    }
+
+    [Fact]
+    public void SurfaceMismatchValidation_ReportsUnmappedModelSurfacesAndAllowsValidRemap()
+    {
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+
+        // 1. Timber-only model assigned to stone-only surface_set with NO remap fails validation on
+        //    prefab (explicit surfaces), area.cells[].prefab (area default surfaces), and area.cube_objects (single + composite).
+        string badDir = scratch.Module("surf-mismatch-bad", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(badDir, "stone.png"), TestFiles.SolidPng(8, 8, 120, 120, 120));
+        File.WriteAllText(Path.Combine(badDir, "timber_wall.cubeobject"), SolidBoxCubeObject("timber_wall", 0.0625, "timber", 8, 8, 4, -4, 0, -2));
+        scratch.Write("surf-mismatch-bad/world.json", """
+            [
+              { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
+              { "type": "asset", "id": "timber_wall", "media": "cube_object", "file": "timber_wall.cubeobject" },
+              { "type": "surface_set", "id": "stone_only", "surfaces": { "stone": { "texture": "stone_tex" } } },
+              { "type": "prefab", "id": "pf_explicit", "cube_object": "timber_wall", "surfaces": "stone_only" },
+              { "type": "prefab", "id": "pf_area_default", "cube_object": "timber_wall" },
+              {
+                "type": "area", "id": "yard", "name": "Yard", "renderer": "terrain",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [16, 16, 10] } },
+                "terrain": {
+                  "size": [16, 16], "cell_size": 1.0, "surfaces": "stone_only",
+                  "heights": { "image": "stone_tex", "low": 0, "high": 1 },
+                  "grounds": [{ "id": "stone", "surface": "stone" }]
+                },
+                "cells": [
+                  { "at": [4, 4], "prefab": { "prefab": "pf_area_default" } }
+                ],
+                "cube_objects": [
+                  { "id": "single_wall", "pos": [8, 8, 0], "cube_object": "timber_wall" },
+                  { "id": "comp_wall", "pos": [10, 8, 0], "parts": [{ "id": "p0", "cube_object": "timber_wall" }] }
+                ],
+                "entries": { "start": { "at": [2, 2], "facing": "north", "pos": [2.5, 2.5, 0.5], "yaw": 0 } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "start": { "area": "yard", "entry": "start" } }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badDir, Rules.TestSearchPaths);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "prefab.cube_object" && d.Message.Contains("timber", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.prefab-cube_object" && d.Message.Contains("timber", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cube_objects" && d.JsonPath!.EndsWith("cube_objects[0].cube_object", StringComparison.Ordinal) && d.Message.Contains("timber", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cube_objects" && d.JsonPath!.EndsWith("cube_objects[1].parts[0].cube_object", StringComparison.Ordinal) && d.Message.Contains("timber", StringComparison.Ordinal));
+
+        // 2. Adding valid timber -> stone remaps (including inherited parent materials on composite parts)
+        //    validates cleanly and renders visible VoxelBodies in EngineTestHost!
+        string okDir = scratch.Module("surf-mismatch-ok", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(okDir, "stone.png"), TestFiles.SolidPng(8, 8, 120, 120, 120));
+        File.WriteAllText(Path.Combine(okDir, "timber_wall.cubeobject"), SolidBoxCubeObject("timber_wall", 0.0625, "timber", 8, 8, 4, -4, 0, -2));
+        scratch.Write("surf-mismatch-ok/world.json", """
+            [
+              { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
+              { "type": "asset", "id": "timber_wall", "media": "cube_object", "file": "timber_wall.cubeobject" },
+              { "type": "surface_set", "id": "stone_only", "surfaces": { "stone": { "texture": "stone_tex" } } },
+              {
+                "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] }
+              },
+              { "type": "prefab", "id": "pf_remapped", "cube_object": "timber_wall", "surfaces": "stone_only", "cube_materials": { "timber": "stone" } },
+              {
+                "type": "area", "id": "yard", "name": "Yard", "renderer": "terrain",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [16, 16, 10] } },
+                "terrain": {
+                  "size": [16, 16], "cell_size": 1.0, "surfaces": "stone_only",
+                  "heights": { "image": "stone_tex", "low": 0, "high": 1 },
+                  "grounds": [{ "id": "stone", "surface": "stone" }]
+                },
+                "cells": [
+                  { "at": [4, 4], "prefab": { "prefab": "pf_remapped" } }
+                ],
+                "cube_objects": [
+                  { "id": "single_wall", "pos": [8, 8, 0], "cube_object": "timber_wall", "materials": { "timber": "stone" } },
+                  { "id": "comp_wall", "pos": [10, 8, 0], "materials": { "timber": "stone" }, "parts": [{ "id": "p0", "cube_object": "timber_wall" }] }
+                ],
+                "entries": { "start": { "at": [2, 2], "facing": "north", "pos": [2.5, 2.5, 0.5], "yaw": 0 } }
+              },
+              { "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "start": { "area": "yard", "entry": "start" } }
+            ]
+            """);
+
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", okDir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
+        Assert.True(valCode == 0, valOut);
+
+        List<string> containers = new[]
+        {
+            Path.Combine(repoModules, "classic"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
+            okDir,
+        }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("surf-mismatch-ok", "1").Succeeded);
+
+            using SceneView sceneView = new(engine, library);
+            sceneView.Show(session);
+
+            Assert.Equal(1, sceneView.Prefabs.VisibleCubeObjectCount);
+            Assert.Equal(2, sceneView.CubeStructures.ActiveStructureCount);
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("single_wall", "main"));
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("comp_wall", "p0"));
+            Assert.True(sceneView.CubeStructures.ActiveBodyCount >= 2);
+        });
+    }
+
+    [Fact]
+    public void ConditionalCubeObjectStructure_TogglingWhenGuardInPlace_SyncsLiveCollisionAndVisuals()
+    {
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        string campDir = scratch.Module("when-barricade", "campaign", requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(campDir, "flat.png"), TestFiles.SolidPng(8, 8, 64, 64, 64));
+        File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(8, 8, 128, 128, 128));
+        File.WriteAllBytes(Path.Combine(campDir, "wood.png"), TestFiles.SolidPng(8, 8, 150, 100, 60));
+
+        // 0.125 m cubes on cell_size = 1.0 m -> 8 cubes per cell.
+        // Wall with center doorway (x in 6..9 open) + a conditional solid barricade filling the doorway!
+        string wallJson = PackCubeObject(
+            "gate_wall", 0.125, ["stone"],
+            16, 16, 2, -8, 0, -1,
+            (x, _, _) => (x >= 6 && x <= 9) ? 0 : 1);
+        string barricadeJson = PackCubeObject(
+            "door_barricade", 0.125, ["wood"],
+            4, 16, 2, -2, 0, -1,
+            (_, _, _) => 1);
+        File.WriteAllText(Path.Combine(campDir, "gate_wall.cubeobject"), wallJson);
+        File.WriteAllText(Path.Combine(campDir, "barricade.cubeobject"), barricadeJson);
+
+        scratch.Write("when-barricade/world.json", """
+            [
+              { "type": "asset", "id": "heights", "media": "image", "file": "flat.png" },
+              { "type": "asset", "id": "stone_tex", "media": "image", "file": "stone.png" },
+              { "type": "asset", "id": "wood_tex", "media": "image", "file": "wood.png" },
+              { "type": "asset", "id": "wall_co", "media": "cube_object", "file": "gate_wall.cubeobject" },
+              { "type": "asset", "id": "barricade_co", "media": "cube_object", "file": "barricade.cubeobject" },
+              {
+                "type": "surface_set", "id": "gate_surf",
+                "surfaces": {
+                  "stone": { "texture": "stone_tex" },
+                  "wood": { "texture": "wood_tex" }
+                }
+              },
+              { "type": "variable", "id": "door_blocked", "value_type": "boolean", "initial": "true" },
+              {
+                "type": "character", "id": "hero", "name": "Hero", "race": "classic:human",
+                "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] }
+              },
+              {
+                "type": "area", "id": "gate", "name": "Gate Yard", "renderer": "terrain",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [16, 16, 10] } },
+                "terrain": {
+                  "size": [16, 16], "cell_size": 1.0, "surfaces": "gate_surf",
+                  "heights": { "image": "heights", "low": 0.0, "high": 1.0 },
+                  "grounds": [{ "id": "stone", "surface": "stone" }]
+                },
+                "cube_objects": [
+                  {
+                    "id": "gatehouse",
+                    "pos": [8, 8, 0],
+                    "ground_snap": true,
+                    "parts": [
+                      { "id": "wall", "cube_object": "wall_co", "solid": true },
+                      { "id": "barricade", "cube_object": "barricade_co", "solid": true, "when": "campaign.var.door_blocked" }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [8, 10], "facing": "north", "pos": [8.0, 10.5, 0.25], "yaw": 0 } }
+              },
+              { "type": "campaign", "id": "run", "name": "Gate Run", "party": { "min": 1, "max": 4 }, "starting_party": ["hero"], "start": { "area": "gate", "entry": "start" } }
+            ]
+            """);
+
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot);
+        Assert.True(valCode == 0, valOut);
+
+        List<string> containers = new[]
+        {
+            Path.Combine(repoModules, "classic"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
+            campDir,
+        }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("when-barricade", "9").Succeeded);
+
+            CampaignRunner runner = session.Runner!;
+            CampaignState state = runner.State;
+            Definition gate = state.Area;
+            AreaTerrain terrain = AreaTerrain.Of(runner.Rules, runner, gate);
+            double eyeY = terrain.GroundAt(8.0, 8.0) + 1.0;
+
+            using SceneView sceneView = new(engine, library);
+            sceneView.Show(session);
+
+            // 1. While door_blocked == true: barricade is visible AND blocks a ray through the doorway!
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("gatehouse", "wall"));
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("gatehouse", "barricade"));
+            ISpatialSession spatial = runner.ActiveCollisionSession(gate)!;
+            SpatialSegmentHit blockedRay = spatial.CastSegment(new SpatialVec3(8.0, eyeY, 10.0), new SpatialVec3(8.0, eyeY, 6.0));
+            Assert.True(blockedRay.Hit, "Expected solid when-guarded doorway barricade to block segment while guard is true.");
+
+            // 2. Clear door_blocked in place (without leaving the area): BOTH visual and live collision clear!
+            state.Variables["door_blocked"] = new RustyTales.Kernel.Expressions.Value(RustyTales.Kernel.Expressions.ExprType.Boolean, 0, false, string.Empty);
+            sceneView.Show(session);
+            spatial = runner.ActiveCollisionSession(gate)!;
+
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("gatehouse", "wall"));
+            Assert.Null(sceneView.CubeStructures.IsPartVisible("gatehouse", "barricade"));
+            SpatialSegmentHit clearedRay = spatial.CastSegment(new SpatialVec3(8.0, eyeY, 10.0), new SpatialVec3(8.0, eyeY, 6.0));
+            Assert.False(clearedRay.Hit, "Expected doorway segment to pass once when-guarded barricade is cleared in place.");
+            // Side wall remains solid!
+            SpatialSegmentHit sideWallRay = spatial.CastSegment(new SpatialVec3(7.3, eyeY, 10.0), new SpatialVec3(7.3, eyeY, 6.0));
+            Assert.True(sideWallRay.Hit, "Expected permanent side wall to remain solid after clearing conditional barricade.");
+
+            // 3. Re-enable door_blocked in place: BOTH visual and live collision return via incremental residency update!
+            state.Variables["door_blocked"] = new RustyTales.Kernel.Expressions.Value(RustyTales.Kernel.Expressions.ExprType.Boolean, 0, true, string.Empty);
+            sceneView.Show(session);
+            spatial = runner.ActiveCollisionSession(gate)!;
+
+            Assert.Equal(true, sceneView.CubeStructures.IsPartVisible("gatehouse", "barricade"));
+            SpatialSegmentHit reblockedRay = spatial.CastSegment(new SpatialVec3(8.0, eyeY, 10.0), new SpatialVec3(8.0, eyeY, 6.0));
+            Assert.True(reblockedRay.Hit, "Expected doorway segment to be blocked again once when-guarded barricade is re-enabled.");
         });
     }
 }

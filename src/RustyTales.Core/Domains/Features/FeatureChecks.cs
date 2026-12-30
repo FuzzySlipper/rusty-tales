@@ -342,6 +342,9 @@ internal sealed class FeatureChecks(RuleSet rules, Action<ModuleDiagnostic> repo
             return;
         }
 
+        Definition? areaDefaultSurfaces = CubeObjectStructures.DefaultSurfaceSetOf(rules, area);
+        HashSet<Definition> checkedPrefabPalette = [];
+
         int idx = 0;
         foreach (JsonElement cell in cells.EnumerateArray())
         {
@@ -356,15 +359,23 @@ internal sealed class FeatureChecks(RuleSet rules, Action<ModuleDiagnostic> repo
                 Error(area, "area.prefab-scale", $"{path}.scale", "Cell prefab scale must be > 0.");
             }
 
-            if (rules.References.TryGetValue((area, $"{path}.prefab"), out Definition? prefabDef)
-                && cellPrefab.TryGetProperty("state", out JsonElement stEl))
+            if (rules.References.TryGetValue((area, $"{path}.prefab"), out Definition? prefabDef))
             {
-                string want = stEl.GetString()!;
-                bool found = prefabDef.Json.TryGetProperty("states", out JsonElement states)
-                    && states.EnumerateArray().Any(s => s.GetProperty("id").GetString() == want);
-                if (!found)
+                if (cellPrefab.TryGetProperty("state", out JsonElement stEl))
                 {
-                    Error(area, "area.prefab-state", $"{path}.state", $"State '{want}' is not declared on prefab '{prefabDef.QualifiedId}'.");
+                    string want = stEl.GetString()!;
+                    bool found = prefabDef.Json.TryGetProperty("states", out JsonElement states)
+                        && states.EnumerateArray().Any(s => s.GetProperty("id").GetString() == want);
+                    if (!found)
+                    {
+                        Error(area, "area.prefab-state", $"{path}.state", $"State '{want}' is not declared on prefab '{prefabDef.QualifiedId}'.");
+                    }
+                }
+
+                // When a cube_object prefab omits its own "surfaces", check its model surfaces against this area's default surface_set.
+                if (areaDefaultSurfaces is not null && checkedPrefabPalette.Add(prefabDef))
+                {
+                    CheckPrefabCubeSurfacesOnArea(area, path, prefabDef, areaDefaultSurfaces);
                 }
             }
 
@@ -376,6 +387,81 @@ internal sealed class FeatureChecks(RuleSet rules, Action<ModuleDiagnostic> repo
                 {
                     Error(area, "area.prefab-var", $"{path}.var", $"Variable '{varId}' referenced by cell prefab is not declared as a campaign or area variable.");
                 }
+            }
+        }
+    }
+
+    private void CheckPrefabCubeSurfacesOnArea(Definition area, string cellPrefabPath, Definition prefab, Definition areaDefaultSurfaces)
+    {
+        Definition? baseSurfaces = rules.TryReference(prefab, "$.surfaces");
+        Dictionary<string, string>? baseMats = null;
+        if (prefab.Json.TryGetProperty("cube_materials", out JsonElement baseMatsEl) && baseMatsEl.ValueKind == JsonValueKind.Object)
+        {
+            baseMats = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (JsonProperty entry in baseMatsEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String)
+                {
+                    baseMats[entry.Name] = entry.Value.GetString()!;
+                }
+            }
+        }
+
+        if (baseSurfaces is null && rules.TryReference(prefab, "$.cube_object") is Definition baseCubeAsset)
+        {
+            CubeObjectStructures.CheckModelSurfacesAgainstPalette(
+                rules,
+                baseCubeAsset,
+                areaDefaultSurfaces,
+                baseMats,
+                "cube_materials",
+                msg => Error(area, "area.prefab-cube_object", $"{cellPrefabPath}.prefab", $"Prefab '{prefab.QualifiedId}': {msg}"));
+        }
+
+        if (prefab.Json.TryGetProperty("states", out JsonElement statesEl) && statesEl.ValueKind == JsonValueKind.Array)
+        {
+            int sIdx = 0;
+            foreach (JsonElement st in statesEl.EnumerateArray())
+            {
+                string stPath = $"$.states[{sIdx++}]";
+                Definition? stSurfaces = rules.TryReference(prefab, $"{stPath}.surfaces") ?? baseSurfaces;
+                if (stSurfaces is not null)
+                {
+                    continue;
+                }
+
+                Definition? stCubeAsset = st.TryGetProperty("cube_object", out _)
+                    ? rules.TryReference(prefab, $"{stPath}.cube_object")
+                    : (!st.TryGetProperty("sprite", out _) && !st.TryGetProperty("mesh", out _)
+                        ? rules.TryReference(prefab, "$.cube_object")
+                        : null);
+                if (stCubeAsset is null)
+                {
+                    continue;
+                }
+
+                Dictionary<string, string>? mergedMats = baseMats is not null
+                    ? new Dictionary<string, string>(baseMats, StringComparer.Ordinal)
+                    : null;
+                if (st.TryGetProperty("cube_materials", out JsonElement stMatsEl) && stMatsEl.ValueKind == JsonValueKind.Object)
+                {
+                    mergedMats ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (JsonProperty entry in stMatsEl.EnumerateObject())
+                    {
+                        if (entry.Value.ValueKind == JsonValueKind.String)
+                        {
+                            mergedMats[entry.Name] = entry.Value.GetString()!;
+                        }
+                    }
+                }
+
+                CubeObjectStructures.CheckModelSurfacesAgainstPalette(
+                    rules,
+                    stCubeAsset,
+                    areaDefaultSurfaces,
+                    mergedMats,
+                    "cube_materials",
+                    msg => Error(area, "area.prefab-cube_object", $"{cellPrefabPath}.prefab", $"Prefab '{prefab.QualifiedId}' state '{st.GetProperty("id").GetString()}': {msg}"));
             }
         }
     }

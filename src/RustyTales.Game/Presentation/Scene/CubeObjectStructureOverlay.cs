@@ -102,7 +102,9 @@ public sealed class CubeObjectStructureOverlay(CubeObjectSurfaceCache cubeObject
             UpdateResidentSectors(manifest!, focus!.Value.X, focus.Value.Y, resolved);
         }
 
-        (HashSet<string>? activeRoofs, double cameraYaw, int partyStory) = ResolveCutawayContext(runner, area);
+        (HashSet<string>? activeRoofs, double cameraYaw, double? partyPoseZ, double areaCellSize) = ResolveCutawayContext(runner, area);
+        double storyHeightCells = 3.0 / Math.Max(0.001, areaCellSize);
+        double storyToleranceCells = 0.25 / Math.Max(0.001, areaCellSize);
         HashSet<(string StructureId, string PartId)> present = [];
 
         foreach (ResolvedCubeStructure structure in resolved)
@@ -115,6 +117,12 @@ public sealed class CubeObjectStructureOverlay(CubeObjectSurfaceCache cubeObject
                     continue;
                 }
             }
+
+            // Compute party story relative to this structure's own stable base datum (AnchorPosTales.Z)
+            // rather than raycasting down from above (which hits an occupied solid upper-story floor slab).
+            int partyStory = partyPoseZ is double pz
+                ? Math.Max(0, (int)Math.Floor((pz - structure.AnchorPosTales.Z + storyToleranceCells) / storyHeightCells))
+                : 0;
 
             foreach (ResolvedCubeStructurePart part in structure.Parts)
             {
@@ -214,24 +222,19 @@ public sealed class CubeObjectStructureOverlay(CubeObjectSurfaceCache cubeObject
         }
     }
 
-    private static (HashSet<string>? ActiveRoofs, double CameraYaw, int PartyStory) ResolveCutawayContext(
+    private static (HashSet<string>? ActiveRoofs, double CameraYaw, double? PartyPoseZ, double AreaCellSize) ResolveCutawayContext(
         CampaignRunner runner,
         Definition area)
     {
         IReadOnlyList<string> roofIds = runner.Grid.ActiveCutawayRoofs(area);
         HashSet<string>? activeRoofs = roofIds.Count > 0 ? new HashSet<string>(roofIds, StringComparer.Ordinal) : null;
         WorldCameraSpec cam = WorldCameraDomain.ResolveFor(runner);
-        int partyStory = 0;
-        if (ContinuousWorldDomain.Find(runner.State.Domains) is { Active: true } pose && pose.Area == area)
-        {
-            double areaCellSize = CubeObjectStructures.AreaCellSizeOf(area);
-            double storyHeightCells = 3.0 / Math.Max(0.001, areaCellSize);
-            double toleranceCells = 0.25 / Math.Max(0.001, areaCellSize);
-            double groundZ = runner.Grid.GroundAt(area, pose.X, pose.Y);
-            partyStory = Math.Max(0, (int)Math.Floor((pose.Z - groundZ + toleranceCells) / storyHeightCells));
-        }
+        double? partyPoseZ = ContinuousWorldDomain.Find(runner.State.Domains) is { Active: true } pose && pose.Area == area
+            ? pose.Z
+            : null;
+        double areaCellSize = CubeObjectStructures.AreaCellSizeOf(area);
 
-        return (activeRoofs, cam.Yaw, partyStory);
+        return (activeRoofs, cam.Yaw, partyPoseZ, areaCellSize);
     }
 
     private void EvictMissing(HashSet<(string StructureId, string PartId)> present)

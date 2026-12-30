@@ -35,9 +35,22 @@ public sealed partial class RuleSetBuilder
         }
 
         Definition? baseCubeSurfaces = _rules.References.GetValueOrDefault((prefab, "$.surfaces"));
+        Dictionary<string, string>? baseCubeMatMap = null;
         if (json.TryGetProperty("cube_materials", out JsonElement baseCubeMats) && baseCubeMats.ValueKind == JsonValueKind.Object)
         {
             CheckPrefabCubeMaterials(prefab, "$.cube_materials", baseCubeMats, baseCubeSurfaces);
+            baseCubeMatMap = ReadStringMap(baseCubeMats);
+        }
+
+        if (baseCubeObject && _rules.References.TryGetValue((prefab, "$.cube_object"), out Definition? baseCubeAsset))
+        {
+            Domains.CubeObjectStructures.CheckModelSurfacesAgainstPalette(
+                _rules,
+                baseCubeAsset,
+                baseCubeSurfaces,
+                baseCubeMatMap,
+                "cube_materials",
+                msg => Error(prefab, "prefab.cube_object", "$.cube_object", msg));
         }
 
         if (json.TryGetProperty("materials", out JsonElement matsEl) && matsEl.ValueKind == JsonValueKind.Object)
@@ -112,10 +125,39 @@ public sealed partial class RuleSetBuilder
                         Error(prefab, "prefab.cube_object", $"{stPath}.cube_materials", $"\"cube_materials\" on state '{id}' is only valid when the state draws a \"cube_object\".");
                     }
                 }
-                else if (stHasCubeMats && stCubeMats.ValueKind == JsonValueKind.Object)
+                else
                 {
                     Definition? effectiveSurfaces = _rules.References.GetValueOrDefault((prefab, $"{stPath}.surfaces")) ?? baseCubeSurfaces;
-                    CheckPrefabCubeMaterials(prefab, $"{stPath}.cube_materials", stCubeMats, effectiveSurfaces);
+                    Dictionary<string, string>? stCubeMatMap = baseCubeMatMap is not null
+                        ? new Dictionary<string, string>(baseCubeMatMap, StringComparer.Ordinal)
+                        : null;
+                    if (stHasCubeMats && stCubeMats.ValueKind == JsonValueKind.Object)
+                    {
+                        CheckPrefabCubeMaterials(prefab, $"{stPath}.cube_materials", stCubeMats, effectiveSurfaces);
+                        stCubeMatMap ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (JsonProperty entry in stCubeMats.EnumerateObject())
+                        {
+                            if (entry.Value.ValueKind == JsonValueKind.String)
+                            {
+                                stCubeMatMap[entry.Name] = entry.Value.GetString()!;
+                            }
+                        }
+                    }
+
+                    Definition? effectiveCubeAsset = stCubeObject
+                        ? _rules.References.GetValueOrDefault((prefab, $"{stPath}.cube_object"))
+                        : _rules.References.GetValueOrDefault((prefab, "$.cube_object"));
+                    if (effectiveCubeAsset is not null && effectiveSurfaces is not null)
+                    {
+                        string assetPath = stCubeObject ? $"{stPath}.cube_object" : stPath;
+                        Domains.CubeObjectStructures.CheckModelSurfacesAgainstPalette(
+                            _rules,
+                            effectiveCubeAsset,
+                            effectiveSurfaces,
+                            stCubeMatMap,
+                            "cube_materials",
+                            msg => Error(prefab, "prefab.cube_object", assetPath, msg));
+                    }
                 }
 
                 anyVisual |= stSprite || stMesh || stCubeObject;
@@ -187,6 +229,20 @@ public sealed partial class RuleSetBuilder
                 Error(prefab, "prefab.cube_object", $"{path}.{entry.Name}", $"'{target}' is not a surface of {surfaceSet.QualifiedId}.");
             }
         }
+    }
+
+    private static Dictionary<string, string>? ReadStringMap(JsonElement obj)
+    {
+        Dictionary<string, string> map = new(StringComparer.Ordinal);
+        foreach (JsonProperty entry in obj.EnumerateObject())
+        {
+            if (entry.Value.ValueKind == JsonValueKind.String)
+            {
+                map[entry.Name] = entry.Value.GetString()!;
+            }
+        }
+
+        return map.Count > 0 ? map : null;
     }
 
     private void CheckPrefabLight(Definition prefab, string path, JsonElement light)

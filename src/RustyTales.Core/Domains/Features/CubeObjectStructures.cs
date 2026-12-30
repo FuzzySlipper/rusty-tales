@@ -36,7 +36,10 @@ public sealed record ResolvedCubeStructurePart(
     int? CutawayStory,
     Facing? CutawayFacing,
     int ExtraSkirtRows,
-    string? SkirtSurface);
+    string? SkirtSurface,
+    int AuthoredPartIndex = 0,
+    bool IsConditional = false,
+    ulong CollisionPartId = 0UL);
 
 /// <summary>One resolved static or cutaway <c>.cubeobject</c> building/structure placed in <c>area.cube_objects[]</c>.</summary>
 public sealed record ResolvedCubeStructure(
@@ -62,6 +65,100 @@ public static class CubeObjectStructures
 
     /// <summary>Extra margin (in metres) extending auto-computed ground skirts below the lowest footprint terrain sample.</summary>
     public const double DefaultSkirtEmbedMetres = 0.25;
+
+    /// <summary>Collision part ID base for <c>when</c>-guarded <c>area.cube_objects[]</c> parts synced via <c>ApplyCollisionResidency</c>.</summary>
+    public const ulong FirstDynamicCollisionPartId = 0x5000_0000UL;
+
+    /// <summary>Stable non-zero collision part ID for one <c>when</c>-guarded <c>area.cube_objects[]</c> part.</summary>
+    public static ulong PartCollisionId(int structureIndex, int partIndex) =>
+        FirstDynamicCollisionPartId
+        | ((ulong)(uint)(structureIndex & 0xFFFF) << 12)
+        | (ulong)(uint)(partIndex & 0xFFF);
+
+    /// <summary>
+    /// Returns the distinct surface names from <see cref="CubeObjectData.Surfaces"/> actually used by at least
+    /// one solid cell run in <paramref name="model"/>.
+    /// </summary>
+    public static IReadOnlyList<string> UsedSurfaceNames(CubeObjectData model)
+    {
+        HashSet<int> usedIndices = [];
+        foreach (CubeObjectBodyData body in model.Bodies)
+        {
+            foreach ((uint count, uint look) in body.Runs)
+            {
+                if (count == 0 || look == 0 || look > model.Looks.Count)
+                {
+                    continue;
+                }
+
+                int surfIdx = model.Looks[(int)look - 1].Surface;
+                if (surfIdx >= 0 && surfIdx < model.Surfaces.Count)
+                {
+                    usedIndices.Add(surfIdx);
+                }
+            }
+        }
+
+        List<string> names = new(usedIndices.Count);
+        foreach (int idx in usedIndices.OrderBy(i => i))
+        {
+            string name = model.Surfaces[idx];
+            if (!names.Contains(name, StringComparer.Ordinal))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    /// Checks that every solid surface used by <paramref name="asset"/> exists in <paramref name="surfaceSet"/>
+    /// after applying <paramref name="materials"/>, invoking <paramref name="reportError"/> for each missing surface.
+    /// </summary>
+    public static void CheckModelSurfacesAgainstPalette(
+        RuleSet rules,
+        Definition asset,
+        Definition? surfaceSet,
+        IReadOnlyDictionary<string, string>? materials,
+        string remapFieldName,
+        Action<string> reportError)
+    {
+        if (surfaceSet is null
+            || !surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfMap)
+            || !rules.ModuleRules.CubeObjects.TryGetValue(asset, out CubeObjectData? model))
+        {
+            return;
+        }
+
+        IReadOnlyList<string> used = UsedSurfaceNames(model);
+        if (used.Count == 0)
+        {
+            return;
+        }
+
+        string? availableList = null;
+        foreach (string surfName in used)
+        {
+            if (materials is not null && materials.TryGetValue(surfName, out string? mapped))
+            {
+                // Explicit remap target existence is validated directly on the remap entry.
+                if (surfMap.TryGetProperty(mapped, out _))
+                {
+                    continue;
+                }
+
+                continue;
+            }
+
+            if (!surfMap.TryGetProperty(surfName, out _))
+            {
+                availableList ??= string.Join(", ", surfMap.EnumerateObject().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
+                reportError(
+                    $"Cube object '{asset.QualifiedId}' uses surface '{surfName}', which is not in {surfaceSet.QualifiedId} (has: {availableList}); add it to the surface_set or remap it via \"{remapFieldName}\": {{ \"{surfName}\": \"<surface>\" }}.");
+            }
+        }
+    }
 
     /// <summary>Optional per-part roof/upper-story/front-wall cutaway binding tied to <c>area.roofs[]</c>.</summary>
     public static readonly ObjectKind PartCutawayFieldKind = new(
@@ -304,6 +401,7 @@ public static class CubeObjectStructures
             }
 
             Definition? parentSurfaces = rules.TryReference(area, $"{entryPath}.surfaces") ?? areaDefaultSurfaces;
+            Dictionary<string, string>? parentMaterials = ReadMaterialMap(entry);
             CheckMaterialsAndSkirt(entry, entryPath, parentSurfaces);
 
             bool hasSingle = entry.TryGetProperty("cube_object", out _);
@@ -314,6 +412,17 @@ public static class CubeObjectStructures
             }
             else if (hasSingle)
             {
+                if (rules.TryReference(area, $"{entryPath}.cube_object") is Definition singleAsset)
+                {
+                    CheckModelSurfacesAgainstPalette(
+                        rules,
+                        singleAsset,
+                        parentSurfaces,
+                        parentMaterials,
+                        "materials",
+                        msg => Error($"{entryPath}.cube_object", msg));
+                }
+
                 if (entry.TryGetProperty("cutaway", out JsonElement cutEl) && cutEl.ValueKind == JsonValueKind.Object)
                 {
                     CheckCutaway(cutEl, $"{entryPath}.cutaway", parentRoof);
@@ -366,6 +475,18 @@ public static class CubeObjectStructures
                     Definition? partSurfaces = rules.TryReference(area, $"{partPath}.surfaces") ?? parentSurfaces;
                     CheckMaterialsAndSkirt(partEl, partPath, partSurfaces);
 
+                    if (rules.TryReference(area, $"{partPath}.cube_object") is Definition partAsset)
+                    {
+                        IReadOnlyDictionary<string, string>? mergedMats = MergeMaterials(parentMaterials, ReadMaterialMap(partEl));
+                        CheckModelSurfacesAgainstPalette(
+                            rules,
+                            partAsset,
+                            partSurfaces,
+                            mergedMats,
+                            "materials",
+                            msg => Error($"{partPath}.cube_object", msg));
+                    }
+
                     if (partEl.TryGetProperty("cutaway", out JsonElement pCutEl) && pCutEl.ValueKind == JsonValueKind.Object)
                     {
                         CheckCutaway(pCutEl, $"{partPath}.cutaway", parentRoof);
@@ -406,7 +527,8 @@ public static class CubeObjectStructures
         {
             JsonElement entry = listEl[idx];
             string entryPath = $"$.cube_objects[{idx}]";
-            if (runner is not null && entry.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{entryPath}.when"))
+            bool entryHasWhen = entry.TryGetProperty("when", out _);
+            if (runner is not null && entryHasWhen && !runner.IsTrue(area, $"{entryPath}.when"))
             {
                 continue;
             }
@@ -450,6 +572,8 @@ public static class CubeObjectStructures
                     bool solid = parentSolid ?? defaultSolid;
                     bool skirtOn = parentGroundSkirt || parentSkirtDepth > 0.0;
                     pending.Add(new PendingPart(
+                        AuthoredPartIndex: 0,
+                        IsConditional: entryHasWhen,
                         PartId: "main",
                         Asset: asset,
                         Model: rules.ModuleRules.CubeObjects.GetValueOrDefault(asset),
@@ -476,7 +600,8 @@ public static class CubeObjectStructures
                 {
                     JsonElement partEl = partsEl[pIdx];
                     string partPath = $"{entryPath}.parts[{pIdx}]";
-                    if (runner is not null && partEl.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{partPath}.when"))
+                    bool partHasWhen = partEl.TryGetProperty("when", out _);
+                    if (runner is not null && partHasWhen && !runner.IsTrue(area, $"{partPath}.when"))
                     {
                         continue;
                     }
@@ -547,6 +672,8 @@ public static class CubeObjectStructures
                         : parentSkirtSurface;
 
                     pending.Add(new PendingPart(
+                        AuthoredPartIndex: pIdx,
+                        IsConditional: entryHasWhen || partHasWhen,
                         PartId: partId,
                         Asset: asset,
                         Model: rules.ModuleRules.CubeObjects.GetValueOrDefault(asset),
@@ -706,7 +833,10 @@ public static class CubeObjectStructures
                     CutawayStory: p.CutawayStory,
                     CutawayFacing: p.CutawayFacing,
                     ExtraSkirtRows: extraSkirtRows,
-                    SkirtSurface: p.SkirtSurface));
+                    SkirtSurface: p.SkirtSurface,
+                    AuthoredPartIndex: p.AuthoredPartIndex,
+                    IsConditional: p.IsConditional,
+                    CollisionPartId: p.IsConditional ? PartCollisionId(idx, p.AuthoredPartIndex) : 0UL));
             }
 
             structures.Add(new ResolvedCubeStructure(id, idx, anchoredPos, minWx, minWy, maxWx, maxWy, resolvedParts));
@@ -770,10 +900,211 @@ public static class CubeObjectStructures
                 uint tCount = (uint)triangles.Count - tStart;
                 if (vCount > 0 && tCount > 0)
                 {
-                    parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, part.SurfaceId, 0UL));
+                    parts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, part.SurfaceId, part.CollisionPartId));
                 }
             }
         }
+    }
+
+    /// <summary>Returns <see langword="true"/> when <paramref name="area"/> declares any <c>when</c>-guarded <c>area.cube_objects[]</c> entry or part.</summary>
+    public static bool HasConditionalStructures(Definition? area)
+    {
+        if (area is null || !area.Json.TryGetProperty("cube_objects", out JsonElement listEl) || listEl.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement entry in listEl.EnumerateArray())
+        {
+            if (entry.TryGetProperty("when", out _))
+            {
+                return true;
+            }
+
+            if (entry.TryGetProperty("parts", out JsonElement partsEl) && partsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement part in partsEl.EnumerateArray())
+                {
+                    if (part.TryGetProperty("when", out _))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Evaluates which <c>when</c>-guarded solid <c>area.cube_objects[]</c> parts are currently active for
+    /// incremental <c>ISpatialSession.ApplyCollisionResidency</c> synchronization.
+    /// </summary>
+    public static HashSet<(int StructureIndex, int PartIndex)> ActiveConditionalSolidPartKeys(Definition area, CampaignRunner runner)
+    {
+        HashSet<(int StructureIndex, int PartIndex)> active = [];
+        if (!area.Json.TryGetProperty("cube_objects", out JsonElement listEl) || listEl.ValueKind != JsonValueKind.Array)
+        {
+            return active;
+        }
+
+        int count = listEl.GetArrayLength();
+        for (int idx = 0; idx < count; idx++)
+        {
+            JsonElement entry = listEl[idx];
+            string entryPath = $"$.cube_objects[{idx}]";
+            bool entryHasWhen = entry.TryGetProperty("when", out _);
+            if (entryHasWhen && !runner.IsTrue(area, $"{entryPath}.when"))
+            {
+                continue;
+            }
+
+            bool? parentSolid = entry.TryGetProperty("solid", out JsonElement psEl) && psEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? psEl.GetBoolean()
+                : null;
+
+            if (entry.TryGetProperty("cube_object", out _))
+            {
+                if (!entryHasWhen)
+                {
+                    continue;
+                }
+
+                ReadCutaway(entry, null, out _, out string? cutRole, out _, out _);
+                bool solid = parentSolid ?? DefaultSolidForRole(cutRole);
+                if (solid)
+                {
+                    active.Add((idx, 0));
+                }
+            }
+            else if (entry.TryGetProperty("parts", out JsonElement partsEl) && partsEl.ValueKind == JsonValueKind.Array)
+            {
+                int pCount = partsEl.GetArrayLength();
+                for (int pIdx = 0; pIdx < pCount; pIdx++)
+                {
+                    JsonElement partEl = partsEl[pIdx];
+                    bool partHasWhen = partEl.TryGetProperty("when", out _);
+                    if (!entryHasWhen && !partHasWhen)
+                    {
+                        continue;
+                    }
+
+                    if (partHasWhen && !runner.IsTrue(area, $"{entryPath}.parts[{pIdx}].when"))
+                    {
+                        continue;
+                    }
+
+                    ReadCutaway(partEl, null, out _, out string? cutRole, out _, out _);
+                    bool solid;
+                    if (partEl.TryGetProperty("solid", out JsonElement pSolEl) && pSolEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        solid = pSolEl.GetBoolean();
+                    }
+                    else if (cutRole is "roof" or "front_wall_stub")
+                    {
+                        solid = false;
+                    }
+                    else
+                    {
+                        solid = parentSolid ?? true;
+                    }
+
+                    if (solid)
+                    {
+                        active.Add((idx, pIdx));
+                    }
+                }
+            }
+        }
+
+        return active;
+    }
+
+    /// <summary>
+    /// Builds an incremental <see cref="SpatialCollisionResidency"/> toggling ONLY <c>when</c>-guarded
+    /// solid <c>area.cube_objects[]</c> parts whose guard evaluation changed since <paramref name="previousActive"/>,
+    /// avoiding a full-area <c>ReplaceCollision</c> rebuild.
+    /// </summary>
+    public static SpatialCollisionResidency? BuildConditionalResidencyUpdate(
+        Definition area,
+        RuleSet rules,
+        CampaignRunner runner,
+        AreaTerrain? terrain,
+        (int X, int Y)? terrainPatchCenter,
+        int terrainPatchHalfExtent,
+        IReadOnlySet<(int StructureIndex, int PartIndex)> previousActive,
+        out HashSet<(int StructureIndex, int PartIndex)> currentActive)
+    {
+        currentActive = ActiveConditionalSolidPartKeys(area, runner);
+        if (currentActive.SetEquals(previousActive))
+        {
+            return null;
+        }
+
+        List<ulong> removes = [];
+        foreach ((int sIdx, int pIdx) key in previousActive)
+        {
+            if (!currentActive.Contains(key))
+            {
+                removes.Add(PartCollisionId(key.sIdx, key.pIdx));
+            }
+        }
+
+        HashSet<(int StructureIndex, int PartIndex)> toAdd = [];
+        foreach ((int sIdx, int pIdx) key in currentActive)
+        {
+            if (!previousActive.Contains(key))
+            {
+                toAdd.Add(key);
+            }
+        }
+
+        List<SpatialVec3> verts = [];
+        List<SpatialTriangle> tris = [];
+        List<SpatialCollisionPart> upserts = [];
+
+        if (toAdd.Count > 0)
+        {
+            IReadOnlyList<ResolvedCubeStructure> structures = Resolve(area, rules, runner, terrain);
+            bool filterPatch = terrainPatchCenter is not null && terrainPatchHalfExtent > 0;
+            double patchMinX = filterPatch ? terrainPatchCenter!.Value.X - terrainPatchHalfExtent - 4.0 : double.NegativeInfinity;
+            double patchMaxX = filterPatch ? terrainPatchCenter!.Value.X + terrainPatchHalfExtent + 4.0 : double.PositiveInfinity;
+            double patchMinY = filterPatch ? terrainPatchCenter!.Value.Y - terrainPatchHalfExtent - 4.0 : double.NegativeInfinity;
+            double patchMaxY = filterPatch ? terrainPatchCenter!.Value.Y + terrainPatchHalfExtent + 4.0 : double.PositiveInfinity;
+
+            foreach (ResolvedCubeStructure structure in structures)
+            {
+                if (filterPatch
+                    && (structure.MaxWorldX < patchMinX || structure.MinWorldX > patchMaxX
+                        || structure.MaxWorldY < patchMinY || structure.MinWorldY > patchMaxY))
+                {
+                    continue;
+                }
+
+                foreach (ResolvedCubeStructurePart part in structure.Parts)
+                {
+                    if (!part.Solid || part.Model is null || part.CollisionPartId == 0UL
+                        || !toAdd.Contains((structure.AuthoredIndex, part.AuthoredPartIndex)))
+                    {
+                        continue;
+                    }
+
+                    uint vStart = (uint)verts.Count;
+                    uint tStart = (uint)tris.Count;
+                    AppendPartCollision(part, verts, tris);
+                    uint vCount = (uint)verts.Count - vStart;
+                    uint tCount = (uint)tris.Count - tStart;
+                    if (vCount > 0 && tCount > 0)
+                    {
+                        upserts.Add(new SpatialCollisionPart(vStart, vCount, tStart, tCount, part.SurfaceId, part.CollisionPartId));
+                    }
+                }
+            }
+        }
+
+        return upserts.Count > 0 || removes.Count > 0
+            ? new SpatialCollisionResidency(verts, tris, upserts, removes)
+            : null;
     }
 
     /// <summary>Finds the minimum model-space cube Y coordinate of any solid cell across all bodies of <paramref name="model"/>.</summary>
@@ -1356,6 +1687,8 @@ public static class CubeObjectStructures
     }
 
     private sealed record PendingPart(
+        int AuthoredPartIndex,
+        bool IsConditional,
         string PartId,
         Definition Asset,
         CubeObjectData? Model,

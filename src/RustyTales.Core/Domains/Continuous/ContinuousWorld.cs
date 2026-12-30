@@ -22,6 +22,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private long _syncedPlaceRevision;
     private string? _syncedMapStaticKey;
     private HashSet<string> _syncedOpenedDoors = new(StringComparer.Ordinal);
+    private HashSet<(int StructureIndex, int PartIndex)> _syncedCubeStructureParts = [];
     private EdgeKnowledge? _syncedEdges;
     private (int X, int Y)? _terrainPatchCenter;
     private int _terrainPatchHalfExtent;
@@ -40,9 +41,12 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     /// <summary>Diagnostics counter: number of incremental per-door <c>ApplyCollisionResidency</c> updates for the current session.</summary>
     public int DoorResidencyUpdateCount { get; private set; }
 
+    /// <summary>Diagnostics counter: number of incremental <c>when</c>-guarded <c>area.cube_objects[]</c> residency updates for the current session.</summary>
+    public int CubeStructureResidencyUpdateCount { get; private set; }
+
     /// <summary>Changes whenever what blocks a sight line in the current session does.</summary>
     internal (ISpatialSession? Session, int Rebuilds, int Doors, long Place, int Voxels) CollisionVersion =>
-        (_session, FullCollisionRebuildCount, DoorResidencyUpdateCount, _syncedPlaceRevision, _voxelChanges);
+        (_session, FullCollisionRebuildCount, DoorResidencyUpdateCount + CubeStructureResidencyUpdateCount, _syncedPlaceRevision, _voxelChanges);
 
     /// <summary>What the automap's last sweep looked from and through: the same look again finds nothing new.</summary>
     internal AutomapDomain.Look? LastSweep { get; set; }
@@ -118,11 +122,13 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _syncedPlaceRevision = 0;
         _syncedMapStaticKey = MapStaticEdgeKey(area);
         _syncedOpenedDoors = AreaOpenedDoors(area);
+        _syncedCubeStructureParts = CubeObjectStructures.ActiveConditionalSolidPartKeys(area, runner);
         _syncedEdges = null;
         _terrainPatchCenter = null;
         _terrainPatchHalfExtent = 0;
         FullCollisionRebuildCount = 0;
         DoorResidencyUpdateCount = 0;
+        CubeStructureResidencyUpdateCount = 0;
         _navBuilt = false;
         _navAvailable = false;
 
@@ -166,6 +172,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             ContinuousAreaConfig config = ConfigOf(area);
             SpatialCollisionMesh mesh = config.BuildCollisionMesh(area, runner.Rules, runner, _terrainPatchCenter, _terrainPatchHalfExtent);
             session.ReplaceCollision(mesh);
+            _syncedCubeStructureParts = CubeObjectStructures.ActiveConditionalSolidPartKeys(area, runner);
             FullCollisionRebuildCount++;
             _navBuilt = false;
         }
@@ -197,6 +204,29 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             }
 
             _syncedEdges = new EdgeKnowledge(runner.State);
+        }
+
+        if (CubeObjectStructures.HasConditionalStructures(area))
+        {
+            AreaTerrain? terrain = area.Json.TryGetProperty("terrain", out _)
+                ? AreaTerrain.Of(runner.Rules, runner, area)
+                : null;
+            if (CubeObjectStructures.BuildConditionalResidencyUpdate(
+                area,
+                runner.Rules,
+                runner,
+                terrain,
+                _terrainPatchCenter,
+                _terrainPatchHalfExtent,
+                _syncedCubeStructureParts,
+                out HashSet<(int StructureIndex, int PartIndex)> nextCubeParts) is SpatialCollisionResidency cubeUpdate)
+            {
+                session.ApplyCollisionResidency(cubeUpdate);
+                CubeStructureResidencyUpdateCount++;
+                _navBuilt = false;
+            }
+
+            _syncedCubeStructureParts = nextCubeParts;
         }
 
         PlaceMeshDomain.SyncDynamicCollision(runner, area, session, ref _syncedPlaceRevision, out movingMeshes);

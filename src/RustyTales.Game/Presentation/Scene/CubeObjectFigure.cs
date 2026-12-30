@@ -37,6 +37,8 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
 
         public IReadOnlyDictionary<string, uint> Slots { get; } = slots;
 
+        public uint FallbackSlot { get; } = slots.Count > 0 ? slots.Values.Min() : 0u;
+
         public void Dispose()
         {
             foreach (VoxelBodyPresentation pictured in Pictured.Values)
@@ -96,7 +98,9 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
                 name = mapped;
             }
 
-            surfaceSlots[i] = palette.Slots.GetValueOrDefault(name, 0u);
+            surfaceSlots[i] = palette.Slots.TryGetValue(name, out uint resolvedSlot)
+                ? resolvedSlot
+                : palette.FallbackSlot;
         }
 
         uint? overrideSkirtSlot = null;
