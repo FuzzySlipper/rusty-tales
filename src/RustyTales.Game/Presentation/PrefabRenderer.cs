@@ -21,6 +21,8 @@ public sealed class PrefabRenderer : IDisposable
 {
     /// <summary>The floor's height under a cell of the area showing, for areas whose floors rise and fall.</summary>
     private Func<int, int, float>? _floor;
+    /// <summary>Continuous ground height sampler (in cells) for smooth heightfield Z-snapping at off-center prefab offsets.</summary>
+    private Func<float, float, float>? _groundAt;
     private readonly IEngineContext _engine;
     private readonly IModuleReader _library;
     private readonly EnvironmentalFx _fxHost;
@@ -29,6 +31,7 @@ public sealed class PrefabRenderer : IDisposable
     private readonly Func<ModuleSet, Definition, RenderResource?> _repeatingTextureFor;
     private readonly Func<ModuleSet, Definition, RenderResource?> _linearRepeatingTextureFor;
     private readonly Func<RenderResource>? _foliageCardsShaderFor;
+    private readonly CubeObjectSurfaceCache? _cubeObjects;
     private RenderResource? _ownedFoliageCardsShader;
 
     private readonly Dictionary<int, LivePrefab> _live = [];
@@ -61,7 +64,8 @@ public sealed class PrefabRenderer : IDisposable
         Func<ModuleSet, Definition, RenderResource?> textureFor,
         Func<ModuleSet, Definition, RenderResource?>? repeatingTextureFor = null,
         Func<ModuleSet, Definition, RenderResource?>? linearRepeatingTextureFor = null,
-        Func<RenderResource>? foliageCardsShaderFor = null)
+        Func<RenderResource>? foliageCardsShaderFor = null,
+        CubeObjectSurfaceCache? cubeObjects = null)
     {
         _engine = engine;
         // Prefab visuals and their fx go round these rings as states change.
@@ -77,14 +81,24 @@ public sealed class PrefabRenderer : IDisposable
         _repeatingTextureFor = repeatingTextureFor ?? textureFor;
         _linearRepeatingTextureFor = linearRepeatingTextureFor ?? repeatingTextureFor ?? textureFor;
         _foliageCardsShaderFor = foliageCardsShaderFor;
+        _cubeObjects = cubeObjects;
     }
 
     public int ActiveInstanceCount => _live.Count;
+
+    public int ActiveCubeObjectCount => _live.Values.Count(p => p.HasCubeVisual);
+
+    public int VisibleCubeObjectCount => _live.Values.Count(p => p.HasCubeVisual && p.Visible);
 
     public int ResidentSectorCount => _residentSectors.Count;
 
     public string? ActiveStateForCell(int cellIndex) =>
         _live.TryGetValue(cellIndex, out LivePrefab? p) ? p.StateId : null;
+
+    internal (Vector3 Position, double CubeCellSize, bool Visible)? CubeObjectForCell(int cellIndex) =>
+        _live.TryGetValue(cellIndex, out LivePrefab? p) && p.HasCubeVisual
+            ? (p.CurrentVisualTransform.Translation, p.CubeCellSize, p.Visible)
+            : null;
 
     public int ActiveLightCount => _live.Values.Sum(p => p.Visible ? p.Fx.Sum(fx => fx.Lights.Count) : 0);
 
@@ -117,9 +131,11 @@ public sealed class PrefabRenderer : IDisposable
         bool overhead,
         List<AppearanceFact> facts,
         Func<int, int, float>? floor = null,
-        (float X, float Y)? focus = null)
+        (float X, float Y)? focus = null,
+        Func<float, float, float>? groundAt = null)
     {
         _floor = floor;
+        _groundAt = groundAt;
         string areaId = area.QualifiedId;
         if (_areaKey != areaId)
         {
@@ -150,7 +166,7 @@ public sealed class PrefabRenderer : IDisposable
             }
 
             present.Add(cellIndex);
-            SyncOne(rules, set, runner, resolved, cellIndex, dark, lighting, overhead, facts);
+            SyncOne(rules, set, runner, area, resolved, cellIndex, dark, lighting, overhead, facts);
         }
 
         EvictMissing(present);
@@ -254,7 +270,7 @@ public sealed class PrefabRenderer : IDisposable
                     }
 
                     present.Add(cellIndex);
-                    SyncOne(rules, set, runner, resolved, cellIndex, dark, lighting, overhead, facts);
+                    SyncOne(rules, set, runner, area, resolved, cellIndex, dark, lighting, overhead, facts);
                 }
             }
         }
@@ -285,7 +301,7 @@ public sealed class PrefabRenderer : IDisposable
                         }
 
                         present.Add(syntheticKey);
-                        SyncOne(rules, set, runner, resolved, syntheticKey, dark, lighting, overhead, facts);
+                        SyncOne(rules, set, runner, area, resolved, syntheticKey, dark, lighting, overhead, facts);
                     }
                 }
             }
@@ -298,6 +314,7 @@ public sealed class PrefabRenderer : IDisposable
         RuleSet rules,
         ModuleSet set,
         CampaignRunner runner,
+        Definition area,
         ResolvedCellPrefab resolved,
         int instanceKey,
         bool dark,
@@ -306,7 +323,10 @@ public sealed class PrefabRenderer : IDisposable
         List<AppearanceFact> facts)
     {
         bool visible = !dark && resolved.Visible && runner.Lighting.IsCellVisible(resolved.X, resolved.Y, lighting);
-        string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{resolved.Sprite?.QualifiedId}|{resolved.MeshFile}|{resolved.Animation}|{resolved.TintHex}|{resolved.Scale:F3}|{resolved.OffsetX:F3},{resolved.OffsetY:F3},{resolved.OffsetZ:F3}|{resolved.Facing}|{overhead}";
+        string cubeMatsKey = resolved.CubeMaterials is { Count: > 0 }
+            ? string.Join(',', resolved.CubeMaterials.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{resolved.Sprite?.QualifiedId}|{resolved.MeshFile}|{resolved.CubeObject?.QualifiedId}|{resolved.CubeSurfaces?.QualifiedId}|{cubeMatsKey}|{resolved.Animation}|{resolved.TintHex}|{resolved.Scale:F3}|{resolved.OffsetX:F3},{resolved.OffsetY:F3},{resolved.OffsetZ:F3}|{resolved.Facing}|{overhead}";
 
         if (!_live.TryGetValue(instanceKey, out LivePrefab? current) || current.Signature != sig)
         {
@@ -316,7 +336,7 @@ public sealed class PrefabRenderer : IDisposable
                 _live.Remove(instanceKey);
             }
 
-            current = BuildInstance(rules, set, resolved, overhead, sig);
+            current = BuildInstance(rules, set, area, resolved, overhead, sig);
             _live[instanceKey] = current;
         }
 
@@ -409,7 +429,7 @@ public sealed class PrefabRenderer : IDisposable
         _ownedFoliageCardsShader = null;
     }
 
-    private LivePrefab BuildInstance(RuleSet rules, ModuleSet set, ResolvedCellPrefab resolved, bool overhead, string sig)
+    private LivePrefab BuildInstance(RuleSet rules, ModuleSet set, Definition area, ResolvedCellPrefab resolved, bool overhead, string sig)
     {
         float anchorY = resolved.Anchor switch
         {
@@ -417,10 +437,10 @@ public sealed class PrefabRenderer : IDisposable
             "ceiling" => 0.85f,
             _ => overhead ? 0.04f : 0f,
         };
-        Vector3 worldPos = new(
-            resolved.X + 0.5f + resolved.OffsetX,
-            anchorY + (_floor?.Invoke(resolved.X, resolved.Y) ?? 0f) + resolved.OffsetY,
-            resolved.Y + 0.5f + resolved.OffsetZ);
+        float wx = resolved.X + 0.5f + resolved.OffsetX;
+        float wz = resolved.Y + 0.5f + resolved.OffsetZ;
+        float groundY = _groundAt?.Invoke(wx, wz) ?? _floor?.Invoke(resolved.X, resolved.Y) ?? 0f;
+        Vector3 worldPos = new(wx, anchorY + groundY + resolved.OffsetY, wz);
         float yaw = resolved.Facing switch
         {
             "east" => -MathF.PI / 2f,
@@ -435,6 +455,7 @@ public sealed class PrefabRenderer : IDisposable
 
         ulong visualObjId = 0;
         Appearance? visual = null;
+        CubeObjectFigure? cubeVisual = null;
         SheetPlayback? visualPlayback = null;
         Transform visualTransform = new(worldPos, rot, new Vector3(resolved.Scale, resolved.Scale, resolved.Scale));
 
@@ -468,6 +489,22 @@ public sealed class PrefabRenderer : IDisposable
                 {
                     visualObjId = AllocObjectId();
                 }
+            }
+        }
+        else if (resolved.CubeObject is Definition cubeAsset && _cubeObjects is not null)
+        {
+            cubeVisual = _cubeObjects.CreateFigure(
+                rules,
+                set,
+                area,
+                cubeAsset,
+                resolved.CubeSurfaces,
+                resolved.CubeMaterials,
+                resolved.Scale);
+            if (cubeVisual is not null)
+            {
+                // Scale is already baked into the VoxelBody CellSize by CubeObjectSurfaceCache.CreateFigure.
+                visualTransform = new Transform(worldPos, rot, Vector3.One);
             }
         }
 
@@ -507,6 +544,7 @@ public sealed class PrefabRenderer : IDisposable
             worldPos,
             visualObjId,
             visual,
+            cubeVisual,
             visualPlayback,
             visualTransform,
             fx,
@@ -673,6 +711,7 @@ public sealed class PrefabRenderer : IDisposable
         Vector3 worldPos,
         ulong visualObjectId,
         Appearance? visual,
+        CubeObjectFigure? cubeVisual,
         SheetPlayback? visualPlayback,
         Transform visualTransform,
         List<FxInstance> fx,
@@ -684,11 +723,18 @@ public sealed class PrefabRenderer : IDisposable
 
         public bool Visible { get; private set; }
 
+        public bool HasCubeVisual => cubeVisual is not null;
+
+        public double CubeCellSize => cubeVisual?.CellSize ?? 0.0;
+
+        public Transform CurrentVisualTransform => _currentVisualTransform;
+
         public List<FxInstance> Fx { get; } = fx;
 
         private readonly Transform _baseVisualTransform = visualTransform;
         private Transform _currentVisualTransform = visualTransform;
         private ulong _lastTransformSeq;
+        private bool _cubePlaced;
 
         public void UpdateAndEmit(
             bool visible,
@@ -698,7 +744,7 @@ public sealed class PrefabRenderer : IDisposable
             List<(ulong ObjectId, Transform From, Transform To, double Duration, string Easing)>? pendingTweens = null)
         {
             Visible = visible;
-            if (visual is not null)
+            if (visual is not null || cubeVisual is not null)
             {
                 Transform target = transformOverride is not null
                     ? SceneTweens.ComposeOverride(
@@ -709,14 +755,29 @@ public sealed class PrefabRenderer : IDisposable
                         transformOverride.Relative)
                     : _baseVisualTransform;
                 ulong seq = transformOverride?.Sequence ?? 0;
-                if (seq != _lastTransformSeq && transformOverride is not null && pendingTweens is not null && transformOverride.Duration > 1e-4)
+                if (visual is not null)
                 {
-                    pendingTweens.Add((visualObjectId, _currentVisualTransform, target, transformOverride.Duration, transformOverride.Easing));
-                }
+                    if (seq != _lastTransformSeq && transformOverride is not null && pendingTweens is not null && transformOverride.Duration > 1e-4)
+                    {
+                        pendingTweens.Add((visualObjectId, _currentVisualTransform, target, transformOverride.Duration, transformOverride.Easing));
+                    }
 
-                _lastTransformSeq = seq;
-                _currentVisualTransform = target;
-                facts.Add(new AppearanceFact(visualObjectId, false, 0, target, visual, visible, RenderLayer.Scene));
+                    _lastTransformSeq = seq;
+                    _currentVisualTransform = target;
+                    facts.Add(new AppearanceFact(visualObjectId, false, 0, target, visual, visible, RenderLayer.Scene));
+                }
+                else if (cubeVisual is not null)
+                {
+                    if (!_cubePlaced || seq != _lastTransformSeq)
+                    {
+                        _cubePlaced = true;
+                        _lastTransformSeq = seq;
+                        _currentVisualTransform = target;
+                        cubeVisual.Place(new FigurePose(target.Translation, 0f, true, 1f, Orientation: target.Rotation));
+                    }
+
+                    cubeVisual.SetVisible(visible);
+                }
             }
 
             foreach (FxInstance part in Fx)
@@ -744,6 +805,7 @@ public sealed class PrefabRenderer : IDisposable
 
         public void Retire(List<IDisposable> retired)
         {
+            cubeVisual?.Retire(retired);
             retired.AddRange(handles);
             foreach (FxInstance part in Fx)
             {

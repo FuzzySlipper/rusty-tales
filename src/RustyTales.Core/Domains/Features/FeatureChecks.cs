@@ -28,6 +28,7 @@ internal sealed class FeatureChecks(RuleSet rules, Action<ModuleDiagnostic> repo
             checks.CheckAreaTriggers(area);
             checks.CheckAreaPits(area);
             checks.CheckAreaPrefabs(area);
+            CubeObjectStructures.CheckArea(rules, area, report);
             checks.CheckTilemapDoors(area);
         }
 

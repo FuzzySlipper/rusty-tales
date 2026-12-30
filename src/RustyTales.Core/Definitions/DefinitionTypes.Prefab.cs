@@ -23,8 +23,11 @@ public static partial class DefinitionTypes
     [
         new("id", new TextKind(), true, $"Unique local state ID within this prefab ({DefinitionIds.FormatDescription}), for example \"lit\", \"unlit\", \"open\", \"closed\", \"armed\", \"sprung\"."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional boolean guard expression evaluated in order; the first matching state becomes active. Reads campaign.var, area.var, campaign.steps, campaign.days or carried(...)."),
-        new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet asset drawn in this state (mutually exclusive with mesh)."),
-        new("mesh", new TextKind(), false, "Optional module-relative path to a static binary glTF (.glb) mesh outside source/ drawn in this state (mutually exclusive with sprite)."),
+        new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet asset drawn in this state (mutually exclusive with mesh and cube_object)."),
+        new("mesh", new TextKind(), false, "Optional module-relative path to a static binary glTF (.glb) mesh outside source/ drawn in this state (mutually exclusive with sprite and cube_object)."),
+        new("cube_object", new ReferenceKind("asset", "cube_object"), false, "Optional small-cube 3D voxel object (.cubeobject asset) drawn in this state (mutually exclusive with sprite and mesh). Inherits terrain.cell_size / voxels.cell_size scaling, terrain Z-snapping, and sector cell streaming."),
+        new("surfaces", new ReferenceKind("surface_set"), false, "With cube_object: optional surface_set supplying materials in this state (overrides the prefab's base surfaces and area default)."),
+        new("cube_materials", new MapKind(new TextKind(), new TextKind()), false, "With cube_object: optional remap from the .cubeobject's surface names to surface names in the active surface_set (merged over base cube_materials)."),
         new("animation", new TextKind(), false, "Named animation on the sprite sheet to play in this state (defaults to \"idle\")."),
         new("tint", new TextKind(), false, "Optional hex tint color (#rgb, #rrggbb, or #rrggbbaa) applied to the sprite or mesh in this state."),
         new("fx", new ListKind(new ReferenceKind("fx")), false, "Optional list of looping fx definitions active in this state (pass [] to suppress base fx)."),
@@ -53,7 +56,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Prefab { get; } = new(
         "prefab",
-        "A reusable, composite stateful world prop bundling a base visual (figure sprite sheet or static .glb mesh), optional named states selected by variable/expression guards, per-state looping FX emitters, dynamic flickering lights, spatial 3D ambient audio loops, and optional default interaction event/hint. Lives in assets, extension or campaign modules (never rulesets) and is placed on area cells via cell.prefab.",
+        "A reusable, composite stateful world prop bundling a base visual (figure sprite sheet, static .glb mesh, or small-cube .cubeobject voxel object), optional named states selected by variable/expression guards, per-state looping FX emitters, dynamic flickering lights, spatial 3D ambient audio loops, and optional default interaction event/hint. Lives in assets, extension or campaign modules (never rulesets) and is placed on area cells via cell.prefab.",
         [
             new("name", new TextKind(), false, "Display name shown in Workbench and inspection tools."),
             new("anchor", new EnumKind(PrefabAnchors), false, "Default placement anchor: \"floor\" (default), \"wall\", or \"ceiling\"."),
@@ -61,8 +64,11 @@ public static partial class DefinitionTypes
             new("scale", new NumberKind(), false, "Default uniform scale multiplier (> 0; defaults to 1.0)."),
             new("surface_y", new NumberKind(), false, "Optional tabletop or counter surface height in metres above cell ground (for example 0.78 for a counter or 0.85 for an anvil); floor items placed on this cell rest on top of it."),
             new("surface_slots", new ListKind(new ListKind(new NumberKind(), 2)), false, "Optional list of [dx, dz] cell-centre offsets (in cells) where tabletop items are arranged on this surface."),
-            new("sprite", new ReferenceKind("asset", "figure"), false, "Default figure sheet asset (mutually exclusive with mesh)."),
-            new("mesh", new TextKind(), false, "Default module-relative static binary glTF (.glb) mesh outside source/ (mutually exclusive with sprite)."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "Default figure sheet asset (mutually exclusive with mesh and cube_object)."),
+            new("mesh", new TextKind(), false, "Default module-relative static binary glTF (.glb) mesh outside source/ (mutually exclusive with sprite and cube_object)."),
+            new("cube_object", new ReferenceKind("asset", "cube_object"), false, "Default small-cube 3D voxel object (.cubeobject asset, mutually exclusive with sprite and mesh). Inherits terrain.cell_size / voxels.cell_size scaling, terrain Z-snapping, and sector cell streaming."),
+            new("surfaces", new ReferenceKind("surface_set"), false, "With cube_object: optional surface_set supplying materials for the cube object (defaults to the area's terrain.surfaces or voxels.surfaces)."),
+            new("cube_materials", new MapKind(new TextKind(), new TextKind()), false, "With cube_object: optional remap from the .cubeobject's surface names to surface names in the active surface_set."),
             new("materials", new MapKind(new TextKind(), Domains.MeshKitDomain.MaterialSpecFieldKind), false, "Optional named PBR surface overrides keyed by glTF material name (or \"*\" for every primitive), letting static .glb props share module surface textures without duplicating embedded PNGs."),
             new("animation", new TextKind(), false, "Default sprite animation name (defaults to \"idle\")."),
             new("fx", new ListKind(new ReferenceKind("fx")), false, "Default looping FX definitions attached to this prefab."),

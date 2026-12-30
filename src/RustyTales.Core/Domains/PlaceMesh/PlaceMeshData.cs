@@ -543,21 +543,44 @@ public sealed class CompiledPlaceMesh
         CompiledPlaceMeshPart part,
         IReadOnlySet<string>? activeCutawayRoofs,
         double cameraYawDegrees,
+        int partyStory = 0) =>
+        IsCutawayHidden(
+            part.CutawayRoofId,
+            part.CutawayRole,
+            part.CutawayStory,
+            part.CutawayFacing,
+            part.StartsHidden,
+            activeCutawayRoofs,
+            cameraYawDegrees,
+            partyStory);
+
+    /// <summary>
+    /// Shared cutaway visibility rule used by both <see cref="CompiledPlaceMeshPart"/> and
+    /// <see cref="CubeObjectStructures"/> parts bound to <c>area.roofs[]</c>.
+    /// </summary>
+    public static bool IsCutawayHidden(
+        string? cutawayRoofId,
+        string? cutawayRole,
+        int? cutawayStory,
+        Facing? cutawayFacing,
+        bool startsHidden,
+        IReadOnlySet<string>? activeCutawayRoofs,
+        double cameraYawDegrees,
         int partyStory = 0)
     {
-        if (part.CutawayRoofId is null)
+        if (cutawayRoofId is null)
         {
-            return part.StartsHidden;
+            return startsHidden;
         }
 
-        bool roofActive = activeCutawayRoofs is not null && activeCutawayRoofs.Contains(part.CutawayRoofId);
-        return part.CutawayRole switch
+        bool roofActive = activeCutawayRoofs is not null && activeCutawayRoofs.Contains(cutawayRoofId);
+        return cutawayRole switch
         {
             "roof" => roofActive,
-            "upper_story" => roofActive && partyStory < (part.CutawayStory ?? 1),
-            "front_wall" => roofActive && IsFacingTowardCamera(part.CutawayFacing, cameraYawDegrees),
-            "front_wall_stub" => !(roofActive && IsFacingTowardCamera(part.CutawayFacing, cameraYawDegrees)),
-            _ => part.StartsHidden,
+            "upper_story" => roofActive && partyStory < (cutawayStory ?? 1),
+            "front_wall" => roofActive && IsFacingTowardCamera(cutawayFacing, cameraYawDegrees),
+            "front_wall_stub" => !(roofActive && IsFacingTowardCamera(cutawayFacing, cameraYawDegrees)),
+            _ => startsHidden,
         };
     }
 

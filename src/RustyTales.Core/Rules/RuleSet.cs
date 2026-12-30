@@ -267,6 +267,12 @@ public sealed class RuleSet : IDefinitionLookup
     public Dictionary<Definition, Kernel.Modules.PngRgba> MapImages { get; } = [];
 
     /// <summary>
+    /// Decoded <c>.cubeobject</c> small-cube voxel models loaded alongside module files,
+    /// keyed by asset definition so both Core collision and Presentation rendering share them without runtime I/O.
+    /// </summary>
+    public Dictionary<Definition, Campaigns.CubeObjectData> CubeObjects { get; } = [];
+
+    /// <summary>
     /// Decoded <c>PRMESH02</c> binary place meshes loaded alongside module files,
     /// keyed by <c>(area, jsonPath)</c> so both Core collision and Presentation rendering share them without runtime I/O.
     /// </summary>

@@ -61,25 +61,28 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
         Definition asset,
         Definition? overrideSurfaceSet,
         IReadOnlyDictionary<string, string>? materials,
-        float scale)
+        float scale,
+        int extraSkirtRows = 0,
+        string? skirtSurface = null)
     {
         Definition? surfaceSet = overrideSurfaceSet
-            ?? (area.Json.TryGetProperty("voxels", out _) ? VoxelAreaResolver.SurfaceSetOf(rules, area) : null)
+            ?? Core.Domains.CubeObjectStructures.DefaultSurfaceSetOf(rules, area)
             ?? rules.OfType(Core.Domains.VoxelDomain.SurfaceSet).FirstOrDefault();
         if (surfaceSet is null)
         {
             return null;
         }
 
-        double areaCellSize = area.Json.TryGetProperty("voxels", out JsonElement voxEl)
-            && voxEl.TryGetProperty("cell_size", out JsonElement csEl)
-            && csEl.GetDouble() > 0
-                ? csEl.GetDouble()
-                : 1.0;
+        CubeObjectData? model = rules.ModuleRules.CubeObjects.GetValueOrDefault(asset) ?? LoadModel(set, asset);
+        if (model is null)
+        {
+            return null;
+        }
 
-        Palette? palette = GetPalette(rules, set, surfaceSet, areaCellSize);
-        CubeObjectData? model = LoadModel(set, asset);
-        if (palette is null || model is null)
+        double areaCellSize = Core.Domains.CubeObjectStructures.AreaCellSizeOf(area);
+        double voxelMetres = model.CellSize > 0 ? model.CellSize : areaCellSize / 16.0;
+        Palette? palette = GetPalette(rules, set, surfaceSet, voxelMetres);
+        if (palette is null)
         {
             return null;
         }
@@ -96,10 +99,27 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
             surfaceSlots[i] = palette.Slots.GetValueOrDefault(name, 0u);
         }
 
+        uint? overrideSkirtSlot = null;
+        if (!string.IsNullOrWhiteSpace(skirtSurface))
+        {
+            string skirtName = materials is not null && materials.TryGetValue(skirtSurface, out string? mappedSkirt)
+                ? mappedSkirt
+                : skirtSurface;
+            if (palette.Slots.TryGetValue(skirtName, out uint resolvedSkirtSlot) && resolvedSkirtSlot != 0)
+            {
+                overrideSkirtSlot = resolvedSkirtSlot;
+            }
+        }
+
         VoxelBodyPresentation presentation = PresentationOf(palette, rules, set, asset, model, surfaceSlots);
         double cellSize = model.CellSize / Math.Max(0.001, areaCellSize) * Math.Max(0.01f, scale);
         List<(VoxelBody Body, Vector3 LocalCorner)> bodies = [];
+        int skirtBodyCount = 0;
         float maxY = 0.05f;
+        int modelMinCubeY = 0;
+        bool wantSkirt = extraSkirtRows > 0 && Core.Domains.CubeObjectStructures.TryFindModelMinSolidCubeY(model, out modelMinCubeY);
+        int skirtThresholdCubeY = wantSkirt ? modelMinCubeY + 1 : int.MinValue;
+
         try
         {
             foreach (CubeObjectBodyData bodyDef in model.Bodies)
@@ -129,6 +149,22 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
                 });
                 engine.VoxelBodies.Show(new VoxelBodyShowRequest(presentation, body) with { Visible = false });
                 bodies.Add((body, corner));
+
+                if (wantSkirt
+                    && Core.Domains.CubeObjectStructures.TryFindBodyMinSolidY(bodyDef, out int localMinY)
+                    && (bodyDef.CornerY + localMinY) <= skirtThresholdCubeY)
+                {
+                    skirtBodyCount += AppendSkirtBodies(
+                        presentation,
+                        bodyDef,
+                        slots,
+                        states,
+                        localMinY,
+                        extraSkirtRows,
+                        overrideSkirtSlot,
+                        cellSize,
+                        bodies);
+                }
             }
         }
         catch
@@ -146,7 +182,113 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
             return null;
         }
 
-        return new CubeObjectFigure(engine.VoxelBodies, presentation, bodies, maxY);
+        return new CubeObjectFigure(engine.VoxelBodies, presentation, bodies, maxY, cellSize, skirtBodyCount);
+    }
+
+    private int AppendSkirtBodies(
+        VoxelBodyPresentation presentation,
+        CubeObjectBodyData bodyDef,
+        uint[] bodySlots,
+        uint[] bodyStates,
+        int localMinY,
+        int extraSkirtRows,
+        uint? overrideSkirtSlot,
+        double cellSize,
+        List<(VoxelBody Body, Vector3 LocalCorner)> bodies)
+    {
+        int sx = (int)bodyDef.SizeX;
+        int sy = (int)bodyDef.SizeY;
+        int sz = (int)bodyDef.SizeZ;
+        int strideY = sx;
+        int strideZ = sx * sy;
+        int yUpper = Math.Min(sy - 1, localMinY + 1);
+
+        uint[] columnSlots = new uint[sx * sz];
+        uint[] columnStates = new uint[sx * sz];
+        bool anySolid = false;
+        for (int z = 0; z < sz; z++)
+        {
+            for (int x = 0; x < sx; x++)
+            {
+                int i0 = x + (localMinY * strideY) + (z * strideZ);
+                uint slot = bodySlots[i0];
+                uint state = bodyStates[i0];
+                if (slot == 0 && yUpper != localMinY)
+                {
+                    int i1 = x + (yUpper * strideY) + (z * strideZ);
+                    slot = bodySlots[i1];
+                    state = bodyStates[i1];
+                }
+
+                if (slot != 0)
+                {
+                    columnSlots[(z * sx) + x] = overrideSkirtSlot ?? slot;
+                    columnStates[(z * sx) + x] = overrideSkirtSlot is not null ? 0u : state;
+                    anySolid = true;
+                }
+            }
+        }
+
+        if (!anySolid)
+        {
+            return 0;
+        }
+
+        int created = 0;
+        int topCubeY = bodyDef.CornerY + localMinY;
+        int remaining = extraSkirtRows;
+        int currentTop = topCubeY;
+        while (remaining > 0)
+        {
+            int bandRows = Math.Min(remaining, 256);
+            int bandBottom = currentTop - bandRows;
+            uint[] skirtSlots = new uint[sx * bandRows * sz];
+            uint[] skirtStates = new uint[sx * bandRows * sz];
+            bool hasAnyState = false;
+            int bandStrideZ = sx * bandRows;
+            for (int z = 0; z < sz; z++)
+            {
+                int colRow = z * sx;
+                int destZ = z * bandStrideZ;
+                for (int y = 0; y < bandRows; y++)
+                {
+                    int destRow = destZ + (y * sx);
+                    for (int x = 0; x < sx; x++)
+                    {
+                        uint sl = columnSlots[colRow + x];
+                        if (sl != 0)
+                        {
+                            skirtSlots[destRow + x] = sl;
+                            uint st = columnStates[colRow + x];
+                            if (st != 0)
+                            {
+                                skirtStates[destRow + x] = st;
+                                hasAnyState = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Vector3 skirtCorner = new Vector3(bodyDef.CornerX, bandBottom, bodyDef.CornerZ) * (float)cellSize;
+            VoxelBody skirtBody = engine.VoxelBodies.Create(new VoxelBodyCreateRequest(
+                new VoxelBodyCell((uint)sx, (uint)bandRows, (uint)sz),
+                cellSize,
+                Vector3.Zero,
+                skirtSlots) with
+            {
+                Transform = new Transform(skirtCorner, Quaternion.Identity, Vector3.One),
+                States = hasAnyState ? skirtStates : default(ReadOnlyMemory<uint>),
+                TextureOrigin = new VoxelAddress(bodyDef.CornerX, bandBottom, bodyDef.CornerZ),
+            });
+            engine.VoxelBodies.Show(new VoxelBodyShowRequest(presentation, skirtBody) with { Visible = false });
+            bodies.Add((skirtBody, skirtCorner));
+            created++;
+            currentTop = bandBottom;
+            remaining -= bandRows;
+        }
+
+        return created;
     }
 
     /// <summary>The palette's own look, or that with the asset's pictures laid on it.</summary>
@@ -189,16 +331,15 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
         _models.Clear();
     }
 
-    private Palette? GetPalette(RuleSet rules, ModuleSet set, Definition surfaceSet, double areaCellSize)
+    private Palette? GetPalette(RuleSet rules, ModuleSet set, Definition surfaceSet, double voxelMetres)
     {
         ModuleSource source = SceneArtExtensions.SourceOf(set, surfaceSet);
-        string key = $"{surfaceSet.QualifiedId}@{source.CacheKey}@{areaCellSize:G6}";
+        string key = $"{surfaceSet.QualifiedId}@{source.CacheKey}@{voxelMetres:G6}";
         if (_palettes.TryGetValue(key, out Palette? cached))
         {
             return cached;
         }
 
-        double voxelMetres = areaCellSize / 16.0;
         VoxelSurfaceMaterials? mats = VoxelSurfaceMaterials.Create(engine, art, rules, set, surfaceSet, voxelMetres, withTones: true);
         if (mats is null)
         {
@@ -208,17 +349,24 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
 
         Dictionary<string, uint> slots = new(StringComparer.Ordinal);
         List<VoxelSceneMaterialBinding> bindings = [];
+        List<uint> seeThroughSlots = [];
         uint next = 1;
         foreach (JsonProperty entry in surfaceSet.Json.GetProperty("surfaces").EnumerateObject())
         {
             uint slot = next++;
             slots[entry.Name] = slot;
             bindings.Add(new VoxelSceneMaterialBinding(slot, mats[entry.Name]));
+            if ((entry.Value.TryGetProperty("clear", out JsonElement clEl) && clEl.GetBoolean())
+                || (entry.Value.TryGetProperty("alpha", out JsonElement alEl) && alEl.GetDouble() < 0.999))
+            {
+                seeThroughSlots.Add(slot);
+            }
         }
 
         VoxelBodyPresentationCreateRequest look = new VoxelBodyPresentationCreateRequest(bindings.ToArray()) with
         {
             Drawing = VoxelBodyDrawing.Automatic,
+            SeeThroughSlots = seeThroughSlots.Count > 0 ? seeThroughSlots.ToArray() : default(ReadOnlyMemory<uint>),
         };
         Palette palette = new(surfaceSet, mats, look, engine.VoxelBodies.CreatePresentation(look), slots);
         _palettes[key] = palette;
@@ -260,17 +408,29 @@ public sealed class CubeObjectFigure : IFigure, IDisposable
         IVoxelBodiesService bodiesService,
         VoxelBodyPresentation presentation,
         List<(VoxelBody Body, Vector3 LocalCorner)> parts,
-        float height)
+        float height,
+        double cellSize = 0.0,
+        int skirtBodyCount = 0)
     {
         _bodiesService = bodiesService;
         _presentation = presentation;
         _parts = parts;
         Height = height;
+        CellSize = cellSize;
+        SkirtBodyCount = skirtBodyCount;
     }
 
     public string Kind => "cube_object";
 
     public float Height { get; }
+
+    public double CellSize { get; }
+
+    public int BodyCount => _parts.Count;
+
+    public int SkirtBodyCount { get; }
+
+    public bool Visible => _visible;
 
     public bool Solid => true;
 
@@ -312,7 +472,7 @@ public sealed class CubeObjectFigure : IFigure, IDisposable
     {
     }
 
-    public void Emit(bool visible, SceneFacts facts)
+    public void SetVisible(bool visible)
     {
         if (_disposed || visible == _visible)
         {
@@ -325,6 +485,8 @@ public sealed class CubeObjectFigure : IFigure, IDisposable
             _bodiesService.Show(new VoxelBodyShowRequest(_presentation, body) with { Visible = visible });
         }
     }
+
+    public void Emit(bool visible, SceneFacts facts) => SetVisible(visible);
 
     public bool Tick(PlaybackFrames frames) => false;
 

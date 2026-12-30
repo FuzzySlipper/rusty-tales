@@ -53,7 +53,10 @@ public sealed record ResolvedCellPrefab(
     ResolvedPrefabSound? Sound,
     Definition? DefaultEvent,
     bool DefaultInteract,
-    string? Label);
+    string? Label,
+    Definition? CubeObject = null,
+    Definition? CubeSurfaces = null,
+    IReadOnlyDictionary<string, string>? CubeMaterials = null);
 
 /// <summary>Cell prefabs: which prefab, state, lights and sounds an area's cell shows.</summary>
 public sealed class Prefabs(CampaignRunner runner)
@@ -128,20 +131,7 @@ public sealed class Prefabs(CampaignRunner runner)
         (float ox, float oy, float oz) = ReadVec3(pJson, "offset");
         float baseScale = pJson.TryGetProperty("scale", out JsonElement bsEl) ? (float)bsEl.GetDouble() : 1f;
 
-        int chosenStateIndex = -1;
-        if (!string.IsNullOrWhiteSpace(cell.StateId)
-            && pJson.TryGetProperty("states", out JsonElement statesEl)
-            && statesEl.ValueKind == JsonValueKind.Array)
-        {
-            for (int i = 0; i < statesEl.GetArrayLength(); i++)
-            {
-                if (string.Equals(statesEl[i].GetProperty("id").GetString(), cell.StateId, StringComparison.Ordinal))
-                {
-                    chosenStateIndex = i;
-                    break;
-                }
-            }
-        }
+        int chosenStateIndex = ResolveSectorStateIndex(prefab, cell.StateId);
 
         return ResolvePrefabDetails(
             prefab,
@@ -156,6 +146,56 @@ public sealed class Prefabs(CampaignRunner runner)
             oz + cell.OffsetZ,
             baseScale * cell.Scale,
             chosenStateIndex);
+    }
+
+    private int ResolveSectorStateIndex(Definition prefab, string? fixedStateId)
+    {
+        if (!prefab.Json.TryGetProperty("states", out JsonElement statesEl) || statesEl.GetArrayLength() == 0)
+        {
+            return -1;
+        }
+
+        int count = statesEl.GetArrayLength();
+        if (!string.IsNullOrWhiteSpace(fixedStateId))
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (string.Equals(statesEl[i].GetProperty("id").GetString(), fixedStateId, StringComparison.Ordinal))
+                {
+                    return i;
+                }
+            }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (statesEl[i].TryGetProperty("when", out _) && runner.IsTrue(prefab, $"$.states[{i}].when"))
+            {
+                return i;
+            }
+        }
+
+        string? defaultStateId = prefab.Json.TryGetProperty("default_state", out JsonElement dsEl) ? dsEl.GetString() : null;
+        if (defaultStateId is not null)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                if (statesEl[i].GetProperty("id").GetString() == defaultStateId)
+                {
+                    return i;
+                }
+            }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            if (!statesEl[i].TryGetProperty("when", out _))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private ResolvedCellPrefab ResolvePrefabDetails(
@@ -187,10 +227,13 @@ public sealed class Prefabs(CampaignRunner runner)
             }
         }
 
-        // Visual: state overrides base (mutually exclusive sprite vs mesh).
+        // Visual: state overrides base (mutually exclusive sprite vs mesh vs cube_object).
         Definition? sprite = null;
         string? meshFile = null;
-        if (activeState is JsonElement st && (st.TryGetProperty("sprite", out _) || st.TryGetProperty("mesh", out _)))
+        Definition? cubeObject = null;
+        Definition? cubeSurfaces = null;
+        IReadOnlyDictionary<string, string>? cubeMaterials = null;
+        if (activeState is JsonElement st && (st.TryGetProperty("sprite", out _) || st.TryGetProperty("mesh", out _) || st.TryGetProperty("cube_object", out _)))
         {
             if (st.TryGetProperty("sprite", out _))
             {
@@ -199,6 +242,10 @@ public sealed class Prefabs(CampaignRunner runner)
             else if (st.TryGetProperty("mesh", out JsonElement mEl))
             {
                 meshFile = mEl.GetString();
+            }
+            else if (st.TryGetProperty("cube_object", out _))
+            {
+                cubeObject = Rules.TryReference(prefab, $"{statePath}.cube_object");
             }
         }
         else
@@ -211,6 +258,39 @@ public sealed class Prefabs(CampaignRunner runner)
             {
                 meshFile = mEl.GetString();
             }
+            else if (pJson.TryGetProperty("cube_object", out _))
+            {
+                cubeObject = Rules.TryReference(prefab, "$.cube_object");
+            }
+        }
+
+        if (cubeObject is not null)
+        {
+            cubeSurfaces = (activeState is JsonElement stSurf && stSurf.TryGetProperty("surfaces", out _)
+                ? Rules.TryReference(prefab, $"{statePath}.surfaces")
+                : null)
+                ?? Rules.TryReference(prefab, "$.surfaces");
+
+            Dictionary<string, string>? mergedMats = null;
+            if (pJson.TryGetProperty("cube_materials", out JsonElement baseMatsEl) && baseMatsEl.ValueKind == JsonValueKind.Object)
+            {
+                mergedMats = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (JsonProperty entry in baseMatsEl.EnumerateObject())
+                {
+                    mergedMats[entry.Name] = entry.Value.GetString()!;
+                }
+            }
+
+            if (activeState is JsonElement stMatsOwner && stMatsOwner.TryGetProperty("cube_materials", out JsonElement stMatsEl) && stMatsEl.ValueKind == JsonValueKind.Object)
+            {
+                mergedMats ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (JsonProperty entry in stMatsEl.EnumerateObject())
+                {
+                    mergedMats[entry.Name] = entry.Value.GetString()!;
+                }
+            }
+
+            cubeMaterials = mergedMats;
         }
 
         string animation = activeState is JsonElement stAnim && stAnim.TryGetProperty("animation", out JsonElement aEl)
@@ -296,7 +376,10 @@ public sealed class Prefabs(CampaignRunner runner)
             sound,
             defaultEvent,
             defaultInteract,
-            label);
+            label,
+            cubeObject,
+            cubeSurfaces,
+            cubeMaterials);
     }
 
     private int ResolvePrefabStateIndex(Definition prefab, JsonElement placement)

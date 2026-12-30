@@ -587,9 +587,10 @@ public sealed record ContinuousAreaConfig(
             AddPartWithId(surfaceId, 0, emit);
 
         // 1. Optional Terrain heightfield ground mesh when paired with renderer: "terrain".
+        AreaTerrain? terrain = null;
         if (runner is not null && area.Json.TryGetProperty("terrain", out _))
         {
-            AreaTerrain terrain = AreaTerrain.Of(rules, runner, area);
+            terrain = AreaTerrain.Of(rules, runner, area);
             AddPart("terrain", (verts, tris) => EmitTerrainGrid(verts, tris, terrain, terrainPatchCenter, terrainPatchHalfExtent));
         }
 
@@ -608,6 +609,12 @@ public sealed record ContinuousAreaConfig(
                 hasPlaceMeshGeometry = true;
                 placeMesh.AppendCollisionParts(areaState, vertices, triangles, parts);
             }
+        }
+
+        // 2a. Optional placed static / cutaway .cubeobject buildings and structures (exact greedy-meshed voxel collision).
+        if (CubeObjectStructures.HasStructures(area))
+        {
+            CubeObjectStructures.AppendCollisionParts(area, rules, runner, terrain, terrainPatchCenter, terrainPatchHalfExtent, vertices, triangles, parts);
         }
 
         // 2b. Voxels and/or edge-wall map architecture collision (walls, floors, ceilings, slopes, diagonals, risers, and dynamic door blockers).

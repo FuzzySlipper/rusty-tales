@@ -248,6 +248,8 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
+        _rules.CubeObjects[asset] = model;
+
         HashSet<string> shown = model.Pictures.Select(picture => picture.Shows).ToHashSet(StringComparer.Ordinal);
         HashSet<string> named = asset.Json.TryGetProperty("pictures", out JsonElement pictures) && pictures.ValueKind == JsonValueKind.Object
             ? pictures.EnumerateObject().Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal)

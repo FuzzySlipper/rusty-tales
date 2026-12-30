@@ -89,6 +89,7 @@ internal sealed class SceneView : IDisposable
     private readonly Dictionary<string, Appearance?> _interactableAppearances = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _interactableSpriteHandles = [];
     private readonly CubeObjectSurfaceCache _cubeObjects;
+    private readonly CubeObjectStructureOverlay _cubeStructures;
     private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
     private ulong? _viewRevision;
@@ -379,7 +380,9 @@ internal sealed class SceneView : IDisposable
                 runner.State.Music = music;
             }
         };
-        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor, () => _art.FoliageCardsShader);
+        _cubeObjects = new CubeObjectSurfaceCache(engine, _art);
+        _cubeStructures = new CubeObjectStructureOverlay(_cubeObjects);
+        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, _art.SpriteArtOf, _art.TextureFor, _art.RepeatingTextureFor, _art.LinearRepeatingTextureFor, () => _art.FoliageCardsShader, _cubeObjects);
         _attachmentHost = new AttachmentHost(engine, library, _fx, _art.TextureFor);
         _combatChoreography = new CombatChoreography(
             engine,
@@ -389,7 +392,6 @@ internal sealed class SceneView : IDisposable
             (set, sound) => _activeSession?.EnqueueSfx(set, sound));
         _combat = new CombatScene(engine.Graphics, _ids, _plain, _renderers, _attachmentHost, _combatChoreography);
         _ragdolls = new RagdollController(engine);
-        _cubeObjects = new CubeObjectSurfaceCache(engine, _art);
         _tactical = new TacticalFigures(
             engine,
             _ids,
@@ -451,6 +453,8 @@ internal sealed class SceneView : IDisposable
     }
 
     internal PrefabRenderer Prefabs => _prefabs;
+
+    internal CubeObjectStructureOverlay CubeStructures => _cubeStructures;
 
     internal VignettePlayer Vignette => _vignette;
 
@@ -633,6 +637,7 @@ internal sealed class SceneView : IDisposable
                 // The outgoing area (its fx, prefabs and tactical action decals) lets go of the camera's decal image
                 // before the fight places its own.
                 _fx.Clear();
+                _cubeStructures.Clear();
                 _prefabs.Clear();
                 _tactical.Clear();
                 _showingCombat = true;
@@ -739,6 +744,7 @@ internal sealed class SceneView : IDisposable
                     _areaRenderer?.Leave();
                     _areaRenderer = null;
                     RetireAreaFigures();
+                    _cubeStructures.Clear();
                     _prefabs.Clear();
                     _fx.Clear();
                     _tactical.Clear();
@@ -757,7 +763,8 @@ internal sealed class SceneView : IDisposable
                     (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
                         ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
                         : (state.X + 0.5f, state.Y + 0.5f);
-                    _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY));
+                    _cubeStructures.Sync(rules, session.Set, runner, state.Area, dark, (focusX, focusY));
+                    _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY), isClassicOverhead && isTilemap ? null : GroundUnder);
                     ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
                     ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
                     ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
@@ -970,6 +977,7 @@ internal sealed class SceneView : IDisposable
             _tactical.Clear();
             _formationView.Clear();
             _fx.Clear();
+            _cubeStructures.Clear();
             _prefabs.Clear();
             _ragdolls.Clear();
             _ragdollCollisionKey = default;
@@ -1074,6 +1082,7 @@ internal sealed class SceneView : IDisposable
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
         _vignette.ReleaseRetired();
+        _cubeStructures.ReleaseRetired();
         _prefabs.ReleaseRetired();
         _paperdoll.ReleaseRetired();
         _partyLeaderAttachments.ReleaseRetired();
@@ -2553,6 +2562,7 @@ internal sealed class SceneView : IDisposable
         _formationView.Dispose();
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
+        _cubeStructures.Dispose();
         _prefabs.Dispose();
         _vignette.Dispose();
         _fxPreview.Dispose();
@@ -2697,8 +2707,20 @@ internal sealed class SceneView : IDisposable
     private float Floor(int x, int y) => GroundUnder(x + 0.5f, y + 0.5f);
 
     /// <summary>The ground's height in world units under world point (x, z) of the area showing, as its spatial world says; 0 with no area showing.</summary>
-    private float GroundUnder(float x, float z) =>
-        _groundArea is { } shown ? (float)shown.Runner.Grid.GroundAt(shown.Area, x - 0.5, z - 0.5) * _layout.CellSize : 0f;
+    private float GroundUnder(float x, float z)
+    {
+        if (_groundArea is not { } shown)
+        {
+            return 0f;
+        }
+
+        // GridWorld.Ground treats integer (x, y) as cell centre (adding +0.5), whereas ContinuousWorld.Ground
+        // samples directly in continuous world coordinates without a half-cell shift.
+        bool continuous = ContinuousAreaConfig.IsContinuous(shown.Area);
+        double gx = continuous ? x : x - 0.5;
+        double gz = continuous ? z : z - 0.5;
+        return (float)shown.Runner.Grid.GroundAt(shown.Area, gx, gz) * _layout.CellSize;
+    }
 
     /// <summary>A figure for an area's prop or person, dressed as they are: turned to the camera, and lifted a hair off the tiles from above.</summary>
     private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead, Character? who = null)

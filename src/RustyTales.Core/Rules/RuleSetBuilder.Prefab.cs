@@ -23,13 +23,21 @@ public sealed partial class RuleSetBuilder
 
         bool baseSprite = json.TryGetProperty("sprite", out _);
         bool baseMesh = json.TryGetProperty("mesh", out JsonElement baseMeshEl);
-        if (baseSprite && baseMesh)
+        bool baseCubeObject = json.TryGetProperty("cube_object", out _);
+        int baseVisualKinds = (baseSprite ? 1 : 0) + (baseMesh ? 1 : 0) + (baseCubeObject ? 1 : 0);
+        if (baseVisualKinds > 1)
         {
-            Error(prefab, "prefab.media", "$", "Specify at most one of \"sprite\" or \"mesh\" on a prefab's base visual.");
+            Error(prefab, "prefab.media", "$", "Specify at most one of \"sprite\", \"mesh\", or \"cube_object\" on a prefab's base visual.");
         }
         else if (baseMesh)
         {
             CheckPrefabMeshFile(prefab, "$.mesh", baseMeshEl.GetString()!);
+        }
+
+        Definition? baseCubeSurfaces = _rules.References.GetValueOrDefault((prefab, "$.surfaces"));
+        if (json.TryGetProperty("cube_materials", out JsonElement baseCubeMats) && baseCubeMats.ValueKind == JsonValueKind.Object)
+        {
+            CheckPrefabCubeMaterials(prefab, "$.cube_materials", baseCubeMats, baseCubeSurfaces);
         }
 
         if (json.TryGetProperty("materials", out JsonElement matsEl) && matsEl.ValueKind == JsonValueKind.Object)
@@ -58,7 +66,8 @@ public sealed partial class RuleSetBuilder
         }
 
         HashSet<string> stateIds = new(StringComparer.Ordinal);
-        bool anyVisual = baseSprite || baseMesh;
+        bool anyVisual = baseSprite || baseMesh || baseCubeObject;
+        bool anyCubeObject = baseCubeObject;
         if (json.TryGetProperty("states", out JsonElement statesEl))
         {
             int idx = 0;
@@ -77,16 +86,40 @@ public sealed partial class RuleSetBuilder
 
                 bool stSprite = st.TryGetProperty("sprite", out _);
                 bool stMesh = st.TryGetProperty("mesh", out JsonElement stMeshEl);
-                if (stSprite && stMesh)
+                bool stCubeObject = st.TryGetProperty("cube_object", out _);
+                int stVisualKinds = (stSprite ? 1 : 0) + (stMesh ? 1 : 0) + (stCubeObject ? 1 : 0);
+                if (stVisualKinds > 1)
                 {
-                    Error(prefab, "prefab.media", stPath, $"State '{id}' cannot set both \"sprite\" and \"mesh\".");
+                    Error(prefab, "prefab.media", stPath, $"State '{id}' can set at most one of \"sprite\", \"mesh\", or \"cube_object\".");
                 }
                 else if (stMesh)
                 {
                     CheckPrefabMeshFile(prefab, $"{stPath}.mesh", stMeshEl.GetString()!);
                 }
 
-                anyVisual |= stSprite || stMesh;
+                bool stateUsesCubeObject = stCubeObject || (!stSprite && !stMesh && baseCubeObject);
+                bool stHasSurfaces = st.TryGetProperty("surfaces", out _);
+                bool stHasCubeMats = st.TryGetProperty("cube_materials", out JsonElement stCubeMats);
+                if (!stateUsesCubeObject)
+                {
+                    if (stHasSurfaces)
+                    {
+                        Error(prefab, "prefab.cube_object", $"{stPath}.surfaces", $"\"surfaces\" on state '{id}' is only valid when the state draws a \"cube_object\".");
+                    }
+
+                    if (stHasCubeMats)
+                    {
+                        Error(prefab, "prefab.cube_object", $"{stPath}.cube_materials", $"\"cube_materials\" on state '{id}' is only valid when the state draws a \"cube_object\".");
+                    }
+                }
+                else if (stHasCubeMats && stCubeMats.ValueKind == JsonValueKind.Object)
+                {
+                    Definition? effectiveSurfaces = _rules.References.GetValueOrDefault((prefab, $"{stPath}.surfaces")) ?? baseCubeSurfaces;
+                    CheckPrefabCubeMaterials(prefab, $"{stPath}.cube_materials", stCubeMats, effectiveSurfaces);
+                }
+
+                anyVisual |= stSprite || stMesh || stCubeObject;
+                anyCubeObject |= stCubeObject;
 
                 if (st.TryGetProperty("tint", out JsonElement tintEl))
                 {
@@ -109,6 +142,19 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        if (!anyCubeObject)
+        {
+            if (json.TryGetProperty("surfaces", out _))
+            {
+                Error(prefab, "prefab.cube_object", "$.surfaces", "\"surfaces\" is only used with \"cube_object\" on a prefab.");
+            }
+
+            if (json.TryGetProperty("cube_materials", out _))
+            {
+                Error(prefab, "prefab.cube_object", "$.cube_materials", "\"cube_materials\" is only used with \"cube_object\" on a prefab.");
+            }
+        }
+
         if (json.TryGetProperty("default_state", out JsonElement defStateEl))
         {
             string defState = defStateEl.GetString()!;
@@ -122,7 +168,24 @@ public sealed partial class RuleSetBuilder
             || (json.TryGetProperty("states", out JsonElement s2) && s2.EnumerateArray().Any(st => st.TryGetProperty("fx", out _) || st.TryGetProperty("light", out _) || st.TryGetProperty("sound", out _)));
         if (!anyVisual && !hasAnyFxOrLight)
         {
-            Error(prefab, "prefab.empty", "$", $"Prefab '{prefab.QualifiedId}' must define at least one visual (sprite/mesh), fx, light, or state.");
+            Error(prefab, "prefab.empty", "$", $"Prefab '{prefab.QualifiedId}' must define at least one visual (sprite/mesh/cube_object), fx, light, or state.");
+        }
+    }
+
+    private void CheckPrefabCubeMaterials(Definition prefab, string path, JsonElement matsEl, Definition? surfaceSet)
+    {
+        if (surfaceSet is null || !surfaceSet.Json.TryGetProperty("surfaces", out JsonElement surfMap))
+        {
+            return;
+        }
+
+        foreach (JsonProperty entry in matsEl.EnumerateObject())
+        {
+            string target = entry.Value.GetString()!;
+            if (!surfMap.TryGetProperty(target, out _))
+            {
+                Error(prefab, "prefab.cube_object", $"{path}.{entry.Name}", $"'{target}' is not a surface of {surfaceSet.QualifiedId}.");
+            }
         }
     }
 

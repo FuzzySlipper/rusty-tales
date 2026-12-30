@@ -65,6 +65,11 @@ public sealed partial class RuleSetBuilder
                 builder._rules.MapImages[asset] = map;
             }
 
+            foreach ((Definition asset, Campaigns.CubeObjectData model) in seedAssetsFrom.CubeObjects)
+            {
+                builder._rules.CubeObjects[asset] = model;
+            }
+
             foreach (((Definition Area, string Path) key, Domains.PlaceMeshBinary bin) in seedAssetsFrom.PlaceMeshes)
             {
                 builder._rules.PlaceMeshes[key] = bin;
