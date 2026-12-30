@@ -179,6 +179,7 @@ internal static class MapCommand
             return output.UsageError($"Area '{area.QualifiedId}' has no voxel kit dressing.");
         }
 
+        int cellResolution = dressing.Voxels.Resolution;
         List<object> jsonGroups = [];
         List<string> lines = [];
         foreach (IGrouping<VoxelWall?, VoxelLaid> on in dressing.Laid.GroupBy(piece => piece.Wall))
@@ -190,7 +191,7 @@ internal static class MapCommand
             List<object> pieces = [];
             foreach (IGrouping<string, string> places in on.GroupBy(
                 piece => piece.Piece.Id,
-                piece => on.Key is null ? $"[{piece.Face.Corner.X / 32}, {piece.Face.Corner.Z / 32}]" : $"{piece.Left}/{piece.Low}"))
+                piece => on.Key is null ? $"[{piece.Face.Corner.X / cellResolution}, {piece.Face.Corner.Z / cellResolution}]" : $"{piece.Left}/{piece.Low}"))
             {
                 string[] positions = places.ToArray();
                 lines.Add($"  {places.Key} at {string.Join(", ", positions)}");

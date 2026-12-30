@@ -104,13 +104,14 @@ public sealed class VoxelAreaTests
         string showcaseDelve = Path.Combine(shortsModules, "wizardry-delve");
         RuleSet rules = ModuleLoader.Load(showcaseDelve, [shortsModules]).Rules!;
         VoxelDressing dressing = VoxelDressing.Read(rules, (Definition)rules.Find(DefinitionTypes.Area, "wizardry-delve:ossuary", out _)!)!;
+        int cellResolution = dressing.Voxels.Resolution;
         List<string> lines = [];
         foreach (IGrouping<VoxelWall?, VoxelLaid> on in dressing.Laid.GroupBy(piece => piece.Wall))
         {
             lines.Add(on.Key is VoxelWall wall
                 ? $"{Facings.Name(wall.Side)} wall from [{wall.X}, {wall.Y}], {wall.Length} by {wall.Height} voxels, {wall.Style!.Id}"
                 : "floors and ceilings");
-            lines.AddRange(on.GroupBy(piece => piece.Piece.Id, piece => on.Key is null ? $"[{piece.Face.Corner.X / 32}, {piece.Face.Corner.Z / 32}]" : $"{piece.Left}/{piece.Low}")
+            lines.AddRange(on.GroupBy(piece => piece.Piece.Id, piece => on.Key is null ? $"[{piece.Face.Corner.X / cellResolution}, {piece.Face.Corner.Z / cellResolution}]" : $"{piece.Left}/{piece.Low}")
                 .Select(places => $"  {places.Key} at {string.Join(", ", places)}"));
         }
 
@@ -144,6 +145,90 @@ public sealed class VoxelAreaTests
         int bad = Cli.TalesCli.Run(["map", "dressing", "entrance", "--module", CampaignTests.SampleCrypt, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot], errOut, Rules.RepositoryRoot);
         Assert.Equal(Cli.TalesCli.Usage, bad);
         Assert.Contains("has no voxel kit dressing", errOut.ToString(), StringComparison.Ordinal);
+
+        // Non-32 resolution (16-voxel preset): floor and ceiling cells must divide by the area's effective resolution, not 32 (#13230).
+        using TempModules scratch = new();
+        string campDir = scratch.Module(
+            "res16",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(campDir, "stone.png"), TestFiles.SolidPng(4, 4, 140, 140, 145));
+        scratch.Write("res16/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "stone.png" },
+              {
+                "type": "surface_set", "id": "set",
+                "surfaces": { "stone": { "texture": "tex" } }
+              },
+              {
+                "type": "voxel_kit", "id": "kit16", "name": "Kit 16", "surfaces": "set", "resolution": 16,
+                "pieces": {
+                  "coffer": {
+                    "rows": [
+                      "################", "#              #", "#              #", "#              #",
+                      "#              #", "#              #", "#              #", "#              #",
+                      "#              #", "#              #", "#              #", "#              #",
+                      "#              #", "#              #", "#              #", "################"
+                    ],
+                    "legend": { "#": [{ "from": 0, "to": 1, "surface": "stone" }] }
+                  }
+                },
+                "styles": {
+                  "hall": {
+                    "floor": { "rows": ["c"], "tiles": { "c": [{ "piece": "coffer" }] } },
+                    "ceiling": { "rows": ["c"], "tiles": { "c": [{ "piece": "coffer" }] } }
+                  }
+                }
+              },
+              {
+                "type": "area", "id": "room16", "name": "Room 16", "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "set", "walls": "stone", "floors": "stone", "ceilings": "stone",
+                  "kit": "kit16", "style": "hall",
+                  "resolution": 16, "ceiling": 12, "cell_size": 2, "eye_height": 1.2
+                },
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+  +  +",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign", "id": "camp", "name": "Res16",
+                "start": { "area": "room16", "entry": "start" },
+                "party": { "min": 1, "max": 4 }
+              }
+            ]
+            """);
+
+        using StringWriter res16Text = new();
+        int res16Code = Cli.TalesCli.Run(["map", "dressing", "room16", "--module", campDir, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot], res16Text, Rules.RepositoryRoot);
+        Assert.Equal(Cli.TalesCli.Ok, res16Code);
+        Assert.Contains("[0, 0]", res16Text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("[1, 0]", res16Text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("[0, 1]", res16Text.ToString(), StringComparison.Ordinal);
+        Assert.Contains("[1, 1]", res16Text.ToString(), StringComparison.Ordinal);
+
+        using StringWriter res16Json = new();
+        int res16JsonCode = Cli.TalesCli.Run(["map", "dressing", "room16", "--module", campDir, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot, "--json"], res16Json, Rules.RepositoryRoot);
+        Assert.Equal(Cli.TalesCli.Ok, res16JsonCode);
+        using System.Text.Json.JsonDocument res16Doc = System.Text.Json.JsonDocument.Parse(res16Json.ToString());
+        string[] cells = res16Doc.RootElement.GetProperty("groups")
+            .EnumerateArray()
+            .Single(g => g.GetProperty("surface").GetString() == "floors and ceilings")
+            .GetProperty("pieces")
+            .EnumerateArray()
+            .Single(p => p.GetProperty("piece").GetString() == "coffer")
+            .GetProperty("at")
+            .EnumerateArray()
+            .Select(e => e.GetString()!)
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(["[0, 0]", "[0, 1]", "[1, 0]", "[1, 1]"], cells);
     }
 
     [Theory]
