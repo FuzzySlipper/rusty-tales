@@ -25,7 +25,7 @@ namespace RustyTales.Tests;
 /// <item>#11758: <c>PlaceMeshOverlay</c> per-building roof, multi-story, and camera-facing front-wall cutaway.</item>
 /// <item>#11759: <c>ParahumanFigureRenderer</c> (<c>figure.kind: "parahuman"</c>) schema, bundle validation, and Mixamo sockets.</item>
 /// <item>#11760: Per-item static <c>world_mesh</c> (<c>media: "mesh"</c>) and tabletop <c>surface_y</c>/<c>surface_slots</c> placement.</item>
-/// <item>#11761: Scene-lit VDTM shader (<c>modules/vdtm_lit.wgsl</c>) and <c>lit</c> sheet opt-in.</item>
+/// <item>#11761: Scene-lit VDTM shader (<c>src/RustyTales.Game/Content/vdtm_lit.wgsl</c>) and <c>lit</c> sheet opt-in.</item>
 /// </list>
 /// </summary>
 public sealed class UltimaVisualHooksTests
@@ -316,7 +316,7 @@ public sealed class UltimaVisualHooksTests
     [Fact]
     public void VdtmLitShader_ExistsImportsStandardShadeAndSchemaDocumentsLit()
     {
-        string litShaderPath = Path.Combine(RepoRoot, "modules", "vdtm_lit.wgsl");
+        string litShaderPath = Path.Combine(Rules.GameContentRoot, "vdtm_lit.wgsl");
         Assert.True(File.Exists(litShaderPath), $"Expected lit VDTM shader at {litShaderPath}");
         string source = File.ReadAllText(litShaderPath, Encoding.UTF8);
         Assert.Contains("#import rusty::shade::standard_shade", source);

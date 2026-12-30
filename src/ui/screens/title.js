@@ -200,7 +200,7 @@ export function createTitle(send, openOptions) {
         element('div', { class: 'gb-section-head' },
           element('h2', {}, 'Campaigns'),
           element('span', { class: 'gb-muted' }, 'Choose a module to begin or assemble a party')),
-        campaigns.length > 0 ? cards : element('p', { class: 'gb-muted' }, 'No campaign modules found.')),
+        campaigns.length > 0 ? cards : element('p', { class: 'gb-muted' }, 'No campaign modules found. Run tales workspace launch in a module workspace, or install a module with tales workspace install.')),
       element('aside', { class: 'gb-title-side' },
         loadCard,
         renderStable(view.stable),

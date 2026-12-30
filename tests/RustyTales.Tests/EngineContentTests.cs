@@ -202,6 +202,24 @@ public sealed class EngineContentTests
         }
     }
 
+    [Fact]
+    public void GameProductContentRootCarriesOnlyProductShadersAndNoBundledModules()
+    {
+        string csprojPath = Path.Combine(Rules.RepositoryRoot, "src", "RustyTales.Game", "RustyTales.Game.csproj");
+        string csproj = File.ReadAllText(csprojPath);
+        Assert.Contains("<RustyEngineProductContentRoot>$(MSBuildProjectDirectory)/Content</RustyEngineProductContentRoot>", csproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("<RustyEngineContentBundle", csproj, StringComparison.Ordinal);
+
+        string contentRoot = Rules.GameContentRoot;
+        Assert.True(Directory.Exists(contentRoot));
+        Assert.Empty(Directory.GetDirectories(contentRoot));
+        string[] files = Directory.GetFiles(contentRoot)
+            .Select(Path.GetFileName)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray()!;
+        Assert.Equal(["foliage_cards.wgsl", "vdtm.wgsl", "vdtm_lit.wgsl", "voxel_tones.wgsl"], files);
+    }
+
     private static ModuleSet Load(string path)
     {
         using EngineTestHost host = EngineTestHost.Create();

@@ -284,11 +284,14 @@ Engine mechanisms this product relies on:
   Directory-based runs,
   `tales character`, `tales sim`, and file-backed `tales play` run purely in
   .NET without starting `EngineTestHost`.
-- **Module bundles and containers.** The Game's content root is `modules/`,
-  one `RustyEngineContentBundle` per module directory, opened with
-  `Content.OpenBundle`. `tales module pack` packs one module with the
-  pinned pair's `rusty pack-content`; `ProductContentBundle.OpenContainer`
-  opens an installed one (`InstalledModules`) as a bundle. The Kernel reads either
+- **Module bundles and containers.** The Game's product content root is
+  `src/RustyTales.Game/Content/` (framework `.wgsl` shaders only; no demo
+  modules are baked into `product.rpak`). `tales module pack` packs one module
+  with the pinned pair's `rusty pack-content`; `ProductContentBundle.OpenContainer`
+  opens installed (`InstalledModules`) and workspace (`TALES_WORKSPACES`, e.g.
+  `tales workspace launch` or `TALES_WORKSPACES=. rusty dev`) containers as
+  bundles, and `Content.OpenBundle` remains supported for any custom product
+  bundles. The Kernel reads either
   through host `ModuleSource` / `IModuleContainerOpener` adapters
   (`BundleModuleSource` and `EngineContainerOpener` in
   `RustyTales.Presentation/EngineAdapters.cs`), and a module's

@@ -166,12 +166,15 @@ Then from this repository:
 ```bash
 rusty status
 rusty install
-rusty dev --port 8787
+TALES_WORKSPACES=. rusty dev --port 8787
 ```
 
 Open the URL printed by `rusty dev`. `Directory.Build.props` sets
 `RustyTales.Game` as the default project, so `rusty dev` and `rusty build` need
-no `--project` flag. Module edits reload as content bundles without a restart.
+no `--project` flag. `product.rpak` ships only Tales' shared `.wgsl` shaders
+(no built-in demo campaigns), so pass `TALES_WORKSPACES=<workspace>` (or `.` in
+this checkout) to mount workspace modules from source; clicking **Refresh** on
+the title screen repacks changed modules without a restart.
 
 ### Playing & controls
 - **Exploration:** arrows or WASD move and turn in 3D first-person areas, or

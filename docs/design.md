@@ -2099,12 +2099,14 @@ regression checks for module and rules behavior.
 
 ## Engine integration
 
-- **Content during development.** `modules/` is the product content root, and
-  each module directory in it is declared as a `RustyEngineContentBundle`.
-  The Game opens the bundles for the selected campaign and its requirements
-  with `Content.OpenBundle`, and Core loads definitions from the bundle files
-  through the same loader the CLI uses on directories. `rusty dev` reloads
-  bundle edits without a restart.
+- **Content and module loading.** `src/RustyTales.Game/Content/` is the product
+  content root (carrying Tales' shared `.wgsl` product shaders and zero built-in
+  demo campaigns). Campaigns, rulesets, and art packs load as Engine `.rpak`
+  containers from the module library (`InstalledModules`) or mounted workspaces
+  (`TALES_WORKSPACES`, packed automatically on launch/Refresh by
+  `tales workspace launch` or `TALES_WORKSPACES=<workspace> rusty dev`), and
+  Core loads definitions from the bundle files through the same loader the CLI
+  uses on directories.
 - **Input.** The DOM claims one declared payload intent for its actions; keys
   map to declared digital intents for moving and choosing. Play commands are
   the CLI's text commands, so the play part of a Game session is a valid

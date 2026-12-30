@@ -595,7 +595,7 @@ public sealed class TacticsAndRenderingTests
     [Fact]
     public void PrefabFoliageGrazingDissolve_CompilesShaderAndBindsMaterialParametersOnEngine()
     {
-        byte[] shaderBytes = File.ReadAllBytes(Path.Combine(Rules.RepositoryRoot, "modules", "foliage_cards.wgsl"));
+        byte[] shaderBytes = File.ReadAllBytes(Path.Combine(Rules.GameContentRoot, "foliage_cards.wgsl"));
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
         {
             Content = new Dictionary<string, ReadOnlyMemory<byte>>

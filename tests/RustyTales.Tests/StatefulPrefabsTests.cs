@@ -152,7 +152,7 @@ public sealed class StatefulPrefabsTests
         {
             Content = new Dictionary<string, ReadOnlyMemory<byte>>
             {
-                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(modulesRoot, "vdtm.wgsl")),
+                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(Rules.GameContentRoot, "vdtm.wgsl")),
             },
         });
         host.Call(engine =>

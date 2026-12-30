@@ -9,6 +9,9 @@ internal static class Rules
 {
     public static string RepositoryRoot { get; } = FindRoot();
 
+    /// <summary>Product content root (<c>src/RustyTales.Game/Content</c>) holding framework shaders (<c>*.wgsl</c>).</summary>
+    public static string GameContentRoot => Path.Combine(RepositoryRoot, "src", "RustyTales.Game", "Content");
+
     public static string ClassicPath => Path.Combine(RepositoryRoot, "modules", "classic");
 
     public static RuleSet Classic()

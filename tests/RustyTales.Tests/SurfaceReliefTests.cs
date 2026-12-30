@@ -265,7 +265,7 @@ public sealed class SurfaceReliefTests
         {
             Content = new Dictionary<string, ReadOnlyMemory<byte>>
             {
-                ["voxel_tones.wgsl"] = File.ReadAllBytes(Path.Combine(Rules.RepositoryRoot, "modules", "voxel_tones.wgsl")),
+                ["voxel_tones.wgsl"] = File.ReadAllBytes(Path.Combine(Rules.GameContentRoot, "voxel_tones.wgsl")),
             },
         });
         host.Call(engine =>

@@ -48,7 +48,7 @@ internal sealed record ExtensionChoice(string Id, string Title, ModuleVersion Ve
 internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle>> open, Action<List<string>>? prepare = null, DomainRegistry? domains = null) : IModuleReader
 {
     private static readonly string HowToAdd =
-        $"Install it with `tales module pack <dir> --install` or `tales workspace install <workspace>` (into {InstalledModules.DefaultDirectory()}), or put its directory under modules/ and rebuild.";
+        $"Install it with `tales module pack <dir> --install` or `tales workspace install <workspace>` (into {InstalledModules.DefaultDirectory()}), or launch the workspace with `tales workspace launch` (`TALES_WORKSPACES`).";
 
     /// <summary>The domains this library loads modules under.</summary>
     public DomainRegistry Domains { get; } = domains ?? TalesDomains.Default;

@@ -131,7 +131,7 @@ public sealed class SocketAttachmentsTests
         {
             Content = new Dictionary<string, ReadOnlyMemory<byte>>
             {
-                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(modulesRoot, "vdtm.wgsl")),
+                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(Rules.GameContentRoot, "vdtm.wgsl")),
             },
         }))
         {
@@ -191,7 +191,7 @@ public sealed class SocketAttachmentsTests
         {
             Content = new Dictionary<string, ReadOnlyMemory<byte>>
             {
-                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(modulesRoot, "vdtm.wgsl")),
+                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(Rules.GameContentRoot, "vdtm.wgsl")),
             },
         });
         vdtmHost.Call(vdtmEngine =>

@@ -7,7 +7,7 @@
     <RustyEngineProductLauncherName>rusty-tales</RustyEngineProductLauncherName>
     <RustyEngineProductUiRoot>$(MSBuildProjectDirectory)/../ui</RustyEngineProductUiRoot>
     <RustyEngineProductUiEntry>main.js</RustyEngineProductUiEntry>
-    <RustyEngineProductContentRoot>$(MSBuildProjectDirectory)/../../modules</RustyEngineProductContentRoot>
+    <RustyEngineProductContentRoot>$(MSBuildProjectDirectory)/Content</RustyEngineProductContentRoot>
     <RustyEngineProductUiProjectionStream>rusty-tales</RustyEngineProductUiProjectionStream>
     <RustyEngineProductUiProjectionContract>rusty.tales.session</RustyEngineProductUiProjectionContract>
     <RustyEngineProductInputCursorMode>unlocked</RustyEngineProductInputCursorMode>
@@ -63,13 +63,10 @@
     </PropertyGroup>
   </Target>
 
-  <!-- Every module directory under modules/ is its own content bundle, named
-       after the directory. The Game opens them with Content.OpenBundle;
-       rusty dev reloads bundle edits without a restart. -->
-  <ItemGroup>
-    <_TalesModuleDirectory Include="$([System.IO.Directory]::GetDirectories('$(RustyEngineProductContentRoot)'))" />
-    <RustyEngineContentBundle Include="@(_TalesModuleDirectory->'%(Filename)%(Extension)')" />
-  </ItemGroup>
+  <!-- Product content holds only framework shaders (src/RustyTales.Game/Content/*.wgsl).
+       Campaign, ruleset, and art modules load from InstalledModules or TALES_WORKSPACES
+       (such as `tales workspace launch` or `TALES_WORKSPACES=. rusty dev`), rather than
+       being baked into product.rpak. -->
 
   <!-- tales.command carries the DOM's tales.command.v1 payloads. The
        digital intents move the party and choose menu options from keys. -->

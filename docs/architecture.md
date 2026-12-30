@@ -233,7 +233,7 @@ checks that an area has the surfaces, the depth and the headroom its styles
 need.
 
 A surface with `tones` gives every voxel a shade of its own (`VoxelTones`,
-drawn by `modules/voxel_tones.wgsl`): by voxel, by patches of a few and by
+drawn by `src/RustyTales.Game/Content/voxel_tones.wgsl`): by voxel, by patches of a few and by
 whole stretches, with grime in the corners. The shade goes with the voxel, so
 a piece that breaks off keeps it and faces of one surface still merge. A far
 cube that the Engine draws wider has one shade too.
@@ -609,9 +609,9 @@ apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Presentation/PlaybackFrames.cs` | Advancing sprite playbacks and noticing frame changes, so the scene republishes its snapshot to show them |
 | `src/RustyTales.Presentation/SpriteArt.cs` | A sheet used as a figure, as an Engine sprite atlas (frames sized in cells, pivot on its anchor), figures billboarded around the vertical axis, animation playbacks, and the mirror scale that faces a figure the other way |
 | `src/RustyTales.Game/Presentation/Paperdoll.cs` | The inventory's paperdoll: a second camera anchored to the panel's `paperdoll` box, drawing the open member's dressed figure (VDTM wardrobe slots swapped in place or baked sprite sheet) on a stage below the world; `SceneView` makes it the active camera while the inventory is open |
-| `src/RustyTales.Presentation/VdtmArt.cs` and `modules/vdtm.wgsl` | A figure sheet's live GPU Bone-Local VDTM rig (`"vdtm"`, `.vdtm` descriptor from `tales puppet orbit vdtm-engine`): loads its GPU-skinned `.vdtm.glb` mesh, calibrated 2D color/16-bit depth atlases and optional 3D fallback volume over Engine `Animation` and product shader `vdtm.wgsl` (`MaterialShader.Skinned = true`), drives dynamic 3D facing, clip cross-fading and modular outfit/head swaps across combat (`first_person`, `side_view`, `tactical`), `overhead` party leader and `Paperdoll` |
+| `src/RustyTales.Presentation/VdtmArt.cs` and `src/RustyTales.Game/Content/vdtm.wgsl` | A figure sheet's live GPU Bone-Local VDTM rig (`"vdtm"`, `.vdtm` descriptor from `tales puppet orbit vdtm-engine`): loads its GPU-skinned `.vdtm.glb` mesh, calibrated 2D color/16-bit depth atlases and optional 3D fallback volume over Engine `Animation` and product shader `vdtm.wgsl` (`MaterialShader.Skinned = true`), drives dynamic 3D facing, clip cross-fading and modular outfit/head swaps across combat (`first_person`, `side_view`, `tactical`), `overhead` party leader and `Paperdoll` |
 | `src/RustyTales.Presentation/TextureSampling.cs` | Maps authored nearest/linear sampling to the pinned Engine resource request and isolates cropped atlas UVs by half a source pixel |
-| `src/RustyTales.Game/RustyTales.Game.csproj` | Product entry, UI root, the module bundles, input intents and key mappings, projection identity |
+| `src/RustyTales.Game/RustyTales.Game.csproj` | Product entry, UI root, product shader content root (`src/RustyTales.Game/Content/`), input intents and key mappings, projection identity |
 | `src/ui/main.js` | Mounts the panel frame, subscribes to the session projection, claims `tales.command` intents and keeps which overlay the player opened; panels keep only their own presentation choices and unsent drafts |
 | `src/ui/layout.js` and `look.js` | The arrangement for the window's shape and its ratios as CSS variables; the stylesheet and a skin's overrides |
 | `src/ui/panels/panelBinding.js` | How a module panel reads its source (paths, `when` and `enabled` conditions, text with braces) and what pressing a board's cell does (pick, let go, ask a place's `confirm`, send its command), with no DOM, so `tests/ui/panelBinding.test.mjs` checks it under Node |
@@ -2098,14 +2098,17 @@ The installed runtime loads the product assembly through its SDK-generated bind
 entry point and constructs it with `ProductCreateContext`. The product opens
 its UI stream through `IEngineContext.Ui`.
 
-The product content root is `modules/`, and the project declares every
-directory there as a `RustyEngineContentBundle` named after it. `ModuleLibrary`
-opens all bundles, and every container in the module library
-(`InstalledModules.DefaultDirectory`), for each listing or load and disposes
-them afterwards, so under `rusty dev` an edited or newly installed module is
-seen on the next open without a restart. A library container that doesn't
-open becomes a note on the title screen.
-A release (`rusty build --pack`) carries the same bundles inside its container.
+The product content root is `src/RustyTales.Game/Content/`, which ships only
+shared framework shaders (`foliage_cards.wgsl`, `vdtm.wgsl`, `vdtm_lit.wgsl`,
+`voxel_tones.wgsl`) and no built-in demo module bundles. `ModuleLibrary` opens
+any product bundles (`Content.OpenBundle`), every container in the module
+library (`InstalledModules.DefaultDirectory`), and any workspaces mounted via
+`TALES_WORKSPACES` (`tales workspace launch` or `TALES_WORKSPACES=. rusty dev`),
+for each listing or load and disposes them afterwards, so edited or newly
+installed modules are seen on the next Refresh without a restart. A library
+container that doesn't open becomes a note on the title screen.
+A release (`rusty build --release`) carries only the product shaders in
+`product.rpak`, keeping the loader clean and releases/web exports lean.
 
 The product uses the Engine's `realtime` lifecycle at 60 steps a second, with
 up to four steps of catch-up after a slow frame, so sprite animations move
@@ -2187,7 +2190,7 @@ are unpublished before their atlas and texture are released.
 A figure sheet with a `"vdtm"` descriptor gets a `VdtmArt` (`SpriteArt.Vdtm`):
 it loads the GPU-skinned `.vdtm.glb` mesh, calibrated 2D color/16-bit rest-depth
 atlases and optional 3D fallback volume from the module's bundle once per asset
-content, shading them through `modules/vdtm.wgsl` (`MaterialShader.Skinned = true`).
+content, shading them through `src/RustyTales.Game/Content/vdtm.wgsl` (`MaterialShader.Skinned = true`).
 Figures without a `"vdtm"` descriptor draw from their baked sprite sheet frames.
 Textures are admitted from the module's bundle or container once per asset
 content. `SceneLights` lights the scene (see [Lights, sky and renderer settings](#lights-sky-and-renderer-settings)).
