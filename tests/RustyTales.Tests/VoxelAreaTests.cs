@@ -25,10 +25,12 @@ public sealed class VoxelAreaTests
     {
         string shortsModules = Rules.TalesShortsModulesRoot;
         string showcaseDelve = Path.Combine(shortsModules, "wizardry-delve");
-        Golden.Verify("wizardry-delve-ossuary.txt", CliTranscript.Run(Rules.TalesShortsRoot,
-            ["map", "render", "ossuary", "--module", showcaseDelve, "--modules", shortsModules],
-            ["play", "--campaign", showcaseDelve, "--modules", shortsModules, "--seed", "7", "--fail-on-refusal",
-                "--script", CampaignTests.Script("ossuary.script")]));
+        Golden.VerifyAt(
+            Path.Combine(Rules.TalesShortsRoot, "golden", "wizardry-delve-ossuary.txt"),
+            CliTranscript.Run(Rules.TalesShortsRoot,
+                ["map", "render", "ossuary", "--module", showcaseDelve, "--modules", shortsModules],
+                ["play", "--campaign", showcaseDelve, "--modules", shortsModules, "--seed", "7", "--fail-on-refusal",
+                    "--script", Path.Combine(Rules.TalesShortsRoot, "scripts", "ossuary.script")]));
     }
 
     [Fact]
@@ -99,7 +101,8 @@ public sealed class VoxelAreaTests
     public void TheOssuaryWearsItsKit()
     {
         string shortsModules = Rules.TalesShortsModulesRoot;
-        RuleSet rules = ModuleLoader.Load(Path.Combine(shortsModules, "wizardry-delve"), [shortsModules]).Rules!;
+        string showcaseDelve = Path.Combine(shortsModules, "wizardry-delve");
+        RuleSet rules = ModuleLoader.Load(showcaseDelve, [shortsModules]).Rules!;
         VoxelDressing dressing = VoxelDressing.Read(rules, (Definition)rules.Find(DefinitionTypes.Area, "wizardry-delve:ossuary", out _)!)!;
         List<string> lines = [];
         foreach (IGrouping<VoxelWall?, VoxelLaid> on in dressing.Laid.GroupBy(piece => piece.Wall))
@@ -111,7 +114,36 @@ public sealed class VoxelAreaTests
                 .Select(places => $"  {places.Key} at {string.Join(", ", places)}"));
         }
 
-        Golden.Verify("wizardry-delve-ossuary-dressing.txt", string.Join("\n", lines) + "\n");
+        string expected = string.Join("\n", lines) + "\n";
+        Golden.VerifyAt(Path.Combine(Rules.TalesShortsRoot, "golden", "wizardry-delve-ossuary-dressing.txt"), expected);
+
+        using StringWriter cliOut = new();
+        int code = Cli.TalesCli.Run(["map", "dressing", "ossuary", "--module", showcaseDelve, "--modules", shortsModules], cliOut, Rules.TalesShortsRoot);
+        Assert.Equal(Cli.TalesCli.Ok, code);
+        Assert.Equal(expected, cliOut.ToString().Replace("\r\n", "\n", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MapDressingCliPrintsVoxelKitPlacementAndRejectsUnkittedAreas()
+    {
+        using StringWriter textOut = new();
+        int okText = Cli.TalesCli.Run(["map", "dressing", "ossuary", "--module", Delve, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot], textOut, Rules.RepositoryRoot);
+        Assert.Equal(Cli.TalesCli.Ok, okText);
+        Assert.Contains("floors and ceilings", textOut.ToString(), StringComparison.Ordinal);
+        Assert.Contains("wall from [", textOut.ToString(), StringComparison.Ordinal);
+
+        using StringWriter jsonOut = new();
+        int okJson = Cli.TalesCli.Run(["map", "dressing", "ossuary", "--module", Delve, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot, "--json"], jsonOut, Rules.RepositoryRoot);
+        Assert.Equal(Cli.TalesCli.Ok, okJson);
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(jsonOut.ToString());
+        Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal("test-delve:ossuary", doc.RootElement.GetProperty("area").GetString());
+        Assert.True(doc.RootElement.GetProperty("groups").GetArrayLength() > 0);
+
+        using StringWriter errOut = new();
+        int bad = Cli.TalesCli.Run(["map", "dressing", "entrance", "--module", CampaignTests.SampleCrypt, "--modules", Rules.ModulesRoot, "--modules", Rules.FixturesRoot], errOut, Rules.RepositoryRoot);
+        Assert.Equal(Cli.TalesCli.Usage, bad);
+        Assert.Contains("has no voxel kit dressing", errOut.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

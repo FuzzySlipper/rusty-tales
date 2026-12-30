@@ -184,8 +184,11 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             --check-splits passes the same time as one jump, in smaller jumps, with saves and reloads
             on the way, and in clock steps around each wake, and reports the first moment the worlds differ.
             """),
-        new("map", "Draws an area as text.", () => MapCommand.Usage, """
-            Draws an area: edge walls and doors, entries, event triggers (--player hides secret doors).
+        new("map", "Draws an area or inspects its voxel kit dressing as text.", () => MapCommand.Usage, """
+            render:
+              Draws an area: edge walls and doors, entries, event triggers (--player hides secret doors).
+            dressing:
+              Prints the deterministic voxel kit pieces laid on an area's walls, floors and ceilings.
             """),
         new("gen", "Runs, bakes, samples or edits a generator.", () => GenCommand.Usage, """
             run:

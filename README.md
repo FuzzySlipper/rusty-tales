@@ -446,7 +446,11 @@ dotnet run --project src/RustyTales.Cli -- authoring list --json   # embedded ca
 dotnet test tests/RustyTales.Tests
 dotnet run --project src/RustyTales.Cli -- module validate modules/classic
 rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
-# Optional / pre-release showcase smoke check against the sibling tales-shorts workspace:
+# Periodic / pre-release showcase verification in the sibling tales-shorts workspace
+# (runs tales workspace build, all 6 showcase golden transcripts + ossuary dressing,
+#  baked-area recipe checks, and campaign walkthroughs against the pinned release
+#  binary — install via scripts/install-tales.sh 0.3.1 — or override TALES=...):
+../tales-shorts/scripts/smoke.sh
 TALES="dotnet run --project $PWD/src/RustyTales.Cli --" ../tales-shorts/scripts/smoke.sh
 ```
 

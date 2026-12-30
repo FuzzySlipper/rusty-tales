@@ -495,7 +495,7 @@ public sealed class GenerationTests
             ["gen", "run", "wildwood", "--module", "modules/ultima-vale", "--seed", "3", "--param", "depth=2"],
             ["gen", "run", "brookside", "--module", "modules/ultima-vale", "--seed", "1", "--through", "meadow"]);
 
-        Golden.Verify("gen-commands.txt", transcript);
+        Golden.VerifyAt(Path.Combine(Rules.TalesShortsRoot, "golden", "gen-commands.txt"), transcript);
     }
 
     [OptionalSiblingRepoFact("tales-shorts", "modules/ultima-vale/module.json")]

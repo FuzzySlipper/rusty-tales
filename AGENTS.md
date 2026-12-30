@@ -318,9 +318,17 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 
 For periodic or pre-release verification of the extracted showcase campaigns
 (`sample-crypt`, `wizardry-delve`, `crystal-keep`, `tactical-expedition`,
-`ultima-vale`) and escape rooms, run `../tales-shorts/scripts/smoke.sh` (and
-when `../tales-shorts` is checked out beside this repository, the optional
-sibling-repo showcase tests in `RustyTales.Tests` also execute automatically).
+`ultima-vale`) and escape rooms, run `../tales-shorts/scripts/smoke.sh`.
+`../tales-shorts/tales.json` pairs with the released `tales-v0.3.1` revision
+(`86dd07f403c32a060b1d9fa25fa0ee29a0e9ae53`; install the matching binary via
+`scripts/install-tales.sh 0.3.1` or set `TALES=...` to verify against a
+pre-release build). `smoke.sh` runs `tales workspace build`, verifies all 6
+showcase golden transcripts under `../tales-shorts/golden/` (including
+generated catacombs, ossuary play and voxel kit dressing, Clockwork Gallery,
+and generator commands) plus baked-area recipes, and plays every showcase and
+escape-room walkthrough. When `../tales-shorts` is checked out beside this
+repository, the optional sibling-repo showcase tests in `RustyTales.Tests`
+also execute automatically against those same goldens.
 
 When you change baking, the Sdk or a contract a native domain fills, also
 build a baked `tales` from the fixture workspace (the default build bakes

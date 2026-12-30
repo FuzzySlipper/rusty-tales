@@ -15,8 +15,6 @@ public sealed class GeneratedPlayTests
 {
     private static readonly string FirstPartyModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
-    private static string Catacombs => CampaignTests.Script("crypt-catacombs.script");
-
     private static string TestCatacombs => CampaignTests.Script("test-crypt-catacombs.script");
 
     [OptionalSiblingRepoFact("tales-shorts", "modules/sample-crypt/module.json")]
@@ -27,9 +25,11 @@ public sealed class GeneratedPlayTests
         string showcaseCrypt = Path.Combine(Rules.TalesShortsModulesRoot, "sample-crypt");
 
         // The first command shows floor 1 as the campaign's seed makes it: the map the script follows.
-        Golden.Verify("sample-crypt-catacombs.txt", CliTranscript.Run(scratch.Root,
-            ["gen", "run", "catacombs", "--module", showcaseCrypt, "--seed", "1", "--instance", "1", "--param", "depth=1"],
-            ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Catacombs]));
+        Golden.VerifyAt(
+            Path.Combine(Rules.TalesShortsRoot, "golden", "sample-crypt-catacombs.txt"),
+            CliTranscript.Run(scratch.Root,
+                ["gen", "run", "catacombs", "--module", showcaseCrypt, "--seed", "1", "--instance", "1", "--param", "depth=1"],
+                ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Path.Combine(Rules.TalesShortsRoot, "scripts", "sample-crypt-catacombs.script")]));
     }
 
     [Fact]

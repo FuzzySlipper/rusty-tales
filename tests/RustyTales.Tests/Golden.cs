@@ -7,9 +7,11 @@ namespace RustyTales.Tests;
 /// </summary>
 internal static class Golden
 {
-    public static void Verify(string name, string actual)
+    public static void Verify(string name, string actual) =>
+        VerifyAt(Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Golden", name), actual);
+
+    public static void VerifyAt(string path, string actual)
     {
-        string path = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Golden", name);
         if (Environment.GetEnvironmentVariable("TALES_UPDATE_GOLDEN") == "1")
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);

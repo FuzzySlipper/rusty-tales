@@ -97,8 +97,10 @@ public sealed class TacticalChoreographyTests
     {
         using TempModules scratch = new();
         string shortsModules = Rules.TalesShortsModulesRoot;
-        Golden.Verify("delve-gallery.txt", CliTranscript.Run(scratch.Root,
-            ["play", "--campaign", Path.Combine(shortsModules, "wizardry-delve"), "--modules", shortsModules, "--seed", "7", "--script", CampaignTests.Script("delve-gallery.script")]));
+        Golden.VerifyAt(
+            Path.Combine(Rules.TalesShortsRoot, "golden", "delve-gallery.txt"),
+            CliTranscript.Run(scratch.Root,
+                ["play", "--campaign", Path.Combine(shortsModules, "wizardry-delve"), "--modules", shortsModules, "--seed", "7", "--script", Path.Combine(Rules.TalesShortsRoot, "scripts", "delve-gallery.script")]));
     }
 
     [Fact]

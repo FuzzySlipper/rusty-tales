@@ -316,10 +316,12 @@ public sealed class CampaignTests
         WriteParty(scratch, Rules.ClassicPath);
         string showcaseCrypt = Path.Combine(Rules.TalesShortsModulesRoot, "sample-crypt");
 
-        Golden.Verify("sample-crypt-play.txt", CliTranscript.Run(scratch.Root,
-            ["map", "render", "entrance", "--module", showcaseCrypt],
-            ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt.script")],
-            ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Script("crypt-early-stairs.script")]));
+        Golden.VerifyAt(
+            Path.Combine(Rules.TalesShortsRoot, "golden", "sample-crypt-play.txt"),
+            CliTranscript.Run(scratch.Root,
+                ["map", "render", "entrance", "--module", showcaseCrypt],
+                ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Path.Combine(Rules.TalesShortsRoot, "scripts", "sample-crypt.script")],
+                ["play", "--campaign", showcaseCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Path.Combine(Rules.TalesShortsRoot, "scripts", "sample-crypt-early-stairs.script")]));
     }
 
     [Fact]
