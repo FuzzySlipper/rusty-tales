@@ -724,19 +724,41 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         Dictionary<string, HashSet<(int X, int Y, int Z)>> placed = new(StringComparer.Ordinal);
         Task<VoxelField>? plain = _walkedSession is null ? null : Task.Run(() => plan.Walked(plan.Cells));
         (VoxelField built, List<(int X, int Y, int Z)> changed) = Timed("load.generate_ms", () => Fresh(ctx, plan.Cells, plan.Cells, placed));
-        Costs["voxel_places"] = (double)built.Columns.Size * (built.Top - built.Bottom);
+        Timed("load.compact_ms", () =>
+        {
+            long freed = built.Compact();
+            if (freed >= 64L * 1024 * 1024)
+            {
+                // Return temporary unpacked Dense16 build buffers to the OS before Engine chunk allocation.
+                GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            }
+
+            return 0;
+        });
+        Costs["voxel_places"] = built.VoxelPlaces;
+        Costs["field.mb"] = built.EstimatedBytes / (1024.0 * 1024.0);
         if (_field is null)
         {
             Costs["load.engine_ms"] = 0;
             Costs["load.mesh_cpu_ms"] = 0;
             Timed("load.admit_ms", () =>
             {
-                AdmitChunks(_session!, built.Columns, built.Top, (x, y, z, into) => CopyChunk(built, x, y, z, into), receipt =>
-                {
-                    Costs["load.mesh_cpu_ms"] += receipt.MeshMicroseconds / 1000.0;
-                    Costs["chunks"] = receipt.ResidentChunkCount;
-                    Costs["solid_voxels"] = receipt.ResidentSolidVoxelCount;
-                });
+                AdmitChunks(
+                    _session!,
+                    built.ChunkWest,
+                    built.ChunkEast,
+                    built.ChunkBottom,
+                    built.ChunkTop,
+                    built.ChunkNorth,
+                    built.ChunkSouth,
+                    built.IsChunkEmpty,
+                    built.CopyChunk,
+                    receipt =>
+                    {
+                        Costs["load.mesh_cpu_ms"] += receipt.MeshMicroseconds / 1000.0;
+                        Costs["chunks"] = receipt.ResidentChunkCount;
+                        Costs["solid_voxels"] = receipt.ResidentSolidVoxelCount;
+                    });
                 return 0;
             });
         }
@@ -1108,7 +1130,18 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
 
         _walked = now;
-        AdmitChunks(_walkedSession!, now.Solids.Columns, now.Solids.Top, (x, y, z, into) => CopyChunk(now.Solids, x, y, z, into), _ => { });
+        VoxelSolids solids = now.Solids;
+        AdmitChunks(
+            _walkedSession!,
+            solids.ChunkWest,
+            solids.ChunkEast,
+            solids.ChunkBottom,
+            solids.ChunkTop,
+            solids.ChunkNorth,
+            solids.ChunkSouth,
+            solids.IsChunkEmpty,
+            solids.CopyChunk,
+            _ => { });
     }
 
     /// <summary>Changes the walls bodies meet as the voxels shown just did, and notes where that was.</summary>
@@ -1148,134 +1181,92 @@ public sealed partial class VoxelAreaRenderer : IAreaRenderer
         }
     }
 
-    /// <summary>Copies a chunk's voxels, given its lowest one, in the Engine's order (x fastest, then y, then z); false when it is all air.</summary>
-    private delegate bool ChunkCopy(int x, int y, int z, Span<uint> into);
+    /// <summary>Copies a chunk's voxels, given its chunk coordinates, in the Engine's order (x fastest, then y, then z); false when it is all air.</summary>
+    private delegate bool ChunkCopy(int cx, int cy, int cz, Span<uint> into);
 
-    /// <summary>Loads a fresh session with whole chunks, leaving out those with nothing in them.</summary>
-    private void AdmitChunks(SpatialSession session, AreaBlock columns, int top, ChunkCopy copy, Action<VoxelResidencyReceipt> sent)
+    /// <summary>Loads a fresh session with whole chunks in parallel batches, skipping chunks that are known empty.</summary>
+    private void AdmitChunks(
+        SpatialSession session,
+        int cx0,
+        int cx1,
+        int cy0,
+        int cy1,
+        int cz0,
+        int cz1,
+        Func<int, int, int, bool> isEmpty,
+        ChunkCopy copy,
+        Action<VoxelResidencyReceipt> sent)
     {
         const int Edge = (int)ChunkVoxels;
         const int PerChunk = Edge * Edge * Edge;
-        const int PerCall = 128;
-        uint[] slots = new uint[PerChunk * PerCall];
-        List<VoxelResidencyOperation> chunks = [];
+        const int PerCall = 256;
 
-        void Send()
+        List<(int Cx, int Cy, int Cz)> pending = [];
+        for (int cz = cz0; cz < cz1; cz++)
         {
-            if (chunks.Count > 0)
+            for (int cx = cx0; cx < cx1; cx++)
             {
-                long start = Stopwatch.GetTimestamp();
-                VoxelResidencyReceipt receipt = _engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(session, chunks.ToArray(), slots.AsMemory(0, chunks.Count * PerChunk)));
-                Costs["load.engine_ms"] += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                sent(receipt);
-                chunks.Clear();
-            }
-        }
-
-        int layers = ((top - 1) / Edge) + 1;
-        for (int cz = 0; cz * Edge < columns.South; cz++)
-        {
-            for (int cx = 0; cx * Edge < columns.East; cx++)
-            {
-                for (int cy = -1; cy < layers; cy++)
+                for (int cy = cy0; cy < cy1; cy++)
                 {
-                    int start = chunks.Count * PerChunk;
-                    Span<uint> into = slots.AsSpan(start, PerChunk);
-                    if (copy(cx * Edge, cy * Edge, cz * Edge, into))
+                    if (!isEmpty(cx, cy, cz))
                     {
-                        chunks.Add(new VoxelResidencyOperation(VoxelResidencyOperationKind.Admit, new VoxelChunkIdentity(cx, cy, cz), (uint)start, PerChunk));
-                        if (chunks.Count == PerCall)
-                        {
-                            Send();
-                        }
+                        pending.Add((cx, cy, cz));
                     }
                 }
             }
         }
 
-        Send();
-    }
-
-    private static bool CopyChunk(VoxelSolids solids, int x0, int y0, int z0, Span<uint> into)
-    {
-        const int Edge = (int)ChunkVoxels;
-        into.Clear();
-        bool any = false;
-        int low = Math.Max(y0, solids.Bottom);
-        int high = Math.Min(y0 + Edge, solids.Top);
-        for (int z = z0; z < Math.Min(z0 + Edge, solids.Columns.South); z++)
+        if (pending.Count == 0)
         {
-            for (int x = x0; x < Math.Min(x0 + Edge, solids.Columns.East); x++)
-            {
-                ReadOnlySpan<ulong> column = solids.Column(x, z);
-                int at = (x - x0) + (Edge * Edge * (z - z0));
-                for (int y = low; y < high; y++)
-                {
-                    int bit = y - solids.Bottom;
-                    if ((column[bit >> 6] & (1UL << (bit & 63))) != 0)
-                    {
-                        into[at + (Edge * (y - y0))] = VoxelWalked.Slot;
-                        any = true;
-                    }
-                }
-            }
+            return;
         }
 
-        return any;
-    }
+        int batchCap = Math.Min(PerCall, pending.Count);
+        uint[] slots = new uint[PerChunk * batchCap];
+        bool[] nonEmpty = new bool[batchCap];
+        List<VoxelResidencyOperation> chunks = new(batchCap);
 
-    private static bool CopyChunk(VoxelField field, int x0, int y0, int z0, Span<uint> into)
-    {
-        const int Edge = (int)ChunkVoxels;
-        into.Clear();
-        bool any = false;
-        int low = Math.Max(y0, field.Bottom);
-        int high = Math.Min(y0 + Edge, field.Top);
-        for (int z = z0; z < Math.Min(z0 + Edge, field.Columns.South); z++)
+        for (int offset = 0; offset < pending.Count; offset += batchCap)
         {
-            for (int x = x0; x < Math.Min(x0 + Edge, field.Columns.East); x++)
+            int count = Math.Min(batchCap, pending.Count - offset);
+            Parallel.For(0, count, i =>
             {
-                ReadOnlySpan<ushort> column = field.Column(x, z);
-                int at = (x - x0) + (Edge * Edge * (z - z0));
-                for (int y = low; y < high; y++)
-                {
-                    ushort slot = column[y - field.Bottom];
-                    into[at + (Edge * (y - y0))] = slot;
-                    any |= slot != 0;
-                }
-            }
-        }
+                (int cx, int cy, int cz) = pending[offset + i];
+                nonEmpty[i] = copy(cx, cy, cz, slots.AsSpan(i * PerChunk, PerChunk));
+            });
 
-        return any;
-    }
-
-    /// <summary>The edits that turn the voxels of <paramref name="was"/> into those of <paramref name="now"/> in some columns.</summary>
-    private static List<VoxelEdit> Differences(VoxelField was, VoxelField now, AreaBlock columns)
-    {
-        bool sameHeight = was.Bottom == now.Bottom && was.Top == now.Top;
-        List<VoxelEdit> edits = [];
-        for (int z = columns.North; z < columns.South; z++)
-        {
-            for (int x = columns.West; x < columns.East; x++)
+            chunks.Clear();
+            int used = 0;
+            for (int i = 0; i < count; i++)
             {
-                if (sameHeight && was.Column(x, z).SequenceEqual(now.Column(x, z)))
+                if (!nonEmpty[i])
                 {
                     continue;
                 }
 
-                for (int y = Math.Min(was.Bottom, now.Bottom); y < Math.Max(was.Top, now.Top); y++)
+                if (used != i)
                 {
-                    uint slot = now[x, y, z];
-                    if (was[x, y, z] != slot)
-                    {
-                        edits.Add(new VoxelEdit(slot == 0 ? VoxelEditKind.Clear : VoxelEditKind.Set, new VoxelAddress(x, y, z), slot));
-                    }
+                    slots.AsSpan(i * PerChunk, PerChunk).CopyTo(slots.AsSpan(used * PerChunk, PerChunk));
                 }
+
+                (int cx, int cy, int cz) = pending[offset + i];
+                chunks.Add(new VoxelResidencyOperation(VoxelResidencyOperationKind.Admit, new VoxelChunkIdentity(cx, cy, cz), (uint)(used * PerChunk), PerChunk));
+                used++;
+            }
+
+            if (chunks.Count > 0)
+            {
+                long start = Stopwatch.GetTimestamp();
+                VoxelResidencyReceipt receipt = _engine.Voxel.ApplyResidency(new VoxelResidencyTransaction(session, chunks.ToArray(), slots.AsMemory(0, used * PerChunk)));
+                Costs["load.engine_ms"] += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                sent(receipt);
             }
         }
-
-        return edits;
     }
+
+    /// <summary>The edits that turn the voxels of <paramref name="was"/> into those of <paramref name="now"/> in some columns.</summary>
+    private static List<VoxelEdit> Differences(VoxelField was, VoxelField now, AreaBlock columns) =>
+        VoxelField.Differences(was, now, columns);
 
     /// <summary>Applies only newly carved or scorched sub-voxels incrementally onto the existing spatial session (#11964).</summary>
     private void ApplyIncrementalVoxelEdits(GameAreaContext ctx)

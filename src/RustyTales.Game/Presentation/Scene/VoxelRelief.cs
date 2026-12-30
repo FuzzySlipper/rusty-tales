@@ -46,28 +46,123 @@ public static class VoxelRelief
             }
         }
 
+        int scale = dressing.Scale;
+        int cx0Base = field.ChunkWest;
+        int cxCount = field.ChunkEast - cx0Base;
+        int cz0Base = field.ChunkNorth;
+        int czCount = field.ChunkSouth - cz0Base;
+        if (cxCount <= 0 || czCount <= 0)
+        {
+            return;
+        }
+
+        // Schedule laid pieces into chunk-XZ-disjoint waves while preserving exact sequential order
+        // whenever two pieces can touch a shared 32×32 chunk column (or share a placed piece id).
+        int[] chunkWave = new int[cxCount * czCount];
+        Dictionary<string, int>? idWave = placed is not null ? new(StringComparer.Ordinal) : null;
+        List<List<(VoxelLaid Laid, Dictionary<string, uint> Fills, HashSet<(int X, int Y, int Z)>? Own)>> waves = [];
         foreach (VoxelLaid laid in dressing.Laid)
         {
-            if (!ColumnsOf(laid, dressing.Scale).Meets(field.Columns))
+            if (!ColumnsOf(laid, scale).Meets(field.Columns))
             {
                 continue;
             }
 
-            if (laid.Wall is VoxelWall wall)
+            Dictionary<string, uint> fills = Fills(laid, slot);
+            HashSet<(int X, int Y, int Z)>? own = null;
+            if (laid.Wall is not null && laid.Id is string id && placed is not null)
             {
-                HashSet<(int X, int Y, int Z)>? own = null;
-                if (laid.Id is string id && placed is not null)
-                {
-                    placed[id] = own = [];
-                }
+                placed[id] = own = [];
+            }
 
-                LayOnWall(field, voxels, laid, wall, dressing.Scale, laid.Id is null ? 0 : dressing.Proudest, changed[wall], Fills(laid, slot), own);
+            int clears = laid.Wall is not null && laid.Id is not null ? dressing.Proudest : 0;
+            AreaBlock writeCols = WrittenColumnsOf(laid, scale, clears);
+            int bx0 = Math.Max(writeCols.West, field.Columns.West);
+            int bx1 = Math.Min(writeCols.East, field.Columns.East);
+            int bz0 = Math.Max(writeCols.North, field.Columns.North);
+            int bz1 = Math.Min(writeCols.South, field.Columns.South);
+            if (bx0 >= bx1 || bz0 >= bz1)
+            {
+                continue;
+            }
+
+            int cxMin = bx0 >> VoxelField.ChunkShift;
+            int cxMax = (bx1 - 1) >> VoxelField.ChunkShift;
+            int czMin = bz0 >> VoxelField.ChunkShift;
+            int czMax = (bz1 - 1) >> VoxelField.ChunkShift;
+            int wave = 0;
+            for (int cz = czMin; cz <= czMax; cz++)
+            {
+                int row = (cz - cz0Base) * cxCount;
+                for (int cx = cxMin; cx <= cxMax; cx++)
+                {
+                    int w = chunkWave[row + (cx - cx0Base)];
+                    if (w > wave)
+                    {
+                        wave = w;
+                    }
+                }
+            }
+
+            if (own is not null && idWave is not null && idWave.TryGetValue(laid.Id!, out int iw) && iw > wave)
+            {
+                wave = iw;
+            }
+
+            while (waves.Count <= wave)
+            {
+                waves.Add([]);
+            }
+
+            waves[wave].Add((laid, fills, own));
+            int nextWave = wave + 1;
+            for (int cz = czMin; cz <= czMax; cz++)
+            {
+                int row = (cz - cz0Base) * cxCount;
+                for (int cx = cxMin; cx <= cxMax; cx++)
+                {
+                    chunkWave[row + (cx - cx0Base)] = nextWave;
+                }
+            }
+
+            if (own is not null && idWave is not null)
+            {
+                idWave[laid.Id!] = nextWave;
+            }
+        }
+
+        foreach (List<(VoxelLaid Laid, Dictionary<string, uint> Fills, HashSet<(int X, int Y, int Z)>? Own)> wave in waves)
+        {
+            if (wave.Count == 1)
+            {
+                ApplyLaid(wave[0]);
             }
             else
             {
-                LayTile(field, laid, dressing.Scale, Fills(laid, slot));
+                Parallel.For(0, wave.Count, i => ApplyLaid(wave[i]));
             }
         }
+
+        void ApplyLaid((VoxelLaid Laid, Dictionary<string, uint> Fills, HashSet<(int X, int Y, int Z)>? Own) job)
+        {
+            if (job.Laid.Wall is VoxelWall wall)
+            {
+                LayOnWall(field, voxels, job.Laid, wall, scale, job.Laid.Id is null ? 0 : dressing.Proudest, changed[wall], job.Fills, job.Own);
+            }
+            else
+            {
+                LayTile(field, job.Laid, scale, job.Fills);
+            }
+        }
+    }
+
+    private static AreaBlock WrittenColumnsOf(VoxelLaid laid, int scale, int clears)
+    {
+        int past = laid.Piece.Proud;
+        int outMax = Math.Max(past, clears);
+        (int ax, _, int az) = laid.Face.At((laid.Left - past) * scale, laid.Low * scale, -laid.Piece.Deep * scale);
+        (int bx, _, int bz) = laid.Face.At((laid.Left + laid.Width + past) * scale, (laid.Low + laid.Height) * scale, outMax * scale);
+        return new AreaBlock(Math.Min(ax, bx), Math.Min(az, bz), Math.Max(ax, bx) + 1, Math.Max(az, bz) + 1);
     }
 
     /// <summary>The columns of voxels a laid piece may change, with what goes on round the end of its wall.</summary>
@@ -174,9 +269,9 @@ public static class VoxelRelief
                 for (int up = Math.Max(low, wall.Footing[cell] / scale); up < high; up++)
                 {
                     ReadOnlySpan<VoxelPieceLayer> layers = piece.At(across, up - laid.Low, laid.Width, laid.Height);
-                    for (int n = 0; n < clears && layers.Length > 0; n++)
+                    if (clears > 0 && layers.Length > 0)
                     {
-                        Set(field, laid.Face, column, up, n, scale, 0);
+                        SetRun(field, laid.Face, column, up, 0, clears, scale, 0);
                     }
 
                     foreach (VoxelPieceLayer layer in layers)
@@ -188,9 +283,10 @@ public static class VoxelRelief
 
                         uint fill = layer.Material is string material ? fills[material] : 0;
                         int deepest = past > 0 ? 0 : -(wall.Backing[cell] / scale) - (fill == 0 ? 0 : 1);
-                        for (int n = Math.Max(layer.From, deepest); n < layer.To; n++)
+                        int nFrom = Math.Max(layer.From, deepest);
+                        if (nFrom < layer.To)
                         {
-                            Set(field, laid.Face, column, up, n, scale, fill, own);
+                            SetRun(field, laid.Face, column, up, nFrom, layer.To, scale, fill, own);
                         }
                     }
                 }
@@ -227,9 +323,9 @@ public static class VoxelRelief
                 foreach (VoxelPieceLayer layer in layers)
                 {
                     uint fill = layer.Material is string material ? fills[material] : 0;
-                    for (int n = layer.From; n < layer.To; n++)
+                    if (layer.From < layer.To)
                     {
-                        Set(field, laid.Face, column, row, n, scale, fill);
+                        SetRun(field, laid.Face, column, row, layer.From, layer.To, scale, fill);
                     }
                 }
             }
@@ -243,10 +339,32 @@ public static class VoxelRelief
         return field[x, y, z] == 0 && field[bx, by, bz] != 0;
     }
 
-    /// <summary>Sets one voxel of the kit, which is <paramref name="scale"/> of the area's a side, and keeps it in <paramref name="own"/> while it stands.</summary>
-    private static void Set(VoxelField field, VoxelFace face, int right, int up, int outward, int scale, uint slot, HashSet<(int X, int Y, int Z)>? own = null)
+    /// <summary>Sets an outward run <c>[from, to)</c> of kit voxels, taking the direct single-voxel fast path when <c>scale == 1</c>.</summary>
+    private static void SetRun(VoxelField field, VoxelFace face, int right, int up, int from, int to, int scale, uint slot, HashSet<(int X, int Y, int Z)>? own = null)
     {
-        for (int n = outward * scale; n < (outward + 1) * scale; n++)
+        if (own is null)
+        {
+            if (scale == 1 && to == from + 1)
+            {
+                (int x, int y, int z) = face.At(right, up, from);
+                field[x, y, z] = slot;
+                return;
+            }
+
+            (int ax, int ay, int az) = face.At(right * scale, up * scale, from * scale);
+            (int bx, int by, int bz) = face.At(((right + 1) * scale) - 1, ((up + 1) * scale) - 1, (to * scale) - 1);
+            field.FillBox(
+                Math.Min(ax, bx),
+                Math.Max(ax, bx) + 1,
+                Math.Min(ay, by),
+                Math.Max(ay, by) + 1,
+                Math.Min(az, bz),
+                Math.Max(az, bz) + 1,
+                slot);
+            return;
+        }
+
+        for (int n = from * scale; n < to * scale; n++)
         {
             for (int v = up * scale; v < (up + 1) * scale; v++)
             {
@@ -254,11 +372,6 @@ public static class VoxelRelief
                 {
                     (int x, int y, int z) = face.At(u, v, n);
                     field[x, y, z] = slot;
-                    if (own is null)
-                    {
-                        continue;
-                    }
-
                     if (slot == 0)
                     {
                         own.Remove((x, y, z));
@@ -285,31 +398,6 @@ public static class VoxelRelief
             to[from] = into;
         }
 
-        // What a worn voxel becomes never wears again, so the order of the columns doesn't matter.
-        AreaBlock columns = field.Columns;
-        Parallel.For(columns.North + 1, columns.South - 1, z =>
-        {
-            for (int x = columns.West + 1; x < columns.East - 1; x++)
-            {
-                Span<ushort> here = field.Write(x, z);
-                ReadOnlySpan<ushort> west = field.Column(x - 1, z);
-                ReadOnlySpan<ushort> east = field.Column(x + 1, z);
-                ReadOnlySpan<ushort> north = field.Column(x, z - 1);
-                ReadOnlySpan<ushort> south = field.Column(x, z + 1);
-                for (int y = 1; y < here.Length - 1; y++)
-                {
-                    if (to[here[y]] == 0)
-                    {
-                        continue;
-                    }
-
-                    int ways = (west[y] == 0 || east[y] == 0 ? 1 : 0) + (here[y - 1] == 0 || here[y + 1] == 0 ? 1 : 0) + (north[y] == 0 || south[y] == 0 ? 1 : 0);
-                    if (ways >= 2 && patches.Takes(x, y, z))
-                    {
-                        here[y] = to[here[y]];
-                    }
-                }
-            }
-        });
+        field.ApplyWear(to, patches);
     }
 }

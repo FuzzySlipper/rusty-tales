@@ -114,14 +114,34 @@ public static class VoxelArchitecture
         int top = TopOf(voxels, map) + 1;
         AreaBlock cells = part ?? Whole(map);
         VoxelField field = new(cells.Columns(voxels.Resolution), -1 - under, top + over);
-        Parallel.For(cells.North, cells.South, Row(voxels, map, authored, sky, doorJambSurfaces, cells, slot, (x, z, from, to, block) =>
+        Action<int> row = RowField(voxels, map, authored, sky, doorJambSurfaces, cells, slot, field, top, forceOpenAll);
+
+        // Partition cell rows into disjoint 32-voxel chunk-row bands so parallel fills never race on shared chunks.
+        int r = voxels.Resolution;
+        List<(int Start, int End)> bands = [];
+        int bandStart = cells.North;
+        for (int cy = cells.North + 1; cy < cells.South; cy++)
         {
-            if (to > from)
+            if (((cy * r) & VoxelField.ChunkMask) == 0)
             {
-                // The slabs are as thick as what is cut into them needs.
-                field.Fill(x, z, from == -1 ? field.Bottom : from, to == top ? field.Top : to, block);
+                bands.Add((bandStart, cy));
+                bandStart = cy;
             }
-        }, forceOpenAll));
+        }
+
+        if (bandStart < cells.South)
+        {
+            bands.Add((bandStart, cells.South));
+        }
+
+        Parallel.For(0, bands.Count, i =>
+        {
+            (int start, int end) = bands[i];
+            for (int cy = start; cy < end; cy++)
+            {
+                row(cy);
+            }
+        });
         if (dressing is not null)
         {
             VoxelRelief.Lay(field, voxels, dressing, map, authored, slot, placed);
@@ -146,28 +166,180 @@ public static class VoxelArchitecture
     }
 
     /// <summary>Gives every voxel with none of its six sides open the slot of what the parts are made of.</summary>
-    private static void FillInside(VoxelField field, ushort slot)
+    private static void FillInside(VoxelField field, ushort slot) => field.FillInterior(slot);
+
+    /// <summary>
+    /// Chunk-friendly counterpart to <see cref="Row{T}"/> that emits axis-aligned <see cref="VoxelField.FillBox"/>
+    /// calls for <see cref="VoxelShape.Solid"/> and rectangular <see cref="VoxelShape.Open"/> cells (keeping
+    /// uniform interior and flat floor/ceiling chunks compact at ~0 bytes) while falling back to per-column fills
+    /// for slopes, diagonals, and thin degenerate cells.
+    /// </summary>
+    private static Action<int> RowField(
+        AreaVoxels voxels,
+        AreaMap map,
+        AreaMap authored,
+        bool sky,
+        IReadOnlyDictionary<AreaEdge, string>? doorJambSurfaces,
+        AreaBlock cells,
+        Func<VoxelBlock, uint> of,
+        VoxelField field,
+        int topPlusOne,
+        bool forceOpenAll)
     {
-        // What is solid stays solid, which is all that a neighbour asks, so the order of the columns doesn't matter.
-        AreaBlock columns = field.Columns;
-        Parallel.For(columns.North + 1, columns.South - 1, z =>
+        int r = voxels.Resolution;
+        int t = voxels.WallThickness;
+        int top = topPlusOne - 1;
+        bool[,] posts = Posts(map, authored);
+        Dictionary<(int Px, int Py), string>? jambPosts = BuildJambPosts(doorJambSurfaces);
+        Dictionary<string, uint> jambs = (doorJambSurfaces?.Values ?? []).Distinct(StringComparer.Ordinal).ToDictionary(surface => surface, surface => of(new VoxelBlock(surface)), StringComparer.Ordinal);
+        (uint Wall, uint Floor, uint Ceiling)[,] blocks = new (uint, uint, uint)[map.Width, map.Height];
+        for (int cy = cells.North; cy < cells.South; cy++)
         {
-            for (int x = columns.West + 1; x < columns.East - 1; x++)
+            for (int cx = cells.West; cx < cells.East; cx++)
             {
-                Span<ushort> here = field.Write(x, z);
-                ReadOnlySpan<ushort> west = field.Column(x - 1, z);
-                ReadOnlySpan<ushort> east = field.Column(x + 1, z);
-                ReadOnlySpan<ushort> north = field.Column(x, z - 1);
-                ReadOnlySpan<ushort> south = field.Column(x, z + 1);
-                for (int y = 1; y < here.Length - 1; y++)
+                VoxelProfile cell = voxels.At(cx, cy);
+                bool open = cell.Shape != VoxelShape.Solid;
+                bool cellSky = voxels.IsSkyAt(cx, cy, sky, forceOpenAll);
+                blocks[cx, cy] = (
+                    of(new VoxelBlock(cell.WallSurface)),
+                    open ? of(new VoxelBlock(cell.WallSurface, Top: cell.FloorSurface)) : 0u,
+                    open && !cellSky ? of(new VoxelBlock(cell.WallSurface, Bottom: cell.CeilingSurface)) : 0u);
+            }
+        }
+
+        void FillExpanded(int x0, int x1, int from, int to, int z0, int z1, uint block)
+        {
+            if (to > from)
+            {
+                field.FillBox(x0, x1, from == -1 ? field.Bottom : from, to == topPlusOne ? field.Top : to, z0, z1, block);
+            }
+        }
+
+        void FillColumnExpanded(int x, int z, int from, int to, uint block)
+        {
+            if (to > from)
+            {
+                field.Fill(x, z, from == -1 ? field.Bottom : from, to == topPlusOne ? field.Top : to, block);
+            }
+        }
+
+        return cy =>
+        {
+            int z0 = cy * r;
+            int z1 = z0 + r;
+            for (int cx = cells.West; cx < cells.East; cx++)
+            {
+                VoxelProfile cell = voxels.At(cx, cy);
+                bool cellSky = voxels.IsSkyAt(cx, cy, sky, forceOpenAll);
+                (uint wall, uint floor, uint ceiling) = blocks[cx, cy];
+                int wallTop = cellSky ? cell.Ceiling : topPlusOne;
+                int x0 = cx * r;
+                int x1 = x0 + r;
+
+                if (cell.Shape == VoxelShape.Solid)
                 {
-                    if (here[y] != 0 && here[y - 1] != 0 && here[y + 1] != 0 && west[y] != 0 && east[y] != 0 && north[y] != 0 && south[y] != 0)
+                    FillExpanded(x0, x1, -1, wallTop, z0, z1, wall);
+                    continue;
+                }
+
+                if (cell.Shape == VoxelShape.Open && t >= 0 && (2 * t) < r && cell.Floor <= wallTop)
+                {
+                    int ground = cell.Floor;
+                    FillExpanded(x0, x1, -1, ground, z0, z1, floor);
+                    if (!cellSky)
                     {
-                        here[y] = slot;
+                        FillExpanded(x0, x1, cell.Ceiling, topPlusOne, z0, z1, ceiling);
+                    }
+
+                    if (t > 0)
+                    {
+                        void FillEdge(Facing facing, int ex0, int ex1, int ez0, int ez1)
+                        {
+                            Edge edge = map.EdgeOf(cx, cy, facing);
+                            Edge written = authored.EdgeOf(cx, cy, facing);
+                            if (edge == Edge.Door || (written == Edge.Door && edge == Edge.Open))
+                            {
+                                int lintel = Math.Min(ground + voxels.DoorHeight, cell.Ceiling);
+                                uint slot = doorJambSurfaces is not null && doorJambSurfaces.TryGetValue(new AreaEdge(cx, cy, facing).Canonical, out string? jamb) ? jambs[jamb] : wall;
+                                FillExpanded(ex0, ex1, lintel, wallTop, ez0, ez1, slot);
+                            }
+                            else if (edge != Edge.Open)
+                            {
+                                FillExpanded(ex0, ex1, ground, wallTop, ez0, ez1, wall);
+                            }
+                        }
+
+                        FillEdge(Facing.North, x0 + t, x1 - t, z0, z0 + t);
+                        FillEdge(Facing.South, x0 + t, x1 - t, z1 - t, z1);
+                        FillEdge(Facing.West, x0, x0 + t, z0 + t, z1 - t);
+                        FillEdge(Facing.East, x1 - t, x1, z0 + t, z1 - t);
+
+                        void FillPost(int px, int py, int bx0, int bx1, int bz0, int bz1)
+                        {
+                            if (posts[px, py])
+                            {
+                                uint slot = jambPosts is not null && jambPosts.TryGetValue((px, py), out string? jamb) ? jambs[jamb] : wall;
+                                FillExpanded(bx0, bx1, -1, wallTop, bz0, bz1, slot);
+                            }
+                        }
+
+                        FillPost(cx, cy, x0, x0 + t, z0, z0 + t);
+                        FillPost(cx + 1, cy, x1 - t, x1, z0, z0 + t);
+                        FillPost(cx, cy + 1, x0, x0 + t, z1 - t, z1);
+                        FillPost(cx + 1, cy + 1, x1 - t, x1, z1 - t, z1);
+                    }
+
+                    continue;
+                }
+
+                for (int i = 0; i < r; i++)
+                {
+                    for (int j = 0; j < r; j++)
+                    {
+                        int x = x0 + i;
+                        int z = z0 + j;
+                        double u = (i + 0.5) / r;
+                        double v = (j + 0.5) / r;
+                        if (cell.SolidAt(u, v))
+                        {
+                            FillColumnExpanded(x, z, -1, wallTop, wall);
+                            continue;
+                        }
+
+                        if (InPost(posts, cx, cy, i, j, r, t, out int px, out int py))
+                        {
+                            FillColumnExpanded(x, z, -1, wallTop, jambPosts is not null && jambPosts.TryGetValue((px, py), out string? jamb) ? jambs[jamb] : wall);
+                            continue;
+                        }
+
+                        int ground = (int)Math.Round(cell.FloorAt(u, v));
+                        FillColumnExpanded(x, z, -1, ground, floor);
+                        if (!cellSky)
+                        {
+                            FillColumnExpanded(x, z, cell.Ceiling, topPlusOne, ceiling);
+                        }
+
+                        Facing? side = EdgeSide(i, j, r, t);
+                        if (side is not Facing facing)
+                        {
+                            continue;
+                        }
+
+                        Edge edge = map.EdgeOf(cx, cy, facing);
+                        Edge written = authored.EdgeOf(cx, cy, facing);
+                        if (edge == Edge.Door || (written == Edge.Door && edge == Edge.Open))
+                        {
+                            int lintel = Math.Min(ground + voxels.DoorHeight, cell.Ceiling);
+                            FillColumnExpanded(x, z, lintel, wallTop, doorJambSurfaces is not null && doorJambSurfaces.TryGetValue(new AreaEdge(cx, cy, facing).Canonical, out string? jamb) ? jambs[jamb] : wall);
+                        }
+                        else if (edge != Edge.Open)
+                        {
+                            FillColumnExpanded(x, z, ground, wallTop, wall);
+                        }
                     }
                 }
             }
-        });
+        };
     }
 
     /// <summary>Lays a prop's boxes over each other in its cell.</summary>
