@@ -189,12 +189,6 @@ public sealed class AudioSoundscapesTests
     private static void StartVale(GameSession session, IEngineContext engine, string bundle)
     {
         Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "1" }));
-        for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-        {
-            Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-        }
-
-        Run(session, engine, """{ "action": "begin" }""");
     }
 
     private static void Run(GameSession session, IEngineContext engine, string json)

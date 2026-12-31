@@ -202,7 +202,6 @@ public sealed class VignettesAndPortraitsTests
 
             CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "42" }));
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
 
             // Intro event shows layered vignette catacomb_intro_vignette!

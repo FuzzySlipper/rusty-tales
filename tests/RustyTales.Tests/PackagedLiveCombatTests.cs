@@ -39,10 +39,10 @@ public sealed class PackagedLiveCombatTests
             containers.Add(output);
         }
 
-        (int creationCode, string creationOutput) = CampaignTests.Run(scratch, "character", "new",
-            "--module", Path.Combine(fixtures, "ascend"), "--creation", "array",
+        (int creationCode, string creationOutput) = CampaignTests.Run(scratch, "character", "make",
+            "--module", Path.Combine(fixtures, "ascend"),
             "--race", "folk", "--class", "warrior", "--name", "Quill",
-            "--priority", "might,grit,grace,wit", "--feature", "iron_will,improved_initiative",
+            "--attributes", "might=16,grit=14,grace=12,wit=10", "--feature", "iron_will,improved_initiative",
             "--seed", "9346", "--out", "quill.json");
         Assert.True(creationCode == 0, creationOutput);
 

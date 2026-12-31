@@ -195,7 +195,6 @@ public sealed class CameraDrivenFpsRigTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "slot", "id": "main_gun", "name": "Main Gun", "kinds": ["primary_weapon"] },
               { "type": "item", "id": "rifle", "name": "Pulse Rifle", "kind": "primary_weapon", "cost": 10, "currency": "coin", "weight": 3 },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
@@ -267,7 +266,7 @@ public sealed class CameraDrivenFpsRigTests
                 "timed_action": "fpsrig-rules:rally",
                 "windup": { "fx": "fpsrig-art:muzzle_fx", "socket": "hand_r" }
               },
-              { "type": "character", "id": "lead", "name": "Doomguy", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "fpsrig-rules:std", "levels": [{ "class": "fpsrig-rules:marine", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["fpsrig-rules:rifle"] } },
+              { "type": "character", "id": "lead", "name": "Doomguy", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "fpsrig-rules:marine", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["fpsrig-rules:rifle"] } },
               {
                 "type": "campaign",
                 "id": "main",

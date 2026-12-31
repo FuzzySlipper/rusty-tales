@@ -66,7 +66,7 @@ internal static class Rules
             """);
         modules.Write("rules/hit.json", """{ "type": "derived", "id": "hit", "name": "Hit bonus", "value": "table(bonus, self.str)" }""");
         modules.Write("rules/strong.json", """{ "type": "derived", "id": "strong", "name": "Strong", "value": "self.str >= 13" }""");
-        modules.Write("rules/warrior.json", """{ "type": "class", "id": "warrior", "name": "Warrior", "levels": [ { "xp": 0, "hp": "1d10" } ] }""");
+        modules.Write("rules/warrior.json", """{ "type": "class", "id": "warrior", "name": "Warrior", "levels": [ { "xp": 0, "hp": "1d10" } ], "starting": { "gold": "5" } }""");
         modules.Write("rules/ready.json", """{ "type": "condition", "id": "ready", "name": "Ready", "modifiers": [ { "stat": "hit", "value": "1" } ] }""");
         return root;
     }

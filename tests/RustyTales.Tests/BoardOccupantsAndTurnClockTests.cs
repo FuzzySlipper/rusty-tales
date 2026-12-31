@@ -72,7 +72,6 @@ public sealed class BoardOccupantsAndTurnClockTests
                   "text": "You drink the tonic."
                 }
               },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "ranger", "name": "Ranger", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] }
             ]
             """);
@@ -133,7 +132,7 @@ public sealed class BoardOccupantsAndTurnClockTests
                   "conditions": ["turn-rules:chilled"]
                 },
                 "stats": { "str": 12 },
-                "progression": { "creation": "turn-rules:std", "levels": [{ "class": "turn-rules:ranger", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "turn-rules:ranger", "gain": 30 }], "experience": 0 },
                 "belongings": { "equipment": ["turn-rules:charger_ring"], "pack": ["turn-rules:tonic"] }
               },
               { "type": "event", "id": "scout_hi", "kind": "text", "text": "The scout nods." },
@@ -272,7 +271,6 @@ public sealed class BoardOccupantsAndTurnClockTests
                   { "op": "heal", "track": "charge", "amount": "1" }
                 ]
               },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "ranger", "name": "Ranger", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """);
@@ -362,7 +360,7 @@ public sealed class BoardOccupantsAndTurnClockTests
                 "name": "Ranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "charge": { "current": 0, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "pz-rules:std", "levels": [{ "class": "pz-rules:ranger", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "pz-rules:ranger", "gain": 20 }], "experience": 0 },
                 "belongings": { "equipment": ["pz-rules:stride_band"] }
               },
               {

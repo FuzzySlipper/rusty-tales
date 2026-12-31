@@ -45,7 +45,6 @@ public sealed class ActorsAndKeywordDialogueTests
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "item", "id": "lute", "name": "Bard's Lute", "kind": "trinket", "cost": 5, "currency": "coin", "weight": 1 },
               { "type": "class", "id": "seeker", "name": "Seeker", "levels": [{ "xp": 0, "hp": "16" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["charm"], "attribute_roll": "3d6", "assignment": "in-order" },
               {
                 "type": "combat",
                 "id": "skirmish",
@@ -68,7 +67,6 @@ public sealed class ActorsAndKeywordDialogueTests
                 "vitals": { "tracks": { "life": { "current": 16, "max": 16 } } },
                 "stats": { "charm": 10 },
                 "progression": {
-                  "creation": "town-rules:standard",
                   "levels": [{ "class": "town-rules:seeker", "gain": 16 }],
                   "experience": 0
                 }
@@ -668,10 +666,10 @@ public sealed class ActorsAndKeywordDialogueTests
 
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alaric", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Alaric", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 14, ["dex"] = 12, ["con"] = 12, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),

@@ -15,7 +15,7 @@ public sealed class PartyTableTests
     private const uint Bo = 3;
 
     [Fact]
-    public void SeatsMakeTheirOwnCharactersTheLeaderMovesAndFightersAnswerOnlyToTheirOwners()
+    public void SeatsClaimTheirOwnCharactersTheLeaderMovesAndFightersAnswerOnlyToTheirOwners()
     {
         using TempModules scratch = new();
         List<string> containers = new[] { "classic", "test-art", "test-crypt" }
@@ -32,25 +32,22 @@ public sealed class PartyTableTests
             GameSession session = new(new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
             session.Refresh();
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "12" }));
+            Assert.Equal(Screen.Play, session.Screen);
             PartyTable table = new();
             session.Table = table;
             table.Join(Host, "host-key", "Hana");
             table.Join(Ann, "ann-key", "Ann");
             table.Join(Bo, "bo-key", "Bo");
 
-            // Each player makes their own character, and only they can change it.
-            Roll(session, engine, Ann, "Ann", "classic:fighter");
-            Roll(session, engine, Bo, "Bo", "classic:cleric");
-            int annIndex = session.Party.FindIndex(member => member.Name == "Ann");
-            int boIndex = session.Party.FindIndex(member => member.Name == "Bo");
+            // Each player claims their own character, and only they can control it.
+            int annIndex = session.Runner!.State.Party.FindIndex(member => member.Name == "Ann");
+            int boIndex = session.Runner.State.Party.FindIndex(member => member.Name == "Bo");
+            Assert.Null(For(session, engine, Ann, new { action = "claim-character", member = annIndex }));
+            Assert.Null(For(session, engine, Bo, new { action = "claim-character", member = boIndex }));
             Assert.Equal(Ann, table.OwnerOf(annIndex));
             Assert.Equal(Bo, table.OwnerOf(boIndex));
-            Assert.Equal("That character isn't yours.", For(session, engine, Ann, new { action = "equip", member = boIndex, item = "classic:heavy_mace" }));
-            Assert.Null(For(session, engine, Bo, new { action = "equip", member = boIndex, item = "classic:heavy_mace" }));
-            Assert.Null(For(session, engine, Ann, new { action = "equip", member = annIndex, item = "classic:long_sword" }));
-            Assert.Equal("Only the host can do that.", For(session, engine, Ann, new { action = "begin" }));
-            Run(session, engine, """{ "action": "begin" }""");
-            Assert.Equal(Screen.Play, session.Screen);
+            Assert.Equal("Bo already belongs to Bo.", For(session, engine, Ann, new { action = "claim-character", member = boIndex }));
+            Assert.Equal("Only the host can do that.", For(session, engine, Ann, new { action = "save", slot = "nope" }));
 
             // The leader moves the party; the lead passes and falls back to the host when its holder leaves.
             Assert.Equal("Only the leader moves the party and deals for it.", For(session, engine, Ann, new { action = "play", command = "forward" }));
@@ -157,9 +154,8 @@ public sealed class PartyTableTests
             table.Join(Host, "host-key", "Hana");
             table.Join(Ann, "ann-key", "Ann");
             table.Join(Bo, "bo-key", "Bo");
-            Roll(session, engine, Ann, "Ann", "classic:fighter");
-            Roll(session, engine, Bo, "Bo", "classic:cleric");
-            Run(session, engine, """{ "action": "begin" }""");
+            Assert.Null(For(session, engine, Ann, new { action = "claim-character", member = 1 }));
+            Assert.Null(For(session, engine, Bo, new { action = "claim-character", member = 2 }));
             foreach (string command in script[..script.IndexOf("dance")])
             {
                 Run(session, engine, JsonSerializer.Serialize(new { action = "play", command }));
@@ -187,6 +183,14 @@ public sealed class PartyTableTests
             CombatDecision decision = Assert.IsType<CombatDecision>(session.Combat!.PendingDecision);
             PendingCombatantSource fighter = session.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId);
             uint owner = table.OwnerOf(fighter.PartyIndex(session.Runner!.State)!.Value);
+            while (owner == Host && session.Combat?.PendingDecision is CombatDecision hostDecision)
+            {
+                Run(session, engine, JsonSerializer.Serialize(new { action = "combat-end-turn", actor = hostDecision.ActorId }));
+                decision = Assert.IsType<CombatDecision>(session.Combat!.PendingDecision);
+                fighter = session.CombatMetadata!.Participants.Single(participant => participant.Id == decision.ActorId);
+                owner = table.OwnerOf(fighter.PartyIndex(session.Runner!.State)!.Value);
+            }
+
             Assert.True(owner is Ann or Bo);
 
             session.SeatLeft(engine, owner);
@@ -221,10 +225,8 @@ public sealed class PartyTableTests
             session.Table = table;
             table.Join(Host, "hana-key", "Hana");
             table.Join(Ann, "ann-key", "Ann");
-            Roll(session, engine, Ann, "Ann", "classic:fighter");
-            Roll(session, engine, Host, "Hana", "classic:cleric");
-            int annIndex = session.Party.FindIndex(member => member.Name == "Ann");
-            Run(session, engine, """{ "action": "begin" }""");
+            int annIndex = session.Runner!.State.Party.FindIndex(member => member.Name == "Ann");
+            Assert.Null(For(session, engine, Ann, new { action = "claim-character", member = annIndex }));
             Run(session, engine, """{ "action": "save", "slot": "together" }""");
             Assert.Contains("Saved to save slot 'together'.", session.Notes);
 
@@ -275,14 +277,6 @@ public sealed class PartyTableTests
         Assert.Equal(Bo, table.OwnerOf(0));
         Assert.Equal(Ann, table.OwnerOf(1));
         Assert.Equal(Host, table.OwnerOf(2));
-    }
-
-    private static void Roll(GameSession session, IEngineContext engine, uint member, string name, string characterClass)
-    {
-        for (int attempt = 0; attempt < 50 && session.Party.All(character => character.Name != name); attempt++)
-        {
-            Assert.Null(For(session, engine, member, new { action = "roll", name, race = "classic:human", @class = characterClass }));
-        }
     }
 
     private static string? Vote(GameSession session, IEngineContext engine, uint member, int option, ulong seen = ulong.MaxValue) =>

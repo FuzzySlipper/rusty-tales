@@ -83,7 +83,6 @@ public sealed class ContinuousFpsAndVoxelPolishTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] },
               { "type": "item_state", "id": "affix", "value_type": "text", "initial": "\"normal\"" },
               {
@@ -165,7 +164,7 @@ public sealed class ContinuousFpsAndVoxelPolishTests
                 "name": "Delver",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "{{rulesId}}:std", "levels": [{ "class": "{{rulesId}}:delver", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "{{rulesId}}:delver", "gain": 30 }], "experience": 0 },
                 "belongings": { "pack": ["{{rulesId}}:ruby_wand"] }
               },
               {
@@ -511,7 +510,6 @@ public sealed class ContinuousFpsAndVoxelPolishTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] },
               {
                 "type": "body",
@@ -568,7 +566,7 @@ public sealed class ContinuousFpsAndVoxelPolishTests
                 "name": "Sarge",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "ft-rules:std", "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "character",
@@ -576,7 +574,7 @@ public sealed class ContinuousFpsAndVoxelPolishTests
                 "name": "Wingman",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "ft-rules:std", "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ft-rules:marine", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "area",

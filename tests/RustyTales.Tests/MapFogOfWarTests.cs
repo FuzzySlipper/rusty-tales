@@ -64,15 +64,6 @@ public sealed class MapFogOfWarTests
                 "description": "Lights the corridor."
               },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "default": true,
-                "attributes": ["might"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "class",
                 "id": "scout",
                 "name": "Scout",
@@ -126,7 +117,7 @@ public sealed class MapFogOfWarTests
                 "name": "Ari",
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 10, "max": 10 } } },
                 "stats": { "might": 12 },
-                "progression": { "creation": "fow-rules:standard", "levels": [{ "class": "fow-rules:scout", "gain": 24 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "fow-rules:scout", "gain": 24 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 50 }, "pack": ["fow-rules:iron_key"] },
                 "spells": { "known": ["fow-rules:light"] }
               },

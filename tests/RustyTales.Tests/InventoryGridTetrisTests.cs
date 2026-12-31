@@ -195,7 +195,6 @@ public sealed class InventoryGridTetrisTests
     private static string WriteTetrisFixture(TempModules scratch, bool invalidSize = false, bool shared = true)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/tetris_items.json", $$"""
             [
               {
@@ -255,7 +254,7 @@ public sealed class InventoryGridTetrisTests
                 "name": "Hero",
                 "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 50 }{{(shared ? "" : """, "pack": ["rules:kite_shield", "rules:gold_ring", "rules:kite_shield"]""")}} }
               },
               { "type": "character", "id": "friend", "extends": "tetris-camp:hero", "name": "Friend" },

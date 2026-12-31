@@ -1,0 +1,51 @@
+{
+  "type": "character",
+  "id": "ada",
+  "name": "Ada",
+  "race": "three-action:human",
+  "vitals": {
+    "tracks": {
+      "hit_points": {
+        "current": 20,
+        "max": 20
+      },
+      "dying": { "current": 0 },
+      "wounded": { "current": 0 },
+      "font": { "current": 0 },
+      "spells_1": { "current": 0 },
+      "spells_2": { "current": 0 },
+      "spells_3": { "current": 0 },
+      "shield_points": { "current": 0 }
+    }
+  },
+  "stats": {
+    "str": 18,
+    "dex": 14,
+    "con": 14,
+    "int": 10,
+    "wis": 12,
+    "cha": 10
+  },
+  "progression": {
+    "levels": [
+      {
+        "class": "three-action:fighter",
+        "gain": 18,
+        "features": [
+          "three-action:vicious_swing"
+        ]
+      }
+    ],
+    "milestone_features": [
+      "three-action:versatile_human",
+      "three-action:warrior"
+    ],
+    "experience": 0
+  },
+  "belongings": {
+    "balances": { "gold": 0 },
+    "equipment": [
+      "three-action:longsword"
+    ]
+  }
+}

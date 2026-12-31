@@ -90,7 +90,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "grit", "name": "Grit", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["grit"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "trooper", "name": "Trooper", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "slot", "id": "main_gun", "name": "Main Gun", "kinds": ["primary_weapon"] },
               { "type": "slot", "id": "sidearm", "name": "Sidearm", "kinds": ["sidearm_weapon"] },
@@ -124,7 +123,7 @@ public sealed class LivePlaytestWaveTests
                 "name": "Vega",
                 "vitals": { "tracks": { "hp": { "current": 12, "max": 20 } } },
                 "stats": { "grit": 10 },
-                "progression": { "creation": "slot-rules:std", "levels": [{ "class": "slot-rules:trooper", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "slot-rules:trooper", "gain": 20 }], "experience": 0 },
                 "belongings": {
                   "equipment": [
                     "slot-rules:carbine",
@@ -261,7 +260,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "body", "id": "hero", "name": "Hero", "faction": "party", "step_ms": 200 },
               { "type": "body", "id": "sconce_body", "name": "Wall Sconce", "faction": "neutral", "step_ms": 500 }
@@ -292,7 +290,7 @@ public sealed class LivePlaytestWaveTests
                 "name": "Nora",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "wm-rules:std", "levels": [{ "class": "wm-rules:fighter", "gain": 10 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "wm-rules:fighter", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "WM Test", "party": { "min": 1, "max": 1 }, "start": { "area": "room", "entry": "start" }, "starting_party": ["nora"] },
               {
@@ -454,7 +452,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "archer", "name": "Archer", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] },
               {
                 "type": "timed_action",
@@ -488,7 +485,7 @@ public sealed class LivePlaytestWaveTests
                 "name": "Bram",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "bill-rules:std", "levels": [{ "class": "bill-rules:archer", "gain": 10 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "bill-rules:archer", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Bill Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "hall", "entry": "start" }, "starting_party": ["bram"] },
               {
@@ -617,7 +614,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "timed_action", "id": "heavy_swing", "name": "Heavy Swing", "hold_windup": true, "windup_ms": "200", "commit_ms": "100", "effect_ms": "50", "recovery_ms": "100" },
               { "type": "body", "id": "hero", "name": "Hero", "faction": "party", "step_ms": 200, "actions": ["heavy_swing"] }
@@ -635,7 +631,7 @@ public sealed class LivePlaytestWaveTests
                 "name": "Rolf",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:fighter", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ux-rules:fighter", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "UX Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "arena", "entry": "start" }, "starting_party": ["rolf"] },
               {
@@ -712,7 +708,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -840,7 +835,6 @@ public sealed class LivePlaytestWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "character", "id": "urn_core", "name": "Volatile Urn", "vitals": { "tracks": { "hp": "1" } } },
               { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "12" } }, "combat": { "xp": 10 } },
@@ -882,7 +876,6 @@ public sealed class LivePlaytestWaveTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "blast-rules:std",
                   "levels": [{ "class": "blast-rules:fighter", "gain": 20 }],
                   "experience": 0
                 }

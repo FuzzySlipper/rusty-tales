@@ -308,7 +308,6 @@ public sealed class ContextHelpAndScopedSchemaTests
               { "type": "track", "id": "mp", "name": "MP", "min": 0, "max": "10" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "6" }] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "dagger", "name": "Dagger", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 1 },
               {
                 "type": "spell",
@@ -354,7 +353,7 @@ public sealed class ContextHelpAndScopedSchemaTests
                 "race": "rpg-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rpg-rules:std", "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 50 } },
                 "spells": { "known": ["rpg-rules:spark"] }
               },
@@ -365,7 +364,7 @@ public sealed class ContextHelpAndScopedSchemaTests
                 "race": "rpg-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 5, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "rpg-rules:std", "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rpg-rules:mage", "gain": 6 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 50 } }
               },
               {

@@ -77,7 +77,6 @@ public sealed class InterruptionTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "folk", "name": "Folk" },
               { "type": "class", "id": "warrior", "name": "Warrior", "levels": [{ "xp": 0, "hp": "50" }, { "xp": 10, "hp": "2" }, { "xp": 20, "hp": "2" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "advancement", "id": "steps", "name": "Steps", "experience": "class", "training": { "cost": "20", "currency": "gold", "days": "2" } },
               { "type": "resting", "id": "sleep", "unit": "hours", "restore": [{ "track": "hp", "amount": "1" }] },
               { "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
@@ -151,7 +150,7 @@ public sealed class InterruptionTests
             Assert.Empty(_set.Diagnostics);
             RuleSet rules = _set.Rules!;
             List<ModuleDiagnostic> problems = [];
-            Character hero = CharacterRules.Create(rules, Character.StampsOf(_set), new CreationRequest("Aldo", "warrior", "folk"), new DiceRoller(DeterministicRandom.Shared, 3, "hero"), problems)!;
+            Character hero = CharacterMaker.Build(rules, Character.StampsOf(_set), new CharacterBuildSpec("Aldo", Race: "folk", Classes: ["warrior"]), new DiceRoller(DeterministicRandom.Shared, 3, "hero"), problems)!;
             Assert.Empty(problems);
             Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "road:quest", out _)!, [hero], 7)) { WorkPerTurn = work, SpatialBackend = space };
             Hero.Balances["gold"] = 100;

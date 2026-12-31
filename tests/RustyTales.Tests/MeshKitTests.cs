@@ -326,9 +326,6 @@ public sealed class MeshKitTests
     private static string WriteEdgeWallKitCampaign(TempModules modules)
     {
         Rules.WriteSmallRuleset(modules);
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
 
         string art = modules.Module("art", "assets");
         File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "stone.png"));
@@ -389,7 +386,7 @@ public sealed class MeshKitTests
               "name": "Keeper",
               "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         modules.Write("tale/hall.json", """
@@ -426,9 +423,6 @@ public sealed class MeshKitTests
     private static string WriteLayerAutoTileCampaign(TempModules modules, string[] rows)
     {
         Rules.WriteSmallRuleset(modules);
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
 
         string art = modules.Module("art", "assets");
         Directory.CreateDirectory(Path.Combine(art, "meshes"));
@@ -478,7 +472,7 @@ public sealed class MeshKitTests
               "name": "Keeper",
               "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         string rowsJson = JsonSerializer.Serialize(rows);
@@ -645,9 +639,6 @@ public sealed class MeshKitTests
     {
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
 
         string art = modules.Module("art", "assets");
         Directory.CreateDirectory(Path.Combine(art, "meshes"));
@@ -709,7 +700,7 @@ public sealed class MeshKitTests
               "name": "Keeper",
               "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         modules.Write("tale/hall.json", """

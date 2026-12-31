@@ -55,15 +55,6 @@ public sealed class PuzzleDungeonTests
               { "type": "derived", "id": "move_speed", "name": "Speed", "value": "3" },
               { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "default": true,
-                "attributes": ["might"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "advancement",
                 "id": "xp_levels",
                 "name": "XP",
@@ -236,7 +227,6 @@ public sealed class PuzzleDungeonTests
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "might": 15 },
                 "progression": {
-                  "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 30 }],
                   "experience": 0
                 },
@@ -249,7 +239,6 @@ public sealed class PuzzleDungeonTests
                 "vitals": { "tracks": { "hp": { "current": 28, "max": 28 } } },
                 "stats": { "might": 14 },
                 "progression": {
-                  "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 28 }],
                   "experience": 0
                 },
@@ -690,7 +679,6 @@ public sealed class PuzzleDungeonTests
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "might": 15 },
                 "progression": {
-                  "creation": "puz-rules:standard",
                   "levels": [{ "class": "puz-rules:fighter", "gain": 30 }],
                   "experience": 0
                 },

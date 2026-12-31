@@ -144,7 +144,6 @@ internal static partial class SessionProjection
         Set("turnStepDegrees", session.EffectiveTurnStepDegrees);
         Set("controls", ControlsProjection(session));
         Set("modules", cache.GetOrBuildModules(session.Installer, () => Modules(session.Installer), clone));
-        Set("stable", cache.GetOrBuildStable(session, imageUrls, () => StableProjection(session, imageUrl), clone));
         Set("workbench", Workbench(session));
         // Hosted / companion play: seats, who plays what and the leader, local table chat, and which member this player is.
         Set("table", session.Table?.ToJson());
@@ -180,15 +179,16 @@ internal static partial class SessionProjection
             }).ToArray()),
             clone));
 
+        // Only active gameplay (play/combat) locks or confines the cursor; Title and CampaignTitle keep it free.
+        Set("cursorMode", session.Screen is Screen.Play or Screen.Combat
+            && session.Campaign is { } cursorCampaign
+            && cursorCampaign.Json.TryGetProperty("rendering", out JsonElement rendering)
+            && rendering.TryGetProperty("cursor", out JsonElement cursor)
+            ? cursor.GetString()
+            : "unlocked");
+
         if (session.Screen != Screen.Title)
         {
-            // Only active gameplay (play/combat) locks or confines the cursor; Title, CampaignTitle and Party creation keep it free.
-            Set("cursorMode", session.Screen is Screen.Play or Screen.Combat
-                && session.Campaign is { } campaign
-                && campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
-                && rendering.TryGetProperty("cursor", out JsonElement cursor)
-                ? cursor.GetString()
-                : "unlocked");
             Set("seed", session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Set("extensions", new JsonArray(session.Set!.Extensions.Select(id => (JsonNode)id).ToArray()));
             Set("hasTitleScreen", session.HasTitleScreen);
@@ -198,51 +198,6 @@ internal static partial class SessionProjection
         {
             Set("campaignName", titleCampaign.Name);
             Set("titleScreen", BuildTitleScreen(session, titleRules, titleCampaign, imageUrl));
-        }
-
-        if (session.Screen == Screen.Party)
-        {
-            RuleSet rules = session.Rules!;
-            ModuleSet set = session.Set!;
-            Definition campaign = session.Campaign!;
-            (int Min, int Max) size = PartyDomain.SizeOf(campaign);
-            CharacterImportPolicy importPolicy = CharacterImportPolicy.FromCampaign(campaign);
-            LoadedModule? rulesetModule = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset);
-            Set("campaignName", campaign.Name);
-            Set("rulesetId", rulesetModule?.Manifest.Id);
-            Set("rulesetTitle", rulesetModule?.Manifest.Title);
-            Set("importPolicy", new JsonObject
-            {
-                ["allowHigherLevel"] = importPolicy.AllowHigherLevel,
-                ["maxLevel"] = importPolicy.MaxLevel,
-            });
-            Set("partySize", new JsonObject { ["min"] = size.Min, ["max"] = size.Max });
-            Set("races", RaceChoices(rules));
-            Set("classes", ClassChoices(rules));
-            Creation(rules, Set);
-            Set("draftScores", session.DraftScores is IReadOnlyDictionary<string, decimal> draft
-                ? new JsonObject
-                {
-                    ["creationId"] = session.DraftCreationId,
-                    ["roll"] = session.DraftRollNumber,
-                    ["scores"] = new JsonObject(draft.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
-                }
-                : null);
-            Set("creationMetadata", session.LastCreationMetadata is CreationStageMetadata meta
-                && (meta.BonusBudget is not null || meta.PoolBudgets.Count > 0 || meta.StageChoices.Count > 0)
-                ? new JsonObject
-                {
-                    ["bonusBudget"] = meta.BonusBudget is decimal bb ? (double)bb : null,
-                    ["bonusCap"] = meta.BonusCap,
-                    ["poolBudgets"] = new JsonObject(meta.PoolBudgets.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create((double)entry.Value)))),
-                    ["choices"] = new JsonObject(meta.StageChoices.Select(entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone()))),
-                }
-                : null);
-            Set("items", ItemChoices(rules));
-            Set("portraits", new JsonArray(rules.OfType(DefinitionTypes.Asset)
-                .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags) && tags.EnumerateArray().Any(tag => tag.GetString() == "portrait"))
-                .Select(asset => (JsonNode)new JsonObject { ["id"] = asset.QualifiedId, ["name"] = asset.Id, ["picture"] = Picture(rules, asset, imageUrl) }).ToArray()));
-            Set("party", new JsonArray(session.Party.Select(character => (JsonNode)Member(rules, character, imageUrl)).ToArray()));
         }
 
         if (session.Screen == Screen.Combat)
@@ -1317,7 +1272,6 @@ internal static partial class SessionProjection
             ["tagline"] = config.Tagline,
             ["credits"] = config.Credits,
             ["layout"] = config.Layout,
-            ["partyMode"] = config.PartyMode,
             ["hasStartingParty"] = config.HasStartingParty,
             ["backdrop"] = config.BackdropAsset is not null ? Picture(rules, config.BackdropAsset, imageUrl) : null,
             ["logo"] = config.LogoAsset is not null ? Picture(rules, config.LogoAsset, imageUrl) : null,
@@ -1330,7 +1284,6 @@ internal static partial class SessionProjection
                 ["label"] = qs.Label,
                 ["description"] = qs.Description,
                 ["primary"] = qs.Primary,
-                ["partyMode"] = qs.PartyMode,
                 ["options"] = new JsonObject(qs.Options.Select(pair => KeyValuePair.Create(pair.Key, (JsonNode?)CampaignTitleScreen.ValueToJsonNode(pair.Value)))),
             }).ToArray()),
             ["newGame"] = new JsonObject
@@ -1363,7 +1316,6 @@ internal static partial class SessionProjection
         {
             Screen.Title => $"{session.Campaigns.Count} campaign(s) available",
             Screen.CampaignTitle => session.Campaign!.Name,
-            Screen.Party => $"{session.Campaign!.Name}: making a party ({session.Party.Count})",
             Screen.Combat when session.Combat is CombatObservation { Phase: CombatPhase.Ended } ended => $"{session.Campaign!.Name}: {Outcome(ended)}",
             Screen.Combat when session.Combat is CombatObservation live => $"{session.Campaign!.Name}: fighting{(live.ActiveActorId is string actor ? $" — {live.Combatants.FirstOrDefault(member => member.Id == actor)?.Name ?? actor}'s turn" : "")}",
             _ => session.Runner!.State.Ended
@@ -1922,319 +1874,7 @@ internal static partial class SessionProjection
     [System.Text.RegularExpressions.GeneratedRegex(@"^(.+)-(\d+\.\d+\.\d+)\.rpak$")]
     private static partial System.Text.RegularExpressions.Regex InstalledName();
 
-    private static JsonArray StableProjection(GameSession session, Func<Definition, string?> imageUrl)
-    {
-        ModuleStamp? activeRuleset = session.Set is ModuleSet set ? Character.RulesetStampOf(set) : null;
-        IEnumerable<StableEntry> entries = session.Screen == Screen.Party && activeRuleset is not null
-            ? session.Stable.Where(entry => CharacterRoster.IsCompatibleWith(entry, activeRuleset))
-            : session.Stable;
-        RuleSet? rules = session.Rules;
-        return new JsonArray(entries.Select(entry =>
-        {
-            JsonObject? portraitPicture = null;
-            if (rules is not null && !string.IsNullOrWhiteSpace(entry.PortraitId))
-            {
-                Definition? asset = rules.Find(DefinitionTypes.Asset, entry.PortraitId, out _)
-                    ?? rules.OfType(DefinitionTypes.Asset).FirstOrDefault(candidate => candidate.Id == entry.PortraitId.Split(':')[^1]);
-                if (asset is not null && CharacterRules.PortraitProblem(asset) is null)
-                {
-                    portraitPicture = Picture(rules, asset, imageUrl);
-                }
-            }
-
-            return (JsonNode)new JsonObject
-            {
-                ["id"] = entry.Id,
-                ["rulesetId"] = entry.RulesetId,
-                ["rulesetVersion"] = entry.RulesetVersion.ToString(),
-                ["rulesetTitle"] = entry.RulesetTitle,
-                ["name"] = entry.Name,
-                ["race"] = entry.Race,
-                ["classText"] = entry.ClassText,
-                ["level"] = entry.Level,
-                ["active"] = entry.Active,
-                ["originCampaign"] = entry.OriginCampaign,
-                ["portraitPicture"] = portraitPicture,
-                ["json"] = entry.Data.ToJsonString(),
-            };
-        }).ToArray());
-    }
-
     private static JsonArray Strings(IEnumerable<string> lines) => new(lines.Select(line => (JsonNode)line).ToArray());
-
-    private static JsonArray RaceChoices(RuleSet rules)
-    {
-        return new JsonArray(rules.OfType(DefinitionTypes.Race).Select(race =>
-        {
-            JsonObject entry = new()
-            {
-                ["id"] = race.QualifiedId,
-                ["name"] = race.Name,
-                ["boosts"] = Boosts(race),
-            };
-            if (race.Json.TryGetProperty("classes", out JsonElement allowed))
-            {
-                List<JsonNode> resolved = [];
-                int index = 0;
-                foreach (JsonElement _ in allowed.EnumerateArray())
-                {
-                    resolved.Add(rules.Reference(race, $"$.classes[{index}]").QualifiedId);
-                    index++;
-                }
-
-                entry["classes"] = new JsonArray(resolved.ToArray());
-            }
-
-            if (race.Json.TryGetProperty("ability_adjustments", out JsonElement adjustments))
-            {
-                entry["abilityAdjustments"] = JsonNode.Parse(adjustments.GetRawText());
-            }
-
-            if (race.Json.TryGetProperty("ability_limits", out JsonElement limits))
-            {
-                entry["abilityLimits"] = JsonNode.Parse(limits.GetRawText());
-            }
-
-            return (JsonNode)entry;
-        }).ToArray());
-    }
-
-    private static JsonArray ClassChoices(RuleSet rules)
-    {
-        return new JsonArray(rules.OfType(DefinitionTypes.Class).Select(characterClass =>
-        {
-            JsonObject entry = new()
-            {
-                ["id"] = characterClass.QualifiedId,
-                ["name"] = characterClass.Name,
-                ["boosts"] = Boosts(characterClass),
-                ["grants"] = Grants(CharacterRules.FirstLevelChoices(rules, characterClass)),
-            };
-            if (characterClass.Json.TryGetProperty("requirements", out JsonElement requirements))
-            {
-                entry["requirements"] = JsonNode.Parse(requirements.GetRawText());
-            }
-
-            if (characterClass.Json.TryGetProperty("prime_requisites", out JsonElement primes))
-            {
-                entry["primeRequisites"] = JsonNode.Parse(primes.GetRawText());
-            }
-
-            return (JsonNode)entry;
-        }).ToArray());
-    }
-
-    private static JsonArray ItemChoices(RuleSet rules)
-    {
-        return new JsonArray(rules.OfType(DefinitionTypes.Item).Select(item =>
-        {
-            JsonObject entry = new()
-            {
-                ["id"] = item.QualifiedId,
-                ["name"] = item.Name,
-                ["boosts"] = Boosts(item),
-            };
-            if (item.Json.TryGetProperty("kind", out JsonElement kind) && kind.GetString() is string kindName)
-            {
-                entry["kind"] = kindName;
-            }
-
-            return (JsonNode)entry;
-        }).ToArray());
-    }
-
-    /// <summary>
-    /// What the party screen needs to ask for at a roll: the default creation's
-    /// method, attributes, grants and boosts, each class's first-level grants,
-    /// and every feature with its kind and boosts. Core checks the roll itself.
-    /// </summary>
-    private static void Creation(RuleSet rules, Action<string, JsonNode?> set)
-    {
-        if (CharacterRules.DefaultCreation(rules) is not Definition creation)
-        {
-            return;
-        }
-
-        set("creation", CreationChoice(rules, creation));
-        set("creations", new JsonArray(rules.OfType(DefinitionTypes.CharacterCreation).Select(definition => (JsonNode)CreationChoice(rules, definition)).ToArray()));
-        if (LifepathSummary(rules, creation) is JsonObject lifepath)
-        {
-            set("lifepath", lifepath);
-        }
-
-        set("features", new JsonArray(rules.OfType(DefinitionTypes.Feature).Select(feature =>
-        {
-            JsonObject entry = new()
-            {
-                ["id"] = feature.QualifiedId,
-                ["name"] = feature.Name,
-                ["kind"] = feature.Json.GetProperty("kind").GetString(),
-                ["boosts"] = Boosts(feature),
-            };
-            if (feature.Json.TryGetProperty("description", out JsonElement description) && description.GetString() is string text)
-            {
-                entry["description"] = text;
-            }
-
-            if (feature.Json.TryGetProperty("requirements", out JsonElement requirements) && requirements.GetString() is string rule)
-            {
-                entry["requirements"] = rule;
-            }
-
-            return (JsonNode)entry;
-        }).ToArray()));
-    }
-
-    private static JsonObject? LifepathSummary(RuleSet rules, Definition creation)
-    {
-        if (!creation.Json.TryGetProperty("lifepath", out _)
-            || rules.Reference(creation, "$.lifepath") is not Definition lifepath)
-        {
-            return null;
-        }
-
-        return new JsonObject
-        {
-            ["id"] = lifepath.QualifiedId,
-            ["name"] = lifepath.Name,
-            ["startAge"] = lifepath.Json.GetProperty("start_age").GetInt32(),
-            ["maxTerms"] = lifepath.Json.GetProperty("max_terms").GetInt32(),
-            ["careers"] = new JsonArray(CharacterRules.LifepathCareers(lifepath).Select(career => (JsonNode)new JsonObject
-            {
-                ["id"] = career.Id,
-                ["name"] = career.Name,
-                ["skillTables"] = new JsonArray(career.SkillTables.Select(table => (JsonNode)table).ToArray()),
-                ["benefitKinds"] = new JsonArray(career.BenefitKinds.Select(kind => (JsonNode)kind).ToArray()),
-            }).ToArray()),
-        };
-    }
-
-    private static JsonArray Grants(List<Grant> grants)
-    {
-        return new JsonArray(grants.Select(grant => (JsonNode)new JsonObject
-        {
-            ["kinds"] = new JsonArray(grant.Kinds.Select(kind => (JsonNode)JsonValue.Create(kind)!).ToArray()),
-            ["count"] = grant.Count,
-        }).ToArray());
-    }
-
-    private static JsonObject CreationChoice(RuleSet rules, Definition creation)
-    {
-        JsonObject choice = new()
-        {
-            ["id"] = creation.QualifiedId,
-            ["name"] = creation.Name,
-            ["method"] = creation.Json.TryGetProperty("method", out JsonElement method) ? method.GetString() : "roll",
-            ["attributes"] = new JsonArray(creation.Json.GetProperty("attributes").EnumerateArray().Select(attribute => (JsonNode)JsonValue.Create(attribute.GetString())!).ToArray()),
-            ["grants"] = Grants(CharacterRules.CreationChoices(creation)),
-            ["boosts"] = Boosts(creation),
-        };
-        JsonObject AttributeDetail(string id)
-        {
-            Definition definition = rules.Stats[id].Definition;
-            JsonObject detail = new()
-            {
-                ["id"] = id,
-                ["name"] = definition.Name,
-            };
-            if (definition.Json.TryGetProperty("min", out JsonElement minimum))
-            {
-                detail["min"] = minimum.GetDecimal();
-            }
-
-            if (definition.Json.TryGetProperty("max", out JsonElement maximum))
-            {
-                detail["max"] = maximum.GetDecimal();
-            }
-
-            return detail;
-        }
-
-        string[] attributeIds = creation.Json.GetProperty("attributes").EnumerateArray().Select(attribute => attribute.GetString()!).ToArray();
-        choice["attributeDetails"] = new JsonArray(attributeIds.Select(id => (JsonNode)AttributeDetail(id)).ToArray());
-        JsonElement ownRolls = creation.Json.TryGetProperty("attribute_rolls", out JsonElement givenRolls) ? givenRolls : default;
-        bool HasOwnRoll(string id) => ownRolls.ValueKind == JsonValueKind.Object && ownRolls.TryGetProperty(id, out _);
-        choice["arrangeableAttributes"] = new JsonArray(attributeIds
-            .Where(id => !HasOwnRoll(id))
-            .Select(id => (JsonNode)AttributeDetail(id))
-            .ToArray());
-        if (creation.Json.TryGetProperty("array", out JsonElement array))
-        {
-            choice["array"] = JsonNode.Parse(array.GetRawText());
-        }
-
-        if (creation.Json.TryGetProperty("assignment", out JsonElement assignment))
-        {
-            choice["assignment"] = assignment.GetString();
-        }
-
-        if (creation.Json.TryGetProperty("base", out JsonElement baseScore))
-        {
-            choice["base"] = baseScore.GetDecimal();
-        }
-
-        if (creation.Json.TryGetProperty("boost", out JsonElement boostAmount))
-        {
-            choice["boost"] = boostAmount.GetDecimal();
-        }
-
-        if (creation.Json.TryGetProperty("budget", out JsonElement budget))
-        {
-            choice["budget"] = budget.GetDecimal();
-        }
-
-        if (creation.Json.TryGetProperty("attribute_roll", out JsonElement attributeRoll) && attributeRoll.GetString() is string rollFormula)
-        {
-            choice["attributeRoll"] = rollFormula;
-        }
-
-        if (ownRolls.ValueKind == JsonValueKind.Object)
-        {
-            choice["attributeRolls"] = JsonNode.Parse(ownRolls.GetRawText());
-        }
-
-        if (LifepathSummary(rules, creation) is JsonObject creationLifepath)
-        {
-            choice["lifepath"] = creationLifepath;
-        }
-
-        if (creation.Json.TryGetProperty("costs", out _)
-            && rules.Reference(creation, "$.costs") is Definition costs
-            && costs.Json.TryGetProperty("rows", out JsonElement rows))
-        {
-            choice["costs"] = new JsonObject
-            {
-                ["id"] = costs.QualifiedId,
-                ["rows"] = JsonNode.Parse(rows.GetRawText()),
-            };
-        }
-
-        if (creation.Json.TryGetProperty("skill_points", out JsonElement skillPoints))
-        {
-            choice["skillPoints"] = JsonNode.Parse(skillPoints.GetRawText());
-        }
-
-        if (creation.Json.TryGetProperty("traits", out JsonElement creationTraits) && creationTraits.ValueKind == JsonValueKind.Array)
-        {
-            choice["traits"] = JsonNode.Parse(creationTraits.GetRawText());
-        }
-
-        return choice;
-    }
-
-    /// <summary>A definition's boosts as lists of the attributes each may raise; an empty list is any attribute.</summary>
-    private static JsonArray Boosts(Definition definition)
-    {
-        if (!definition.Json.TryGetProperty("boosts", out JsonElement boosts))
-        {
-            return [];
-        }
-
-        return new JsonArray(boosts.EnumerateArray().Select(boost => (JsonNode)new JsonArray(
-            boost.TryGetProperty("from", out JsonElement from)
-                ? from.EnumerateArray().Select(attribute => (JsonNode)JsonValue.Create(attribute.GetString())!).ToArray()
-                : [])).ToArray());
-    }
 
     /// <summary>A skin as the panels apply it: its colours, fonts, micro-assets, and pictures as media objects with their slices.</summary>
     private static JsonObject Skin(ModuleSet set, Definition skin, Func<Definition, string?> imageUrl, Func<Definition, string?> fontUrl)
@@ -3223,8 +2863,6 @@ internal static partial class SessionProjection
 
     internal static JsonObject Member(RuleSet rules, Character character, Func<Definition, string?> imageUrl, CampaignRunner? runner = null)
     {
-        List<ModuleDiagnostic> skillProblems = [];
-        SkillPointOptions? skillPoints = CharacterRules.GetSkillPointOptions(rules, character, skillProblems);
         ViewPresentation? view = runner?.ViewFor(character);
         bool speaking = runner?.Asking.AskPrompt()?.Speaker is string askSpeaker
             && string.Equals(askSpeaker, character.Name, StringComparison.OrdinalIgnoreCase);
@@ -3266,25 +2904,6 @@ internal static partial class SessionProjection
             ["tags"] = Strings(character.Tags.Order(StringComparer.Ordinal)),
             ["traits"] = new JsonObject(character.Traits.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))),
             ["conditionIcons"] = ConditionIconsFor(rules, character.Conditions.Select(c => c.QualifiedId).ToList(), imageUrl),
-            ["skillPoints"] = skillPoints is null ? null : new JsonObject
-            {
-                ["profession"] = (double)skillPoints.Profession,
-                ["personal"] = (double)skillPoints.Personal,
-                ["committed"] = character.SkillPointsCommitted,
-                ["skills"] = new JsonArray(skillPoints.Skills.Select(skill => (JsonNode)new JsonObject
-                {
-                    ["id"] = skill.Skill,
-                    ["base"] = (double)skill.Base,
-                    ["current"] = (double)skill.Current,
-                    ["profession"] = skill.ProfessionAllowed,
-                }).ToArray()),
-            },
-            ["skillAllocations"] = new JsonArray(character.SkillAllocations.Values.Select(allocation => (JsonNode)new JsonObject
-            {
-                ["id"] = allocation.Skill,
-                ["profession"] = (double)allocation.Profession,
-                ["personal"] = (double)allocation.Personal,
-            }).ToArray()),
             ["features"] = Strings(character.Features.Select(feature => feature.Name)),
             ["equipment"] = new JsonArray(character.Equipment.Copies.Select(copy => (JsonNode)new JsonObject
             {
@@ -3333,26 +2952,7 @@ internal static partial class SessionProjection
                 ["mode"] = perception.Mode,
             } : null,
             ["view"] = view is ViewPresentation selected ? Presentation(rules, selected, imageUrl) : null,
-            ["age"] = character.Lifepath is null && character.Age <= 0 ? null : character.Age,
-            ["lifepath"] = character.Lifepath?.QualifiedId,
-            ["careerTerms"] = new JsonArray(character.CareerTerms.Select(term => new JsonObject
-            {
-                ["career"] = term.Career,
-                ["number"] = term.Number,
-                ["ageBefore"] = term.AgeBefore,
-                ["ageAfter"] = term.AgeAfter,
-                ["rankBefore"] = term.RankBefore,
-                ["rankAfter"] = term.RankAfter,
-                ["qualification"] = LifepathRoll(term.Qualification),
-                ["survival"] = LifepathRoll(term.Survival),
-                ["commission"] = LifepathRoll(term.Commission),
-                ["advancement"] = LifepathRoll(term.Advancement),
-                ["aging"] = LifepathRoll(term.Aging),
-                ["ended"] = term.Ended,
-                ["benefitsLost"] = term.BenefitsLost,
-                ["choices"] = new JsonArray(term.Choices.Select(choice => (JsonNode)choice).ToArray()),
-                ["results"] = new JsonArray(term.Results.Select(result => (JsonNode)result).ToArray()),
-            }).ToArray()),
+            ["age"] = character.Age <= 0 ? null : character.Age,
         };
         if (runner is not null)
         {
@@ -3555,19 +3155,6 @@ internal static partial class SessionProjection
             ["mode"] = view.Mode,
             ["text"] = view.Text,
             ["picture"] = view.Picture is Definition picture ? Picture(rules, picture, imageUrl) : null,
-        };
-    }
-
-    private static JsonObject? LifepathRoll(LifepathRoll? roll)
-    {
-        return roll is null ? null : new JsonObject
-        {
-            ["kind"] = roll.Kind,
-            ["roll"] = roll.Roll,
-            ["modifier"] = roll.Modifier,
-            ["total"] = roll.Total,
-            ["target"] = roll.Target,
-            ["success"] = roll.Success,
         };
     }
 

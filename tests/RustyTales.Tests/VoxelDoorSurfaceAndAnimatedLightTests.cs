@@ -385,7 +385,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
         Definition area = rules.OfType(DefinitionTypes.Area).Single();
         string heroPath = Path.Combine(modules.Root, "hero.json");
         Assert.Equal(TalesCli.Ok, TalesCli.Run(
-            ["character", "new", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", heroPath],
+            ["character", "make", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", heroPath],
             new StringWriter(),
             Rules.RepositoryRoot));
         List<ModuleDiagnostic> charProblems = [];

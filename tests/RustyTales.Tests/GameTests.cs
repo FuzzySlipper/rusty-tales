@@ -11,6 +11,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
@@ -24,13 +25,8 @@ public sealed class GameTests
     private static readonly string[] SampleSet = ["classic", "test-art", "test-crypt"];
 
     [Theory]
-    [InlineData("""{ "action": "equip", "member": 0, "item": null }""", "\"item\" must be non-empty text")]
     [InlineData("""{ "action": "play", "command": null }""", "\"command\" must be non-empty text")]
-    [InlineData("""{ "action": "roll", "name": " ", "race": "classic:human", "class": "classic:fighter" }""", "\"name\" must be non-empty text")]
-    [InlineData("""{ "action": "roll", "name": "A", "race": "classic:human", "class": "classic:fighter", "features": [1] }""", "\"features\" must be an array of non-empty text")]
-    [InlineData("""{ "action": "roll", "name": "A", "skills": [1] }""", "Each \"skills\" entry must have a non-empty text \"skill\".")]
-    [InlineData("""{ "action": "skills", "member": 0 }""", "\"skills\" must be an array of objects with skill, profession and personal numbers")]
-    [InlineData("""{ "action": "drop", "member": "0" }""", "\"member\" must be a whole number")]
+    [InlineData("""{ "action": "claim-character", "member": "0" }""", "\"member\" must be a whole number")]
     [InlineData("""{ "action": "open", "campaign": "x", "seed": 7 }""", "\"seed\" must be non-empty text")]
     [InlineData("""{ "action": "save", "slot": "../escape" }""", "isn't a save slot name")]
     [InlineData("""{ "action": "view-aspect", "aspect": 2.35 }""", "'view-aspect' is not an action")]
@@ -45,101 +41,6 @@ public sealed class GameTests
             GameSession session = OpenSession(scratch, engine);
             Run(session, engine, payload);
             Assert.Contains(note, Assert.Single(session.Notes), StringComparison.Ordinal);
-            Assert.Empty(session.Party);
-        });
-    }
-
-    [Fact]
-    public void GameRollPassesStagedCreationChoicesToCore()
-    {
-        using TempModules scratch = new();
-        string campaign = scratch.Module("staged-campaign", "campaign", requires: $"{TempModules.Require("universal-d100", "0.1.0")}, {TempModules.Require("test-art", "0.1.0")}", directory: "staged-campaign");
-        scratch.Write("staged-campaign/campaign.json", """
-            {
-              "type": "campaign",
-              "id": "start",
-              "name": "Staged campaign",
-              "start": { "area": "hall", "entry": "start" },
-              "party": { "min": 1, "max": 4 }
-            }
-            """);
-        scratch.Write("staged-campaign/hall.json", """
-            {
-              "type": "area",
-              "id": "hall",
-              "name": "Hall",
-              "map": ["+--+", "|  |", "+--+"],
-              "entries": { "start": { "at": [0, 0], "facing": "east" } }
-            }
-            """);
-
-        using EngineTestHost host = EngineTestHost.Create();
-        host.Call(engine =>
-        {
-            string ruleset = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "universal-d100"), scratch);
-            string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
-            string campaignBundle = EngineContentTests.Pack(campaign, scratch);
-            GameSession session = new(new ModuleLibrary(_ =>
-            [
-                ProductContentBundle.OpenContainer(engine.Content, ruleset),
-                ProductContentBundle.OpenContainer(engine.Content, art),
-                ProductContentBundle.OpenContainer(engine.Content, campaignBundle),
-            ]));
-            session.Refresh();
-            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "4" }));
-            Run(session, engine, """
-                {
-                  "action": "roll",
-                  "name": "Rook",
-                  "creation": "staged",
-                  "features": ["staged_soldier"]
-                }
-                """);
-
-            Assert.Contains("Rolled Rook", Assert.Single(session.Notes), StringComparison.Ordinal);
-            JsonObject draft = SessionProjection.Build(session)["party"]![0]!.AsObject();
-            double personal = draft["skillPoints"]!["personal"]!.GetValue<double>();
-            double swordBase = draft["skillPoints"]!["skills"]!.AsArray().Single(skill => skill!["id"]!.GetValue<string>() == "sword")!["current"]!.GetValue<double>();
-            double dodgeBase = draft["skillPoints"]!["skills"]!.AsArray().Single(skill => skill!["id"]!.GetValue<string>() == "dodge")!["current"]!.GetValue<double>();
-            Assert.True(personal > 0);
-            Assert.True(dodgeBase > 0);
-
-            Run(session, engine, """{ "action": "begin" }""");
-            Assert.Equal(Screen.Party, session.Screen);
-            Assert.Contains("staged skill choices", Assert.Single(session.Notes), StringComparison.Ordinal);
-
-            Run(session, engine, """
-                {
-                  "action": "skills",
-                  "member": 0,
-                  "skills": [
-                    { "skill": "sword", "profession": 79228162514264337593543950335 },
-                    { "skill": "shield", "profession": 79228162514264337593543950335 }
-                  ]
-                }
-                """);
-            Assert.Contains("too large", Assert.Single(session.Notes), StringComparison.Ordinal);
-
-            Run(session, engine, $$"""
-                {
-                  "action": "skills",
-                  "member": 0,
-                  "skills": [
-                    { "skill": "sword", "profession": 100, "personal": {{personal}} },
-                    { "skill": "shield", "profession": 50 },
-                    { "skill": "dodge", "profession": 40 },
-                    { "skill": "brawl", "profession": 30 },
-                    { "skill": "bow", "profession": 30 }
-                  ]
-                }
-                """);
-
-            Assert.Contains("Committed staged skill points", Assert.Single(session.Notes), StringComparison.Ordinal);
-            Character character = Assert.Single(session.Party);
-            Assert.Equal((decimal)(swordBase + 100 + personal), new Core.Rules.Evaluator(session.Set!.Rules!, null).Stat(character.ToCreature(), "sword").Number);
-
-            Run(session, engine, """{ "action": "begin" }""");
-            Assert.Equal(Screen.Play, session.Screen);
         });
     }
 
@@ -170,7 +71,7 @@ public sealed class GameTests
             Assert.Equal("test-crypt", Assert.Single(session.Campaigns).Id);
             Assert.Contains("zzz-broken-0.1.0.rpak isn't a usable module container", Assert.Single(session.Notes), StringComparison.Ordinal);
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = session.Campaigns[0].Bundle, seed = "1" }));
-            Assert.Equal(Screen.Party, session.Screen);
+            Assert.Equal(Screen.Play, session.Screen);
         });
     }
 
@@ -182,18 +83,18 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Mira", "race": "classic:human", "class": "classic:magic_user" }""");
-            }
+            RuleSet rules = session.Set!.Rules!;
+            Character mira = TestHeroes.Build(rules, Character.StampsOf(session.Set!), "Mira", "classic:magic_user", "classic:human",
+                new Dictionary<string, decimal> { ["str"] = 10, ["dex"] = 12, ["con"] = 12, ["int"] = 16, ["wis"] = 10, ["cha"] = 10 });
+            List<ModuleDiagnostic> problems = [];
+            Assert.False(CharacterRules.SetEquipment(rules, mira, ["classic:chain_mail"], problems));
+            Assert.Contains("Magic user doesn't allow it", Assert.Single(problems).Message, StringComparison.Ordinal);
+            Assert.Empty(mira.Equipment);
 
-            Run(session, engine, """{ "action": "equip", "member": 0, "item": "classic:chain_mail" }""");
-            Assert.Equal("Mira can't equip Chain mail: Magic user doesn't allow it.", Assert.Single(session.Notes));
-            Assert.Empty(session.Party[0].Equipment);
-
-            Run(session, engine, """{ "action": "equip", "member": 0, "item": "classic:dagger" }""");
-            Assert.Empty(session.Notes);
-            Assert.Equal("dagger", Assert.Single(session.Party[0].Equipment).Id);
+            problems.Clear();
+            Assert.True(CharacterRules.SetEquipment(rules, mira, ["classic:dagger"], problems));
+            Assert.Empty(problems);
+            Assert.Equal("dagger", Assert.Single(mira.Equipment).Id);
         });
     }
 
@@ -205,15 +106,10 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            }
-
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
+            session.Runner!.State.Party[0].Equipment.Clear();
             Definition mail = session.Set!.Rules!.Find(DefinitionTypes.Item, "classic:chain_mail", out _)!;
-            session.Runner!.State.Inventory.AddRange([mail, mail]);
+            session.Runner.State.Inventory.AddRange([mail, mail]);
             Assert.Equal(2, SessionProjection.Build(session)["inventory"]![0]!["count"]!.GetValue<int>());
             Evaluator evaluator = new(session.Set.Rules, null);
             decimal before = evaluator.Stat(session.Runner.State.Party[0].ToCreature(), "ac").Number;
@@ -308,11 +204,6 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Mira", "race": "classic:human", "class": "classic:magic_user" }""");
-            }
-
             JsonArray tracks = SessionProjection.Build(session)["party"]![0]!["tracks"]!.AsArray();
             JsonNode health = Assert.Single(tracks, track => track!["vital"]!.GetValue<bool>())!;
             Assert.Equal("classic:hit_points", health["id"]!.GetValue<string>());
@@ -329,25 +220,20 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Mira", "race": "classic:human", "class": "classic:magic_user" }""");
-            }
-
             JsonNode member = SessionProjection.Build(session)["party"]![0]!;
-            Assert.Equal(["Magic missile", "Sleep"], member["castable"]!.AsArray().Select(spell => spell!["name"]!.GetValue<string>()));
+            Assert.Equal(["Bless", "Cure light wounds"], member["castable"]!.AsArray().Select(spell => spell!["name"]!.GetValue<string>()));
 
-            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:sleep", "classic:magic_missile"] }""");
+            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:bless", "classic:cure_light_wounds"] }""");
             Assert.Empty(session.Notes);
-            Assert.Equal(["sleep", "magic_missile"], session.Party[0].Spells.Select(spell => spell.Id));
+            Assert.Equal(["bless", "cure_light_wounds"], session.Runner!.State.Party[0].Spells.Select(spell => spell.Id));
 
-            // A cleric's spell is refused and the list stays as it was.
-            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:cure_light_wounds"] }""");
-            Assert.Equal("Cure light wounds isn't on the spell list of any of Mira's classes.", Assert.Single(session.Notes));
-            Assert.Equal(2, session.Party[0].Spells.Count);
+            // A magic-user's spell is refused and the list stays as it was.
+            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:magic_missile"] }""");
+            Assert.Equal("Magic missile isn't on the spell list of any of Hana's classes.", Assert.Single(session.Notes));
+            Assert.Equal(2, session.Runner.State.Party[0].Spells.Count);
 
             Run(session, engine, """{ "action": "spells", "member": 0, "spells": [] }""");
-            Assert.Empty(session.Party[0].Spells);
+            Assert.Empty(session.Runner.State.Party[0].Spells);
         });
     }
 
@@ -361,85 +247,41 @@ public sealed class GameTests
             GameSession session = OpenSession(scratch, engine);
             List<string> containers = Containers(scratch);
             using UiImages images = new(engine, new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:cleric_portrait" }""");
-            }
+            RuleSet rules = session.Set!.Rules!;
+            session.Runner!.State.Party[0].Portrait = rules.Find(DefinitionTypes.Asset, "test-art:cleric_portrait", out _);
+            session.Runner.State.Party[1].Portrait = rules.Find(DefinitionTypes.Asset, "test-art:skeleton", out _);
 
             JsonObject projection = SessionProjection.Build(session, (set, asset) => images.Url(set, asset));
             string url = projection["party"]![0]!["portraitPicture"]!["url"]!.GetValue<string>();
             Assert.StartsWith("/__rusty/product/runtime/ui-images/", url, StringComparison.Ordinal);
             Assert.Equal("nearest", projection["party"]![0]!["portraitPicture"]!["sampling"]!.GetValue<string>());
-            // One image per asset: the chooser and the member share it.
-            Assert.Contains(projection["portraits"]!.AsArray(), entry => entry!["picture"]?["url"]?.GetValue<string>() == url);
+            Assert.Equal("test-art:cleric_portrait", projection["party"]![0]!["portrait"]!.GetValue<string>());
+            Assert.Null(projection["party"]![0]!["portraitPicture"]!["frame"]);
+            Assert.Equal("[64,96]", projection["party"]![1]!["portraitPicture"]!["frame"]!.ToJsonString());
+            Assert.Equal("""{"frames":[0,1,2,3],"fps":4,"loop":true}""", projection["party"]![1]!["portraitPicture"]!["animation"]!.ToJsonString());
         });
     }
 
     [Fact]
-    public void APartyMemberMemorisesSpellsPreparedNowOrAtTheNextRest()
+    public void APartyMemberMemorisesSpellsPreparedAtTheNextRest()
     {
         using TempModules scratch = new();
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Mira", "race": "classic:human", "class": "classic:magic_user" }""");
-            }
-
-            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:sleep", "classic:magic_missile"] }""");
-            Assert.Equal("Sleep", SessionProjection.Build(session)["party"]![0]!["memorised"]![0]!["name"]!.GetValue<string>());
-
-            // One 1st level slot: two copies are refused; one is prepared at once while making the party.
-            Run(session, engine, """{ "action": "memorise", "member": 0, "spells": ["classic:sleep", "classic:magic_missile"] }""");
-            Assert.Contains("can't memorise another Magic missile", Assert.Single(session.Notes), StringComparison.Ordinal);
-            Run(session, engine, """{ "action": "memorise", "member": 0, "spells": ["classic:magic_missile"] }""");
-            Assert.Empty(session.Notes);
-            Assert.Equal(["magic_missile"], CharacterRules.PreparedLeft(session.Set!.Rules!, session.Party[0]).Select(spell => spell.Id));
-
-            // In play the new list waits for a rest: magic missile is still the copy prepared.
-            Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
-            Run(session, engine, """{ "action": "memorise", "member": 0, "spells": ["classic:sleep"] }""");
-            Character mira = session.Runner!.State.Party[0];
-            Assert.Equal(["sleep"], mira.Memorised.Select(spell => spell.Id));
-            Assert.Equal(["magic_missile"], CharacterRules.PreparedLeft(session.Set!.Rules!, mira).Select(spell => spell.Id));
-        });
-    }
+            Run(session, engine, """{ "action": "spells", "member": 0, "spells": ["classic:bless", "classic:cure_light_wounds"] }""");
+            Assert.Equal("Bless", SessionProjection.Build(session)["party"]![0]!["memorised"]![0]!["name"]!.GetValue<string>());
 
-    [Fact]
-    public void ARollCanChooseAPortrait()
-    {
-        using TempModules scratch = new();
-        using EngineTestHost host = EngineTestHost.Create();
-        host.Call(engine =>
-        {
-            GameSession session = OpenSession(scratch, engine);
-            Assert.Contains("test-art:cleric_portrait", SessionProjection.Build(session)["portraits"]!.ToJsonString(), StringComparison.Ordinal);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:cleric_portrait" }""");
-            }
-
-            Assert.Equal("test-art:cleric_portrait", session.Party.Single().Portrait!.QualifiedId);
-            Assert.Equal("test-art:cleric_portrait", SessionProjection.Build(session)["party"]![0]!["portrait"]!.GetValue<string>());
-
-            Run(session, engine, """{ "action": "roll", "name": "Cid", "race": "classic:human", "class": "classic:fighter", "portrait": "test-art:nowhere" }""");
-            Assert.Single(session.Party);
-            Assert.Contains(session.Notes, note => note.Contains("test-art:nowhere", StringComparison.Ordinal));
-
-            // Any picture media is a portrait: a sheet's projected picture names the frame the panels crop.
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 1; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Bones", "race": "classic:human", "class": "classic:cleric", "portrait": "test-art:skeleton" }""");
-            }
-
-            JsonNode party = SessionProjection.Build(session, (_, _) => "url")["party"]!;
-            Assert.Null(party[0]!["portraitPicture"]!["frame"]);
-            Assert.Equal("[64,96]", party[1]!["portraitPicture"]!["frame"]!.ToJsonString());
-            Assert.Equal("""{"frames":[0,1,2,3],"fps":4,"loop":true}""", party[1]!["portraitPicture"]!["animation"]!.ToJsonString());
+            // Hana has one 1st-level slot: two copies are refused; one is accepted and waits for the next rest.
+            Run(session, engine, """{ "action": "memorise", "member": 0, "spells": ["classic:bless", "classic:cure_light_wounds"] }""");
+            Assert.Contains("can't memorise another Cure light wounds", session.LastRefusal ?? string.Join(" ", session.Log), StringComparison.Ordinal);
+            Run(session, engine, """{ "action": "memorise", "member": 0, "spells": ["classic:cure_light_wounds"] }""");
+            Assert.Null(session.LastRefusal);
+            Character hana = session.Runner!.State.Party[0];
+            Assert.Equal(["cure_light_wounds"], hana.Memorised.Select(spell => spell.Id));
+            Assert.Equal(["bless"], CharacterRules.PreparedLeft(session.Set!.Rules!, hana).Select(spell => spell.Id));
         });
     }
 
@@ -454,13 +296,8 @@ public sealed class GameTests
             ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
             GameSession session = OpenSession(scratch, engine);
             using GameAudio audio = new(engine, library);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            }
 
             // The crypt's intro starts its music; walking onto the bones plays their crunch once.
-            Run(session, engine, """{ "action": "begin" }""");
             audio.Update(session);
             AudioResult started = engine.Audio.Read();
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
@@ -551,12 +388,6 @@ public sealed class GameTests
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign, seed = "11", extensions = new[] { "house" } }));
             Assert.Equal(["house"], session.Set!.Extensions);
             Assert.Equal("house", SessionProjection.Build(session)["extensions"]![0]!.GetValue<string>());
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            }
-
-            Run(session, engine, """{ "action": "begin" }""");
             Run(session, engine, """{ "action": "save", "slot": "with-house" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "with-house" }""");
@@ -580,27 +411,6 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            foreach ((string name, string characterClass, string[] items) in new[]
-            {
-                ("Ada", "classic:fighter", new[] { "classic:long_sword", "classic:chain_mail" }),
-                ("Brom", "classic:cleric", new[] { "classic:heavy_mace" }),
-            })
-            {
-                // Rolls fail class requirements now and then; each try rolls on its own scope.
-                for (int attempt = 0; attempt < 50 && session.Party.All(member => member.Name != name); attempt++)
-                {
-                    Run(session, engine, $$"""{ "action": "roll", "name": "{{name}}", "race": "classic:human", "class": "{{characterClass}}" }""");
-                }
-
-                int member = session.Party.FindIndex(character => character.Name == name);
-                Assert.True(member >= 0, string.Join(" ", session.Notes));
-                foreach (string item in items)
-                {
-                    Run(session, engine, $$"""{ "action": "equip", "member": {{member}}, "item": "{{item}}" }""");
-                }
-            }
-
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
             foreach (string command in script[..split])
             {
@@ -679,19 +489,6 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine, 3);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            }
-
-            for (int attempt = 0; attempt < 50 && session.Party.All(member => member.Name != "Brom"); attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Brom", "race": "classic:human", "class": "classic:cleric" }""");
-            }
-
-            Run(session, engine, """{ "action": "equip", "member": 0, "item": "classic:long_sword" }""");
-            Run(session, engine, """{ "action": "equip", "member": 1, "item": "classic:heavy_mace" }""");
-            Run(session, engine, """{ "action": "begin" }""");
 
             // Through the barred door to the guards.
             foreach (string command in script[..(script.IndexOf("choose 1") + 2)])
@@ -740,27 +537,7 @@ public sealed class GameTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            // Seed 12 rolls a party that beats the crypt guard.
             GameSession session = OpenSession(scratch, engine, seed: 12);
-            foreach ((string name, string characterClass, string[] items) in new[]
-            {
-                ("Ada", "classic:fighter", new[] { "classic:long_sword", "classic:chain_mail", "classic:shield" }),
-                ("Brom", "classic:cleric", new[] { "classic:heavy_mace", "classic:chain_mail" }),
-            })
-            {
-                for (int attempt = 0; attempt < 50 && session.Party.All(member => member.Name != name); attempt++)
-                {
-                    Run(session, engine, $$"""{ "action": "roll", "name": "{{name}}", "race": "classic:human", "class": "{{characterClass}}" }""");
-                }
-
-                int member = session.Party.FindIndex(character => character.Name == name);
-                foreach (string item in items)
-                {
-                    Run(session, engine, $$"""{ "action": "equip", "member": {{member}}, "item": "{{item}}" }""");
-                }
-            }
-
-            Run(session, engine, """{ "action": "begin" }""");
             // With the whole party on Core's automatic controller, the fight
             // finishes inside one play command and shows through the same
             // combat view as a live fight until the player continues.
@@ -807,13 +584,14 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
+            foreach (Character m in session.Runner!.State.Party)
             {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
+                m.Balances["gold"] = 0;
+                m.Equipment.Clear();
+                m.Pack.Clear();
             }
 
-            Assert.Single(session.Party).Balances["gold"] = 2;
-            Run(session, engine, """{ "action": "begin" }""");
+            session.Runner.State.Party[0].Balances["gold"] = 2;
             Run(session, engine, """{ "action": "play", "command": "right" }""");
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
             JsonObject Projected() => SessionProjection.Build(session);
@@ -846,7 +624,7 @@ public sealed class GameTests
             Assert.Null(Projected()["slices"]!["temple"]);
             Run(session, engine, """{ "action": "play", "command": "choose 1" }""");
             Assert.Contains("The outfitter wishes you safe travels.", session.Log);
-            var trainee = session.Runner.State.Party[0];
+            var trainee = session.Runner.State.Party[1];
             trainee.Experience = 2001;
             trainee.ClassExperience[trainee.Class!] = 2001;
             trainee.Balances["gold"] = 1500;
@@ -855,7 +633,7 @@ public sealed class GameTests
             session.Runner.State.Facing = RustyTales.Core.Campaigns.Facing.West;
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
             Assert.NotNull(Projected()["slices"]!["training"]);
-            Run(session, engine, """{ "action": "play", "command": "train 1" }""");
+            Run(session, engine, """{ "action": "play", "command": "train 2" }""");
             Assert.Equal(2, trainee.Level);
             Assert.Equal(0, trainee.Balances["gold"]);
             Assert.InRange(session.Runner.State.ElapsedDays, 7, 28);
@@ -863,7 +641,7 @@ public sealed class GameTests
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "training" }""");
             Assert.NotNull(Projected()["slices"]!["training"]);
-            Assert.Equal(2, session.Runner!.State.Party[0].Level);
+            Assert.Equal(2, session.Runner!.State.Party[1].Level);
             Assert.InRange(Projected()["elapsedDays"]!.GetValue<decimal>(), 7, 28);
         });
     }
@@ -876,37 +654,31 @@ public sealed class GameTests
         host.Call(engine =>
         {
             GameSession session = OpenSession(scratch, engine);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                Run(session, engine, """{ "action": "roll", "name": "Ada", "race": "classic:human", "class": "classic:fighter" }""");
-            }
-
-            Run(session, engine, """{ "action": "begin" }""");
             foreach (string command in new[] { "right", "forward", "leave", "leave", "choose 3" })
             {
                 Run(session, engine, JsonSerializer.Serialize(new { action = "play", command }));
             }
 
-            Assert.Equal(2, session.Runner!.State.Party.Count);
+            Assert.Equal(4, session.Runner!.State.Party.Count);
             JsonObject projection = SessionProjection.Build(session);
-            Assert.Equal("test-crypt:guide", projection["party"]![1]!["definition"]!.GetValue<string>());
-            var guide = session.Runner.State.Party[1];
+            Assert.Equal("test-crypt:guide", projection["party"]![3]!["definition"]!.GetValue<string>());
+            var guide = session.Runner.State.Party[3];
             guide.Tracks["hit_points"].Current = 1;
             guide.Equipment.Clear();
             Run(session, engine, """{ "action": "save", "slot": "npc-party" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "npc-party" }""");
-            Assert.Equal(2, session.Runner!.State.Party.Count);
+            Assert.Equal(4, session.Runner!.State.Party.Count);
             Run(session, engine, """{ "action": "play", "command": "choose 3" }""");
-            Assert.Single(session.Runner.State.Party);
+            Assert.Equal(3, session.Runner.State.Party.Count);
             Assert.Null(session.Runner.State.Characters.AllCharacters.Find(guide.Id)!.Party);
             Run(session, engine, """{ "action": "save", "slot": "npc-absent" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "npc-absent" }""");
             Run(session, engine, """{ "action": "play", "command": "choose 3" }""");
-            Assert.Equal(2, session.Runner!.State.Party.Count);
-            Assert.Equal(1, session.Runner.State.Party[1].Tracks["hit_points"].Current);
-            Assert.Empty(session.Runner.State.Party[1].Equipment);
+            Assert.Equal(4, session.Runner!.State.Party.Count);
+            Assert.Equal(1, session.Runner.State.Party[3].Tracks["hit_points"].Current);
+            Assert.Empty(session.Runner.State.Party[3].Equipment);
         });
     }
 
@@ -917,7 +689,7 @@ public sealed class GameTests
         session.Refresh();
         string campaign = Assert.Single(session.Campaigns).Bundle;
         Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign, seed = seed.ToString() }));
-        Assert.Equal(Screen.Party, session.Screen);
+        Assert.Equal(Screen.Play, session.Screen);
         return session;
     }
 

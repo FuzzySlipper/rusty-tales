@@ -376,7 +376,7 @@ public sealed class FightTimeTests
               { "type": "area", "id": "room", "name": "Room", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "east" } } }
             ]
             """);
-        (int made, string told) = CampaignTests.Run(scratch, "character", "new", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
+        (int made, string told) = CampaignTests.Run(scratch, "character", "make", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
         Assert.True(made == 0, told);
         ModuleSet set = ModuleLoader.Load(camp, [modules.Root, fixtures, .. Rules.TestSearchPaths]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics));
@@ -511,7 +511,6 @@ public sealed class FightTimeTests
                 "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }],
                 "actions": [{ "action": "nick" }, { "action": "smite" }, { "action": "smite_all" }, { "action": "halt" }, { "action": "hex" }, { "action": "fumble" }]
               },
-              { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "condition", "id": "haste", "name": "Haste", "values": { "speed": 1 }, "modifiers": [] },
               { "type": "condition", "id": "dazed", "name": "Dazed", "modifiers": [], "outside_combat": "end", "each_turn": [] },
               {
@@ -541,7 +540,7 @@ public sealed class FightTimeTests
               "name": "{{id}}", "race": "ft-rules:human",
               "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
               "stats": { "wit": {{wit}} },
-              "progression": { "creation": "ft-rules:start", "levels": [{ "class": "ft-rules:hero", "gain": 10 }], "experience": 0 },
+              "progression": { "levels": [{ "class": "ft-rules:hero", "gain": 10 }], "experience": 0 },
               "belongings": { "balances": { "gold": 0 } }
             }
             """;

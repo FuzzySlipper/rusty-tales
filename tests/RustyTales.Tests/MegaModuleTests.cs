@@ -379,7 +379,6 @@ public sealed class MegaModuleTests
               "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
               "progression": {
-                "creation": "tiny-rules:standard",
                 "levels": [{ "class": "tiny-rules:fighter", "gain": 10 }],
                 "experience": 0
               }
@@ -443,7 +442,6 @@ public sealed class MegaModuleTests
               "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
               "progression": {
-                "creation": "tiny-rules:standard",
                 "levels": [{ "class": "tiny-rules:fighter", "gain": 10 }],
                 "experience": 0
               }
@@ -541,8 +539,7 @@ public sealed class MegaModuleTests
                 [
                   { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18 },
                   { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-                  { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "1d10" }] },
-                  { "type": "character-creation", "id": "standard", "name": "Standard", "method": "roll", "attributes": ["str"], "attribute_roll": "3d6" }
+                  { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "1d10" }] }
                 ]
                 """);
         }

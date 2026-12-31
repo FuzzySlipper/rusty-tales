@@ -254,7 +254,7 @@ public sealed class ContinuousTilemapWorldTests
             "name": "Nora",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "sail-rules:c", "levels": [{ "class": "sail-rules:scout", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "sail-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",
@@ -345,7 +345,6 @@ public sealed class ContinuousTilemapWorldTests
           { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
           { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
           { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "10" }] },
-          { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
           { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" }
         ]
         """);
@@ -455,7 +454,7 @@ public sealed class ContinuousTilemapWorldTests
             "name": "Ari",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "w1024-rules:c", "levels": [{ "class": "w1024-rules:scout", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "w1024-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",
@@ -564,7 +563,7 @@ public sealed class ContinuousTilemapWorldTests
             "name": "Ari",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "stream-rules:c", "levels": [{ "class": "stream-rules:scout", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "stream-rules:scout", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "tileset",

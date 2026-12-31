@@ -1352,33 +1352,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     }
 
     /// <summary>Rule problems that stop a command, such as a class requirement the character misses.</summary>
-    public int Problems(IReadOnlyList<ModuleDiagnostic> problems, CreationStageMetadata? creationMetadata = null)
+    public int Problems(IReadOnlyList<ModuleDiagnostic> problems)
     {
         if (json)
         {
-            bool hasCreationMeta = creationMetadata is not null
-                && (creationMetadata.BonusBudget is not null
-                    || creationMetadata.PoolBudgets.Count > 0
-                    || creationMetadata.StageChoices.Count > 0);
-            if (hasCreationMeta)
-            {
-                WriteJson(new
-                {
-                    ok = false,
-                    diagnostics = problems.Select(ToJson),
-                    creation_metadata = new
-                    {
-                        bonus_budget = creationMetadata!.BonusBudget,
-                        bonus_cap = creationMetadata.BonusCap,
-                        pool_budgets = creationMetadata.PoolBudgets,
-                        choices = creationMetadata.StageChoices,
-                    },
-                });
-            }
-            else
-            {
-                WriteJson(new { ok = false, diagnostics = problems.Select(ToJson) });
-            }
+            WriteJson(new { ok = false, diagnostics = problems.Select(ToJson) });
         }
         else
         {
@@ -1397,35 +1375,18 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             : "none";
     }
 
-    public void CharacterSheet(RuleSet rules, Character character, string? path, ulong? seed, IReadOnlyList<DiceRoll> rolls, IReadOnlyList<LevelGain> gains, CreationStageMetadata? creationMetadata = null)
+    public void CharacterSheet(RuleSet rules, Character character, string? path, ulong? seed, IReadOnlyList<DiceRoll> rolls, IReadOnlyList<LevelGain> gains)
     {
         List<SheetStat> stats = Core.Characters.CharacterSheet.Stats(rules, character);
         List<SheetTrack> tracks = Core.Characters.CharacterSheet.Tracks(rules, character);
         string levelTrack = rules.LevelTrack?.Name.ToLowerInvariant() ?? "level track";
         if (json)
         {
-            bool hasCreationMeta = creationMetadata is not null
-                && (creationMetadata.BonusBudget is not null
-                    || creationMetadata.PoolBudgets.Count > 0
-                    || creationMetadata.StageChoices.Count > 0);
             JsonObject payload = JsonSerializer.SerializeToNode(new
             {
                 ok = true,
                 saved_to = path is null ? null : Display(path),
                 character = JsonDocument.Parse(CharacterFile.ToJson(character)).RootElement,
-                skill_points = character.SkillPointData is SkillPointOptions options ? new
-                {
-                    profession = options.Profession,
-                    personal = options.Personal,
-                    committed = character.SkillPointsCommitted,
-                    skills = options.Skills.Select(skill => new
-                    {
-                        id = skill.Skill,
-                        @base = skill.Base,
-                        current = skill.Current,
-                        profession = skill.ProfessionAllowed,
-                    }),
-                } : null,
                 next_level_experience = character.NextLevelExperience(rules),
                 level_waiting = character.LevelWaiting(rules),
                 class_progress = !rules.ExperienceSplit ? null : character.ClassProgress(rules).Select(progress => new { @class = progress.Class.QualifiedId, experience = progress.Experience, next_level_experience = progress.Next }),
@@ -1441,17 +1402,6 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 payload["pools"] = JsonSerializer.SerializeToNode(
                     character.Pools.Select(pool => new { id = pool.Key, current = pool.Value.Current, max = pool.Value.Max }),
                     JsonOptions);
-            }
-
-            if (hasCreationMeta)
-            {
-                payload["creation_metadata"] = JsonSerializer.SerializeToNode(new
-                {
-                    bonus_budget = creationMetadata!.BonusBudget,
-                    bonus_cap = creationMetadata.BonusCap,
-                    pool_budgets = creationMetadata.PoolBudgets,
-                    choices = creationMetadata.StageChoices,
-                }, JsonOptions);
             }
 
             WriteJson(payload);
@@ -1523,12 +1473,6 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             writer.WriteLine($"  features: {string.Join(", ", character.Features.Select(feature => $"{feature.Name} ({feature.Json.GetProperty("kind").GetString()})"))}");
         }
 
-        if (!character.SkillPointsCommitted && StagedSkillPointData(rules, character) is { } skillPoints)
-        {
-            writer.WriteLine($"  skill points: profession {skillPoints.Profession}, personal {skillPoints.Personal}; allocate with character skills");
-            writer.WriteLine($"  staged skills: {string.Join(", ", skillPoints.Skills.Select(skill => $"{skill.Skill} {skill.Current} (base {skill.Base}{(skill.ProfessionAllowed ? ", profession" : "")})"))}");
-        }
-
         if (character.Portrait is Core.Definitions.Definition portrait)
         {
             writer.WriteLine($"  portrait {portrait.QualifiedId}");
@@ -1563,12 +1507,6 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             WriteRolls(used, rolls);
         }
-    }
-
-    private static SkillPointOptions? StagedSkillPointData(RuleSet rules, Character character)
-    {
-        List<ModuleDiagnostic> problems = [];
-        return CharacterRules.GetSkillPointOptions(rules, character, problems);
     }
 
     public void CombatTranscript(RuleSet rules, CombatResult result, ulong seed, bool trace = false)

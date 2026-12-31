@@ -37,7 +37,6 @@ public sealed class TownServicesAndPanelsTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "std", "sell_fraction": 0.5 },
               { "type": "item_state", "id": "broken", "value_type": "boolean", "initial": false },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["might"], "method": "array", "array": [16] },
               {
                 "type": "advancement",
                 "id": "adv",
@@ -125,7 +124,6 @@ public sealed class TownServicesAndPanelsTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 16 },
                 "progression": {
-                  "creation": "enroth-rules:standard",
                   "levels": [ { "class": "enroth-rules:knight", "gain": 20 } ],
                   "experience": 5000
                 },

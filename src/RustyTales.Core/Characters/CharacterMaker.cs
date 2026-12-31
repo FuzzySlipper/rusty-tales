@@ -4,13 +4,270 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Characters;
 
-/// <summary>Makes new characters from definitions.</summary>
-internal static class CharacterMaker
+/// <summary>Direct specification for constructing a canonical character without an engine creation wizard.</summary>
+public sealed record CharacterBuildSpec(
+    string Name,
+    string? Template = null,
+    string? Race = null,
+    IReadOnlyList<string>? Classes = null,
+    IReadOnlyDictionary<string, decimal>? Attributes = null,
+    IReadOnlyList<string>? Features = null,
+    IReadOnlyDictionary<string, string>? Traits = null,
+    IReadOnlyList<string>? Tags = null,
+    int? Age = null);
+
+/// <summary>Makes new characters from definitions or direct build specifications.</summary>
+public static class CharacterMaker
 {
+    /// <summary>
+    /// Builds a canonical <see cref="Character"/> from a <see cref="CharacterBuildSpec"/> (either starting from a
+    /// <c>character</c> template or directly from race/classes/attributes/features), validating references, class
+    /// level-1 grants, and tracks so the result passes <see cref="CharacterFile"/> cleanly.
+    /// </summary>
+    public static Character? Build(
+        RuleSet rules,
+        IReadOnlyList<ModuleStamp> modules,
+        CharacterBuildSpec spec,
+        DiceRoller dice,
+        List<ModuleDiagnostic> problems)
+    {
+        if (string.IsNullOrWhiteSpace(spec.Name))
+        {
+            problems.Add(new ModuleDiagnostic("character.name", "Character name must not be blank."));
+            return null;
+        }
+
+        Evaluator evaluator = new(rules, dice);
+        Character character;
+        if (!string.IsNullOrWhiteSpace(spec.Template))
+        {
+            if (rules.Find(DefinitionTypes.Character, spec.Template, out string? missing) is not Definition template)
+            {
+                problems.Add(new ModuleDiagnostic("character.template", missing!));
+                return null;
+            }
+
+            character = Make(rules, template, spec.Name.Trim(), evaluator);
+            character.Modules = modules;
+        }
+        else
+        {
+            character = new Character { Name = spec.Name.Trim(), Modules = modules, Race = null };
+        }
+
+        if (!string.IsNullOrWhiteSpace(spec.Race))
+        {
+            if (rules.Find(DefinitionTypes.Race, spec.Race, out string? raceErr) is not Definition raceDef)
+            {
+                problems.Add(new ModuleDiagnostic("character.race", raceErr!));
+                return null;
+            }
+
+            character.Race = raceDef;
+        }
+
+        foreach (Definition attribute in rules.OfType(DefinitionTypes.Attribute))
+        {
+            if (!character.Attributes.ContainsKey(attribute.Id))
+            {
+                decimal initial = attribute.Json.TryGetProperty("default", out JsonElement defEl)
+                    ? defEl.GetDecimal()
+                    : attribute.Json.GetProperty("min").GetDecimal();
+                character.Attributes[attribute.Id] = initial;
+            }
+        }
+
+        if (spec.Attributes is not null)
+        {
+            foreach ((string statId, decimal value) in spec.Attributes)
+            {
+                if (!rules.Stats.TryGetValue(statId, out Stat? stat) || !stat.IsAttribute)
+                {
+                    problems.Add(new ModuleDiagnostic("character.attributes", $"'{statId}' is not an attribute in this module set."));
+                    continue;
+                }
+
+                decimal min = stat.Definition.Json.GetProperty("min").GetDecimal();
+                decimal max = stat.Definition.Json.GetProperty("max").GetDecimal();
+                if (value < min || value > max)
+                {
+                    problems.Add(new ModuleDiagnostic("character.attributes", $"Attribute '{statId}' must be between {min} and {max}, but was {value}."));
+                    continue;
+                }
+
+                character.Attributes[statId] = value;
+            }
+        }
+
+        if (spec.Traits is not null)
+        {
+            foreach ((string key, string val) in spec.Traits)
+            {
+                if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(val))
+                {
+                    character.Traits[key.Trim()] = val.Trim();
+                }
+            }
+        }
+
+        if (spec.Tags is not null)
+        {
+            foreach (string tag in spec.Tags)
+            {
+                if (!string.IsNullOrWhiteSpace(tag))
+                {
+                    character.Tags.Add(tag.Trim());
+                }
+            }
+        }
+
+        if (spec.Age is int age)
+        {
+            if (age < 0)
+            {
+                problems.Add(new ModuleDiagnostic("character.age", "Character age must be nonnegative."));
+            }
+            else
+            {
+                character.Age = age;
+            }
+        }
+
+        List<Definition> classes = [];
+        if (spec.Classes is { Count: > 0 })
+        {
+            foreach (string classId in spec.Classes)
+            {
+                if (rules.Find(DefinitionTypes.Class, classId, out string? clsErr) is not Definition clsDef)
+                {
+                    problems.Add(new ModuleDiagnostic("character.class", clsErr!));
+                    continue;
+                }
+
+                classes.Add(clsDef);
+            }
+        }
+
+        List<Definition> featureChoices = [];
+        if (spec.Features is { Count: > 0 })
+        {
+            foreach (string featId in spec.Features)
+            {
+                if (rules.Find(DefinitionTypes.Feature, featId, out string? featErr) is not Definition featDef)
+                {
+                    problems.Add(new ModuleDiagnostic("character.feature", featErr!));
+                    continue;
+                }
+
+                featureChoices.Add(featDef);
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (classes.Count > 0)
+            {
+                character.Levels.Clear();
+                character.ActsAs = null;
+                List<(decimal Kept, decimal Bonus)>? taken = CharacterRules.TakeLevels(rules, character, classes, evaluator);
+                if (taken is null)
+                {
+                    return null;
+                }
+
+                decimal totalGain = 0;
+                for (int i = 0; i < classes.Count; i++)
+                {
+                    Definition cls = classes[i];
+                    decimal kept = taken[i].Kept;
+                    if (classes.Count > 1 && rules.LevelTrack is not null)
+                    {
+                        kept = Math.Max(1, decimal.Floor(kept / classes.Count));
+                        character.Levels[i] = character.Levels[i] with { Gain = kept };
+                    }
+
+                    totalGain += kept;
+                    if (rules.ExperienceSplit)
+                    {
+                        character.ClassExperience[cls] = 0;
+                    }
+                }
+
+                if (rules.LevelTrack is Definition levelTrack)
+                {
+                    character.Tracks[levelTrack.Id] = new TrackValue { Max = totalGain, Current = null };
+                }
+
+                List<Grant> grants = CharacterRules.LevelGrants(rules, character, evaluator);
+                if (grants.Count > 0 && !CharacterRules.Choose(rules, character, grants, featureChoices, evaluator, problems))
+                {
+                    return null;
+                }
+            }
+
+            foreach (Definition extra in featureChoices)
+            {
+                if (CharacterRules.Problem(rules, character, extra, evaluator) is ModuleDiagnostic problem)
+                {
+                    problems.Add(problem);
+                    return null;
+                }
+
+                character.MilestoneFeatures.Add(extra);
+            }
+
+            foreach (Definition currency in rules.Currencies.Values)
+            {
+                character.Balances.TryAdd(currency.Id, 0);
+            }
+
+            foreach (Definition cls in classes)
+            {
+                if (cls.Json.TryGetProperty("starting_skills", out JsonElement startSkills) && startSkills.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement sk in startSkills.EnumerateArray())
+                    {
+                        if (sk.ValueKind == JsonValueKind.String && sk.GetString() is string skillId && !string.IsNullOrWhiteSpace(skillId))
+                        {
+                            character.RankedSkills.TryAdd(skillId, new RankedSkill(1, 1));
+                        }
+                    }
+                }
+
+                if (cls.Json.TryGetProperty("starting", out JsonElement starting) && starting.ValueKind == JsonValueKind.Object)
+                {
+                    Creature creature = character.ToCreature();
+                    foreach (JsonProperty entry in starting.EnumerateObject())
+                    {
+                        Definition currency = rules.Reference(cls, $"$.starting.{entry.Name}");
+                        decimal amount = CharacterRules.EvaluateValue(rules, evaluator, cls, $"$.starting.{entry.Name}", creature).Number;
+                        character.Balances[currency.Id] = Math.Max(character.Balances.GetValueOrDefault(currency.Id), Math.Max(0, amount));
+                    }
+                }
+            }
+
+            CharacterRules.StartTracks(rules, character, evaluator);
+            CharacterRules.InitializeStartingPoolsAndMaps(rules, character, evaluator);
+        }
+        catch (RuleFailure failure)
+        {
+            problems.Add(failure.Diagnostic);
+            return null;
+        }
+
+        return problems.Count == 0 ? character : null;
+    }
+
     /// <summary>
     /// A new character made from <paramref name="definition"/>, for a fight outside any campaign: what the definition
     /// leaves to dice is rolled with <paramref name="evaluator"/>'s. In a campaign, <see cref="Start"/> it, give it its

@@ -62,7 +62,6 @@ public sealed class UltimaPlaytestPolishTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -78,7 +77,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "talk-rules:std", "levels": [{ "class": "talk-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "talk-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "character",
@@ -86,7 +85,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Iolo",
                 "vitals": { "tracks": { "hp": { "current": 18, "max": 18 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "talk-rules:std", "levels": [{ "class": "talk-rules:hero", "gain": 18 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "talk-rules:hero", "gain": 18 }], "experience": 0 },
                 "services": { "talk": "talk_iolo" }
               },
               {
@@ -95,7 +94,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Silent Ally",
                 "vitals": { "tracks": { "hp": { "current": 15, "max": 15 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "talk-rules:std", "levels": [{ "class": "talk-rules:hero", "gain": 15 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "talk-rules:hero", "gain": 15 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -170,7 +169,6 @@ public sealed class UltimaPlaytestPolishTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "interaction",
@@ -193,7 +191,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "look-rules:std", "levels": [{ "class": "look-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "look-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -352,14 +350,6 @@ public sealed class UltimaPlaytestPolishTests
                 "actions": [{ "action": "move" }]
               },
               {
-                "type": "character-creation",
-                "id": "std",
-                "name": "Std",
-                "attributes": ["str"],
-                "method": "roll",
-                "attribute_roll": "10"
-              },
-              {
                 "type": "class",
                 "id": "mage",
                 "name": "Mage",
@@ -387,7 +377,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "mp": { "current": 2, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:mage", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "ux-rules:mage", "gain": 20 }], "experience": 0 },
                 "spells": { "known": ["ux-rules:fireball", "ux-rules:spark"] }
               },
               {
@@ -544,14 +534,6 @@ public sealed class UltimaPlaytestPolishTests
                 "actions": []
               },
               {
-                "type": "character-creation",
-                "id": "std",
-                "name": "Std",
-                "attributes": ["str"],
-                "method": "roll",
-                "attribute_roll": "10"
-              },
-              {
                 "type": "class",
                 "id": "fighter",
                 "name": "Fighter",
@@ -586,7 +568,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "mv-rules:std", "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "encounter",
@@ -648,7 +630,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "mv-rules:std", "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "mv-rules:fighter", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "encounter",
@@ -750,7 +732,6 @@ public sealed class UltimaPlaytestPolishTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -766,7 +747,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "menu-rules:std", "levels": [{ "class": "menu-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "menu-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -867,7 +848,6 @@ public sealed class UltimaPlaytestPolishTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "stimulus", "id": "fire", "name": "Fire" },
               { "type": "condition", "id": "oven_lit", "name": "Oven Lit" },
@@ -918,7 +898,7 @@ public sealed class UltimaPlaytestPolishTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "sysprose-rules:std", "levels": [{ "class": "sysprose-rules:hero", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "sysprose-rules:hero", "gain": 20 }], "experience": 0 },
                 "belongings": { "pack": ["sysprose-rules:flint", "sysprose-rules:empty_pitcher", "sysprose-rules:empty_pitcher"] }
               },
               {

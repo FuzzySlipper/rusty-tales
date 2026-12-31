@@ -73,7 +73,6 @@ public sealed class CommandFormsAndExtensibleByDefaultTests
                   { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
                   { "type": "race", "id": "human", "name": "Human" },
                   { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-                  { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
                   { "type": "item", "id": "monkey_wrench", "name": "Monkey Wrench", "kind": "tool", "weight": 1, "cost": 4, "currency": "gold" },
                   { "type": "item", "id": "mystery_key", "name": "Brass Key", "unknown_name": "Strange Key", "kind": "tool", "weight": 1, "cost": 10, "currency": "gold" },
                   { "type": "body", "id": "party_body", "name": "Party", "step_ms": 500, "actions": [] }
@@ -109,7 +108,7 @@ public sealed class CommandFormsAndExtensibleByDefaultTests
                 "race": "cf-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "cf-rules:standard", "levels": [{ "class": "cf-rules:fighter", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "cf-rules:fighter", "gain": 10 }], "experience": 0 },
                 "belongings": {
                   "balances": { "gold": 50 },
                   "pack": ["cf-rules:monkey_wrench", { "item": "cf-rules:mystery_key", "state": { "identified": false } }]

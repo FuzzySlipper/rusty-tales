@@ -127,6 +127,9 @@
     }
   ],
   "equipment": "(item.kind != 'weapon' and item.kind != 'ammunition') or item.id == 'heavy_mace'",
+  "starting": {
+    "gold": "3d6 * 10"
+  },
   "reactions": [
     "parting_blow"
   ]

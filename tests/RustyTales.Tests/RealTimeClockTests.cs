@@ -63,15 +63,6 @@ public sealed class RealTimeClockTests
               { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
               { "type": "track", "id": "mp", "name": "Mana", "max": "12" },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "default": true,
-                "attributes": ["might"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "advancement",
                 "id": "xp_levels",
                 "name": "XP",
@@ -255,7 +246,6 @@ public sealed class RealTimeClockTests
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } } },
                 "stats": { "might": 16 },
                 "progression": {
-                  "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
                   "experience": 0
                 },
@@ -268,7 +258,6 @@ public sealed class RealTimeClockTests
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } } },
                 "stats": { "might": 15 },
                 "progression": {
-                  "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
                   "experience": 0
                 },
@@ -281,7 +270,6 @@ public sealed class RealTimeClockTests
                 "vitals": { "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "phased-rules:standard",
                   "levels": [{ "class": "phased-rules:fighter", "gain": 25 }],
                   "experience": 0
                 },
@@ -294,7 +282,6 @@ public sealed class RealTimeClockTests
                 "vitals": { "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "phased-rules:standard",
                   "levels": [{ "class": "{{h4ClassRef}}", "gain": 25 }],
                   "experience": 0
                 },

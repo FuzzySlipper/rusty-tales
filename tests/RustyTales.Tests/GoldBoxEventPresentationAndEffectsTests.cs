@@ -267,7 +267,6 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
 
             string campaignBundle = Assert.Single(session.Campaigns).Bundle;
             RunGameCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
-            RunGameCommand(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
 
             // 1. Chain video picture -> set flag -> branch -> picture clear in ONE command: queued video is cancelled!
@@ -418,7 +417,6 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
             session.Refresh();
             string campaignBundle = Assert.Single(session.Campaigns).Bundle;
             RunGameCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
-            RunGameCommand(session, engine, """{ "action": "begin" }""");
             ModuleSet hostSet = session.Set!;
             RuleSet hostRules = hostSet.Rules!;
             CampaignRunner hostRunner = session.Runner!;
@@ -747,7 +745,6 @@ public sealed class GoldBoxEventPresentationAndEffectsTests
           { "type": "economy", "id": "econ", "sell_fraction": 0.5, "exchange": { "cp": 1, "gp": 100 } },
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "10" }] },
-          { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" },
           { "type": "item", "id": "keepsake", "name": "Keepsake", "kind": "treasure", "cost": 1, "currency": "cp", "weight": 0, "tags": ["soulbound"] },
           { "type": "item", "id": "feather", "name": "Feather", "kind": "treasure", "cost": 1, "currency": "cp", "weight": 0 },
           { "type": "item", "id": "trinket", "name": "Trinket", "kind": "treasure", "cost": 5, "currency": "cp", "weight": 3 },

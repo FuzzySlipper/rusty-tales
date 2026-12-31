@@ -65,7 +65,6 @@ public sealed class RagdollAndSeveredPartsTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "character",
@@ -111,7 +110,7 @@ public sealed class RagdollAndSeveredPartsTests
             ("campaign.json", """
             [
               { "type": "figure", "id": "bot_fig", "body": "rag-rules:bot_body", "sprite": "rag-art:bot_model" },
-              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "rag-rules:std", "levels": [{ "class": "rag-rules:hero", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "rag-rules:hero", "gain": 20 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -339,7 +338,6 @@ public sealed class RagdollAndSeveredPartsTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "character", "id": "sentinel", "name": "Sentinel", "vitals": { "tracks": { "hp": 10 } }, "combat": { "xp": 10 } },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 },
@@ -368,7 +366,7 @@ public sealed class RagdollAndSeveredPartsTests
             ("campaign.json", """
             [
               { "type": "figure", "id": "bot_fig", "body": "ragvox-rules:bot_body", "sprite": "ragvox-art:bot_model" },
-              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "ragvox-rules:std", "levels": [{ "class": "ragvox-rules:hero", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "ragvox-rules:hero", "gain": 20 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -567,7 +565,6 @@ public sealed class RagdollAndSeveredPartsTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "character", "id": "sentinel", "name": "Sentinel", "vitals": { "tracks": { "hp": 10 } }, "combat": { "xp": 10 } },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 },
@@ -596,7 +593,7 @@ public sealed class RagdollAndSeveredPartsTests
             ("campaign.json", """
             [
               { "type": "figure", "id": "bot_fig", "body": "wake-rules:bot_body", "sprite": "wake-art:bot_model" },
-              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "wake-rules:std", "levels": [{ "class": "wake-rules:hero", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "wake-rules:hero", "gain": 20 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",

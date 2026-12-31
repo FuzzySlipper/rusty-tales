@@ -255,7 +255,6 @@ public sealed class TacticsCombatPipelineTests
                 "tags": ["rifle"],
                 "parameters": { "dmg": "5" }
               },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "character",
@@ -296,7 +295,6 @@ public sealed class TacticsCombatPipelineTests
                 },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "tac-rules:standard",
                   "levels": [{ "class": "tac-rules:marine", "gain": 100 }],
                   "experience": 0
                 },

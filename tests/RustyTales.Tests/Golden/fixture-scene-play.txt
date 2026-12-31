@@ -1,17 +1,17 @@
-$ tales character new --module tale --modules . --modules modules --class fighter --race human --name Ada --priority int,con,dex,wis,cha,str --feature soldier,savage_attacker,defense --seed 3 --out ada.json
+$ tales character make --module tale --modules . --modules modules --class fighter --race human --name Ada --attributes str=8,dex=13,con=14,int=15,wis=12,cha=10 --feature soldier,savage_attacker,defense --seed 3 --out ada.json
 Ada: Human Fighter 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
   hit points 12/12
   second wind uses 2/2
   gold 0
-  features: Soldier (background), Savage Attacker (origin feat), Defense (fighting style)
-  str              10     Strength
-  dex              13     Dexterity
-  con              15     Constitution
-  int              15     Intelligence
-  wis              12     Wisdom
+  features: Defense (fighting style), Soldier (background), Savage Attacker (origin feat)
   cha              10     Charisma
+  con              15     Constitution
+  dex              13     Dexterity
+  int              15     Intelligence
+  str              10     Strength
+  wis              12     Wisdom
   ac               12     Armor Class
   ac_bonus         1      AC bonus
   armor_base       10     Armor base

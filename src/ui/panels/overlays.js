@@ -55,8 +55,6 @@ export function createOverlay(send, ui, dragDrop = null) {
   const saving = element('div', {},
     element('h3', {}, 'Save'),
     row(slot, button('Save', () => send({ action: 'save', slot: slot.value }))),
-    element('h3', {}, 'Character stable'),
-    row(button('Export party to stable', () => send({ action: 'stable-export-party' }))),
     element('h3', {}, 'Tools'),
     row(button('⚙ Workbench', () => {
       ui.closeMenu();
@@ -119,7 +117,6 @@ export function createOverlay(send, ui, dragDrop = null) {
         ...viewButton,
         // A level that needs choices is taken by typing them: level <n> --feature <id> (the refusal lists what's open).
         ...(who.levelReady ? [button('Level up', play(`level ${index + 1}`), { 'data-focus-key': `member:${index}:level` })] : []),
-        button('Export to stable', () => send({ action: 'stable-save', member: index }), { 'data-focus-key': `member:${index}:stable` }),
         ...former),
       element('div', { class: 'gb-columns' },
         element('div', {},

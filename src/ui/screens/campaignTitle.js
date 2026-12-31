@@ -4,7 +4,7 @@ import { element, row, button, picture, selectBox, fill } from '../dom.js';
  * Module-owned full-viewport campaign title screen (`campaign.title_screen`):
  * full-bleed backdrop art, logo/title/subtitle, Continue / New Game / Load /
  * Options / Credits / Switch Campaign menu, plus an optional New Game setup
- * card for module-declared pre-game options and party-mode selection.
+ * card for module-declared pre-game options.
  */
 export function createCampaignTitle(send, openOptions) {
   const node = element('section', {
@@ -28,7 +28,6 @@ export function createCampaignTitle(send, openOptions) {
   let lastBackdropUrl = '';
   const optionDrafts = new Map();
   let seedDraft = '';
-  let partyChoiceDraft = 'default';
   const loadSlotInput = element('input', {
     value: 'slot-1',
     size: '14',
@@ -49,10 +48,10 @@ export function createCampaignTitle(send, openOptions) {
     if (!ng) {
       return false;
     }
-    return Boolean((ng.options?.length ?? 0) > 0 || ng.allowSeed || ts.partyMode === 'choice');
+    return Boolean((ng.options?.length ?? 0) > 0 || ng.allowSeed);
   };
 
-  const buildNewGamePayload = (ts, optionOverrides = null, partyModeOverride = null) => {
+  const buildNewGamePayload = (ts, optionOverrides = null) => {
     const options = {};
     for (const opt of ts?.newGame?.options ?? []) {
       options[opt.id] = optionDrafts.has(opt.id) ? optionDrafts.get(opt.id) : opt.default;
@@ -66,9 +65,6 @@ export function createCampaignTitle(send, openOptions) {
       action: 'campaign-new-game',
       ...(Object.keys(options).length > 0 ? { options } : {}),
     };
-    if (ts?.partyMode === 'choice') {
-      payload.partyMode = partyModeOverride || partyChoiceDraft;
-    }
     if (!optionOverrides && ts?.newGame?.allowSeed && seedDraft.trim().length > 0) {
       payload.seed = seedDraft.trim();
     }
@@ -134,36 +130,6 @@ export function createCampaignTitle(send, openOptions) {
     if (activeModal === 'new-game') {
       const ng = ts.newGame ?? { title: 'New Game', allowSeed: false, options: [] };
       const fields = [];
-
-      if (ts.partyMode === 'choice') {
-        const defaultBtn = button(
-          labelOf(ts, 'default_party', 'Default Party'),
-          () => {
-            partyChoiceDraft = 'default';
-            lastSignature = '';
-            render(view);
-          },
-          {
-            class: partyChoiceDraft === 'default' ? 'gb-btn-primary' : '',
-            'data-party-choice': 'default',
-          },
-        );
-        const customBtn = button(
-          labelOf(ts, 'custom_party', 'Create Custom Party'),
-          () => {
-            partyChoiceDraft = 'custom';
-            lastSignature = '';
-            render(view);
-          },
-          {
-            class: partyChoiceDraft === 'custom' ? 'gb-btn-primary' : '',
-            'data-party-choice': 'custom',
-          },
-        );
-        fields.push(element('div', { class: 'gb-ct-field' },
-          element('span', { class: 'gb-field-label' }, 'Party Setup'),
-          row(defaultBtn, customBtn)));
-      }
 
       for (const opt of ng.options ?? []) {
         const curVal = optionDrafts.has(opt.id) ? optionDrafts.get(opt.id) : opt.default;
@@ -235,9 +201,7 @@ export function createCampaignTitle(send, openOptions) {
           seedInput));
       }
 
-      const startLabel = ts.partyMode === 'standard' || (ts.partyMode === 'choice' && partyChoiceDraft === 'custom')
-        ? labelOf(ts, 'start_game', 'Continue to Party Setup')
-        : labelOf(ts, 'start_game', 'Begin Adventure');
+      const startLabel = labelOf(ts, 'start_game', 'Begin Adventure');
       const startBtn = button(startLabel, () => {
         const payload = buildNewGamePayload(ts);
         activeModal = null;
@@ -330,7 +294,6 @@ export function createCampaignTitle(send, openOptions) {
       tagline: ts.tagline,
       logo: ts.logo?.url,
       layout,
-      partyMode: ts.partyMode,
       labels: ts.labels,
       hide: ts.hide,
       saves: ts.saves,
@@ -338,7 +301,6 @@ export function createCampaignTitle(send, openOptions) {
       quickStarts: ts.quickStarts,
       newGame: ts.newGame,
       activeModal,
-      partyChoiceDraft,
     });
     if (sig === lastSignature) {
       return;
@@ -376,7 +338,7 @@ export function createCampaignTitle(send, openOptions) {
       const isPrimary = Boolean(qs.primary) && !hasContinue;
       actions.push(button(
         qs.label,
-        () => send(buildNewGamePayload(ts, qs.options ?? {}, qs.partyMode ?? null)),
+        () => send(buildNewGamePayload(ts, qs.options ?? {})),
         {
           class: isPrimary ? 'gb-ct-btn gb-btn-primary' : 'gb-ct-btn',
           ...(qs.description ? { title: qs.description } : {}),
@@ -450,7 +412,6 @@ export function createCampaignTitle(send, openOptions) {
     lastSignature = '';
     optionDrafts.clear();
     seedDraft = '';
-    partyChoiceDraft = 'default';
     modalBackdrop.hidden = true;
     modalCard.replaceChildren();
   };

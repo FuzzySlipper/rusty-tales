@@ -517,7 +517,6 @@ public sealed class Continuous3DTacticsTests
     private static string WriteContinuousTacticsFixture(TempModules scratch, int thinkMs = 200, string wall = "")
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/gold.json", """{ "type": "currency", "id": "gold", "name": "Gold" }""");
         scratch.Write("rules/dagger.json", """{ "type": "item", "id": "dagger", "name": "Rusty Dagger", "kind": "weapon", "cost": 2, "currency": "gold", "weight": 1 }""");
         scratch.Write("rules/loot.json", """
@@ -598,12 +597,12 @@ public sealed class Continuous3DTacticsTests
               { "type": "character", "id": "ada", "name": "Ada",
                 "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 5 } } },
               { "type": "character", "id": "brom", "name": "Brom",
                 "vitals": { "tracks": { "hit_points": { "current": 24, "max": 24 } } },
                 "stats": { "str": 16 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 24 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 24 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } } }
             ]
             """);
@@ -673,7 +672,6 @@ public sealed class Continuous3DTacticsTests
     private static string WriteSpawnRespawnFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/wolf.json", """{ "type": "character", "id": "wolf", "name": "Wolf", "vitals": { "tracks": { "hit_points": "6" } }, "stats": { "str": 8 }, "combat": { "xp": 10 } }""");
         scratch.Write("rules/bodies.json", """
             [
@@ -687,7 +685,7 @@ public sealed class Continuous3DTacticsTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
             """);
         scratch.Write("sp/wilds.json", """
             {

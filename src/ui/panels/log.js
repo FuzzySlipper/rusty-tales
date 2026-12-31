@@ -349,9 +349,7 @@ export function createLog(send, ui) {
     const decide = view.table && leading(view) && menu.length && Object.keys(votes ?? {}).length
       ? [button('Decide now', () => send({ action: 'decide' }), { class: 'gb-choice', 'data-focus-key': 'log:decide' })]
       : [];
-    const exportEnded = ended
-      ? [button('Export party to character stable', () => send({ action: 'stable-export-party' }), { class: 'gb-choice', 'data-focus-key': 'log:export-stable' })]
-      : [];
+    const exportEnded = [];
     const askPanel = [];
     if (ask) {
       const chips = element('div', { class: 'gb-ask-topics', role: 'group', 'aria-label': 'Topics' },

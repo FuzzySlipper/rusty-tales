@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Characters;
@@ -53,6 +54,20 @@ public static class CharacterRoster
         LoadedModule ruleset = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset)
             ?? throw new InvalidOperationException("Cannot store a character in the stable without a loaded ruleset module.");
 
+        return CreateEntryCore(ruleset, character, existingId, originCampaign, existing);
+    }
+
+    /// <summary>Builds a stable entry for <paramref name="character"/> bound to <paramref name="rules"/>'s baseline ruleset.</summary>
+    public static StableEntry CreateEntry(RuleSet rules, Character character, string? existingId = null, string? originCampaign = null, IReadOnlyList<StableEntry>? existing = null)
+    {
+        LoadedModule ruleset = rules.ModuleRules.Modules.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset)
+            ?? throw new InvalidOperationException("Cannot store a character in the stable without a loaded ruleset module.");
+
+        return CreateEntryCore(ruleset, character, existingId, originCampaign, existing);
+    }
+
+    private static StableEntry CreateEntryCore(LoadedModule ruleset, Character character, string? existingId, string? originCampaign, IReadOnlyList<StableEntry>? existing)
+    {
         string id = string.IsNullOrWhiteSpace(existingId) ? NewId(character.Name, existing ?? []) : existingId;
         JsonObject data = JsonNode.Parse(CharacterFile.ToJson(character))!.AsObject();
         string classText = character.ClassLevels().Count > 1

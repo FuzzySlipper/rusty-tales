@@ -293,14 +293,6 @@ public sealed class CommandSurfaceParityAndGuardTests
                 "levels": [{ "xp": 0, "hp": "1d6" }]
               },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["wit"],
-                "attribute_roll": "10",
-                "assignment": "in-order"
-              },
-              {
                 "type": "recipe",
                 "id": "mend_self",
                 "name": "Mend Self",
@@ -340,7 +332,6 @@ public sealed class CommandSurfaceParityAndGuardTests
                 "vitals": { "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 0, "max": 10 } } },
                 "stats": { "wit": 12 },
                 "progression": {
-                  "creation": "alc-rules:standard",
                   "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
                   "experience": 0
                 }
@@ -352,7 +343,6 @@ public sealed class CommandSurfaceParityAndGuardTests
                 "vitals": { "tracks": { "life": { "current": 8, "max": 12 }, "mana": { "current": 10, "max": 10 } } },
                 "stats": { "wit": 12 },
                 "progression": {
-                  "creation": "alc-rules:standard",
                   "levels": [{ "class": "alc-rules:alchemist", "gain": 12 }],
                   "experience": 0
                 }
@@ -579,10 +569,10 @@ public sealed class CommandSurfaceParityAndGuardTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character cleric = CharacterRules.Create(
+        Character cleric = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Sister", "cleric", "human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Sister", Race: "human", Classes: ["cleric"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 12, ["dex"] = 10, ["con"] = 12, ["int"] = 10, ["wis"] = 14, ["cha"] = 10,
             }),

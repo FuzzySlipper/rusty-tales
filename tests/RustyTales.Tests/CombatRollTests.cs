@@ -18,7 +18,6 @@ public sealed class CombatRollTests
     {
         using TempModules modules = new();
         string root = RollRuleset(modules, "9");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "15" }""");
         modules.Write("rules/advancement.json", """{ "type": "advancement", "id": "practice", "name": "Practice", "kind": "improvement", "improvement": { "checks": [{ "skill": "str", "when": "true", "amount": "1" }] } }""");
         string checkFile = Path.Combine(root, "check.json");
         File.WriteAllText(checkFile, File.ReadAllText(checkFile).Replace("\"name\": \"Strike\"", "\"name\": \"Strike\", \"skill\": \"str\"", StringComparison.Ordinal));
@@ -26,7 +25,7 @@ public sealed class CombatRollTests
         ModuleSet set = ModuleLoader.Load(root, []);
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
-        Character character = WithDice(dice => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Ada", "warrior", null), dice, []))!;
+        Character character = WithDice(dice => CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Ada", Classes: ["warrior"]), dice, []))!;
         Definition combat = rules.Find(DefinitionTypes.Combat, "duel", out _)!;
         Definition dummy = rules.Find(DefinitionTypes.Character, "dummy", out _)!;
 

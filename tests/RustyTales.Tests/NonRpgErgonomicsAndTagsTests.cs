@@ -301,7 +301,7 @@ public sealed class NonRpgErgonomicsAndTagsTests
             var quickResult = debug.Start("puzzle-camp", "42");
             Assert.True(quickResult.Succeeded, quickResult.Message);
             Assert.Equal(Screen.Play, quickSession.Screen);
-            Assert.Empty(quickSession.Party);
+            Assert.Empty(quickSession.Runner!.State.Party);
 
             var brokenResult = debug.Start("broken-camp", "99");
             Assert.False(brokenResult.Succeeded, $"Expected broken campaign quickstart to fail, got: {brokenResult.Message}");
@@ -517,7 +517,6 @@ public sealed class NonRpgErgonomicsAndTagsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human", "tags": ["mortal"] },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "condition", "id": "spotted", "name": "Spotted" }
             ]
             """);
@@ -551,7 +550,6 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 14 },
                 "progression": {
-                  "creation": "rpg-rules:standard",
                   "levels": [{ "class": "rpg-rules:fighter", "gain": 10 }],
                   "experience": 0
                 }
@@ -565,7 +563,6 @@ public sealed class NonRpgErgonomicsAndTagsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "rpg-rules:standard",
                   "levels": [{ "class": "rpg-rules:fighter", "gain": 10 }],
                   "experience": 0
                 }

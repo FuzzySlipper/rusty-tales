@@ -88,7 +88,6 @@ public sealed class ItemPlaceAndShopOfferTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["might"], "method": "roll", "attribute_roll": "10" },
               { "type": "item_state", "id": "attuned", "value_type": "boolean", "initial": "false", "description": "Whether this wand is attuned." },
               { "type": "item_state", "id": "engraving", "value_type": "text", "initial": "''", "description": "Custom inscription." },
               {
@@ -165,7 +164,6 @@ public sealed class ItemPlaceAndShopOfferTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "might": 10 },
                 "progression": {
-                  "creation": "place-rules:standard",
                   "levels": [{ "class": "place-rules:delver", "gain": 10 }],
                   "experience": 0
                 },

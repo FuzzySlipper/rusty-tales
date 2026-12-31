@@ -48,19 +48,19 @@ public sealed class FieldSpellTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character cleric = CharacterRules.Create(
+        Character cleric = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Sister", "cleric", "human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Sister", Race: "human", Classes: ["cleric"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 12, ["dex"] = 10, ["con"] = 12, ["int"] = 10, ["wis"] = 14, ["cha"] = 10,
             }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.cleric"),
             problems)!;
-        Character fighter = CharacterRules.Create(
+        Character fighter = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "fighter", "human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Alden", Race: "human", Classes: ["fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 15, ["dex"] = 10, ["con"] = 12, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),
@@ -122,16 +122,16 @@ public sealed class FieldSpellTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character a = CharacterRules.Create(
+        Character a = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("A", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("A", Classes: ["sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "u.a"),
             problems)!;
-        Character b = CharacterRules.Create(
+        Character b = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("B", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new CharacterBuildSpec("B", Classes: ["sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "u.b"),
             problems)!;
         Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense", "rules:party_ward", "rules:recall"], problems));
@@ -195,16 +195,16 @@ public sealed class FieldSpellTests
         Assert.Empty(set.Diagnostics);
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
-        Character a = CharacterRules.Create(
+        Character a = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("A", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("A", Classes: ["sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "u.a"),
             problems)!;
-        Character b = CharacterRules.Create(
+        Character b = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("B", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new CharacterBuildSpec("B", Classes: ["sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "u.b"),
             problems)!;
         Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense"], problems));
@@ -240,7 +240,6 @@ public sealed class FieldSpellTests
               { "type": "derived", "id": "ac", "name": "AC", "value": "10", "show_on_sheet": true },
               { "type": "resting", "id": "day_rest", "unit": "days", "restore": [{ "track": "mp", "amount": "5" }] },
               { "type": "condition", "id": "warded", "name": "Warded", "modifiers": [{ "stat": "ac", "value": "-2" }] },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "10" }], "actions": [] },
               {
                 "type": "spell", "id": "map_sense", "name": "Map Sense", "lists": { "sage": 1 },
@@ -305,7 +304,6 @@ public sealed class FieldSpellTests
               { "type": "attribute", "id": "mind", "name": "Mind", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "condition", "id": "bleed", "name": "Bleed", "modifiers": [], "outside_combat": "end", "each_turn": [{ "op": "damage", "track": "hp", "amount": "1", "to": "self" }] },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "10" }], "actions": [] },
               {
                 "type": "spell", "id": "empty_field", "name": "Empty", "lists": { "sage": 1 },
@@ -329,10 +327,10 @@ public sealed class FieldSpellTests
 
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "rules"), [modules.Root]);
         Assert.NotEmpty(set.Diagnostics);
-        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[5].field");
-        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[6].field.target");
-        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[6].field.operations[0].rounds");
-        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[6].field.operations[0].condition");
+        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[4].field");
+        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[5].field.target");
+        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[5].field.operations[0].rounds");
+        Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[5].field.operations[0].condition");
     }
 
     [Fact]
@@ -349,7 +347,6 @@ public sealed class FieldSpellTests
               { "type": "condition", "id": "warded", "name": "Warded", "modifiers": [] },
               { "type": "condition", "id": "drained", "name": "Drained", "modifiers": [] },
               { "type": "condition", "id": "focused", "name": "Focused", "modifiers": [] },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "20" }], "actions": [] },
               {
                 "type": "spell", "id": "blood_mend", "name": "Blood Mend", "lists": { "sage": 1 },
@@ -391,16 +388,16 @@ public sealed class FieldSpellTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character caster = CharacterRules.Create(
+        Character caster = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Lyra", "rules:sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new CharacterBuildSpec("Lyra", Classes: ["rules:sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.caster"),
             problems)!;
-        Character ally = CharacterRules.Create(
+        Character ally = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Bram", "rules:sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
+            new CharacterBuildSpec("Bram", Classes: ["rules:sage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "test.ally"),
             problems)!;
         Assert.Empty(problems);

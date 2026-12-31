@@ -208,7 +208,7 @@ public sealed class TitleScreenAndContinuousFixesTests
             // Start campaign into Play -> Show publishes the area and raises the cover on update 1.
             view.Advance(simulationStep: 1, admittedSteps: 1, stepSeconds: 1.0 / 60.0, hostSeconds: 1.0 / 60.0);
             RunCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "7" }));
-            RunCommand(session, engine, JsonSerializer.Serialize(new { action = "campaign-new-game", partyMode = "skip" }));
+            RunCommand(session, engine, JsonSerializer.Serialize(new { action = "campaign-new-game" }));
             Assert.Equal(Screen.Play, session.Screen);
 
             view.Show(session);
@@ -265,15 +265,13 @@ public sealed class TitleScreenAndContinuousFixesTests
             Assert.True(proj["hasTitleScreen"]!.GetValue<bool>());
             JsonObject ts = proj["titleScreen"]!.AsObject();
             Assert.Equal("The Crimson Spire", ts["title"]!.GetValue<string>());
-            Assert.Equal("choice", ts["partyMode"]!.GetValue<string>());
             Assert.Equal("left", ts["layout"]!.GetValue<string>());
             Assert.Equal(3, ts["newGame"]!["options"]!.AsArray().Count);
 
-            // Start New Game with Default Party + overridden New Game options -> skips Party, applies options BEFORE campaign.intro!
+            // Start New Game with overridden New Game options -> enters Play directly and applies options BEFORE campaign.intro!
             RunCommand(session, engine, """
                 {
                   "action": "campaign-new-game",
-                  "partyMode": "default",
                   "seed": "777",
                   "options": {
                     "difficulty": "nightmare",
@@ -300,15 +298,6 @@ public sealed class TitleScreenAndContinuousFixesTests
             JsonArray saves = tsAfterSave["saves"]!.AsArray();
             Assert.Single(saves);
             Assert.Equal("spire-1", saves[0]!["slot"]!.GetValue<string>());
-
-            // Start New Game with Custom Party -> enters Screen.Party with empty roster ready to roll!
-            RunCommand(session, engine, """{ "action": "campaign-new-game", "partyMode": "custom" }""");
-            Assert.Equal(Screen.Party, session.Screen);
-            Assert.Empty(session.Party);
-
-            // Back from Party returns to Screen.CampaignTitle!
-            RunCommand(session, engine, """{ "action": "campaign-title" }""");
-            Assert.Equal(Screen.CampaignTitle, session.Screen);
         });
     }
 
@@ -329,7 +318,6 @@ public sealed class TitleScreenAndContinuousFixesTests
             session.Refresh();
             string bundle = Assert.Single(session.Campaigns).Bundle;
             RunCommand(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42", skipTitle = true }));
-            RunCommand(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
 
             Seat ann;
@@ -362,7 +350,7 @@ public sealed class TitleScreenAndContinuousFixesTests
             Assert.Equal("campaigntitle", shown["screen"]!.GetValue<string>());
             Assert.Equal("The Crimson Spire", shown["titleScreen"]!["title"]!.GetValue<string>());
 
-            RunCommand(session, engine, """{ "action": "campaign-new-game", "partyMode": "default" }""");
+            RunCommand(session, engine, """{ "action": "campaign-new-game" }""");
             Assert.Equal(Screen.Play, session.Screen);
             Assert.Same(ann, session.Table.SeatOf(ann.Member));
             Assert.True(ann.Connected);
@@ -420,7 +408,6 @@ public sealed class TitleScreenAndContinuousFixesTests
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0, "hp": "100" }] }
             ]
             """);
@@ -468,7 +455,6 @@ public sealed class TitleScreenAndContinuousFixesTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
                 "stats": { "aim": 12 },
                 "progression": {
-                  "creation": "cont-rules:standard",
                   "levels": [{ "class": "cont-rules:delver", "gain": 100 }],
                   "experience": 0
                 },
@@ -557,7 +543,6 @@ public sealed class TitleScreenAndContinuousFixesTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "20", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "sword", "name": "Iron Sword", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 2 }
             ]
@@ -580,7 +565,7 @@ public sealed class TitleScreenAndContinuousFixesTests
                 "name": "Bram",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "ts-rules:std", "levels": [{ "class": "ts-rules:fighter", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "ts-rules:fighter", "gain": 20 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               },
               {
@@ -615,7 +600,6 @@ public sealed class TitleScreenAndContinuousFixesTests
                   "tagline": "v1.0",
                   "credits": "Built for Rusty Tales.",
                   "layout": "left",
-                  "party_mode": "choice",
                   {{badHide}}
                   "new_game": {
                     "title": "Begin Expedition",

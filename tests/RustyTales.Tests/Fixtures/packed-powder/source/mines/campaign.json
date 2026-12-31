@@ -54,7 +54,6 @@
       "wis": 11
     },
     "progression": {
-      "creation": "powder-rules:standard",
       "levels": [
         {
           "class": "powder-rules:fighter",

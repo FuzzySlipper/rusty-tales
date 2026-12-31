@@ -508,9 +508,6 @@ public sealed class AdventureParserTests
               }
             }
             """);
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str", "agi", "intel"], "attribute_roll": "10", "default": true }
-            """);
         modules.Write("rules/checks.json", """
             [
               { "type": "check", "id": "climb_oak", "name": "Climb Oak", "roll": "self.climbing", "skill": "climbing", "target": "45", "succeeds": "at-least" },
@@ -677,9 +674,7 @@ public sealed class AdventureParserTests
         ITalesRandom random = DeterministicRandom.Shared;
         using ITalesRandomStream stream = random.CreateScoped(11, $"hero-{name}");
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest(
-            name, classId, null,
-            Attributes: new Dictionary<string, decimal> { ["str"] = 10, ["agi"] = 10, ["intel"] = 10 }),
+        Character hero = CharacterMaker.Build(set.Rules!, Character.StampsOf(set), new CharacterBuildSpec(name, Classes: classId is null ? null : [classId], Attributes: new Dictionary<string, decimal> { ["str"] = 10, ["agi"] = 10, ["intel"] = 10 }),
             new DiceRoller(random, stream), problems)!;
         Assert.Empty(problems);
         if (climbBonus != 0)

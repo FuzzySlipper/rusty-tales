@@ -1,7 +1,7 @@
-$ tales character new --module tale --modules . --class warrior --race folk --name A --seed 1 --out a.json
+$ tales character make --module tale --modules . --class warrior --race folk --name A --seed 1 --out a.json
 A: Folk Warrior 1 (0 xp, next level at 10)
   hit points 5/5
-  gold 5
+  gold 0
   str            10     Strength
   hit            0      Hit bonus
   strong         false  Strong
@@ -18,16 +18,12 @@ seed 1
 > level 1
   Can't: leave the trainer first, or use train <member> with level choices.
 > train 1
-  A trains for 2 days and 2 gold.
-  A reaches level 2 (Warrior 2): +2 hit points.
-  A has the experience for a new level; use train 1 at a training event.
-  A's training is done. Campaign time: 2 days.
-  Train here. [1] A: 4 gold (ready). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+  Can't: Training costs 2 gold; the party has 0.
 > train 1
-  Can't: Training costs 4 gold; the party has 3.
+  Can't: Training costs 2 gold; the party has 0.
 > status
-  A (hit points 7/7, 30 xp, level ready) | gold 3
-  Train here. [1] A: 4 gold (ready). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
+  A (hit points 5/5, 30 xp, level ready) | gold 0
+  Train here. [1] A: 2 gold (ready). Commands: train <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], leave.
 > leave
   The party leaves the trainer.
   Safe travels.

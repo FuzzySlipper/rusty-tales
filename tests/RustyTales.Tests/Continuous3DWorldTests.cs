@@ -315,7 +315,6 @@ public sealed class Continuous3DWorldTests
           { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
           { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
           { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "10" }] },
-          { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
           { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" }
         ]
         """);
@@ -343,7 +342,7 @@ public sealed class Continuous3DWorldTests
             "name": "Ari",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "cont-rules:c", "levels": [{ "class": "cont-rules:scout", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "cont-rules:scout", "gain": 10 }], "experience": 0 }
           },
           { "type": "event", "id": "splash_evt", "kind": "text", "text": "Cold water splashes around your boots!" },
           { "type": "event", "id": "hard_landing", "kind": "text", "text": "Ouch! Hard landing!" },

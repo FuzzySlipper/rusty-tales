@@ -221,7 +221,6 @@ public sealed class GeneratedPlayTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "tactics-rules:standard",
                   "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }],
                   "experience": 0
                 },
@@ -324,7 +323,7 @@ public sealed class GeneratedPlayTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 12 },
-                "progression": { "creation": "tactics-rules:standard", "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "campaign",

@@ -461,15 +461,10 @@ public sealed class ConsumableItemTests
         {
             ITalesRandom streamRandom = new EngineRandom(engine.Random);
             using ITalesRandomStream stream = streamRandom.CreateScoped(9395, "consumable.fifth");
-            Character? character = CharacterRules.Create(
+            Character? character = CharacterMaker.Build(
                 set.Rules!,
                 Character.StampsOf(set),
-                new CreationRequest(
-                    "Ada",
-                    "fighter",
-                    "human",
-                    Attributes: new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 12, ["con"] = 14, ["int"] = 10, ["wis"] = 10, ["cha"] = 10 },
-                    Features: ["soldier", "savage_attacker", "defense"]),
+                new CharacterBuildSpec("Ada", Race: "human", Classes: ["fighter"], Attributes: new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 12, ["con"] = 14, ["int"] = 10, ["wis"] = 10, ["cha"] = 10 }, Features: ["soldier", "savage_attacker", "defense"]),
                 new DiceRoller(streamRandom, stream),
                 []);
             Assert.NotNull(character);

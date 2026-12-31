@@ -71,6 +71,12 @@ public static class CharacterImport
     private static readonly (string Name, string Log)[] CampaignFields =
     [
         ("definition", "Cleared the link to the definition it was made from in the previous campaign."),
+        ("creation", "Dropped legacy character-creation link."),
+        ("lifepath", "Dropped legacy lifepath link."),
+        ("career_terms", "Dropped legacy lifepath career terms."),
+        ("skill_allocations", "Dropped legacy staged skill allocations."),
+        ("skill_point_options", "Dropped legacy staged skill point options."),
+        ("skill_points_committed", "Dropped legacy staged skill point state."),
         ("perception", "Cleared previous campaign's perception state."),
         ("keep", "Cleared whether the previous campaign kept them once dead."),
         ("faction", "Left the previous campaign's faction."),
@@ -292,6 +298,19 @@ public static class CharacterImport
         return ImportCore(root, sourceLabel, rules, Character.StampsOf(targetSet), targetRuleset, campaign, policy, knownRuleset);
     }
 
+    public static CharacterImportResult Import(JsonElement root, string sourceLabel, RuleSet rules, Definition? campaign = null, CharacterImportPolicy? policy = null, ModuleStamp? knownRuleset = null)
+    {
+        List<ModuleDiagnostic> problems = [];
+        ModuleStamp? targetRuleset = Character.RulesetStampOf(rules);
+        if (targetRuleset is null)
+        {
+            problems.Add(new ModuleDiagnostic("character.import", "The target module set does not contain a ruleset module.", File: sourceLabel));
+            return new CharacterImportResult(null, [], problems);
+        }
+
+        return ImportCore(root, sourceLabel, rules, Character.StampsOf(rules), targetRuleset, campaign, policy, knownRuleset);
+    }
+
     private static CharacterImportResult ImportCore(
         JsonElement root,
         string sourceLabel,
@@ -346,15 +365,11 @@ public static class CharacterImport
             }
         }
 
-        MapCreation(source, rules, log);
         ModuleStamp? sourceRuleset = knownRuleset ?? sourceStamps.FirstOrDefault(stamp => stamp.Id == targetRuleset.Id);
-        // This ruleset's own characters may go without a race or class, unless creation made them.
-        bool mayLack = sourceRuleset is not null && !source.ContainsKey("creation");
+        bool mayLack = sourceRuleset is not null;
         string? sourceRace = TextOf(source, "race");
         Definition? race = mayLack && !source.ContainsKey("race") ? null : MapRace(source, rules, log);
         bool sameRace = race is null || (sourceRace is not null && rules.Find(DefinitionTypes.Race, sourceRace, out _) == race);
-        bool aged = source.ContainsKey("age");
-        MapLifepath(source, rules, log);
         bool sameRuleset = sourceRuleset?.Version == targetRuleset.Version;
         (bool trimmed, List<string> lostBoosts) = MapLevels(source, rules, race, sameRuleset, mayLack, effectivePolicy, log);
 
@@ -370,7 +385,6 @@ public static class CharacterImport
         bool asMade = trimmed || !sameRace || !sameRuleset;
         FitAttributes(rules, character, asMade, log);
         CharacterMutations.ReverseBoosts(rules, character, lostBoosts);
-        FitTerms(character, aged);
         FitClasses(character, trimmed, log);
         FitExperience(rules, character, effectivePolicy, trimmed, log);
         ClearTimedConditions(character, log);
@@ -473,29 +487,6 @@ public static class CharacterImport
         return true;
     }
 
-    /// <summary>The creation the character names, or the ruleset's default; a ruleset needs none.</summary>
-    private static void MapCreation(JsonObject source, RuleSet rules, List<string> log)
-    {
-        string? named = TextOf(source, "creation");
-        if (named is not null && rules.Find(DefinitionTypes.CharacterCreation, named, out _) is not null)
-        {
-            return;
-        }
-
-        source.Remove("creation");
-        if (CharacterRules.DefaultCreation(rules) is Definition standard)
-        {
-            source["creation"] = standard.QualifiedId;
-        }
-
-        if (named is not null)
-        {
-            log.Add(TextOf(source, "creation") is string used
-                ? $"Mapped creation '{named}' to '{used}'."
-                : $"Dropped creation '{named}' (the target ruleset has no character creation).");
-        }
-    }
-
     private static Definition? MapRace(JsonObject source, RuleSet rules, List<string> log)
     {
         string? named = TextOf(source, "race");
@@ -519,25 +510,6 @@ public static class CharacterImport
         source["race"] = fallback.QualifiedId;
         log.Add($"Race '{named ?? "(none)"}' not found in target ruleset; mapped to '{fallback.Name}'.");
         return fallback;
-    }
-
-    private static void MapLifepath(JsonObject source, RuleSet rules, List<string> log)
-    {
-        if (!source.ContainsKey("lifepath"))
-        {
-            return;
-        }
-
-        if (TextOf(source, "lifepath") is string named && rules.Find(DefinitionTypes.Lifepath, named, out _) is Definition lifepath)
-        {
-            source.TryAdd("age", lifepath.Json.GetProperty("start_age").GetInt32());
-            source.TryAdd("career_terms", new JsonArray());
-            return;
-        }
-
-        log.Add($"Dropped lifepath '{TextOf(source, "lifepath") ?? "(none)"}' and its career terms (not present in target ruleset).");
-        source.Remove("lifepath");
-        source.Remove("career_terms");
     }
 
     /// <summary>
@@ -627,9 +599,7 @@ public static class CharacterImport
     /// <summary>Gives each attribute the target has a score within its limits, and <paramref name="asMade"/>, within the race's too.</summary>
     private static void FitAttributes(RuleSet rules, Character character, bool asMade, List<string> log)
     {
-        decimal standard = character.Creation is Definition creation && creation.Json.TryGetProperty("base", out JsonElement given) && given.TryGetDecimal(out decimal parsed)
-            ? parsed
-            : 10;
+        const decimal standard = 10;
         JsonElement limits = default;
         bool limited = asMade && character.Race is Definition race && race.Json.TryGetProperty("ability_limits", out limits) && limits.ValueKind == JsonValueKind.Object;
         foreach (Definition attribute in rules.OfType(DefinitionTypes.Attribute))
@@ -658,32 +628,6 @@ public static class CharacterImport
     private static decimal? NumberOf(Definition definition, string field)
     {
         return definition.Json.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.Number ? value.GetDecimal() : null;
-    }
-
-    /// <summary>
-    /// Joins up the career terms again when some were left out, so their numbers and ages follow on.
-    /// A character with no age of its own is as old as its last term left it.
-    /// </summary>
-    private static void FitTerms(Character character, bool aged)
-    {
-        if (character.Lifepath is not Definition lifepath)
-        {
-            return;
-        }
-
-        int age = lifepath.Json.GetProperty("start_age").GetInt32();
-        for (int index = 0; index < character.CareerTerms.Count; index++)
-        {
-            LifepathTerm term = character.CareerTerms[index];
-            int after = Math.Max(age, term.AgeAfter);
-            character.CareerTerms[index] = term with { Number = index + 1, AgeBefore = age, AgeAfter = after };
-            age = after;
-        }
-
-        if (!aged)
-        {
-            character.Age = age;
-        }
     }
 
     /// <summary>Brings the classes the character left, and what it kept from them, in line with the levels it has now.</summary>
@@ -815,10 +759,7 @@ public static class CharacterImport
             LevelTaken level = levels[index];
             List<Definition> candidates = [.. level.Features];
             character.Levels.Add(level with { Features = [], Boosts = [] });
-            List<Grant> grants = [
-                .. index == 0 ? CharacterRules.CreationGrants(character.Creation, character.Lifepath is null) : [],
-                .. CharacterRules.LevelGrants(rules, character, evaluator),
-            ];
+            List<Grant> grants = CharacterRules.LevelGrants(rules, character, evaluator);
             List<Definition> accepted = [];
             foreach (Grant grant in grants)
             {

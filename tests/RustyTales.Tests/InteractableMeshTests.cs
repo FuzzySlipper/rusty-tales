@@ -26,7 +26,6 @@ public sealed class InteractableMeshTests
         string? generatorJson = null)
     {
         string rulesDir = Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string artDir = scratch.Module("mesh-art", "assets");
         Directory.CreateDirectory(Path.Combine(artDir, "meshes"));
@@ -58,7 +57,7 @@ public sealed class InteractableMeshTests
               "name": "Ada",
               "stats": { "str": 12 },
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 20 } } },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 }
             }
             """);
 

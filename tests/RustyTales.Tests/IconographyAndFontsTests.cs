@@ -173,7 +173,6 @@ public sealed class IconographyAndFontsTests
             // 1. Test Delve (Gothic Grimoire fonts, reticle, spell/action/condition icons)
             CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "42" }));
-            Run(session, engine, """{ "action": "begin" }""");
             session.TriggerEvent(engine, session.Set!.Rules!.Find(DefinitionTypes.Event, "boss_fight", out _)!);
             Assert.Equal(Screen.Combat, session.Screen);
 
@@ -205,7 +204,6 @@ public sealed class IconographyAndFontsTests
             session.Quit();
             CampaignChoice keep = Assert.Single(session.Campaigns, c => c.Id == "test-keep");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = keep.Bundle, seed = "42" }));
-            Run(session, engine, """{ "action": "begin" }""");
             session.TriggerEvent(engine, session.Set!.Rules!.Find(DefinitionTypes.Event, "slime_fight", out _)!);
             Assert.Equal(Screen.Combat, session.Screen);
 

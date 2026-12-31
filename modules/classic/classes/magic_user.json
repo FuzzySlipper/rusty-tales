@@ -127,6 +127,9 @@
     }
   ],
   "equipment": "item.id == 'dagger'",
+  "starting": {
+    "gold": "2d4 * 10"
+  },
   "reactions": [
     "parting_blow"
   ]

@@ -41,8 +41,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "item", "id": "arrow", "name": "Arrow", "kind": "ammo", "cost": 2, "currency": "gp", "weight": 0.1, "stackable": true, "max_stack": 99 },
               { "type": "item", "id": "wand", "name": "Arcane Wand", "kind": "tool", "cost": 50, "currency": "gp", "weight": 1, "charges": 3, "rechargeable": true, "state": { "provenance": "\"unknown\"" } },
               { "type": "item", "id": "relic", "name": "Sun Relic", "kind": "treasure", "cost": 80, "currency": "gp", "weight": 1 },
-              { "type": "item", "id": "trinket", "name": "Tin Trinket", "kind": "treasure", "cost": 20, "currency": "gp", "weight": 0.5 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" }, "fighter": { "gp": "10" } } }
+              { "type": "item", "id": "trinket", "name": "Tin Trinket", "kind": "treasure", "cost": 20, "currency": "gp", "weight": 0.5 }
             ]
             """);
 
@@ -84,7 +83,7 @@ public sealed class ShopDynamicCommerceTests
                 "race": "sh-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "sh-rules:standard", "levels": [ { "class": "sh-rules:mage", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "sh-rules:mage", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 100 }, "pack": ["sh-rules:trinket", "sh-rules:trinket"] }
               },
               {
@@ -95,7 +94,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 14 },
                 "progression": {
-                  "creation": "sh-rules:standard",
                   "levels": [ { "class": "sh-rules:fighter", "gain": 30 } ],
                   "experience": 0
                 },
@@ -381,8 +379,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 15, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "100" } } }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 15, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "bt-camp");
@@ -405,7 +402,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "bt-rules:standard",
                   "levels": [ { "class": "bt-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -510,8 +506,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
               { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 100, "currency": "gp", "weight": 1 },
-              { "type": "item", "id": "trinket", "name": "Trinket", "kind": "treasure", "cost": 120, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "5" } } }
+              { "type": "item", "id": "trinket", "name": "Trinket", "kind": "treasure", "cost": 120, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "rj-camp");
@@ -532,7 +527,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "rj-rules:standard",
                   "levels": [ { "class": "rj-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -626,8 +620,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "50" } } }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "sp-camp");
@@ -659,7 +652,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "sp-rules:standard",
                   "levels": [ { "class": "sp-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -744,8 +736,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "class", "id": "rogue", "name": "Rogue", "levels": [ { "xp": 0, "hp": "20" } ] },
               { "type": "check", "id": "always_steal", "name": "Steal", "roll": "20", "target": "1", "succeeds": "at-least" },
               { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "item", "id": "rock", "name": "Rock", "kind": "treasure", "cost": 1, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["dex"], "attribute_roll": "10", "starting": { "rogue": { "gp": "10" } } }
+              { "type": "item", "id": "rock", "name": "Rock", "kind": "treasure", "cost": 1, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "th-camp");
@@ -773,14 +764,14 @@ public sealed class ShopDynamicCommerceTests
                 "type": "character", "id": "aria", "name": "Aria", "race": "th-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "dex": 16 },
-                "progression": { "creation": "th-rules:standard", "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 10 }, "pack": ["th-rules:rock"] }
               },
               {
                 "type": "character", "id": "borin", "name": "Borin", "race": "th-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "dex": 10 },
-                "progression": { "creation": "th-rules:standard", "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "th-rules:rogue", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 10 } }
               },
               {
@@ -829,8 +820,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
               { "type": "item", "id": "bauble", "name": "Bauble", "kind": "treasure", "cost": 40, "currency": "gp", "weight": 1 },
-              { "type": "item", "id": "crown", "name": "Crown", "kind": "treasure", "cost": 200, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              { "type": "item", "id": "crown", "name": "Crown", "kind": "treasure", "cost": 200, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "rs-camp");
@@ -854,7 +844,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "rs-rules:standard",
                   "levels": [ { "class": "rs-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -934,8 +923,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 20, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "100" } } }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 20, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "sv-camp");
@@ -956,7 +944,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "sv-rules:standard",
                   "levels": [ { "class": "sv-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -1062,8 +1049,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "100" } } }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "pu-camp");
@@ -1086,7 +1072,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "pu-rules:standard",
                   "levels": [ { "class": "pu-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -1179,8 +1164,7 @@ public sealed class ShopDynamicCommerceTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "50" } } }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "pm-camp");
@@ -1220,7 +1204,6 @@ public sealed class ShopDynamicCommerceTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "pm-rules:standard",
                   "levels": [ { "class": "pm-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },

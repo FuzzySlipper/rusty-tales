@@ -57,15 +57,6 @@ public sealed class MultiActorCellTests
               { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
               { "type": "track", "id": "mp", "name": "Mana", "max": "10" },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "default": true,
-                "attributes": ["might"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "advancement",
                 "id": "xp_levels",
                 "name": "XP",
@@ -233,7 +224,6 @@ public sealed class MultiActorCellTests
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } } },
                 "stats": { "might": 16 },
                 "progression": {
-                  "creation": "multi-rules:standard",
                   "levels": [{ "class": "multi-rules:warrior", "gain": 40 }],
                   "experience": 0
                 },

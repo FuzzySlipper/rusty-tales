@@ -48,7 +48,7 @@ public sealed class SessionRecorderTests
                 Assert.True(session.Recorder.Active);
                 Assert.NotNull(session.Recorder.LogPath);
                 Assert.True(File.Exists(session.Recorder.LogPath));
-                Assert.Equal(session.Runner!.State.Party.Count, session.Recorder.PartyFiles.Count);
+                Assert.Empty(session.Recorder.PartyFiles);
                 sessionLogPath = session.Recorder.LogPath;
 
                 // Exploration commands including one intentional refusal (wall west) and a menu choice.
@@ -152,8 +152,7 @@ public sealed class SessionRecorderTests
                 .EnumerateArray()
                 .Select(el => el.GetString()!)
                 .ToList();
-            Assert.NotEmpty(partyFiles);
-            Assert.All(partyFiles, path => Assert.True(File.Exists(path)));
+            Assert.Empty(partyFiles);
             Assert.Contains("--fail-on-refusal", exportDoc.RootElement.GetProperty("playCommand").GetString());
         }
 
@@ -164,7 +163,6 @@ public sealed class SessionRecorderTests
             [
                 "play",
                 "--campaign", Path.Combine(Rules.FixturesRoot, "test-crypt"),
-                "--party", string.Join(',', partyFiles),
                 "--seed", "7",
                 "--combat-control", "manual",
                 "--script", scriptOut,

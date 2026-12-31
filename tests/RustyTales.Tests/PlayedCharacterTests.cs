@@ -11,6 +11,7 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Tests;
 
@@ -225,7 +226,8 @@ public sealed class PlayedCharacterTests
         using TempModules scratch = new();
         (_, CampaignRunner runner) = Start(scratch);
         IReadOnlyList<PlayFact> facts = runner.Execute("recruit", DeterministicRandom.Shared);
-        Assert.Contains("have no might", Assert.Single(facts.OfType<RefusedFact>()).Reason, StringComparison.Ordinal);
+        Assert.Contains(facts, f => (f is RefusedFact r && r.Reason.Contains("might", StringComparison.Ordinal))
+            || (f is ScriptFailedFact sf && sf.Reason.Contains("might", StringComparison.Ordinal)));
         Assert.Empty(runner.State.Roster);
     }
 
@@ -252,8 +254,8 @@ public sealed class PlayedCharacterTests
                 "type": "advancement", "id": "standard", "name": "Standard", "experience": "split",
                 "level_boosts": [{ "count": 1, "when": "self.level == 2 and self.might >= 12", "amounts": "raises" }]
               },
-              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "5" }], "actions": [], "promotions": [{ "to": "captain", "stage": 1 }] },
-              { "type": "class", "id": "captain", "name": "Captain", "levels": [{ "xp": 0, "hp": "10" }], "actions": [] },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10", "grants": [{ "kind": "talent", "count": 1 }] }, { "xp": 100, "hp": "5" }], "actions": [], "promotions": [{ "to": "captain", "stage": 1 }] },
+              { "type": "class", "id": "captain", "name": "Captain", "levels": [{ "xp": 0, "hp": "10", "grants": [{ "kind": "talent", "count": 1 }] }], "actions": [] },
               { "type": "class", "id": "thief", "name": "Thief", "levels": [{ "xp": 0, "hp": "4" }], "actions": [] },
               {
                 "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "2" }, { "xp": 50, "hp": "2" }], "xp_formula": "class.level * 50", "hp_formula": "2", "max_level": 5,
@@ -263,9 +265,7 @@ public sealed class PlayedCharacterTests
                 "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative": "self.wit",
                 "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6,
                 "budget": [{ "id": "action", "per_turn": 1 }]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "default": true, "attributes": ["might", "wit"], "attribute_roll": "10", "features": [{ "kind": "talent", "count": 1 }] },
-              { "type": "character-creation", "id": "plain", "name": "Plain", "attributes": ["might", "wit"], "attribute_roll": "10" }
+              }
             ]
             """);
         scratch.Write("played-camp/module.json", """
@@ -279,8 +279,10 @@ public sealed class PlayedCharacterTests
         scratch.Write("played-camp/scripts/out/camp.js", """
             command("recruit", function () {
               op({
-                op: "manage_roster", action: "create",
-                request_json: JSON.stringify({ name: "Bo", race: "played:human", class: "played:fighter", creation: "played:plain", attributes: { wit: 13, might: "15" } })
+                op: "create_character",
+                name: "Bo", race: "played:human", class: "played:fighter",
+                attributes: { wit: 13, might: "15" },
+                wait_in_roster: true
               });
             });
             """);
@@ -292,7 +294,6 @@ public sealed class PlayedCharacterTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 6 } } },
                 "stats": { "might": 12, "wit": 12 },
                 "progression": {
-                  "creation": "played:standard",
                   "levels": [{ "class": "played:fighter", "gain": 10, "features": ["played:brawny"] }],
                   "class_experience": { "played:fighter": 0 }
                 },

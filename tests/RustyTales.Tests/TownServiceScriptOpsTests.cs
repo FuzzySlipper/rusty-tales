@@ -65,14 +65,6 @@ public sealed class TownServiceScriptOpsTests
             "levels": [{ "xp": 0, "hp": "6", "grants": [{ "kind": "feat", "count": 1 }] }]
           },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -124,7 +116,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
               "experience": 50
             },
@@ -138,7 +129,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
               "experience": 0
             },
@@ -152,7 +142,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "townops-rules:standard",
               "levels": [{ "class": "townops-rules:fighter", "gain": 10 }],
               "experience": 0
             },
@@ -386,14 +375,6 @@ public sealed class TownServiceScriptOpsTests
             "levels": [{ "xp": 0, "hp": "6" }]
           },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -445,7 +426,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
             "progression": {
-              "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
               "experience": 0
             },
@@ -459,7 +439,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
             "progression": {
-              "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
               "experience": 0
             },
@@ -473,7 +452,6 @@ public sealed class TownServiceScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 10 },
             "progression": {
-              "creation": "townops-edge-rules:standard",
               "levels": [{ "class": "townops-edge-rules:fighter", "gain": 10 }],
               "experience": 0
             },

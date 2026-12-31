@@ -89,14 +89,6 @@ public sealed class StructuralMutationAndRosterTests
               "currency": "gold"
             }
           },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["str", "vit", "iq"],
-            "attribute_roll": "3d6",
-            "default": true
-          },
           { "type": "race", "id": "human", "name": "Human" }
         ]
         """);
@@ -322,7 +314,6 @@ public sealed class StructuralMutationAndRosterTests
             "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 10 } } },
             "stats": { "str": 15, "vit": 14, "iq": 12 },
             "progression": {
-              "creation": "rules:standard",
               "levels": [
                 { "class": "rules:fighter", "gain": 10 },
                 { "class": "rules:fighter", "gain": 10 },
@@ -341,7 +332,6 @@ public sealed class StructuralMutationAndRosterTests
             "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } } },
             "stats": { "str": 13, "vit": 12, "iq": 16 },
             "progression": {
-              "creation": "rules:standard",
               "levels": [
                 { "class": "rules:mage", "gain": 6 },
                 { "class": "rules:mage", "gain": 5 },
@@ -359,7 +349,7 @@ public sealed class StructuralMutationAndRosterTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 4, "max": 4 }, "mp": { "current": 10 } } },
             "stats": { "str": 8, "vit": 8, "iq": 12 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:mage", "gain": 4 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:mage", "gain": 4 }], "experience": 0 },
             "belongings": { "balances": { "gold": 50 } }
           },
           {
@@ -370,7 +360,6 @@ public sealed class StructuralMutationAndRosterTests
             "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "mp": { "current": 10 } } },
             "stats": { "str": 14, "vit": 16, "iq": 12 },
             "progression": {
-              "creation": "rules:standard",
               "levels": [
                 { "class": "rules:priest", "gain": 8 },
                 { "class": "rules:priest", "gain": 8 }
@@ -914,7 +903,7 @@ public sealed class StructuralMutationAndRosterTests
               "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
             },
             "stats": { "str": 15, "dex": 12, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
             "belongings": { "balances": { "gold": 50 } }
           },
           {
@@ -926,7 +915,7 @@ public sealed class StructuralMutationAndRosterTests
               "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
             },
             "stats": { "str": 14, "dex": 13, "con": 13, "int": 10, "wis": 10, "cha": 10 },
-            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
             "belongings": { "balances": { "gold": 30 } }
           },
           {
@@ -1005,7 +994,7 @@ public sealed class StructuralMutationAndRosterTests
             "name": "A", "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 }, "mp": { "current": 10 } } },
             "stats": { "str": 14, "vit": 12, "iq": 10 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 10 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 10 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {
@@ -1305,7 +1294,7 @@ public sealed class StructuralMutationAndRosterTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 0 } } },
             "stats": { "str": 18, "vit": 14, "iq": 10 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 30 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 30 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {

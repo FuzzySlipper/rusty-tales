@@ -359,7 +359,6 @@ public sealed class BatchEPresentationAndAnimationTests
 
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "w7-camp");
             RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "1" }));
-            RunUi(session, engine, """{ "action": "begin" }""");
             scene.Show(session);
 
             // Verify SceneArt reads alpha_mode: mask + cutoff 0.4 and creates separate opaque/double-sided materials
@@ -1014,7 +1013,6 @@ public sealed class BatchEPresentationAndAnimationTests
 
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "gb-camp");
             RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "7" }));
-            RunUi(session, engine, """{ "action": "begin" }""");
 
             HashSet<string> seenAssets = [];
             void CheckView(string expectedId)
@@ -1194,7 +1192,6 @@ public sealed class BatchEPresentationAndAnimationTests
 
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "gb-glide-camp");
             RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "3" }));
-            RunUi(session, engine, """{ "action": "begin" }""");
 
             // Initial Show in 2D mode: UI-only, no formation figure created.
             string heroId = Assert.Single(session.Runner!.State.Party).Id;
@@ -1330,7 +1327,6 @@ public sealed class BatchEPresentationAndAnimationTests
             using (SceneView scene = new(engine, library))
             {
                 RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
-                RunUi(session, engine, """{ "action": "begin" }""");
                 scene.Show(session);
 
                 Assert.Equal(3, scene.PropFigures.Count);
@@ -2079,7 +2075,6 @@ public sealed class BatchEPresentationAndAnimationTests
 
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "vig-live-camp");
             RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "11" }));
-            RunUi(session, engine, """{ "action": "begin" }""");
             scene.Show(session);
 
             // R12159-2: Beat 0 delivers BOTH sound and voice AND sets music; projection reflects Beat 0 + skippable=false!
@@ -2230,7 +2225,6 @@ public sealed class BatchEPresentationAndAnimationTests
             using (SceneView scene = new(engine, library))
             {
                 RunUi(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "1" }));
-                RunUi(session, engine, """{ "action": "begin" }""");
                 Assert.Null(session.Runner!.State.Picture);
                 scene.Show(session);
 
@@ -2274,7 +2268,6 @@ public sealed class BatchEPresentationAndAnimationTests
             using (SceneView scene2 = new(engine, library))
             {
                 RunUi(session2, engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "2" }));
-                RunUi(session2, engine, """{ "action": "begin" }""");
                 scene2.Show(session2);
 
                 RunUi(session2, engine, """{ "action": "vignette-next" }""");

@@ -37,7 +37,6 @@ public sealed class TilemapOneWayDoorTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [14] },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] }
             ]
             """);
@@ -71,7 +70,7 @@ public sealed class TilemapOneWayDoorTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "u6-rules:std", "levels": [ { "class": "u6-rules:fighter", "gain": 20 } ], "experience": 0 }
+                "progression": { "levels": [ { "class": "u6-rules:fighter", "gain": 20 } ], "experience": 0 }
               },
               {
                 "type": "event",

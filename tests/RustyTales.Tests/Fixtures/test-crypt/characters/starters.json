@@ -1,0 +1,177 @@
+[
+  {
+    "type": "character",
+    "id": "hana",
+    "name": "Hana",
+    "race": "classic:human",
+    "vitals": {
+      "tracks": {
+        "hit_points": {
+          "current": 8,
+          "max": 8
+        },
+        "spells_1": {
+          "current": 2
+        },
+        "spells_2": {
+          "current": 0
+        },
+        "spells_3": {
+          "current": 0
+        },
+        "spells_4": {
+          "current": 0
+        },
+        "spells_5": {
+          "current": 0
+        }
+      }
+    },
+    "stats": {
+      "str": 13,
+      "dex": 11,
+      "con": 14,
+      "int": 10,
+      "wis": 14,
+      "cha": 12
+    },
+    "progression": {
+      "levels": [
+        {
+          "class": "classic:cleric",
+          "gain": 8
+        }
+      ],
+      "experience": 0,
+      "class_experience": {
+        "classic:cleric": 0
+      }
+    },
+    "belongings": {
+      "balances": {
+        "gold": 40
+      },
+      "equipment": [
+        "classic:heavy_mace",
+        "classic:chain_mail"
+      ]
+    }
+  },
+  {
+    "type": "character",
+    "id": "ann",
+    "name": "Ann",
+    "race": "classic:human",
+    "vitals": {
+      "tracks": {
+        "hit_points": {
+          "current": 10,
+          "max": 10
+        },
+        "spells_1": {
+          "current": 0
+        },
+        "spells_2": {
+          "current": 0
+        },
+        "spells_3": {
+          "current": 0
+        },
+        "spells_4": {
+          "current": 0
+        },
+        "spells_5": {
+          "current": 0
+        }
+      }
+    },
+    "stats": {
+      "str": 16,
+      "dex": 13,
+      "con": 15,
+      "int": 10,
+      "wis": 10,
+      "cha": 10
+    },
+    "progression": {
+      "levels": [
+        {
+          "class": "classic:fighter",
+          "gain": 10
+        }
+      ],
+      "experience": 0,
+      "class_experience": {
+        "classic:fighter": 0
+      }
+    },
+    "belongings": {
+      "balances": {
+        "gold": 40
+      },
+      "equipment": [
+        "classic:long_sword",
+        "classic:chain_mail",
+        "classic:dagger"
+      ]
+    }
+  },
+  {
+    "type": "character",
+    "id": "bo",
+    "name": "Bo",
+    "race": "classic:human",
+    "vitals": {
+      "tracks": {
+        "hit_points": {
+          "current": 9,
+          "max": 9
+        },
+        "spells_1": {
+          "current": 0
+        },
+        "spells_2": {
+          "current": 0
+        },
+        "spells_3": {
+          "current": 0
+        },
+        "spells_4": {
+          "current": 0
+        },
+        "spells_5": {
+          "current": 0
+        }
+      }
+    },
+    "stats": {
+      "str": 15,
+      "dex": 12,
+      "con": 14,
+      "int": 10,
+      "wis": 10,
+      "cha": 10
+    },
+    "progression": {
+      "levels": [
+        {
+          "class": "classic:fighter",
+          "gain": 9
+        }
+      ],
+      "experience": 0,
+      "class_experience": {
+        "classic:fighter": 0
+      }
+    },
+    "belongings": {
+      "balances": {
+        "gold": 40
+      },
+      "equipment": [
+        "classic:long_sword",
+        "classic:chain_mail"
+      ]
+    }
+  }
+]

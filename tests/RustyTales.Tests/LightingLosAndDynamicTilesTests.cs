@@ -43,7 +43,6 @@ public sealed class LightingLosAndDynamicTilesTests
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "class", "id": "ranger", "name": "Ranger", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["grit"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "condition", "id": "lantern_glow", "name": "Lantern Glow", "modifiers": [], "tags": ["light"] },
               { "type": "item", "id": "pitch_torch", "name": "Pitch Torch", "kind": "gear", "cost": 1, "currency": "coin", "weight": 1, "tags": ["light"] }
             ]
@@ -124,7 +123,6 @@ public sealed class LightingLosAndDynamicTilesTests
                 "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
                 "stats": { "grit": 12 },
                 "progression": {
-                  "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
                   "experience": 0
                 },
@@ -320,7 +318,6 @@ public sealed class LightingLosAndDynamicTilesTests
                 "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
                 "stats": { "grit": 12 },
                 "progression": {
-                  "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
                   "experience": 0
                 }
@@ -475,7 +472,6 @@ public sealed class LightingLosAndDynamicTilesTests
                 "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
                 "stats": { "grit": 12 },
                 "progression": {
-                  "creation": "lantern-rules:standard",
                   "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
                   "experience": 0
                 }
@@ -622,7 +618,7 @@ public sealed class LightingLosAndDynamicTilesTests
                   }
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "tileset",

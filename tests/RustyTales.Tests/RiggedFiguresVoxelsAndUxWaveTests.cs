@@ -58,7 +58,6 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -75,7 +74,7 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
                 "name": "Vance",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "qs-rules:std", "levels": [{ "class": "qs-rules:marine", "gain": 10 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "qs-rules:marine", "gain": 10 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -178,7 +177,6 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "body", "id": "bot", "name": "Bot", "faction": "party", "step_ms": 200, "radius": 0.35 }
             ]
@@ -189,10 +187,10 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             """{ "format": 1, "id": "comp-camp", "kind": "campaign", "version": "0.1.0", "title": "Comp Camp", "requires": [{ "id": "comp-rules", "version": "^0.1.0" }, { "id": "comp-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
             ("campaign.json", """
             [
-              { "type": "character", "id": "m1", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
-              { "type": "character", "id": "m2", "name": "Chen", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
-              { "type": "character", "id": "m3", "name": "Kowalski", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
-              { "type": "character", "id": "m4", "name": "Reyes", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "m1", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "m2", "name": "Chen", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "m3", "name": "Kowalski", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "m4", "name": "Reyes", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "comp-rules:marine", "gain": 20 }], "experience": 0 } },
               { "type": "campaign", "id": "main", "name": "Squad Spawn", "party": { "min": 1, "max": 4 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "alcove", "entry": "start" }, "starting_party": ["m1", "m2", "m3", "m4"] },
               {
                 "type": "area",
@@ -316,7 +314,6 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "slot", "id": "main_gun", "name": "Main Gun", "kinds": ["primary_weapon"] },
               { "type": "slot", "id": "sidearm", "name": "Sidearm", "kinds": ["sidearm_weapon"] },
               { "type": "item", "id": "rifle", "name": "Pulse Rifle", "kind": "primary_weapon", "cost": 10, "currency": "coin", "weight": 3 },
@@ -360,8 +357,8 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "figure", "id": "rifle_fig", "item": "rig-rules:rifle", "attachments": { "hand_r": "rig-art:rifle_att" }, "viewmodel": { "sheet": "rig-art:gun_sprite" } },
               { "type": "figure", "id": "pistol_fig", "item": "rig-rules:pistol", "attachments": { "hand_r": "rig-art:pistol_att" }, "viewmodel": { "sheet": "rig-art:gun_sprite" } },
               { "type": "fx_cue", "id": "shoot_cue", "timed_action": "rig-rules:shoot", "hit": { "fx": "rig-art:body_blood", "hit_flash_ms": 120 }, "world_hit": { "fx": "rig-art:wall_sparks" } },
-              { "type": "character", "id": "lead", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "rig-rules:std", "levels": [{ "class": "rig-rules:bot_cls", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["rig-rules:rifle", "rig-rules:pistol"] } },
-              { "type": "character", "id": "wing", "name": "Chen", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } }, "conditions": ["rig-rules:leg_damaged", "rig-rules:arm_blown"] }, "stats": { "str": 10 }, "progression": { "creation": "rig-rules:std", "levels": [{ "class": "rig-rules:bot_cls", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["rig-rules:rifle", "rig-rules:pistol"] } },
+              { "type": "character", "id": "lead", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "rig-rules:bot_cls", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["rig-rules:rifle", "rig-rules:pistol"] } },
+              { "type": "character", "id": "wing", "name": "Chen", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } }, "conditions": ["rig-rules:leg_damaged", "rig-rules:arm_blown"] }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "rig-rules:bot_cls", "gain": 20 }], "experience": 0 }, "belongings": { "equipment": ["rig-rules:rifle", "rig-rules:pistol"] } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -538,7 +535,6 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "timed_action",
@@ -572,7 +568,7 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
             """,
             ("campaign.json", """
             [
-              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "creation": "vox-rules:std", "levels": [{ "class": "vox-rules:marine", "gain": 20 }], "experience": 0 } },
+              { "type": "character", "id": "vance", "name": "Vance", "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "vox-rules:marine", "gain": 20 }], "experience": 0 } },
               { "type": "campaign", "id": "main", "name": "Voxel Carve", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "hall", "entry": "start" }, "starting_party": ["vance"] },
               {
                 "type": "area",
@@ -778,7 +774,6 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"] },
               { "type": "item", "id": "spellbook", "name": "Old Grimoire", "kind": "trinket", "cost": 1, "currency": "coin", "weight": 1 },
               { "type": "item", "id": "u4_spellbook", "name": "Spellbook", "kind": "trinket", "cost": 1, "currency": "coin", "weight": 1 },
@@ -797,7 +792,7 @@ public sealed class RiggedFiguresVoxelsAndUxWaveTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:bard", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "ux-rules:bard", "gain": 10 }], "experience": 0 },
                 "belongings": { "pack": ["ux-rules:u4_spellbook"] }
               },
               {

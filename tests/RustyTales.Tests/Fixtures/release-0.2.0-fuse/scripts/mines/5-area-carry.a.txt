@@ -1,8 +1,0 @@
-# Prime the satchel (4 s), carry it into the bunker, and save there.
-forward
-forward
-prime satchel charge
-carry satchel
-wait 1s
-bunker
-wait 1s

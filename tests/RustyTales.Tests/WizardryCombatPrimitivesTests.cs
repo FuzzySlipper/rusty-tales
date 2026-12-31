@@ -313,7 +313,7 @@ public sealed class WizardryCombatPrimitivesTests
         Assert.True(tiredHit.Target < freshHit.Target, $"Exhausted attacker should have lower roll-under hit target ({tiredHit.Target} vs {freshHit.Target}).");
 
         // 2. Character.ToCreature() automatically feeds pack weight into pack_weight / carried_weight!
-        Character packedHero = new() { Name = "Packed", Modules = [], Race = null, Creation = fighter };
+        Character packedHero = new() { Name = "Packed", Modules = [], Race = null };
         packedHero.Levels.Add(new LevelTaken(fighter, 20m, []));
         packedHero.Attributes["str"] = 10;
         packedHero.Attributes["dex"] = 12;
@@ -356,7 +356,6 @@ public sealed class WizardryCombatPrimitivesTests
             Name = name,
             Modules = [],
             Race = null,
-            Creation = cls,
         };
         ch.Levels.Add(new LevelTaken(cls, creature.Track("hit_points").Max ?? 30m, []));
         foreach ((string k, decimal v) in creature.Values)

@@ -1,10 +1,10 @@
-$ tales character new --module modules/classic --class magic_user --race human --name Mira --attributes str=9,dex=14,con=12,int=16,wis=10,cha=10 --spells bless --out mira.json
+$ tales character make --module modules/classic --class magic_user --race human --name Mira --attributes str=9,dex=14,con=12,int=16,wis=10,cha=10 --spells bless --out mira.json
 error[character.spell] classic modules/classic/spells/bless.json $.lists
   Bless isn't on the spell list of any of Mira's classes.
 1 error.
 [exit 1]
 
-$ tales character new --module modules/classic --class magic_user --race human --name Mira --attributes str=9,dex=14,con=12,int=16,wis=10,cha=10 --spells sleep,magic_missile --out mira.json
+$ tales character make --module modules/classic --class magic_user --race human --name Mira --attributes str=9,dex=14,con=12,int=16,wis=10,cha=10 --spells sleep,magic_missile --out mira.json
 Mira: Human Magic user 1 (0 xp, Magic user 0 of 2400)
   hit points 2/2
   1st level spells 1/1
@@ -12,12 +12,12 @@ Mira: Human Magic user 1 (0 xp, Magic user 0 of 2400)
   spells: Sleep, Magic missile
   memorised: Sleep (known spells in order; all left)
   spells per day by spell level: 1
-  str            9      Strength
-  dex            14     Dexterity
-  con            12     Constitution
-  int            16     Intelligence
-  wis            10     Wisdom
   cha            10     Charisma
+  con            12     Constitution
+  dex            14     Dexterity
+  int            16     Intelligence
+  str            9      Strength
+  wis            10     Wisdom
   ac             10     Armour class (lower is better)
   con_hp         0      Constitution hit point bonus per die
   dex_ac         0      Dexterity armour class adjustment
@@ -108,12 +108,12 @@ Mira: Human Magic user 1 (0 xp, Magic user 0 of 2400)
   spells: Sleep, Magic missile
   memorised: Magic missile (chosen; all left)
   spells per day by spell level: 1
-  str            9      Strength
-  dex            14     Dexterity
-  con            12     Constitution
-  int            16     Intelligence
-  wis            10     Wisdom
   cha            10     Charisma
+  con            12     Constitution
+  dex            14     Dexterity
+  int            16     Intelligence
+  str            9      Strength
+  wis            10     Wisdom
   ac             10     Armour class (lower is better)
   con_hp         0      Constitution hit point bonus per die
   dex_ac         0      Dexterity armour class adjustment
@@ -186,12 +186,12 @@ Mira: Human Magic user 3 (5001 xp, Magic user 5001 of 10250)
   spells: Sleep, Magic missile
   memorised: Magic missile (chosen; all left)
   spells per day by spell level: 2 / 1
-  str            9      Strength
-  dex            14     Dexterity
-  con            12     Constitution
-  int            16     Intelligence
-  wis            10     Wisdom
   cha            10     Charisma
+  con            12     Constitution
+  dex            14     Dexterity
+  int            16     Intelligence
+  str            9      Strength
+  wis            10     Wisdom
   ac             10     Armour class (lower is better)
   con_hp         0      Constitution hit point bonus per die
   dex_ac         0      Dexterity armour class adjustment
@@ -216,12 +216,12 @@ Mira: Human Magic user 3 (5001 xp, Magic user 5001 of 10250)
   spells: Sleep, Magic missile
   memorised: Magic missile x2 (chosen; all left)
   spells per day by spell level: 2 / 1
-  str            9      Strength
-  dex            14     Dexterity
-  con            12     Constitution
-  int            16     Intelligence
-  wis            10     Wisdom
   cha            10     Charisma
+  con            12     Constitution
+  dex            14     Dexterity
+  int            16     Intelligence
+  str            9      Strength
+  wis            10     Wisdom
   ac             10     Armour class (lower is better)
   con_hp         0      Constitution hit point bonus per die
   dex_ac         0      Dexterity armour class adjustment

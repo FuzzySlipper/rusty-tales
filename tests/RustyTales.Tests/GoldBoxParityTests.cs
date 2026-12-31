@@ -66,14 +66,6 @@ public sealed class GoldBoxParityTests
           },
           { "type": "track", "id": "hit_points", "name": "Hit points", "from_levels": true, "min": 0 },
           { "type": "derived", "id": "ac", "name": "Armour class", "value": "10", "show_on_sheet": true },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["str"],
-            "attribute_roll": "3d6",
-            "default": true
-          },
           { "type": "race", "id": "human", "name": "Human" }
         ]
         """);
@@ -181,7 +173,7 @@ public sealed class GoldBoxParityTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 10, "max": 20 } } },
             "stats": { "str": 16 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
             "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 } }
           },
           {
@@ -191,7 +183,7 @@ public sealed class GoldBoxParityTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
             "stats": { "str": 14 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
             "belongings": {
               "balances": { "cp": 0, "sp": 0, "gp": 50, "pp": 0 },
               "pack": [{ "item": "rules:relic", "state": { "identified": false } }, "rules:token"]
@@ -428,7 +420,7 @@ public sealed class GoldBoxParityTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 10, "max": 20 } } },
             "stats": { "str": 16 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
             "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 1 } }
           },
           {
@@ -438,7 +430,7 @@ public sealed class GoldBoxParityTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
             "stats": { "str": 14 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
             "belongings": { "balances": { "cp": 0, "sp": 0, "gp": 0, "pp": 0 } }
           }
         ]
@@ -585,7 +577,7 @@ public sealed class GoldBoxParityTests
               "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
             },
             "stats": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
             "belongings": { "balances": { "gold": 50 }, "pack": ["classic:dagger"] }
           }
         ]

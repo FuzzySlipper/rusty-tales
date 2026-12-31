@@ -821,10 +821,10 @@ public sealed class ScriptErgonomicsTests
         RuleSet rules = set.Rules!;
         Definition campaign = rules.Find(DefinitionTypes.Campaign, campaignId, out _)!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Hero", "ergo-rules:delver", null, Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new CharacterBuildSpec("Hero", Classes: ["ergo-rules:delver"], Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 7, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -881,7 +881,6 @@ public sealed class ScriptErgonomicsTests
               { "type": "item", "id": "soul_charm", "name": "Soul Charm", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1, "tags": ["soulbound"] },
               { "type": "condition", "id": "poisoned", "name": "Poisoned", "tags": ["ailment"] },
               { "type": "condition", "id": "blessed_oath", "name": "Blessed Oath", "tags": ["permanent"] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [{ "action": "strike" }], "levels": [{ "xp": 0, "hp": "10" }] },
               {
                 "type": "action",

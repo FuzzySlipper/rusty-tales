@@ -44,7 +44,6 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "scout", "name": "Scout", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "food", "name": "Food", "kind": "consumable", "cost": 1, "currency": "coin", "weight": 1 },
               { "type": "item", "id": "torch", "name": "Torch", "kind": "tool", "cost": 2, "currency": "coin", "weight": 1, "charges": 3, "use": { "operations": [{ "op": "journal_entry", "text": "Torch flares." }] } }
@@ -88,7 +87,7 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "erg-rules:std", "levels": [{ "class": "erg-rules:scout", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "erg-rules:scout", "gain": 20 }], "experience": 0 },
                 "belongings": {
                   "balances": { "coin": 50 },
                   "pack": [
@@ -182,7 +181,6 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "40" }] },
               { "type": "item", "id": "sword", "name": "Iron Sword", "kind": "weapon", "tags": ["weapon"], "cost": 10, "currency": "coin", "weight": 2 },
               { "type": "character", "id": "goblin", "name": "Goblin", "vitals": { "tracks": { "hp": "50" } }, "combat": { "xp": 10 } },
@@ -293,7 +291,7 @@ public sealed class CliErgonomicsAndSpriteCombatFeelTests
                 "name": "Delver",
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "sf-rules:std", "levels": [{ "class": "sf-rules:delver", "gain": 40 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "sf-rules:delver", "gain": 40 }], "experience": 0 },
                 "belongings": { "equipment": ["sf-rules:sword"] }
               },
               {

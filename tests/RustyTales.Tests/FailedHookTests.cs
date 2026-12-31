@@ -109,7 +109,6 @@ public sealed class FailedHookTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "advancement", "id": "standard", "name": "Advancement", "kind": "experience", "experience": "class" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "50" }, { "xp": 100, "hp": "1d10" } ] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "item", "id": "tonic", "name": "Tonic", "kind": "potion", "cost": 5, "currency": "gp", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hp", "amount": "1d6" } ] } },
               { "type": "action", "id": "hit", "name": "Hit", "cost": { "act": 1 }, "target": "enemy", "always": [ { "op": "damage", "amount": "10" } ] },
               { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 5, "actions": [ { "action": "hit" } ] } },
@@ -137,7 +136,7 @@ public sealed class FailedHookTests
                 "type": "character", "id": "hero", "name": "Hero",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 50 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rules:standard", "levels": [ { "class": "rules:fighter", "gain": 50 } ], "experience": 150 },
+                "progression": { "levels": [ { "class": "rules:fighter", "gain": 50 } ], "experience": 150 },
                 "belongings": { "balances": { "gp": 10 }, "pack": ["rules:tonic"] },
                 "combat": { "control": "automatic" }
               },

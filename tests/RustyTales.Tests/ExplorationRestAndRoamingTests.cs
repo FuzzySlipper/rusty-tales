@@ -484,14 +484,6 @@ public sealed class ExplorationRestAndRoamingTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "smite" }, { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "scout": { "gp": "50" } }
               }
             ]
             """);
@@ -593,7 +585,6 @@ public sealed class ExplorationRestAndRoamingTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "wld-rules:standard",
                   "levels": [ { "class": "wld-rules:scout", "gain": 50 } ],
                   "experience": 0
                 },
@@ -608,7 +599,6 @@ public sealed class ExplorationRestAndRoamingTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "wld-rules:standard",
                   "levels": [ { "class": "wld-rules:scout", "gain": 50 } ],
                   "experience": 0
                 },
@@ -794,8 +784,7 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [ { "xp": 0, "hp": "50" } ] },
               { "type": "item", "id": "ration", "name": "Ration", "kind": "misc", "weight": 1, "cost": 5, "currency": "gp" },
-              { "type": "resting", "id": "ten_min", "unit": "minutes", "unit_minutes": 10, "advance_roaming": false, "restore": [ { "track": "hp", "amount": "5" } ] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "50" } } }
+              { "type": "resting", "id": "ten_min", "unit": "minutes", "unit_minutes": 10, "advance_roaming": false, "restore": [ { "track": "hp", "amount": "5" } ] }
             ]
             """);
 
@@ -832,7 +821,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "race": "rm-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rm-rules:standard", "levels": [ { "class": "rm-rules:scout", "gain": 50 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "rm-rules:scout", "gain": 50 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 50 } },
                 "combat": { "control": "manual" }
               },
@@ -901,8 +890,7 @@ public sealed class ExplorationRestAndRoamingTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [ { "xp": 0, "hp": "50" } ] },
-              { "type": "resting", "id": "ten_min", "unit": "minutes", "unit_minutes": 10, "restore": [] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "50" } } }
+              { "type": "resting", "id": "ten_min", "unit": "minutes", "unit_minutes": 10, "restore": [] }
             ]
             """);
 
@@ -937,7 +925,6 @@ public sealed class ExplorationRestAndRoamingTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "cal-rules:standard",
                   "levels": [ { "class": "cal-rules:scout", "gain": 50 } ],
                   "experience": 0
                 },
@@ -999,8 +986,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "50" } } }
+              }
             ]
             """);
 
@@ -1046,7 +1032,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "race": "fb-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "fb-rules:standard", "levels": [ { "class": "fb-rules:scout", "gain": 50 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "fb-rules:scout", "gain": 50 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 50 } },
                 "combat": { "control": "manual" }
               },
@@ -1132,8 +1118,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "strike" }, { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1168,7 +1153,7 @@ public sealed class ExplorationRestAndRoamingTests
                   "conditions": ["up-rules:chilled"]
                 },
                 "stats": { "str": 10 },
-                "progression": { "creation": "up-rules:standard", "levels": [ { "class": "up-rules:scout", "gain": 50 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "up-rules:scout", "gain": 50 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 10 }, "equipment": ["up-rules:charger_ring"] },
                 "combat": { "control": "manual" }
               },
@@ -1259,8 +1244,7 @@ public sealed class ExplorationRestAndRoamingTests
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "smite" }, { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "scout": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1287,7 +1271,6 @@ public sealed class ExplorationRestAndRoamingTests
                 },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "up2-rules:standard",
                   "levels": [ { "class": "up2-rules:scout", "gain": 50 } ],
                   "experience": 0
                 },

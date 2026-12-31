@@ -151,12 +151,6 @@ public sealed class FirstPersonTests
             GameSession session = new(library);
             session.Refresh();
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = session.Campaigns[0].Bundle, seed = "3" })).RootElement);
-            for (int attempt = 0; attempt < 50 && session.Party.Count == 0; attempt++)
-            {
-                session.Roll(engine, "Ada", "classic:human", "classic:fighter");
-            }
-
-            session.Begin(engine);
             using SceneView view = new(engine, library);
 
             // The start cell, then the cell with a backdrop, then the second area.

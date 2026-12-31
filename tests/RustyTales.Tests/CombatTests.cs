@@ -30,10 +30,10 @@ public sealed class CombatTests
     public void ClassicCastersSpendSpellSlots()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Rules.ClassicPath, "ada.json", new CreationRequest("Ada", "fighter", "human", Attributes: Scores(("str", 16), ("dex", 13), ("con", 15), ("int", 10), ("wis", 9), ("cha", 11))), "long_sword", "chain_mail", "shield");
+        WriteCharacter(scratch, Rules.ClassicPath, "ada.json", new CharacterBuildSpec("Ada", Race: "human", Classes: ["fighter"], Attributes: Scores(("str", 16), ("dex", 13), ("con", 15), ("int", 10), ("wis", 9), ("cha", 11))), "long_sword", "chain_mail", "shield");
         Golden.Verify("classic-spells.txt", CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", Rules.ClassicPath, "--class", "magic_user", "--race", "human", "--name", "Mira", "--attributes", "str=9,dex=14,con=12,int=16,wis=10,cha=10", "--spells", "bless", "--out", "mira.json"],
-            ["character", "new", "--module", Rules.ClassicPath, "--class", "magic_user", "--race", "human", "--name", "Mira", "--attributes", "str=9,dex=14,con=12,int=16,wis=10,cha=10", "--spells", "sleep,magic_missile", "--out", "mira.json"],
+            ["character", "make", "--module", Rules.ClassicPath, "--class", "magic_user", "--race", "human", "--name", "Mira", "--attributes", "str=9,dex=14,con=12,int=16,wis=10,cha=10", "--spells", "bless", "--out", "mira.json"],
+            ["character", "make", "--module", Rules.ClassicPath, "--class", "magic_user", "--race", "human", "--name", "Mira", "--attributes", "str=9,dex=14,con=12,int=16,wis=10,cha=10", "--spells", "sleep,magic_missile", "--out", "mira.json"],
             // Mira memorises the first spell she knows in her one slot: sleep takes 2d4 rats of 4 hit dice or fewer.
             ["sim", "combat", "--module", Rules.ClassicPath, "--party", "ada.json,mira.json", "--encounter", "rat_pack", "--seed", "3"],
             // Skeletons are undead, so sleep has no one to take, and magic missile isn't memorised.
@@ -54,7 +54,7 @@ public sealed class CombatTests
         ModuleSet set = ModuleLoader.Load(Fixture("ascend"), []);
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
-        Character ilse = WithDice(dice => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Ilse", "adept", "folk", Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]), dice, problems))!;
+        Character ilse = WithDice(dice => CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Ilse", Race: "folk", Classes: ["adept"], Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]), dice, problems))!;
         WithDice(dice => CharacterRules.AddExperience(rules, ilse, 3000, dice, problems, null, ["great_fortitude"]));
         Assert.True(CharacterRules.SetSpells(rules, ilse, ["flare"], problems));
         Assert.Empty(problems);
@@ -78,9 +78,9 @@ public sealed class CombatTests
     public void ClassicPartyFightsAnEncounter()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Rules.ClassicPath, "ada.json", new CreationRequest("Ada", "fighter", "human", Attributes: Scores(("str", 16), ("dex", 13), ("con", 15), ("int", 10), ("wis", 9), ("cha", 11))), "long_sword", "chain_mail", "shield");
-        WriteCharacter(scratch, Rules.ClassicPath, "brom.json", new CreationRequest("Brom", "cleric", "dwarf", Attributes: Scores(("str", 13), ("dex", 10), ("con", 14), ("int", 9), ("wis", 15), ("cha", 10))), "heavy_mace", "chain_mail");
-        WriteCharacter(scratch, Rules.ClassicPath, "robin.json", new CreationRequest("Robin", "fighter", "human", Attributes: Scores(("str", 12), ("dex", 17), ("con", 13), ("int", 10), ("wis", 9), ("cha", 11))), "short_bow", "leather_armour");
+        WriteCharacter(scratch, Rules.ClassicPath, "ada.json", new CharacterBuildSpec("Ada", Race: "human", Classes: ["fighter"], Attributes: Scores(("str", 16), ("dex", 13), ("con", 15), ("int", 10), ("wis", 9), ("cha", 11))), "long_sword", "chain_mail", "shield");
+        WriteCharacter(scratch, Rules.ClassicPath, "brom.json", new CharacterBuildSpec("Brom", Race: "dwarf", Classes: ["cleric"], Attributes: Scores(("str", 13), ("dex", 10), ("con", 15), ("int", 9), ("wis", 15), ("cha", 9))), "heavy_mace", "chain_mail");
+        WriteCharacter(scratch, Rules.ClassicPath, "robin.json", new CharacterBuildSpec("Robin", Race: "human", Classes: ["fighter"], Attributes: Scores(("str", 12), ("dex", 17), ("con", 13), ("int", 10), ("wis", 9), ("cha", 11))), "short_bow", "leather_armour");
 
         Golden.Verify("classic-combat.txt", CliTranscript.Run(scratch.Root,
             ["sim", "combat", "--module", Rules.ClassicPath, "--party", "ada.json,brom.json", "--encounter", "crypt_guard", "--seed", "3"],
@@ -96,9 +96,9 @@ public sealed class CombatTests
     public void AscendingArmourClassFightUsesCriticalsAndTwoBudgets()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Fixture("ascend"), "kara.json", new CreationRequest("Kara", "warrior", "folk", Attributes: Scores(("might", 16), ("grace", 12), ("grit", 14), ("wit", 10)), Features: ["iron_will", "press_the_advantage"]), "longsword");
-        WriteCharacter(scratch, Fixture("ascend"), "ilse.json", new CreationRequest("Ilse", "adept", "folk", Attributes: Scores(("might", 9), ("grace", 12), ("grit", 12), ("wit", 16)), Features: ["lightning_reflexes"]));
-        WriteCharacter(scratch, Fixture("ascend"), "mender.json", new CreationRequest("Ilse", "adept", "folk", Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]), "chain_shirt");
+        WriteCharacter(scratch, Fixture("ascend"), "kara.json", new CharacterBuildSpec("Kara", Race: "folk", Classes: ["warrior"], Attributes: Scores(("might", 16), ("grace", 12), ("grit", 14), ("wit", 10)), Features: ["iron_will", "press_the_advantage"]), "longsword");
+        WriteCharacter(scratch, Fixture("ascend"), "ilse.json", new CharacterBuildSpec("Ilse", Race: "folk", Classes: ["adept"], Attributes: Scores(("might", 9), ("grace", 12), ("grit", 12), ("wit", 16)), Features: ["lightning_reflexes"]));
+        WriteCharacter(scratch, Fixture("ascend"), "mender.json", new CharacterBuildSpec("Ilse", Race: "folk", Classes: ["adept"], Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]), "chain_shirt");
 
         // Ilse has no weapon, so she hexes: the brute saves against her difficulty class.
         Golden.Verify("ascend-combat.txt", CliTranscript.Run(scratch.Root,
@@ -117,7 +117,7 @@ public sealed class CombatTests
     {
         ModuleSet set = ModuleLoader.Load(Fixture("ascend"), []);
         List<ModuleDiagnostic> problems = [];
-        Character character = WithDice(dice => CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest("Kara", "warrior", "folk", Attributes: Scores(("might", 16), ("grace", 12), ("grit", 14), ("wit", 12)), Features: ["second_wind", "improved_initiative"]), dice, problems))!;
+        Character character = WithDice(dice => CharacterMaker.Build(set.Rules!, Character.StampsOf(set), new CharacterBuildSpec("Kara", Race: "folk", Classes: ["warrior"], Attributes: Scores(("might", 16), ("grace", 12), ("grit", 14), ("wit", 12)), Features: ["second_wind", "improved_initiative"]), dice, problems))!;
         WithDice(dice => CharacterRules.AddExperience(set.Rules!, character, 3000, dice, problems, "adept", ["great_fortitude"]));
         Assert.Empty(problems);
 
@@ -135,10 +135,12 @@ public sealed class CombatTests
     public void DegreesFightUsesThreeActionsAndFourDegrees()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Fixture("degrees"), "tor.json", new CreationRequest("Tor", "vanguard", "hillfolk",
-            Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"], Boosts: ["brawn", "insight", "stamina", "brawn", "brawn", "stamina", "finesse", "insight"]), "longblade", "buckler");
-        WriteCharacter(scratch, Fixture("degrees"), "wren.json", new CreationRequest("Wren", "mystic", "sylvan",
-            Features: ["duskwood", "scribe", "sylvan_step", "spark"], Boosts: ["insight", "insight", "finesse", "intellect", "finesse", "stamina", "brawn"]), "staff");
+        WriteCharacter(scratch, Fixture("degrees"), "tor.json", new CharacterBuildSpec("Tor", Race: "hillfolk", Classes: ["vanguard"],
+            Attributes: Scores(("brawn", 16), ("finesse", 12), ("stamina", 16), ("intellect", 10), ("insight", 16), ("presence", 8)),
+            Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"]), "longblade", "buckler");
+        WriteCharacter(scratch, Fixture("degrees"), "wren.json", new CharacterBuildSpec("Wren", Race: "sylvan", Classes: ["mystic"],
+            Attributes: Scores(("brawn", 12), ("finesse", 16), ("stamina", 10), ("intellect", 14), ("insight", 16), ("presence", 10)),
+            Features: ["duskwood", "scribe", "sylvan_step", "spark"]), "staff");
 
         // Natural 20s and 1s shift a degree; spark is a basic save the target rolls against Wren's spell DC.
         // In the second, Wren's scored soothe outranks her attacks once she is hurt enough.
@@ -151,11 +153,12 @@ public sealed class CombatTests
     public void WhatACreatureHasEquippedDecidesWhatWorks()
     {
         using TempModules scratch = new();
-        CreationRequest tor = new("Tor", "vanguard", "hillfolk",
-            Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"], Boosts: ["brawn", "insight", "stamina", "brawn", "brawn", "stamina", "finesse", "insight"]);
+        CharacterBuildSpec tor = new("Tor", Race: "hillfolk", Classes: ["vanguard"],
+            Attributes: Scores(("brawn", 16), ("finesse", 12), ("stamina", 14), ("intellect", 10), ("insight", 14), ("presence", 8)),
+            Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"]);
         WriteCharacter(scratch, Fixture("degrees"), "shielded.json", tor, "longblade", "buckler");
         WriteCharacter(scratch, Fixture("degrees"), "bare.json", tor, "longblade");
-        CreationRequest ilse = new("Ilse", "adept", "folk", Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]);
+        CharacterBuildSpec ilse = new("Ilse", Race: "folk", Classes: ["adept"], Attributes: Scores(("might", 9), ("grace", 12), ("grit", 16), ("wit", 16)), Features: ["lightning_reflexes"]);
         WriteCharacter(scratch, Fixture("ascend"), "light.json", ilse, "chain_shirt");
         WriteCharacter(scratch, Fixture("ascend"), "heavy.json", ilse, "banded_mail");
 
@@ -181,11 +184,11 @@ public sealed class CombatTests
         // No races or classes: skills by the pyramid (a priority names the top ten), three stunts, stress from Physique and Will.
         // Minor NPCs fall to any hit their stress can't hold; the ghoul takes consequences first.
         Golden.Verify("fate-conflict.txt", CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", fate, "--name", "Ruth", "--priority", "fight,athletics,physique,notice,will,shoot,empathy,lore,provoke,stealth",
+            ["character", "make", "--module", fate, "--name", "Ruth", "--attributes", "fight=4,athletics=3,physique=3,notice=2,will=2,shoot=2,empathy=1,lore=1,provoke=1,stealth=1",
                 "--feature", "heavy_hitter,tough_as_nails,quick_feet", "--out", "ruth.json"],
-            ["character", "new", "--module", fate, "--name", "Ethan", "--priority", "shoot,notice,athletics,burglary,will,provoke,fight,crafts,stealth,deceive",
+            ["character", "make", "--module", fate, "--name", "Ethan", "--attributes", "shoot=4,notice=3,athletics=3,burglary=2,will=2,provoke=2,fight=1,crafts=1,stealth=1,deceive=1",
                 "--feature", "deadeye,iron_will,cutting_words", "--out", "ethan.json"],
-            ["character", "new", "--module", fate, "--name", "Nobody", "--class", "fighter"],
+            ["character", "make", "--module", fate, "--name", "Nobody", "--class", "fighter"],
             ["sim", "combat", "--module", fate, "--party", "ruth.json,ethan.json", "--encounter", "cult_cell", "--seed", "1"],
             ["sim", "combat", "--module", fate, "--party", "ruth.json,ethan.json", "--encounter", "ghoul", "--seed", "2"]));
     }
@@ -198,8 +201,8 @@ public sealed class CombatTests
 
         // Characteristics are rolled (SIZ and INT at 2D6+6), a profession gives the skills, and gear brings armour and its penalties.
         string transcript = CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", d100, "--name", "Aldric", "--feature", "soldier", "--seed", "4", "--out", "aldric.json"],
-            ["character", "new", "--module", d100, "--name", "Mira", "--feature", "hunter", "--seed", "9", "--out", "mira.json"]);
+            ["character", "make", "--module", d100, "--name", "Aldric", "--attributes", "str=12,con=8,siz=14,int=14,pow=14,dex=9,cha=6", "--feature", "soldier", "--seed", "4", "--out", "aldric.json"],
+            ["character", "make", "--module", d100, "--name", "Mira", "--attributes", "str=13,con=13,siz=15,int=16,pow=11,dex=13,cha=12", "--feature", "hunter", "--seed", "9", "--out", "mira.json"]);
         Equip(scratch, "aldric.json", "universal-d100", "broadsword", "heater_shield", "ring_armour");
         Equip(scratch, "mira.json", "universal-d100", "self_bow", "dagger", "soft_leather");
 
@@ -216,8 +219,8 @@ public sealed class CombatTests
         using TempModules scratch = new();
         string scifi = Path.Combine(Rules.RepositoryRoot, "modules", "scifi-2d6");
         string transcript = CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", scifi, "--name", "Vance", "--lifepath", "prior_history", "--career", "marine", "--terms", "1", "--skill-table", "service,service,service", "--benefit", "cash", "--priority", "end,dex,str,int,edu,soc", "--seed", "3", "--out", "vance.json"],
-            ["character", "new", "--module", scifi, "--name", "Kira", "--lifepath", "prior_history", "--career", "mercenary", "--terms", "1", "--skill-table", "service,service,service", "--benefit", "cash", "--priority", "str,dex,end,int,edu,soc", "--seed", "5", "--out", "kira.json"]);
+            ["character", "make", "--module", scifi, "--name", "Vance", "--attributes", "str=7,dex=7,end=8,int=7,edu=5,soc=3", "--seed", "3", "--out", "vance.json"],
+            ["character", "make", "--module", scifi, "--name", "Kira", "--attributes", "str=12,dex=11,end=8,int=8,edu=7,soc=7", "--seed", "5", "--out", "kira.json"]);
         Equip(scratch, "vance.json", "scifi-2d6", "rifle", "mesh");
         Equip(scratch, "kira.json", "scifi-2d6", "cutlass", "jack");
 
@@ -232,16 +235,16 @@ public sealed class CombatTests
     {
         using TempModules scratch = new();
         string fifth = Path.Combine(Rules.RepositoryRoot, "modules", "fifth-srd");
-        string[] New(string file, string name, string cls, string race, string priority, string features, string? spells = null) =>
-            ["character", "new", "--module", fifth, "--class", cls, "--race", race, "--name", name, "--priority", priority, "--feature", features,
+        string[] New(string file, string name, string cls, string race, string attributes, string features, string? spells = null) =>
+            ["character", "make", "--module", fifth, "--class", cls, "--race", race, "--name", name, "--attributes", attributes, "--feature", features,
                 .. (spells is null ? Array.Empty<string>() : ["--spells", spells]), "--out", file];
 
         // Level 1: a background and origin feat, a fighting style; level 5 by experience with a subclass at 3 and an Ability Score Improvement at 4.
         string transcript = CliTranscript.Run(scratch.Root,
-            New("bram.json", "Bram", "fighter", "human", "str,con,dex,wis,cha,int", "soldier,savage_attacker,defense"),
-            New("pip.json", "Pip", "rogue", "halfling", "dex,con,wis,int,cha,str", "criminal,alert"),
-            New("hild.json", "Hild", "cleric", "dwarf", "wis,con,str,dex,cha,int", "acolyte,tough", "healing_word,cure_wounds,guiding_bolt,sacred_flame"),
-            New("ilsa.json", "Ilsa", "wizard", "elf", "int,dex,con,wis,cha,str", "sage,alert", "magic_missile,fire_bolt"));
+            New("bram.json", "Bram", "fighter", "human", "str=15,dex=13,con=14,int=8,wis=12,cha=10", "soldier,savage_attacker,defense"),
+            New("pip.json", "Pip", "rogue", "halfling", "str=8,dex=15,con=14,int=12,wis=13,cha=10", "criminal,alert"),
+            New("hild.json", "Hild", "cleric", "dwarf", "str=13,dex=12,con=14,int=8,wis=15,cha=10", "acolyte,tough", "healing_word,cure_wounds,guiding_bolt,sacred_flame"),
+            New("ilsa.json", "Ilsa", "wizard", "elf", "str=8,dex=14,con=13,int=15,wis=12,cha=10", "sage,alert", "magic_missile,fire_bolt"));
         Equip(scratch, "bram.json", "fifth-srd", "longsword", "chain_mail", "shield");
         Equip(scratch, "pip.json", "fifth-srd", "rapier", "shortbow", "leather");
         Equip(scratch, "hild.json", "fifth-srd", "mace", "scale_mail", "shield");
@@ -265,16 +268,16 @@ public sealed class CombatTests
     {
         using TempModules scratch = new();
         string three = Path.Combine(Rules.RepositoryRoot, "modules", "three-action");
-        string[] New(string file, string name, string cls, string race, string features, string boosts, string? spells = null) =>
-            ["character", "new", "--module", three, "--class", cls, "--race", race, "--name", name, "--feature", features, "--boosts", boosts,
+        string[] New(string file, string name, string cls, string race, string features, string attributes, string? spells = null) =>
+            ["character", "make", "--module", three, "--class", cls, "--race", race, "--name", name, "--feature", features, "--attributes", attributes,
                 .. (spells is null ? Array.Empty<string>() : ["--spells", spells]), "--out", file];
 
         // Boosts from ancestry, background, class and four free; a heritage, a background and the level 1 class choices.
         string transcript = CliTranscript.Run(scratch.Root,
-            New("bram.json", "Bram", "fighter", "human", "skilled_human,warrior,sudden_charge", "str,con,str,dex,str,str,con,dex,wis"),
-            New("pip.json", "Pip", "rogue", "halfling", "gutsy_halfling,criminal,thief,nimble_dodge", "con,dex,wis,dex,con,wis,int"),
-            New("hild.json", "Hild", "cleric", "dwarf", "rock_dwarf,acolyte,warpriest", "str,wis,con,wis,con,str,dex", "heal,heal_wounds,bless,divine_lance,shield"),
-            New("ilsa.json", "Ilsa", "wizard", "elf", "ancient_elf,scholar", "wis,int,dex,int,dex,con,wis", "force_barrage,ignition,shield"));
+            New("bram.json", "Bram", "fighter", "human", "skilled_human,warrior,sudden_charge", "str=18,dex=14,con=14,int=10,wis=12,cha=10"),
+            New("pip.json", "Pip", "rogue", "halfling", "gutsy_halfling,criminal,thief,nimble_dodge", "str=8,dex=18,con=14,int=12,wis=16,cha=10"),
+            New("hild.json", "Hild", "cleric", "dwarf", "rock_dwarf,acolyte,warpriest", "str=14,dex=12,con=16,int=10,wis=18,cha=8", "heal,heal_wounds,bless,divine_lance,shield"),
+            New("ilsa.json", "Ilsa", "wizard", "elf", "ancient_elf,scholar", "str=10,dex=16,con=10,int=18,wis=14,cha=10", "force_barrage,ignition,shield"));
         Equip(scratch, "bram.json", "three-action", "longsword", "chain_mail", "steel_shield");
         Equip(scratch, "pip.json", "three-action", "rapier", "shortbow", "studded_leather");
         Equip(scratch, "hild.json", "three-action", "mace", "scale_mail", "wooden_shield");
@@ -298,7 +301,7 @@ public sealed class CombatTests
     public void PoolsFightCountsSuccessesWithRerollsAndCancels()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Fixture("pools"), "mags.json", new CreationRequest("Mags", "bruiser", "human", Attributes: Scores(("power", 4), ("finesse", 3), ("resolve", 2))), "club");
+        WriteCharacter(scratch, Fixture("pools"), "mags.json", new CharacterBuildSpec("Mags", Race: "human", Classes: ["bruiser"], Attributes: Scores(("power", 4), ("finesse", 3), ("resolve", 2))), "club");
         // Bolt spends 2 of Mags's 4 willpower, a pool rather than slots, so Mags casts twice and then fights.
         string file = Path.Combine(scratch.Root, "mags.json");
         System.Text.Json.Nodes.JsonNode mags = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
@@ -314,7 +317,7 @@ public sealed class CombatTests
     public void PercentileFightRollsUnderAndParries()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Fixture("percentile"), "sten.json", new CreationRequest("Sten", "soldier", "human", Attributes: Scores(("body", 15), ("agility", 13), ("mind", 10))), "sword");
+        WriteCharacter(scratch, Fixture("percentile"), "sten.json", new CharacterBuildSpec("Sten", Race: "human", Classes: ["soldier"], Attributes: Scores(("body", 15), ("agility", 13), ("mind", 10))), "sword");
 
         Golden.Verify("percentile-combat.txt", CliTranscript.Run(scratch.Root,
             ["sim", "combat", "--module", Fixture("percentile"), "--party", "sten.json", "--encounter", "wolves", "--seed", "13"],
@@ -1143,7 +1146,7 @@ public sealed class CombatTests
     public void RepeatedNamesStayDistinctAcrossRuns()
     {
         using TempModules scratch = new();
-        WriteCharacter(scratch, Fixture("percentile"), "sten.json", new CreationRequest("Sten", "soldier", "human", Attributes: Scores(("body", 15), ("agility", 13), ("mind", 10))), "sword");
+        WriteCharacter(scratch, Fixture("percentile"), "sten.json", new CharacterBuildSpec("Sten", Race: "human", Classes: ["soldier"], Attributes: Scores(("body", 15), ("agility", 13), ("mind", 10))), "sword");
 
         string transcript = CliTranscript.Run(scratch.Root,
             ["sim", "combat", "--module", Fixture("percentile"), "--party", "sten.json,sten.json", "--encounter", "wolves", "--seed", "1", "--runs", "3"]);
@@ -1163,25 +1166,28 @@ public sealed class CombatTests
             ["str"] = 12, ["con"] = 12, ["siz"] = 12, ["int"] = 10, ["pow"] = 12, ["dex"] = 12, ["cha"] = 12,
         };
 
-        Character Make(IReadOnlyList<SkillAllocation> allocations)
+        Character Make(Dictionary<string, decimal> bonuses)
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = WithDice(dice => CharacterRules.Create(rules, Character.StampsOf(set),
-                new CreationRequest("Rook", null, null, Attributes: attributes, Creation: "staged",
-                    Features: ["staged_soldier"], SkillPoints: allocations), dice, problems))!;
+            Character character = WithDice(dice => CharacterMaker.Build(rules, Character.StampsOf(set),
+                new CharacterBuildSpec("Rook", Attributes: attributes, Features: ["staged_soldier"]), dice, problems))!;
             Assert.Empty(problems);
+            foreach ((string stat, decimal bonus) in bonuses)
+            {
+                character.StatBonuses[stat] = bonus;
+            }
+
             return character;
         }
 
-        Character strong = Make(
-        [
-            new("brawl", Profession: 120), new("sword", Profession: 100, Personal: 20),
-            new("shield", Profession: 30), new("bow", Personal: 80),
-        ]);
-        Character ordinary = Make(
-        [
-            new("brawl", Profession: 20), new("sword", Profession: 230), new("shield", Personal: 100),
-        ]);
+        Character strong = Make(new()
+        {
+            ["brawl"] = 120, ["sword"] = 120, ["shield"] = 30, ["bow"] = 80,
+        });
+        Character ordinary = Make(new()
+        {
+            ["brawl"] = 20, ["sword"] = 230, ["shield"] = 100,
+        });
         Definition combat = rules.Find(DefinitionTypes.Combat, "standard", out _)!;
         Definition encounter = rules.Find(DefinitionTypes.Encounter, "bandits", out _)!;
 
@@ -1396,11 +1402,11 @@ public sealed class CombatTests
         return result.Facts.Select(fact => fact.Describe()).ToList();
     }
 
-    private static void WriteCharacter(TempModules scratch, string module, string file, CreationRequest request, params string[] equipment)
+    private static void WriteCharacter(TempModules scratch, string module, string file, CharacterBuildSpec spec, params string[] equipment)
     {
         ModuleSet set = ModuleLoader.Load(module, []);
         List<ModuleDiagnostic> problems = [];
-        Character character = WithDice(dice => CharacterRules.Create(set.Rules!, Character.StampsOf(set), request, dice, problems))!;
+        Character character = WithDice(dice => CharacterMaker.Build(set.Rules!, Character.StampsOf(set), spec, dice, problems))!;
         Assert.Empty(problems);
         character.Equipment.AddRange(equipment.Select(id => set.Rules!.Find(DefinitionTypes.Item, id, out _)!));
         File.WriteAllText(Path.Combine(scratch.Root, file), CharacterFile.ToJson(character));

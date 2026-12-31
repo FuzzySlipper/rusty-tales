@@ -28,8 +28,8 @@ public static class CharacterDefinitions
             "vitals", "tracks", "pools", "conditions", "condition_values", "condition_expiry_days", "condition_expiry_steps", "condition_expiry_ms",
             "condition_expiry_game_ms", "condition_next_emit_ms", "condition_next_turn_ms", "dead"),
         .. In(
-            "progression", "creation", "lifepath", "career_terms", "levels", "class_experience", "left_classes", "experience", "stat_bonuses",
-            "keyed_modifiers", "skill_allocations", "skill_point_options", "skill_points_committed", "skill_marks", "skill_points", "ranked_skills",
+            "progression", "levels", "class_experience", "left_classes", "experience", "stat_bonuses",
+            "keyed_modifiers", "skill_marks", "skill_points", "ranked_skills",
             "promotions", "milestone_features", "uses_former_classes", "forfeits_experience"),
         .. In("belongings", "equipment", "pack", "balances"),
         new("faction", "id", "faction"),

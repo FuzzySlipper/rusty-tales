@@ -81,7 +81,6 @@ public sealed class ScriptDataStateAndExportsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               {
                 "type": "item",
                 "id": "torch",
@@ -140,10 +139,10 @@ public sealed class ScriptDataStateAndExportsTests
         RuleSet rules = set.Rules!;
         Definition campaign = rules.Find(DefinitionTypes.Campaign, $"{campId}:quest", out _)!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Hero", $"{rulesId}:fighter", $"{rulesId}:human", Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new CharacterBuildSpec("Hero", Race: $"{rulesId}:human", Classes: [$"{rulesId}:fighter"], Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 7, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -995,7 +994,7 @@ public sealed class ScriptDataStateAndExportsTests
 
         // Play executes the campaign against the .ts-stripped .rpak!
         string heroPath = Path.Combine(scratch.Root, "hero.json");
-        (int charCode, string charOut) = RunCli(scratch, BuiltIn, "character", "new", "--module", rulesPak, "--name", "Hero", "--class", "pack-rules:fighter", "--race", "pack-rules:human", "--seed", "5", "--out", heroPath);
+        (int charCode, string charOut) = RunCli(scratch, BuiltIn, "character", "make", "--module", rulesPak, "--name", "Hero", "--class", "pack-rules:fighter", "--race", "pack-rules:human", "--seed", "5", "--out", heroPath);
         Assert.True(charCode == TalesCli.Ok, charOut);
 
         string playScript = Path.Combine(scratch.Root, "zap.script");
@@ -1168,7 +1167,7 @@ public sealed class ScriptDataStateAndExportsTests
 
         // 5. CLI `--fail-on-refusal` exits non-zero on refused exported action and zero on read-only action.
         string heroPath = Path.Combine(scratch.Root, "hero.json");
-        (int charCode, string charOut) = RunCli(scratch, BuiltIn, "character", "new", "--module", Path.Combine(scratch.Root, "turn-rules"), "--name", "Hero", "--class", "turn-rules:fighter", "--race", "turn-rules:human", "--seed", "7", "--out", heroPath);
+        (int charCode, string charOut) = RunCli(scratch, BuiltIn, "character", "make", "--module", Path.Combine(scratch.Root, "turn-rules"), "--name", "Hero", "--class", "turn-rules:fighter", "--race", "turn-rules:human", "--seed", "7", "--out", heroPath);
         Assert.True(charCode == TalesCli.Ok, charOut);
 
         string refusedScript = Path.Combine(scratch.Root, "refused.script");

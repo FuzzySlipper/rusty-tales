@@ -553,13 +553,12 @@ public sealed class LampsAndBouncedLightTests
     private static string WriteCampaignModule(TempModules scratch, string id, string? script)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write($"{id}/hero.json", """
             {
               "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
               "stats": { "str": 14 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 }
             }
             """);
         string requires = $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}";

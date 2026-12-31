@@ -310,7 +310,6 @@ public sealed class ContinuousTownsfolkTests
     private static string WriteTownsfolkFixture(TempModules scratch, bool dualInteract = false, bool includeAnimatedSprite = false)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string art = scratch.Module("town-art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "tex.png"));
@@ -345,7 +344,7 @@ public sealed class ContinuousTownsfolkTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         string extraInteract = dualInteract ? """  "scene": "town:greet_villager", "event": "town:greet_villager",""" : """  "event": "town:greet_villager",""";

@@ -57,7 +57,6 @@ public sealed class BatchDFpsPresentationTests
             [
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "character",
@@ -184,7 +183,7 @@ public sealed class BatchDFpsPresentationTests
                 "name": "Lead",
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "{{rulesId}}:std", "levels": [{ "class": "{{rulesId}}:marine", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "{{rulesId}}:marine", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -357,7 +356,7 @@ public sealed class BatchDFpsPresentationTests
                         "name": "Lead",
                         "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                         "stats": { "str": 10 },
-                        "progression": { "creation": "shotmesh-rules:std", "levels": [{ "class": "shotmesh-rules:marine", "gain": 10 }], "experience": 0 }
+                        "progression": { "levels": [{ "class": "shotmesh-rules:marine", "gain": 10 }], "experience": 0 }
                       },
                       {
                         "type": "area",
@@ -653,7 +652,7 @@ public sealed class BatchDFpsPresentationTests
                     "name": "Wing",
                     "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                     "stats": { "str": 10 },
-                    "progression": { "creation": "swaplead-rules:std", "levels": [{ "class": "swaplead-rules:marine", "gain": 20 }], "experience": 0 }
+                    "progression": { "levels": [{ "class": "swaplead-rules:marine", "gain": 20 }], "experience": 0 }
                   },
                   {
                     "type": "character",

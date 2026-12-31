@@ -77,14 +77,10 @@ public sealed class ConsoleParityTests
 
         List<ModuleDiagnostic> problems = [];
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(1, "test");
-        Character ada = CharacterRules.Create(
+        Character ada = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest(
-                "Ada",
-                "fighter",
-                "human",
-                Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Ada", Race: "human", Classes: ["fighter"], Attributes: new Dictionary<string, decimal>
                 {
                     ["str"] = 14, ["dex"] = 12, ["con"] = 13, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
                 }),

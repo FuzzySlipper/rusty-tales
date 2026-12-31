@@ -23,9 +23,6 @@ public sealed class HotbarAndDragDropTests
     {
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
         modules.Write("rules/stimuli.json", """
             [
               { "type": "stimulus", "id": "fire", "name": "Fire" }
@@ -127,13 +124,13 @@ public sealed class HotbarAndDragDropTests
               { "type": "character", "id": "ada", "name": "Ada",
                 "vitals": { "tracks": { "hit_points": { "current": 8, "max": 12 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
                 "belongings": { "pack": ["rules:flint", "rules:tonic"] },
                 "spells": { "known": ["rules:mend"] } },
               { "type": "character", "id": "brom", "name": "Brom",
                 "vitals": { "tracks": { "hit_points": { "current": 6, "max": 12 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
             ]
             """);
         return campaign;
@@ -366,8 +363,7 @@ public sealed class HotbarAndDragDropTests
         modules.Write("rules/core.json", """
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
-              { "type": "track", "id": "hp", "name": "HP", "max": "10" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true }
+              { "type": "track", "id": "hp", "name": "HP", "max": "10" }
             ]
             """);
 
@@ -451,8 +447,7 @@ public sealed class HotbarAndDragDropTests
         modules.Write("rules/core.json", """
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 },
-              { "type": "track", "id": "hp", "name": "HP", "max": "10" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true }
+              { "type": "track", "id": "hp", "name": "HP", "max": "10" }
             ]
             """);
         modules.Module("art", "assets");

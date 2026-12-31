@@ -115,7 +115,6 @@ public sealed class ScriptProjectViewAndShopProofTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "short_sword", "name": "Short Sword", "kind": "weapon", "weight": 2, "cost": 25, "currency": "gold" },
               { "type": "item", "id": "trail_bread", "name": "Trail Bread", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold" },
               { "type": "item", "id": "iron_helm", "name": "Iron Helm", "kind": "armor", "weight": 2, "cost": 20, "currency": "gold" }{{extraRules}}
@@ -149,7 +148,6 @@ public sealed class ScriptProjectViewAndShopProofTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [{ "class": "{{rulesId}}:fighter", "gain": 10 }],
                   "experience": 0
                 },

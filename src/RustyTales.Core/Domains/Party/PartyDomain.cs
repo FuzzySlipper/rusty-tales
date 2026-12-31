@@ -249,7 +249,8 @@ public sealed class PartyDomain : ITalesDomain
             return (0, 0);
         }
 
-        return (party.GetProperty("min").GetInt32(), party.GetProperty("max").GetInt32());
+        int min = party.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : 0;
+        return (min, party.GetProperty("max").GetInt32());
     }
 
     /// <summary>Whether the campaign names one character for the player (<c>player</c>), who has no party.</summary>
@@ -265,6 +266,7 @@ public sealed class PartyDomain : ITalesDomain
     {
         domain.StateSection(Section);
         ScriptCharacters.Register(domain);
+        StableScripts.Register(domain);
         TemporaryCharacters.Register(domain);
         Placing.Register(domain);
         domain.TargetProvider(new Systemic.CharacterTargetProvider());
@@ -326,15 +328,14 @@ public sealed class PartyDomain : ITalesDomain
 
     private static readonly DefinitionType ManageRosterOp = new(
         "manage_roster",
-        "Mutates the campaign's active party and reserve roster: create a character via CharacterRules (with traits, bonus points, skill pools, starting kits, and hooks), import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits.",
+        "Mutates the campaign's active party and reserve roster: import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits. To create new characters in TypeScript, use `create_character` (with `join_party` or `wait_in_roster`).",
         [
-            new("action", new EnumKind(["create", "delete", "rename", "activate", "deactivate", "import_legacy"]), true, "Roster action to perform."),
+            new("action", new EnumKind(["delete", "rename", "activate", "deactivate", "import_legacy"]), true, "Roster action to perform."),
             new("member", new TextKind(), false, "The character's ID, for delete, rename, activate, or deactivate. delete takes any character, such as one made with create_character."),
-            new("name", new TextKind(), false, "New display name for rename (or fallback character name for create)."),
-            new("active", new BooleanKind(), false, "For create or import_legacy: when true, adds directly to the active party (within max_active); default false adds to the reserve roster."),
+            new("name", new TextKind(), false, "New display name for rename."),
+            new("active", new BooleanKind(), false, "For import_legacy: when true, adds directly to the active party (within max_active); default false adds to the reserve roster."),
             new("max_slots", new IntegerKind(), false, "Optional maximum total characters across active party + reserve roster (default 16)."),
             new("max_active", new IntegerKind(), false, "Optional maximum active party members (defaults to campaign.party.max or 6)."),
-            new("request_json", new TextKind(), false, "For create: JSON object describing CreationRequest ({ name, class?, race?, attributes?, traits?, bonus_allocations?, pool_allocations?, spell_picks?, portrait?, creation?, features? })."),
             new("format", new TextKind(), false, "For import_legacy: legacy format identifier passed to `character.import`."),
             new("data_base64", new TextKind(), false, "For import_legacy: base64-encoded raw bytes of the legacy character record."),
             new("source", new TextKind(), false, "For import_legacy: optional source label passed to `character.import`."),
@@ -433,49 +434,6 @@ public sealed class PartyDomain : ITalesDomain
 
         switch (action)
         {
-            case "create":
-            {
-                if (state.Party.Count + state.Roster.Count >= maxSlots)
-                {
-                    campaign.FactSink.Add(new RefusedFact($"Roster is full ({state.Party.Count + state.Roster.Count}/{maxSlots} slots)."));
-                    return;
-                }
-
-                if (addActive && state.Party.Count >= maxActive)
-                {
-                    campaign.FactSink.Add(new RefusedFact($"Active party is full ({state.Party.Count}/{maxActive} members)."));
-                    return;
-                }
-
-                string? reqJson = json.TryGetProperty("request_json", out JsonElement rjEl) && rjEl.ValueKind == JsonValueKind.String ? rjEl.GetString() : null;
-                CreationRequest? req = ParseCreationRequestJson(reqJson, nameToken, campaign.FactSink);
-                if (req is null)
-                {
-                    return;
-                }
-
-                IReadOnlyList<ModuleStamp> stamps = Character.StampsOf(campaign.Rules);
-                List<ModuleDiagnostic> problems = [];
-                Character? created = CharacterRules.Create(campaign.Rules, stamps, req, context.Dice, problems);
-                if (created is null || problems.Count > 0)
-                {
-                    campaign.FactSink.Add(new RefusedFact(string.Join("; ", problems.Select(p => p.Message))));
-                    return;
-                }
-
-                if (addActive)
-                {
-                    state.Party.Add(created);
-                    PackRules.Of(state.Campaign, state.Domains).Settle(state);
-                    Domains.Tactics.PartyFormation.Settle(campaign.Rules, state);
-                }
-                else
-                {
-                    state.Characters.Wait(created, Waiting.Tavern);
-                }
-
-                break;
-            }
             case "import_legacy":
             {
                 if (state.Party.Count + state.Roster.Count >= maxSlots)
@@ -703,91 +661,6 @@ public sealed class PartyDomain : ITalesDomain
 
     private static string NoSuchCharacter(CampaignState state, string? id) =>
         ScriptMembers.Unknown([.. state.Party, .. state.Roster], id ?? "", "party or roster character");
-
-    private static CreationRequest? ParseCreationRequestJson(string? requestJson, string? fallbackName, List<PlayFact> facts)
-    {
-        if (string.IsNullOrWhiteSpace(requestJson))
-        {
-            return new CreationRequest(fallbackName ?? "Unnamed", null, null);
-        }
-
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(requestJson!);
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                facts.Add(new RefusedFact("manage_roster create: request_json must be a JSON object."));
-                return null;
-            }
-
-            string name = root.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nEl.GetString())
-                ? nEl.GetString()!.Trim()
-                : (fallbackName ?? "Unnamed");
-            string? cls = root.TryGetProperty("class", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
-            string? race = root.TryGetProperty("race", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null;
-            string? creation = root.TryGetProperty("creation", out JsonElement crEl) && crEl.ValueKind == JsonValueKind.String ? crEl.GetString() : null;
-            string? portrait = root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
-
-            Dictionary<string, decimal>? attrs = CharacterRules.ReadDecMap(root, "attributes");
-            Dictionary<string, string>? traits = CharacterRules.ReadStringMap(root, "traits");
-            Dictionary<string, decimal>? bonus = CharacterRules.ReadDecMap(root, "bonus_allocations");
-            List<string>? features = ReadStringList(root, "features");
-            List<string>? spellPicks = ReadStringList(root, "spell_picks");
-            List<string>? equipmentPicks = ReadStringList(root, "equipment_picks") ?? ReadStringList(root, "equipment");
-
-            Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocs = null;
-            if (root.TryGetProperty("pool_allocations", out JsonElement paEl) && paEl.ValueKind == JsonValueKind.Object)
-            {
-                poolAllocs = new Dictionary<string, IReadOnlyDictionary<string, decimal>>(StringComparer.Ordinal);
-                foreach (JsonProperty poolProp in paEl.EnumerateObject())
-                {
-                    if (CharacterRules.ReadDecMap(paEl, poolProp.Name) is Dictionary<string, decimal> spends)
-                    {
-                        poolAllocs[poolProp.Name] = spends;
-                    }
-                }
-            }
-
-            return new CreationRequest(
-                name,
-                cls,
-                race,
-                Attributes: attrs,
-                Creation: creation,
-                Features: features,
-                Traits: traits,
-                BonusAllocations: bonus,
-                PoolAllocations: poolAllocs,
-                SpellPicks: spellPicks,
-                Portrait: portrait,
-                EquipmentPicks: equipmentPicks);
-        }
-        catch (JsonException ex)
-        {
-            facts.Add(new RefusedFact($"manage_roster create: request_json is invalid JSON: {ex.Message}"));
-            return null;
-        }
-    }
-
-    private static List<string>? ReadStringList(JsonElement root, string name)
-    {
-        if (!root.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        List<string> result = [];
-        foreach (JsonElement item in el.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-            {
-                result.Add(item.GetString()!.Trim());
-            }
-        }
-
-        return result;
-    }
 
     /// <summary>When the next party member's non-systemic timed condition runs out.</summary>
     private static ClockDeadline? NextExpiry(DomainContext context)

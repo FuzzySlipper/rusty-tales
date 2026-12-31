@@ -30,7 +30,6 @@ public sealed class RuntimeTileMutationTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 14 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "14" },
               { "type": "class", "id": "avatar", "name": "Avatar", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "40" }] },
               {
                 "type": "action",
@@ -109,7 +108,7 @@ public sealed class RuntimeTileMutationTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "tm-rules:std", "levels": [{ "class": "tm-rules:avatar", "gain": 40 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "tm-rules:avatar", "gain": 40 }], "experience": 0 }
               },
               {
                 "type": "event",

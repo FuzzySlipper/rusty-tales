@@ -38,7 +38,6 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "track", "id": "armor", "name": "Armor", "max": "100" },
               { "type": "currency", "id": "credits", "name": "Credits" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -79,7 +78,6 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
                 },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "auto-rules:standard",
                   "levels": [{ "class": "auto-rules:marine", "gain": 100 }],
                   "experience": 0
                 },
@@ -262,7 +260,6 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
               { "type": "item", "id": "fist", "name": "Fist", "kind": "weapon", "tags": ["fist"], "cost": 0, "currency": "credits", "weight": 0 },
               { "type": "item", "id": "pistol", "name": "Pistol", "kind": "weapon", "tags": ["pistol"], "cost": 5, "currency": "credits", "weight": 2 },
               { "type": "item", "id": "shotgun", "name": "Shotgun", "kind": "weapon", "tags": ["shotgun"], "cost": 10, "currency": "credits", "weight": 4 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -327,7 +324,6 @@ public sealed class FpsErgonomicsAndAutomapSelfTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "fps-rules:standard",
                   "levels": [{ "class": "fps-rules:marine", "gain": 100 }],
                   "experience": 0
                 },

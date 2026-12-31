@@ -27,20 +27,5 @@
     "experience": "character",
     "levels": [0, 50, 140, 280],
     "experience_to": "each"
-  },
-  {
-    "type": "character-creation",
-    "id": "standard",
-    "name": "Hero baseline",
-    "attributes": ["atk", "def", "mag", "spd"],
-    "method": "array",
-    "array": [10, 8, 8, 9],
-    "default": true,
-    "starting": {
-      "blade": { "coins": "60" },
-      "white_mage": { "coins": "60" },
-      "black_mage": { "coins": "60" },
-      "ranger": { "coins": "60" }
-    }
   }
 ]

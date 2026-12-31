@@ -52,17 +52,12 @@ internal sealed record GameAction(string Name, bool Local, bool Recorded, Func<T
         Own("reset-keybinds"),
         Own("helpers-config"),
         Own("workbench-url"),
-        Own("roll-scores"),
         Own("module-option"),
         Own("module-preview"),
         Own("module-install"),
         Own("module-updates"),
         Own("module-remove"),
         Own("module-cancel"),
-        Own("stable-save"),
-        Own("stable-export-party"),
-        Own("stable-remove"),
-        Own("stable-set-active"),
         Own("host"),
         Own("join"),
         Own("leave"),
@@ -73,21 +68,14 @@ internal sealed record GameAction(string Name, bool Local, bool Recorded, Func<T
         Shared("open", Host),
         Shared("campaign-new-game", Host),
         Shared("campaign-title", Host),
-        Shared("begin", Host),
         Shared("quit", Host),
         Shared("save", Host, recorded: true),
         Shared("load", Host, recorded: true),
-        Shared("stable-load-active", Host),
         Shared("debug-goto", Host, recorded: true),
         Shared("debug-event", Host, recorded: true),
+        Shared("claim-character", Playing),
         Shared("pass-lead", ask => ask.Leader || ask.Host ? null : "Only the leader can pass the lead.", recorded: true),
         Shared("decide", ask => ask.Leader ? null : "Only the leader can settle the vote early.", recorded: true),
-        Shared("roll", MakingCharacters),
-        Shared("stable-import", MakingCharacters),
-        Shared("stable-import-json", MakingCharacters),
-        Shared("drop", Owner),
-        Shared("equip", Owner),
-        Shared("skills", Owner),
         Shared("spells", Owner),
         Shared("memorise", Owner),
         Shared("reorder", ask => ask.Leader || ask.Host ? null : "Only the leader can reorder the party.", recorded: true),
@@ -118,8 +106,8 @@ internal sealed record GameAction(string Name, bool Local, bool Recorded, Func<T
 
     private static string? Owner(TableRequest ask) => ask.Host || ask.Owns(ask.Number("member") ?? -1) ? null : NotYours;
 
-    private static string? MakingCharacters(TableRequest ask) =>
-        ask.Session.Screen == Screen.Party ? null : "Characters are made before the adventure begins.";
+    private static string? Playing(TableRequest ask) =>
+        ask.Session.Screen is Screen.Play or Screen.Combat ? null : "Characters can be claimed once play has begun.";
 
     private static string? Fighter(TableRequest ask) => ask.Table.Stale(ask) ?? ask.Table.FighterRefusal(ask, ask.Text("actor"));
 

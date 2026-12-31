@@ -28,8 +28,8 @@ public sealed class TrainingTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(1, "training-class-change");
             DiceRoller dice = new(streamRandom, stream);
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(set.Rules!, Character.StampsOf(set),
-                new CreationRequest("Aldo", "fighter", "human", Attributes: new Dictionary<string, decimal>
+            Character character = CharacterMaker.Build(set.Rules!, Character.StampsOf(set),
+                new CharacterBuildSpec("Aldo", Race: "human", Classes: ["fighter"], Attributes: new Dictionary<string, decimal>
                 {
                     ["str"] = 16, ["dex"] = 12, ["con"] = 13, ["int"] = 17, ["wis"] = 10, ["cha"] = 10,
                 }), dice, problems)!;
@@ -162,7 +162,7 @@ public sealed class TrainingTests
         string campaign = Fixture(modules, true);
         modules.Write("train.script", "level 1\ntrain 1\ntrain 1\nstatus\nleave\n");
         Golden.Verify("fixture-training-play.txt", CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
             ["play", "--campaign", campaign, "--modules", ".", "--party", "a.json", "--seed", "1", "--script", "train.script"]));
     }
 

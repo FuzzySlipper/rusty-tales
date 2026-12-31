@@ -184,7 +184,6 @@ public sealed class ContinuousHazardsPickupsBlastTests
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -238,7 +237,6 @@ public sealed class ContinuousHazardsPickupsBlastTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "haz-rules:standard",
                   "levels": [{ "class": "haz-rules:marine", "gain": 100 }],
                   "experience": 0
                 },

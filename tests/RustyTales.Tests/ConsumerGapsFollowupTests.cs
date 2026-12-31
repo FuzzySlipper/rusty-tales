@@ -213,13 +213,11 @@ public sealed class ConsumerGapsFollowupTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
         Character hero = new()
         {
             Name = "Hero",
             Modules = [],
             Race = null,
-            Creation = creationDef,
         };
         hero.Levels.Add(new LevelTaken(heroClass, 30, []));
         hero.Attributes["str"] = 14;
@@ -247,7 +245,6 @@ public sealed class ConsumerGapsFollowupTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "30" },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0 }] },
               { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "defeated": "self.hp <= 0", "dead": "never", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round", "round_seconds": 6 },
               { "type": "resting", "id": "camp_hours", "unit": "hours", "restore": [{ "track": "hp", "amount": "5" }] },

@@ -48,10 +48,10 @@ public sealed class ExplorationStepTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("Kael", Classes: ["rules:mage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -143,10 +143,10 @@ public sealed class ExplorationStepTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("Kael", Classes: ["rules:mage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -282,10 +282,10 @@ public sealed class ExplorationStepTests
 
         // Verify runtime movement through one-way edge (passable east, blocked west) and toroidal wrap (north & west).
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("Kael", Classes: ["rules:mage"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.hero"),
             problems)!;
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 5);
@@ -363,10 +363,10 @@ public sealed class ExplorationStepTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character fighter = CharacterRules.Create(
+        Character fighter = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Alden", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 16, ["dex"] = 12, ["con"] = 14, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),
@@ -523,7 +523,7 @@ public sealed class ExplorationStepTests
         Definition toSpinner = rules.Find(DefinitionTypes.Event, "tp:to_spinner", out _)!;
 
         List<ModuleDiagnostic> problems = [];
-        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Vera", "rules:mage", null), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
+        Character mage = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Vera", Classes: ["rules:mage"]), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
         mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:lantern_light", out _)!);
         mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:recall", out _)!);
 
@@ -630,7 +630,7 @@ public sealed class ExplorationStepTests
         Definition campaign = rules.Find(DefinitionTypes.Campaign, "zone:zone", out _)!;
 
         List<ModuleDiagnostic> problems = [];
-        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Vera", "rules:mage", null), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
+        Character mage = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Vera", Classes: ["rules:mage"]), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
         CampaignState state = CampaignRunner.NewState(rules, campaign, [mage], 5);
         CampaignRunner runner = new(rules, state);
 
@@ -667,7 +667,6 @@ public sealed class ExplorationStepTests
               { "type": "class", "id": "mage", "name": "Mage",
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "actions": [{ "action": "strike", "damage": "2" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "character", "id": "slime", "name": "Slime",
                 "vitals": { "tracks": { "hp": "10" } },
                 "stats": { "mind": 5 },

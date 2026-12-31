@@ -112,7 +112,6 @@ public sealed class WorldStreamingTests
             session.Refresh();
             CampaignChoice worldChoice = Assert.Single(session.Campaigns, c => c.Id == "stream");
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = worldChoice.Bundle, seed = "7" })).RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
             CampaignState state = session.Runner!.State;
 
             using SceneView view = new(engine, library);
@@ -189,7 +188,6 @@ public sealed class WorldStreamingTests
             session.Refresh();
             CampaignChoice worldChoice = Assert.Single(session.Campaigns, c => c.Id == "stream");
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = worldChoice.Bundle, seed = "11" })).RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
 
             CampaignRunner runner = session.Runner!;
             Definition area = runner.State.Area;
@@ -371,7 +369,6 @@ public sealed class WorldStreamingTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "c", "name": "Standard", "attributes": ["hp_stat"], "method": "array", "array": [12] },
               { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative_mode": "elective", "actions": [] }
             ]
             """,
@@ -459,7 +456,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -517,7 +514,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -626,7 +623,7 @@ public sealed class WorldStreamingTests
             ["campaign.json"] = """
             [
               { "type": "event", "id": "greet", "kind": "text", "text": "Hail, Avatar." },
-              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "sr:c", "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "avatar", "name": "Avatar", "race": "sr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "levels": [{ "class": "sr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "world_campaign",
@@ -745,7 +742,7 @@ public sealed class WorldStreamingTests
             """,
             ["campaign.json"] = """
             [
-              { "type": "character", "id": "scout", "name": "Scout", "race": "tr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "creation": "tr:c", "levels": [{ "class": "tr:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "scout", "name": "Scout", "race": "tr:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "hp_stat": 12 }, "progression": { "levels": [{ "class": "tr:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "biomes_camp",

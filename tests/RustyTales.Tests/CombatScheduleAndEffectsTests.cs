@@ -339,14 +339,6 @@ public sealed class CombatScheduleAndEffectsTests
                   { "action": "stride" },
                   { "action": "wait" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "ranger": { "gp": "10" } }
               }
             ]
             """);
@@ -406,7 +398,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "la-rules:standard",
                   "levels": [ { "class": "la-rules:ranger", "gain": 40 } ],
                   "experience": 0
                 },
@@ -595,14 +586,6 @@ public sealed class CombatScheduleAndEffectsTests
                   { "action": "script_blast" },
                   { "action": "wait" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "mage": { "gp": "10" } }
               }
             ]
             """);
@@ -653,7 +636,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "race": "rs-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "barrier": { "current": 10, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rs-rules:standard", "levels": [ { "class": "rs-rules:mage", "gain": 50 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "rs-rules:mage", "gain": 50 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 10 } },
                 "combat": { "control": "manual" }
               },
@@ -831,14 +814,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "fighter": { "gp": "10" } }
               }
             ]
             """);
@@ -891,7 +866,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "tp-rules:standard",
                   "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -906,7 +880,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "tp-rules:standard",
                   "levels": [ { "class": "tp-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1052,8 +1025,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1084,7 +1056,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "sp-rules:standard",
                   "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1096,7 +1067,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "sp-rules:standard",
                   "levels": [ { "class": "sp-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1223,8 +1193,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "negated_bolt" }, { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1238,7 +1207,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "encounter", "id": "imm_fight", "name": "Imm Fight", "members": [ { "character": "neg-rules:immune", "count": 1 } ] },
               { "type": "event", "id": "start_imm", "kind": "combat", "encounter": "imm_fight", "combat": "neg-rules:standard" },
-              { "type": "character", "id": "hero", "name": "Hero", "race": "neg-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "neg-rules:standard", "levels": [ { "class": "neg-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "neg-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "levels": [ { "class": "neg-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "Neg Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1301,8 +1270,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "poke" }, { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1317,7 +1285,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "encounter", "id": "gob_fight", "name": "Gob Fight", "members": [ { "character": "sl-rules:goblin", "count": 1 } ] },
               { "type": "event", "id": "start_gob", "kind": "combat", "encounter": "gob_fight", "combat": "sl-rules:timeline" },
-              { "type": "character", "id": "hero", "name": "Hero", "race": "sl-rules:human", "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } }, "stats": { "str": 10 }, "progression": { "creation": "sl-rules:standard", "levels": [ { "class": "sl-rules:fighter", "gain": 60 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "sl-rules:human", "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } }, "stats": { "str": 10 }, "progression": { "levels": [ { "class": "sl-rules:fighter", "gain": 60 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "SL Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1417,8 +1385,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1432,7 +1399,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "encounter", "id": "rat_fight", "name": "Rat Fight", "members": [ { "character": "ds-rules:rat", "count": 1 } ] },
               { "type": "event", "id": "start_rat", "kind": "combat", "encounter": "rat_fight", "combat": "ds-rules:standard" },
-              { "type": "character", "id": "hero", "name": "Hero", "race": "ds-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "ds-rules:standard", "levels": [ { "class": "ds-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "ds-rules:spark_wand" } ] }, "combat": { "control": "manual" } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "ds-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "levels": [ { "class": "ds-rules:mage", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 }, "equipment": [ { "item": "ds-rules:spark_wand" } ] }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "DS Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1505,8 +1472,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "cast_drain_heal" }, { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1520,7 +1486,7 @@ public sealed class CombatScheduleAndEffectsTests
               { "type": "area", "id": "arena", "name": "Arena", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
               { "type": "encounter", "id": "imp_fight", "name": "Imp Fight", "members": [ { "character": "ord-rules:imp", "count": 1 } ] },
               { "type": "event", "id": "start_imp", "kind": "combat", "encounter": "imp_fight", "combat": "ord-rules:timeline" },
-              { "type": "character", "id": "hero", "name": "Hero", "race": "ord-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "creation": "ord-rules:standard", "levels": [ { "class": "ord-rules:fighter", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
+              { "type": "character", "id": "hero", "name": "Hero", "race": "ord-rules:human", "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } }, "stats": { "str": 10 }, "progression": { "levels": [ { "class": "ord-rules:fighter", "gain": 50 } ], "experience": 0 }, "belongings": { "balances": { "gp": 10 } }, "combat": { "control": "manual" } },
               { "type": "campaign", "id": "main", "name": "Ord Camp", "start": { "area": "arena", "entry": "start" }, "party": { "min": 1, "max": 4 }, "starting_party": ["hero"] }
             ]
             """);
@@ -1654,14 +1620,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "cast_late_clouds" }, { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "mage": { "gp": "10" } }
               }
             ]
             """);
@@ -1714,7 +1672,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "mono-rules:standard",
                   "levels": [ { "class": "mono-rules:mage", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1872,14 +1829,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "fighter": { "gp": "10" } }
               }
             ]
             """);
@@ -1930,7 +1879,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "lazy-rules:standard",
                   "levels": [ { "class": "lazy-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -2067,14 +2015,6 @@ public sealed class CombatScheduleAndEffectsTests
                   { "action": "group_wave" },
                   { "action": "wait" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "mage": { "gp": "10" } }
               }
             ]
             """);
@@ -2127,7 +2067,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "race": "sa-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 3, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "sa-rules:standard", "levels": [ { "class": "sa-rules:mage", "gain": 50 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "sa-rules:mage", "gain": 50 } ], "experience": 0 },
                 "belongings": {
                   "balances": { "gp": 10 },
                   "equipment": [ { "item": "sa-rules:bolt_wand" }, { "item": "sa-rules:kept_wand" } ]
@@ -2291,14 +2231,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "fighter": { "gp": "10" } }
               }
             ]
             """);
@@ -2332,7 +2264,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "ok-init-rules:standard",
                   "levels": [ { "class": "ok-init-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -2485,14 +2416,6 @@ public sealed class CombatScheduleAndEffectsTests
                   { "action": "cast_cloud" },
                   { "action": "wait" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str", "resist"],
-                "attribute_roll": "10",
-                "starting": { "soldier": { "gp": "50" } }
               }
             ]
             """);
@@ -2549,7 +2472,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
                 "stats": { "str": 14, "resist": 30 },
                 "progression": {
-                  "creation": "sched-rules:standard",
                   "levels": [ { "class": "sched-rules:soldier", "gain": 60 } ],
                   "experience": 0
                 },
@@ -2564,7 +2486,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
                 "stats": { "str": 10, "resist": 30 },
                 "progression": {
-                  "creation": "sched-rules:standard",
                   "levels": [ { "class": "sched-rules:soldier", "gain": 60 } ],
                   "experience": 0
                 },
@@ -2787,14 +2708,6 @@ public sealed class CombatScheduleAndEffectsTests
                   { "action": "dispel_wards" },
                   { "action": "wait" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str", "resist"],
-                "attribute_roll": "10",
-                "starting": { "mage": { "gp": "50" } }
               }
             ]
             """);
@@ -2854,7 +2767,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 } } },
                 "stats": { "str": 10, "resist": 20 },
                 "progression": {
-                  "creation": "res-rules:standard",
                   "levels": [ { "class": "res-rules:mage", "gain": 50 } ],
                   "experience": 0
                 },
@@ -2948,8 +2860,7 @@ public sealed class CombatScheduleAndEffectsTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "mage": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -2971,7 +2882,6 @@ public sealed class CombatScheduleAndEffectsTests
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 50 }, "mp": { "current": 0, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "r19-rules:standard",
                   "levels": [ { "class": "r19-rules:mage", "gain": 50 } ],
                   "experience": 0
                 },

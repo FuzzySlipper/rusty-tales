@@ -31,9 +31,6 @@ internal enum Screen
     /// <summary>A campaign module's own full-viewport title screen (New Game / Continue / Load / Options).</summary>
     CampaignTitle,
 
-    /// <summary>Roll and equip a party for the opened campaign.</summary>
-    Party,
-
     /// <summary>Play: the same text commands as <c>tales play</c> scripts.</summary>
     Play,
 
@@ -87,10 +84,7 @@ internal sealed class GameSession(ModuleLibrary library)
         return entry;
     }
 
-    private int _rolls;
-    private int _draftRolls;
-    private string? _draftCreationId;
-    private Dictionary<string, decimal>? _draftScores;
+    private bool _stableDirty;
     private int _shownCombatFacts;
     // Presentation cursor identity: a chained live fight starts a fresh fact
     // list even though the campaign command returns both fights together.
@@ -183,15 +177,46 @@ internal sealed class GameSession(ModuleLibrary library)
     /// </summary>
     public ulong Seed { get; private set; }
 
-    /// <summary>The party being made, before play starts.</summary>
-    public List<Character> Party { get; } = [];
-
-    /// <summary>The player's ruleset-bound character stable, shared across campaigns.</summary>
+    /// <summary>The player's ruleset-bound character stable, shared across opt-in modules via <see cref="CampaignRunner.StableStore"/>.</summary>
     public List<StableEntry> Stable { get; } = [];
 
-    private readonly Dictionary<Character, string> _stableLinks = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Persists any cross-module stable mutations made by scripts back to Engine persistence.</summary>
+    internal void FlushStable(IEngineContext engine)
+    {
+        if (!_stableDirty)
+        {
+            return;
+        }
 
-    public string? StableIdOf(Character character) => _stableLinks.TryGetValue(character, out string? id) ? id : null;
+        _stableDirty = false;
+        CharacterStable.Save(engine, this);
+    }
+
+    private sealed class SessionStableStore(GameSession session) : RustyTales.Kernel.Persistence.IStateStore
+    {
+        public byte[]? Load(string key) =>
+            string.Equals(key, CharacterStableStore.Key, StringComparison.Ordinal)
+                ? CharacterRoster.Write(session.Stable)
+                : null;
+
+        public void Save(string key, byte[] payload)
+        {
+            if (!string.Equals(key, CharacterStableStore.Key, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            List<string> warnings = [];
+            List<StableEntry> entries = CharacterRoster.Read(payload, warnings);
+            session.Stable.Clear();
+            session.Stable.AddRange(entries);
+            session._stableDirty = true;
+        }
+
+        public void Dispose()
+        {
+        }
+    }
 
     /// <summary>True when the open campaign says who the player starts as.</summary>
     public bool HasFixedStartingParty => Campaign is Definition campaign && PartyDomain.NamesStarters(campaign);
@@ -790,6 +815,7 @@ internal sealed class GameSession(ModuleLibrary library)
 
         SteppedClock = before is not null && Runner?.Step != before;
         _shown = (Runner, Runner?.State.Area);
+        FlushStable(engine);
         changed |= Hosting.Tick(engine, shareView: changed || !RunsRealTime);
         return changed;
     }
@@ -928,6 +954,7 @@ internal sealed class GameSession(ModuleLibrary library)
                 SyncCombat(engine);
             }
 
+            FlushStable(engine);
             return true;
         }
         catch (RuleFailure failure)
@@ -1309,7 +1336,7 @@ internal sealed class GameSession(ModuleLibrary library)
 
         // Explicitly claim unclaimed party members for Host so passing lead to an
         // external sherpa leaves the human's own characters under human control.
-        int partyCount = Screen == Screen.Party ? Party.Count : Runner?.State.Party.Count ?? 0;
+        int partyCount = Runner?.State.Party.Count ?? 0;
         for (int index = 0; index < partyCount; index++)
         {
             if (!table.Seats.Any(existing => existing.Characters.Contains(index)))
@@ -1337,13 +1364,13 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private string? ApplyExternalClaims(IEngineContext engine, PartyTable table, Seat seat, IReadOnlyList<int> claimIndices)
     {
-        int partyCount = Screen == Screen.Party ? Party.Count : Runner?.State.Party.Count ?? 0;
+        int partyCount = Runner?.State.Party.Count ?? 0;
         foreach (int index in claimIndices)
         {
             if (index < 0 || index >= partyCount)
             {
                 return partyCount == 0
-                    ? "Start a campaign or roll a party before claiming party members."
+                    ? "Start a campaign with a party before claiming party members."
                     : $"Party member {index + 1} is out of range (1..{partyCount}).";
             }
         }
@@ -1628,8 +1655,8 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <param name="extensions">Extension IDs to add to the campaign's module set, from those it offers.</param>
-    /// <param name="skipTitleScreen">If true, bypasses <see cref="Screen.CampaignTitle"/> and opens directly to <see cref="Screen.Party"/> (used by automated quickstart).</param>
-    public void Open(string bundle, ulong seed, IReadOnlyList<string>? extensions = null, bool skipTitleScreen = false)
+    /// <param name="skipTitleScreen">If true, bypasses <see cref="Screen.CampaignTitle"/> and enters play directly (used by automated quickstart).</param>
+    public bool Open(IEngineContext engine, string bundle, ulong seed, IReadOnlyList<string>? extensions = null, bool skipTitleScreen = false)
     {
         Notes.Clear();
         if (WorkspaceProblems.Count > 0)
@@ -1641,7 +1668,7 @@ internal sealed class GameSession(ModuleLibrary library)
             || string.Equals(campaign.Id, bundle, StringComparison.OrdinalIgnoreCase)) is not CampaignChoice choice)
         {
             Notes.Add($"'{bundle}' is not one of the campaigns offered.");
-            return;
+            return false;
         }
 
         extensions ??= [];
@@ -1649,24 +1676,19 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             string offered = choice.Extensions.Count == 0 ? "none" : string.Join(", ", choice.Extensions.Select(offered => offered.Id));
             Notes.Add($"'{unknown}' is not an extension {choice.Title} offers (it offers {offered}).");
-            return;
+            return false;
         }
 
         if (LoadSet(choice.Bundle, extensions) is not ModuleSet set)
         {
-            return;
+            return false;
         }
 
         Set = set;
         CampaignBundle = choice.Bundle;
         Campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single(definition => definition.Module == set.Root!.Id);
         Seed = seed;
-        _rolls = 0;
-        _draftRolls = 0;
-        _draftCreationId = null;
-        _draftScores = null;
         NewGameOptionValues.Clear();
-        ReplaceParty(CampaignRunner.StartingParty(set.Rules!, Campaign) ?? []);
 
         Runner?.DisposeSpatial();
         Runner = null;
@@ -1677,25 +1699,24 @@ internal sealed class GameSession(ModuleLibrary library)
         if (!skipTitleScreen && HasTitleScreen && Table is null)
         {
             Screen = Screen.CampaignTitle;
-            return;
+            return true;
         }
 
-        Screen = Screen.Party;
-        RollDraftScores(creation: null, silent: true);
+        StartCampaign(engine);
+        return Screen is Screen.Play or Screen.Combat;
     }
 
     /// <summary>
-    /// Proceeds from <see cref="Screen.CampaignTitle"/> into a new game with optional pre-game option overrides,
-    /// seed override, and party creation mode (<c>"standard"</c> / <c>"custom"</c> vs <c>"skip"</c> / <c>"default"</c>).
+    /// Proceeds from <see cref="Screen.CampaignTitle"/> into a new game with optional pre-game option overrides
+    /// and seed override.
     /// </summary>
     public void StartNewGame(
         IEngineContext engine,
         IReadOnlyDictionary<string, JsonNode?>? options = null,
-        string? partyChoice = null,
         ulong? seedOverride = null)
     {
         Notes.Clear();
-        if (Screen != Screen.CampaignTitle || Rules is not RuleSet rules || Campaign is not Definition campaign)
+        if (Screen != Screen.CampaignTitle || Rules is null || Campaign is null)
         {
             return;
         }
@@ -1714,31 +1735,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Seed = customSeed;
         }
 
-        CampaignTitleScreenConfig? config = CampaignTitleScreen.Read(rules, campaign);
-        string declaredMode = config?.PartyMode ?? ((HasFixedStartingParty || IsPartyFree) ? "skip" : "standard");
-        bool usePartyForge = declaredMode switch
-        {
-            "standard" => true,
-            "skip" => false,
-            "choice" => string.Equals(partyChoice, "custom", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(partyChoice, "standard", StringComparison.OrdinalIgnoreCase),
-            _ => !HasFixedStartingParty && !IsPartyFree,
-        };
-
-        ReplaceParty(usePartyForge ? [] : CampaignRunner.StartingParty(rules, campaign) ?? []);
-        if (!usePartyForge)
-        {
-            Screen = Screen.Party;
-            Begin(engine);
-            return;
-        }
-
-        _rolls = 0;
-        _draftRolls = 0;
-        _draftCreationId = null;
-        _draftScores = null;
-        Screen = Screen.Party;
-        RollDraftScores(creation: null, silent: true);
+        StartCampaign(engine);
     }
 
     /// <summary>Returns to the active campaign's <see cref="Screen.CampaignTitle"/> when declared, else quits to <see cref="Screen.Title"/>.</summary>
@@ -1764,7 +1761,7 @@ internal sealed class GameSession(ModuleLibrary library)
         SetOverlayOpen(false);
         Runner?.DisposeSpatial();
         Runner = null;
-        ReplaceParty(CampaignRunner.StartingParty(Rules, Campaign) ?? []);
+        Table?.PartyReplaced();
 
         Log.Clear();
         TableChat.Clear();
@@ -1773,477 +1770,13 @@ internal sealed class GameSession(ModuleLibrary library)
         Screen = Screen.CampaignTitle;
     }
 
-    /// <summary>Raw rolled draft ability scores for the current roll-based creation method, or null.</summary>
-    public IReadOnlyDictionary<string, decimal>? DraftScores => _draftScores;
-
-    /// <summary>The character-creation definition ID that produced <see cref="DraftScores"/>.</summary>
-    public string? DraftCreationId => _draftCreationId;
-
-    /// <summary>The sequential roll number for <see cref="DraftScores"/>.</summary>
-    public int DraftRollNumber => _draftRolls;
-
-    /// <summary>Rolls a fresh set of draft ability scores for a roll-based creation method without committing a character.</summary>
-    public void RollDraftScores(string? creation = null, bool silent = false)
-    {
-        if (!silent)
-        {
-            Notes.Clear();
-        }
-
-        if (Screen != Screen.Party || Rules is not RuleSet rules)
-        {
-            return;
-        }
-
-        List<ModuleDiagnostic> problems = [];
-        int draftRoll = ++_draftRolls;
-        using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.draft.{draftRoll}");
-        DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        Dictionary<string, decimal>? rolled = CharacterRules.RollDraftScores(rules, creation, dice, problems);
-        if (rolled is null)
-        {
-            _draftScores = null;
-            _draftCreationId = null;
-            if (!silent && problems.Count > 0)
-            {
-                Notes.AddRange(problems.Select(problem => problem.Message));
-            }
-
-            return;
-        }
-
-        Definition? chosenCreation = string.IsNullOrWhiteSpace(creation)
-            ? CharacterRules.DefaultCreation(rules)
-            : rules.Find(DefinitionTypes.CharacterCreation, creation, out _);
-        _draftCreationId = chosenCreation?.QualifiedId;
-        _draftScores = rolled;
-    }
-
-    /// <summary>Rolls a character with the ruleset's character creation.</summary>
-    /// <param name="portrait">A portrait asset for the character, or null for none.</param>
-    /// <param name="race">The race, or null in a ruleset without races.</param>
-    /// <param name="characterClass">The class, or null in a ruleset without classes.</param>
-    /// <param name="lifepath">The optional term-by-term career procedure.</param>
-    /// <param name="careers">Career IDs, one per term, or one repeated with <paramref name="terms"/>.</param>
-    /// <param name="skillTables">Skill-table IDs consumed by the actual term rolls.</param>
-    /// <param name="benefits">Cash or material choices consumed by mustering-out rolls.</param>
-    /// <param name="terms">Number of repeated terms; zero means one.</param>
-    /// <param name="attributes">Scores supplied by an authored point-buy method, when selected.</param>
-    /// <param name="priority">Attribute priority supplied by an authored array or arranged-roll method, when selected.</param>
-    private readonly List<Character> _pendingReserves = [];
-
-    /// <summary>Stage-by-stage hook-published creation choices and effective budgets from the most recent Roll attempt (R12007-1).</summary>
-    public CreationStageMetadata? LastCreationMetadata { get; private set; }
-
-    public void Roll(IEngineContext engine, string name, string? race, string? characterClass, string? portrait = null, IReadOnlyList<string>? features = null, IReadOnlyList<string>? boosts = null, IReadOnlyList<SkillAllocation>? skillPoints = null, string? creation = null, string? lifepath = null, IReadOnlyList<string>? careers = null, IReadOnlyList<string>? skillTables = null, IReadOnlyList<string>? benefits = null, int terms = 0, IReadOnlyDictionary<string, decimal>? attributes = null, IReadOnlyList<string>? priority = null, IReadOnlyDictionary<string, string>? traits = null)
-    {
-        Notes.Clear();
-        if (Screen != Screen.Party)
-        {
-            Notes.Add("Open a campaign before making characters.");
-            return;
-        }
-
-        RuleSet rules = Set!.Rules!;
-        List<ModuleDiagnostic> problems = [];
-        Definition? chosen = null;
-        if (!string.IsNullOrWhiteSpace(portrait) && (chosen = CharacterRules.FindPortrait(rules, portrait, problems)) is null)
-        {
-            Notes.AddRange(problems.Select(problem => problem.Message));
-            return;
-        }
-
-        int roll = ++_rolls;
-        using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.{roll}");
-        DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        Character? character = CharacterRules.CreateWithMetadata(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms, Traits: traits), dice, problems, out CreationStageMetadata? creationMeta);
-        LastCreationMetadata = creationMeta;
-        if (character is null)
-        {
-            Notes.AddRange(problems.Select(problem => problem.Message));
-            Notes.Add($"Roll again for new scores (seed {Seed}, roll {roll}).");
-            return;
-        }
-
-        // Preserve any starting_kits / creation-hook portrait when no explicit portrait was supplied (R12007-4).
-        if (chosen is not null)
-        {
-            character.Portrait = chosen;
-        }
-
-        Party.Add(character);
-        UpsertStable(engine, character, announce: false);
-        string kind = string.Join(" ", new[] { character.Race?.Name, character.Class?.Name }.Where(part => part is not null));
-        Notes.Add($"Rolled {character.Name}{(kind.Length > 0 ? $", a {kind}" : "")} (seed {Seed}, roll {roll}).");
-        RollDraftScores(creation, silent: true);
-    }
-
-    /// <summary>Durably marks a stable character entry active or inactive and persists to the character stable (R12007-10, R12007-15).</summary>
-    public void SetStableActive(IEngineContext engine, string stableId, bool active)
-    {
-        Notes.Clear();
-        int maxActive = Campaign is not null ? PartyDomain.SizeOf(Campaign).Max : CharacterRoster.DefaultMaxActive;
-        if (maxActive <= 0)
-        {
-            maxActive = CharacterRoster.DefaultMaxActive;
-        }
-
-        ModuleStamp? rulesetScope = Set is not null ? Character.RulesetStampOf(Set) : null;
-        if (!CharacterRoster.TrySetActive(Stable, stableId, active, out StableEntry? updated, out string? error, maxActive, rulesetScope))
-        {
-            Notes.Add(error!);
-            return;
-        }
-
-        CharacterStable.Save(engine, this);
-        Notes.Add(active
-            ? $"Marked {updated!.Name} active in the character roster."
-            : $"Moved {updated!.Name} to roster reserve.");
-    }
-
-    /// <summary>
-    /// Starts the party over with <paramref name="members"/>. Seats stay at the table, but no player's
-    /// characters are here any more; away from a hosted game the new ones are the host's, as when a seat first joins.
-    /// </summary>
-    private void ReplaceParty(IReadOnlyList<Character> members)
-    {
-        Party.Clear();
-        Party.AddRange(members);
-        _pendingReserves.Clear();
-        LastCreationMetadata = null;
-        Table?.PartyReplaced();
-        if (!Hosting.Active)
-        {
-            for (int index = 0; index < members.Count; index++)
-            {
-                Table?.Claim(PartyTable.HostMember, index);
-            }
-        }
-    }
-
-    /// <summary>Loads the persisted active roster selection into the starting party and puts remaining compatible stable entries into reserves (R12007-2, R12007-16).</summary>
-    public void LoadActiveRoster()
-    {
-        Notes.Clear();
-        if (Screen != Screen.Party || Set is null || Campaign is null)
-        {
-            Notes.Add("Open a campaign before loading the active roster.");
-            return;
-        }
-
-        List<ModuleDiagnostic> problems = [];
-        List<string> importLog = [];
-        Dictionary<Character, string> stableIds = [];
-        if (CharacterRoster.LoadStartingPartyAndReserves(Set, Campaign, Stable, problems, importLog, stableIds) is not (List<Character> activeParty, List<Character> reserves))
-        {
-            Notes.AddRange(problems.Select(problem => problem.Message));
-            return;
-        }
-
-        ReplaceParty(activeParty);
-        foreach (Character member in activeParty)
-        {
-            if (stableIds.TryGetValue(member, out string? stableId))
-            {
-                _stableLinks[member] = stableId;
-            }
-        }
-
-        _pendingReserves.AddRange(reserves);
-        Notes.Add($"Loaded {activeParty.Count} active party member{(activeParty.Count == 1 ? "" : "s")} and {reserves.Count} reserve{(reserves.Count == 1 ? "" : "s")} from the character roster.");
-        foreach (string line in importLog)
-        {
-            Notes.Add($"Import log: {line}");
-        }
-    }
-
-    /// <summary>Imports a character from the player's stable into the open campaign's party using best-effort mapping.</summary>
-    public void ImportFromStable(string stableId)
-    {
-        Notes.Clear();
-        if (Screen != Screen.Party || Set is null || Campaign is null)
-        {
-            Notes.Add("Open a campaign before importing a character from your stable.");
-            return;
-        }
-
-        int maxParty = PartyDomain.SizeOf(Campaign).Max;
-        if (Party.Count >= maxParty)
-        {
-            Notes.Add($"{Campaign.Name} allows at most {maxParty} party members.");
-            return;
-        }
-
-        if (Stable.FirstOrDefault(entry => entry.Id == stableId) is not StableEntry entry)
-        {
-            Notes.Add($"Character '{stableId}' was not found in the character stable.");
-            return;
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(entry.Data.ToJsonString());
-        CharacterImportResult result = CharacterImport.Import(doc.RootElement, entry.Name, Set, Campaign, knownRuleset: entry.RulesetStamp);
-        if (!result.Succeeded)
-        {
-            Notes.AddRange(result.Problems.Select(problem => problem.Message));
-            return;
-        }
-
-        Character imported = result.Character!;
-        Party.Add(imported);
-        _stableLinks[imported] = entry.Id;
-        string kind = string.Join(" ", new[] { imported.Race?.Name, imported.Class is not null ? $"{imported.Class.Name} {imported.Level}" : $"Level {imported.Level}" }.Where(part => !string.IsNullOrWhiteSpace(part)));
-        Notes.Add($"Imported {imported.Name} ({kind}) from the character stable.");
-        foreach (string line in result.Log)
-        {
-            Notes.Add($"Import log: {line}");
-        }
-    }
-
-    /// <summary>Imports a character from raw JSON text into the active party (on Party screen) or directly into the stable (on Title screen).</summary>
-    public void ImportCharacterJson(IEngineContext engine, string rawJson)
-    {
-        Notes.Clear();
-        if (string.IsNullOrWhiteSpace(rawJson))
-        {
-            Notes.Add("Paste character JSON to import.");
-            return;
-        }
-
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(rawJson);
-        }
-        catch (JsonException exception)
-        {
-            Notes.Add($"Character JSON is invalid: {exception.Message}");
-            return;
-        }
-
-        using (doc)
-        {
-            if (Screen == Screen.Party && Set is not null && Campaign is not null)
-            {
-                int maxParty = PartyDomain.SizeOf(Campaign).Max;
-                if (Party.Count >= maxParty)
-                {
-                    Notes.Add($"{Campaign.Name} allows at most {maxParty} party members.");
-                    return;
-                }
-
-                CharacterImportResult result = CharacterImport.Import(doc.RootElement, "imported-character.json", Set, Campaign);
-                if (!result.Succeeded)
-                {
-                    Notes.AddRange(result.Problems.Select(problem => problem.Message));
-                    return;
-                }
-
-                Character imported = result.Character!;
-                Party.Add(imported);
-                UpsertStable(engine, imported, announce: false);
-                Notes.Add($"Imported {imported.Name} (Level {imported.Level}) from JSON and added to your stable.");
-                foreach (string line in result.Log)
-                {
-                    Notes.Add($"Import log: {line}");
-                }
-
-                return;
-            }
-
-            // Title screen: store raw ruleset-bound character JSON into the stable if it names a ruleset stamp.
-            JsonElement root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("name", out JsonElement nameEl) || nameEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(nameEl.GetString())
-                || !root.TryGetProperty("modules", out JsonElement modsEl) || modsEl.ValueKind != JsonValueKind.Array || modsEl.GetArrayLength() == 0)
-            {
-                Notes.Add("Character JSON must be an object with \"name\" and \"modules\".");
-                return;
-            }
-
-            JsonElement firstMod = modsEl[0];
-            if (firstMod.ValueKind != JsonValueKind.Object
-                || !firstMod.TryGetProperty("id", out JsonElement modIdEl) || modIdEl.ValueKind != JsonValueKind.String
-                || !firstMod.TryGetProperty("version", out JsonElement modVerEl) || modVerEl.ValueKind != JsonValueKind.String
-                || !ModuleVersion.TryParse(modVerEl.GetString()!, out ModuleVersion modVersion))
-            {
-                Notes.Add("Character JSON \"modules[0]\" must name the baseline ruleset id and version.");
-                return;
-            }
-
-            int level = root.TryGetProperty("levels", out JsonElement levelsEl) && levelsEl.ValueKind == JsonValueKind.Array
-                ? Math.Max(1, levelsEl.GetArrayLength())
-                : 1;
-            string name = nameEl.GetString()!;
-            string rulesetId = modIdEl.GetString()!;
-            string? raceName = root.TryGetProperty("race", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString()!.Split(':')[^1] : null;
-            string? className = root.TryGetProperty("levels", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.Array && lEl.GetArrayLength() > 0 && lEl[0].TryGetProperty("class", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String
-                ? $"{cEl.GetString()!.Split(':')[^1]} {level}"
-                : $"Level {level}";
-            string id = $"{new string(name.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : '-').ToArray()).Trim('-')}-{Stable.Count + 1}";
-            while (Stable.Any(existing => existing.Id == id))
-            {
-                id += "x";
-            }
-
-            StableEntry entry = new(
-                id,
-                rulesetId,
-                modVersion,
-                rulesetId,
-                name,
-                raceName,
-                className,
-                level,
-                root.TryGetProperty("portrait", out JsonElement pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null,
-                "Imported JSON",
-                DateTimeOffset.UtcNow,
-                System.Text.Json.Nodes.JsonNode.Parse(root.GetRawText())!.AsObject());
-            Stable.Insert(0, entry);
-            CharacterStable.Save(engine, this);
-            Notes.Add($"Added {entry.Name} ({entry.RulesetId} {entry.RulesetVersion}) to the character stable.");
-        }
-    }
-
-    /// <summary>Exports one party member (during party creation or play) back to the player's persistent stable.</summary>
-    public void SaveMemberToStable(IEngineContext engine, int member)
-    {
-        Notes.Clear();
-        IReadOnlyList<Character>? active = ActivePartyList();
-        if (Set is null || active is null || member < 0 || member >= active.Count)
-        {
-            Notes.Add("Choose an active party member to save to the character stable.");
-            return;
-        }
-
-        UpsertStable(engine, active[member], announce: true);
-    }
-
-    /// <summary>A campaign plays copies of the characters it is given; the copies save back to the stable entries the originals came from.</summary>
-    private void KeepStableLinks(IReadOnlyList<Character> given, IReadOnlyList<Character> playing)
-    {
-        for (int index = 0; index < given.Count; index++)
-        {
-            if (StableIdOf(given[index]) is string stableId)
-            {
-                _stableLinks[playing[index]] = stableId;
-            }
-        }
-    }
-
-    /// <summary>Exports every member of the active party back to the player's persistent character stable.</summary>
-    public void ExportPartyToStable(IEngineContext engine)
-    {
-        Notes.Clear();
-        IReadOnlyList<Character>? active = ActivePartyList();
-        if (Set is null || active is null || active.Count == 0)
-        {
-            Notes.Add("There are no active party members to export.");
-            return;
-        }
-
-        int saved = 0;
-        foreach (Character member in active)
-        {
-            if (UpsertStableEntryOnly(member) is not null)
-            {
-                saved++;
-            }
-        }
-
-        CharacterStable.Save(engine, this);
-        Notes.Add($"Exported {saved} character{(saved == 1 ? "" : "s")} to the character stable.");
-    }
-
-    /// <summary>Removes one entry from the player's character stable.</summary>
-    public void RemoveFromStable(IEngineContext engine, string stableId)
-    {
-        Notes.Clear();
-        int removed = Stable.RemoveAll(entry => entry.Id == stableId);
-        if (removed == 0)
-        {
-            Notes.Add($"Character '{stableId}' was not found in the stable.");
-            return;
-        }
-
-        CharacterStable.Save(engine, this);
-        Notes.Add("Removed character from the stable.");
-    }
-
-    private IReadOnlyList<Character>? ActivePartyList() => Screen switch
-    {
-        Screen.Party => Party,
-        Screen.Play or Screen.Combat => Runner?.State.Party,
-        _ => null,
-    };
-
-    private void UpsertStable(IEngineContext engine, Character character, bool announce)
-    {
-        StableEntry? entry = UpsertStableEntryOnly(character);
-        if (entry is null)
-        {
-            return;
-        }
-
-        CharacterStable.Save(engine, this);
-        if (announce)
-        {
-            Notes.Add($"Saved {entry.Name} ({entry.ClassText}) to the character stable.");
-        }
-    }
-
-    private StableEntry? UpsertStableEntryOnly(Character character)
-    {
-        if (Set is null || Character.RulesetStampOf(Set) is null)
-        {
-            return null;
-        }
-
-        string? existingId = StableIdOf(character);
-        StableEntry entry = CharacterRoster.CreateEntry(Set, character, existingId, Campaign?.Name, Stable);
-        int existingIndex = Stable.FindIndex(item => item.Id == entry.Id);
-        if (existingIndex >= 0)
-        {
-            // R12007-10: Preserve the persisted active roster selection across in-game edits/upserts.
-            entry = entry with { Active = Stable[existingIndex].Active };
-            Stable[existingIndex] = entry;
-        }
-        else
-        {
-            Stable.Insert(0, entry);
-        }
-
-        _stableLinks[character] = entry.Id;
-        return entry;
-    }
-
-    public void Drop(int member)
-    {
-        Notes.Clear();
-        if (Screen == Screen.Party && member >= 0 && member < Party.Count)
-        {
-            Party.RemoveAt(member);
-        }
-    }
-
-    /// <summary>Swaps two party positions (0-based) in party setup or during exploration.</summary>
+    /// <summary>Swaps two party positions (0-based) during exploration.</summary>
     public bool Reorder(IEngineContext engine, int from, int to)
     {
         Notes.Clear();
         if (from == to)
         {
             return false;
-        }
-
-        if (Screen == Screen.Party)
-        {
-            if (from < 0 || from >= Party.Count || to < 0 || to >= Party.Count)
-            {
-                Notes.Add($"Party members are numbered 1 to {Party.Count}.");
-                return false;
-            }
-
-            (Party[from], Party[to]) = (Party[to], Party[from]);
-            return true;
         }
 
         if (Screen == Screen.Play && Runner is not null)
@@ -2264,73 +1797,20 @@ internal sealed class GameSession(ModuleLibrary library)
         return false;
     }
 
-    /// <summary>Commits one party member's staged profession and personal skill choices.</summary>
-    public void SpendSkillPoints(IEngineContext engine, int member, IReadOnlyList<SkillAllocation> allocations)
-    {
-        Notes.Clear();
-        if (Screen != Screen.Party || member < 0 || member >= Party.Count)
-        {
-            Notes.Add("Choose a party member after opening a campaign before spending skill points.");
-            return;
-        }
-
-        Character character = Party[member];
-        List<ModuleDiagnostic> problems = [];
-        using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.skills.{member}");
-        DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        if (!CharacterRules.ApplySkillPoints(Rules!, character, allocations, dice, problems))
-        {
-            Notes.AddRange(problems.Select(problem => problem.Message));
-            return;
-        }
-
-        Notes.Add($"Committed staged skill points for {character.Name}.");
-    }
-
-    /// <summary>Gives a party member an item, or takes it back when they have it.</summary>
-    public void Equip(int member, string item)
-    {
-        Notes.Clear();
-        if (Screen != Screen.Party || member < 0 || member >= Party.Count)
-        {
-            return;
-        }
-
-        if (Rules!.Find(DefinitionTypes.Item, item, out string? problem) is not Definition found)
-        {
-            Notes.Add(problem!);
-            return;
-        }
-
-        ItemList equipment = Party[member].Equipment;
-        if (equipment.Remove(found))
-        {
-            return;
-        }
-
-        if (CharacterRules.EquipmentProblem(Rules, Party[member], found) is string refused)
-        {
-            Notes.Add(refused);
-            return;
-        }
-
-        equipment.Add(found);
-    }
-
     /// <summary>
-    /// Sets the spells a party member knows, while making the party or between
-    /// fights in play; a list Core refuses leaves them as they were.
+    /// Sets the spells a party member knows between fights in play;
+    /// a list Core refuses leaves them as they were.
     /// </summary>
     public void SetSpells(int member, IReadOnlyList<string> spells)
     {
         Notes.Clear();
-        IReadOnlyList<Character>? party = Screen switch
+        if (Screen != Screen.Play || Runner is null)
         {
-            Screen.Party => Party,
-            Screen.Play => Runner!.State.Party,
-            _ => null,
-        };
-        if (party is null || member < 0 || member >= party.Count)
+            return;
+        }
+
+        IReadOnlyList<Character> party = Runner.State.Party;
+        if (member < 0 || member >= party.Count)
         {
             return;
         }
@@ -2344,75 +1824,51 @@ internal sealed class GameSession(ModuleLibrary library)
 
     /// <summary>
     /// Sets the copies a party member memorises each day (an empty list: its
-    /// known spells in order). Making the party, they are prepared at once; in
-    /// play, the spells domain's <c>memorise</c> command sets them for the next
-    /// rest that prepares spells.
+    /// known spells in order), using the spells domain's <c>memorise</c> command.
     /// </summary>
     public void SetMemorised(IEngineContext engine, int member, IReadOnlyList<string> spells)
     {
         if (Screen == Screen.Play)
         {
             Execute(engine, string.Join(' ', ["memorise", (member + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), .. spells]));
-            return;
-        }
-
-        Notes.Clear();
-        IReadOnlyList<Character>? party = Screen switch
-        {
-            Screen.Party => Party,
-            Screen.Play => Runner!.State.Party,
-            _ => null,
-        };
-        if (party is null || member < 0 || member >= party.Count)
-        {
-            return;
-        }
-
-        List<ModuleDiagnostic> problems = [];
-        if (!CharacterRules.SetMemorised(Rules!, party[member], spells, problems, prepareNow: Screen == Screen.Party))
-        {
-            Notes.AddRange(problems.Select(problem => problem.Message));
         }
     }
 
-    public void Begin(IEngineContext engine)
+    private void StartCampaign(IEngineContext engine)
     {
         Notes.Clear();
         if (WorkspaceProblems.Count > 0)
         {
             Notes.AddRange(WorkspaceProblems);
         }
-        if (Screen != Screen.Party)
+
+        if (Set?.Rules is not RuleSet rules || Campaign is not Definition campaign)
         {
             return;
         }
 
-        Definition campaign = Campaign!;
-        (int min, int max) = PartyDomain.SizeOf(campaign);
-        if (Party.Count < min || Party.Count > max)
+        List<Character> starters = CampaignRunner.StartingParty(rules, campaign) ?? [];
+        Table?.PartyReplaced();
+        if (!Hosting.Active && Table is not null)
         {
-            Notes.Add($"{campaign.Name} takes a party of {min} to {max}; this one has {Party.Count}.");
-            return;
+            for (int index = 0; index < starters.Count; index++)
+            {
+                Table.Claim(PartyTable.HostMember, index);
+            }
         }
 
-        // A new campaign starts from the module set's rules, whatever an earlier one generated.
-        RuleSet rules = Set!.Rules!;
         try
         {
-            List<string>? initialPartyJson = !HasFixedStartingParty
-                ? Party.Select(CharacterFile.ToJson).ToList()
-                : null;
             Runner?.DisposeSpatial();
-            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed, roster: _pendingReserves.Count > 0 ? _pendingReserves : null))
+            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, starters, Seed))
             {
                 SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                StableStore = new SessionStableStore(this),
                 HostFillsVoxels = true,
                 DeferNavigation = true,
                 VerboseFeedbackOverride = VerboseJournalPicked,
             };
-            KeepStableLinks(Party, Runner.State.Party);
-            KeepStableLinks(_pendingReserves, Runner.State.Roster);
-            _pendingReserves.Clear();
+            List<string> initialPartyJson = Runner.State.Party.Select(CharacterFile.ToJson).ToList();
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
             // automatically advances eligible non-party actors.
@@ -2437,6 +1893,7 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             SyncCombat(engine);
+            FlushStable(engine);
             Recorder.StartSession(this, initialPartyJson);
         }
         catch (RuleFailure failure)
@@ -2636,6 +2093,7 @@ internal sealed class GameSession(ModuleLibrary library)
 
             _passedTime = recordedWait;
             SyncCombat(engine);
+            FlushStable(engine);
             return resolvedCanonical;
         }
         catch (RuleFailure failure)
@@ -3148,6 +2606,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner = new CampaignRunner(set.Rules!, state)
         {
             SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            StableStore = new SessionStableStore(this),
             HostFillsVoxels = true,
             DeferNavigation = true,
             VerboseFeedbackOverride = VerboseJournalPicked,
@@ -3252,25 +2711,11 @@ internal sealed class GameSession(ModuleLibrary library)
                 Campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single(definition => definition.Module == set.Root!.Id);
                 Seed = ulong.Parse(campaign.GetProperty("seed").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
                 Runner = null;
-                Party.Clear();
-                _pendingReserves.Clear();
-                LastCreationMetadata = null;
-                int index = 0;
-                foreach (JsonElement character in view.GetProperty("party").EnumerateArray())
-                {
-                    if (CharacterFile.Read(character, "the host's party", $"$.party[{index++}]", set, problems, asPlayed: true) is Character member)
-                    {
-                        Party.Add(member);
-                    }
-                }
-
-                Notes.AddRange(problems.Select(Describe));
             }
 
             Screen = screen switch
             {
                 "campaigntitle" => Screen.CampaignTitle,
-                "party" => Screen.Party,
                 "play" => Screen.Play,
                 "combat" => Screen.Combat,
                 _ => Screen,
@@ -3410,7 +2855,7 @@ internal sealed class GameSession(ModuleLibrary library)
         CampaignBundle = null;
         Campaign = null;
         NewGameOptionValues.Clear();
-        ReplaceParty([]);
+        Table?.PartyReplaced();
         Log.Clear();
         TableChat.Clear();
         _sounds.Clear();

@@ -76,7 +76,6 @@ public sealed class FxRecipeTests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(artDir, "flame.png"), TestFiles.SolidPng(32, 16, 240, 160, 40));
         File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), TestFiles.SolidPng(16, 16, 240, 220, 120));

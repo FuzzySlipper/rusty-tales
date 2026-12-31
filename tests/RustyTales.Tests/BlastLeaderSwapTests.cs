@@ -296,7 +296,6 @@ public sealed class BlastLeaderSwapTests
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "trooper", "name": "Trooper", "levels": [{ "xp": 0, "hp": "100" }] },
               { "type": "combat", "id": "fight", "name": "Combat", "track": "hp", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "self.aim",
                 "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" }
@@ -307,7 +306,7 @@ public sealed class BlastLeaderSwapTests
         File.WriteAllBytes(Path.Combine(dir, "slab.png"), TestFiles.SolidPng(4, 4, 110, 110, 110));
         string Crew(string id, string name, int hp) => $$"""
             { "type": "character", "id": "{{id}}", "name": "{{name}}", "vitals": { "tracks": { "hp": { "current": {{hp}}, "max": 100 } } }, "stats": { "aim": 10 },
-              "progression": { "creation": "bunker-rules:standard", "levels": [{ "class": "bunker-rules:trooper", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } }
+              "progression": { "levels": [{ "class": "bunker-rules:trooper", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } }
             """;
         scratch.Write("bunker/all.json", $$"""
             [

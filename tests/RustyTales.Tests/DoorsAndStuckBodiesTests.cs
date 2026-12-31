@@ -155,7 +155,6 @@ public sealed class DoorsAndStuckBodiesTests
     {
         using TempModules scratch = new();
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/ogre.json", """{ "type": "character", "id": "ogre", "name": "Ogre", "vitals": { "tracks": { "hit_points": "10" } }, "stats": { "str": 8 }, "combat": { "xp": 20 } }""");
         scratch.Write("rules/bodies.json", """
             [
@@ -175,7 +174,7 @@ public sealed class DoorsAndStuckBodiesTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 } }
             """);
         scratch.Write("hall/area.json", $$"""
             {

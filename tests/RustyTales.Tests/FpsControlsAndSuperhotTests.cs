@@ -228,7 +228,6 @@ public sealed class FpsControlsAndSuperhotTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "class", "id": "warden_class", "name": "Warden", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "array", "array": [10], "default": true },
               { "type": "item", "id": "flask", "name": "Water Flask", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1 }
             ]
             """);
@@ -247,7 +246,6 @@ public sealed class FpsControlsAndSuperhotTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "grid-sh-rules:std",
                   "levels": [{ "class": "grid-sh-rules:warden_class", "gain": 10 }],
                   "experience": 0
                 },
@@ -363,7 +361,6 @@ public sealed class FpsControlsAndSuperhotTests
               { "type": "slot", "id": "weapon_hand", "name": "Weapon", "kinds": ["weapon"], "count": 1 },
               { "type": "item", "id": "pistol", "name": "Pistol", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 2 },
               { "type": "item", "id": "shotgun", "name": "Shotgun", "kind": "weapon", "cost": 25, "currency": "gold", "weight": 4 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -401,7 +398,6 @@ public sealed class FpsControlsAndSuperhotTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "fps-sh-rules:standard",
                   "levels": [{ "class": "fps-sh-rules:marine", "gain": 100 }],
                   "experience": 0
                 },

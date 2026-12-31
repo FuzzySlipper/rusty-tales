@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDomShim } from './domShim.mjs';
 
-test('CampaignTitle screen renders branding, Continue, New Game setup options + party choice, and Load', async () => {
+test('CampaignTitle screen renders branding, Continue, New Game setup options + seed, and Load', async () => {
   const { root } = createDomShim();
   const { mountProductUi } = await import('../../src/ui/main.js');
   const sent = [];
@@ -27,7 +27,6 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
       tagline: 'v1.0',
       credits: 'Made with Rusty Tales.',
       layout: 'left',
-      partyMode: 'choice',
       hasStartingParty: true,
       labels: {},
       hide: [],
@@ -61,16 +60,12 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
   continueBtn.click();
   assert.deepEqual(sent.at(-1), { action: 'load', slot: 'spire-1' });
 
-  // Clicking New Game opens the setup modal, allows toggling options + party choice + seed, and sends campaign-new-game.
+  // Clicking New Game opens the setup modal, allows toggling options + seed, and sends campaign-new-game.
   root.querySelector('[data-title-action="new-game"]').click();
   const ironmanInput = root.querySelector('[data-ng-option="ironman"]');
   assert.ok(ironmanInput, 'Toggle option input should render in New Game modal');
   ironmanInput.checked = true;
   ironmanInput.dispatchEvent({ type: 'change', target: ironmanInput });
-
-  const customPartyBtn = root.querySelector('[data-party-choice="custom"]');
-  assert.ok(customPartyBtn, 'Custom Party choice button should render for partyMode: choice');
-  customPartyBtn.click();
 
   const seedInput = root.querySelector('[data-ng-seed]');
   seedInput.value = '999';
@@ -82,7 +77,6 @@ test('CampaignTitle screen renders branding, Continue, New Game setup options + 
     {
       action: 'campaign-new-game',
       options: { difficulty: 'normal', ironman: true },
-      partyMode: 'custom',
       seed: '999',
     },
   ]);

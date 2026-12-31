@@ -216,9 +216,6 @@ public sealed class WorldCameraTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
 
         string campaign = modules.Module("iso-demo", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("iso-demo/campaign.json", """
@@ -239,7 +236,7 @@ public sealed class WorldCameraTests
               "name": "Hero",
               "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 }
             }
             """);
         // Edge-wall area inheriting campaign isometric camera (no tilemap needed!).

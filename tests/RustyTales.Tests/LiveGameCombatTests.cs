@@ -24,6 +24,35 @@ public sealed class LiveGameCombatTests
     {
         using TempModules modules = new();
         string campaign = LiveCampaignCombatTests.CampaignFixture(modules);
+        modules.Write("tale/campaign.json", """
+            {
+              "type": "campaign",
+              "id": "tale",
+              "name": "Live combat tale",
+              "start": { "area": "hall", "entry": "in" },
+              "party": { "min": 2, "max": 2 },
+              "starting_party": ["m1", "m2"],
+              "intro": "fight"
+            }
+            """);
+        modules.Write("tale/starters.json", """
+            [
+              {
+                "type": "character", "id": "m1", "name": "Member 1", "race": "classic:human",
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } } },
+                "stats": { "str": 16, "dex": 12, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }], "experience": 0, "class_experience": { "classic:fighter": 0 } },
+                "belongings": { "balances": { "gold": 0 }, "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character", "id": "m2", "name": "Member 2", "race": "classic:human",
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } } },
+                "stats": { "str": 16, "dex": 12, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }], "experience": 0, "class_experience": { "classic:fighter": 0 } },
+                "belongings": { "balances": { "gold": 0 }, "equipment": ["classic:long_sword"] }
+              }
+            ]
+            """);
         using TempModules scratch = new();
         string[] containers =
         [
@@ -45,22 +74,6 @@ public sealed class LiveGameCombatTests
                 campaign = Assert.Single(session.Campaigns).Bundle,
                 seed = "41",
             }));
-            for (int attempt = 0; session.Party.Count < 2 && attempt < 100; attempt++)
-            {
-                int member = session.Party.Count + 1;
-                Run(session, engine, JsonSerializer.Serialize(new
-                {
-                    action = "roll",
-                    name = $"Member {member}",
-                    race = "classic:human",
-                    @class = "classic:fighter",
-                }));
-            }
-
-            Assert.Equal(2, session.Party.Count);
-            Run(session, engine, "{ \"action\": \"equip\", \"member\": 0, \"item\": \"classic:long_sword\" }");
-            Run(session, engine, "{ \"action\": \"equip\", \"member\": 1, \"item\": \"classic:long_sword\" }");
-            Run(session, engine, "{ \"action\": \"begin\" }");
             Assert.Equal(Screen.Combat, session.Screen);
             Assert.Equal("tale:fight", session.Runner!.State.PendingCombat!.Event!.QualifiedId);
 
@@ -144,10 +157,10 @@ public sealed class LiveGameCombatTests
         List<ModuleDiagnostic> charProblems = [];
         using (ITalesRandomStream adaStream = DeterministicRandom.Shared.CreateScoped(31, "ada"))
         {
-            Character ada = CharacterRules.Create(taRules, Character.StampsOf(taSet), new CreationRequest(
-                "Ada", "three-action:fighter", "three-action:human", Creation: "three-action:standard",
-                Features: ["three-action:versatile_human", "three-action:warrior", "three-action:vicious_swing"],
-                Boosts: ["str", "con", "str", "dex", "str", "str", "dex", "con", "wis"]),
+            Character ada = CharacterMaker.Build(taRules, Character.StampsOf(taSet), new CharacterBuildSpec(
+                "Ada", Race: "three-action:human", Classes: ["three-action:fighter"],
+                Attributes: new Dictionary<string, decimal> { ["str"] = 18, ["dex"] = 14, ["con"] = 14, ["int"] = 10, ["wis"] = 12, ["cha"] = 10 },
+                Features: ["three-action:versatile_human", "three-action:warrior", "three-action:vicious_swing"]),
                 new DiceRoller(DeterministicRandom.Shared, adaStream), charProblems)!;
             Assert.Empty(charProblems);
             ada.Equipment.Add(longsword);
@@ -155,10 +168,10 @@ public sealed class LiveGameCombatTests
         }
         using (ITalesRandomStream bromStream = DeterministicRandom.Shared.CreateScoped(31, "brom"))
         {
-            Character brom = CharacterRules.Create(taRules, Character.StampsOf(taSet), new CreationRequest(
-                "Brom", "three-action:rogue", "three-action:human", Creation: "three-action:standard",
-                Features: ["three-action:versatile_human", "three-action:criminal", "three-action:thief", "three-action:nimble_dodge"],
-                Boosts: ["dex", "con", "dex", "wis", "dex", "con", "wis", "str"]),
+            Character brom = CharacterMaker.Build(taRules, Character.StampsOf(taSet), new CharacterBuildSpec(
+                "Brom", Race: "three-action:human", Classes: ["three-action:rogue"],
+                Attributes: new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 18, ["con"] = 14, ["int"] = 10, ["wis"] = 14, ["cha"] = 10 },
+                Features: ["three-action:versatile_human", "three-action:criminal", "three-action:thief", "three-action:nimble_dodge"]),
                 new DiceRoller(DeterministicRandom.Shared, bromStream), charProblems)!;
             Assert.Empty(charProblems);
             brom.Equipment.Add(shortbow);
@@ -276,9 +289,31 @@ public sealed class LiveGameCombatTests
         });
         host.Call(engine =>
         {
-            string[] moduleIds = ["three-action", "test-art", "test-tactical-ext", "test-tactical"];
-            List<string> containers = moduleIds
+            string tacticalCopy = Path.Combine(scratch.Root, "tactical-12");
+            CampaignTests.Copy(Rules.TestModulePath("test-tactical"), tacticalCopy);
+            string[] ids = Enumerable.Range(1, 12).Select(i => $"m{i}").ToArray();
+            string membersJson = string.Join(",\n", Enumerable.Range(1, 12).Select(i => $$"""
+                {
+                  "type": "character", "id": "m{{i}}", "name": "Member {{i}}", "race": "three-action:human",
+                  "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 }, "dying": { "current": 0 }, "wounded": { "current": 0 }, "font": { "current": 0 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "shield_points": { "current": 0 } } },
+                  "stats": { "str": 18, "dex": 14, "con": 14, "int": 10, "wis": 12, "cha": 10 },
+                  "progression": { "levels": [{ "class": "three-action:fighter", "gain": 18, "features": ["three-action:vicious_swing"] }], "milestone_features": ["three-action:versatile_human", "three-action:warrior"], "experience": 0 },
+                  "belongings": { "balances": { "gold": 0 }, "equipment": ["three-action:longsword"] }
+                }
+                """));
+            File.WriteAllText(Path.Combine(tacticalCopy, "characters", "twelve.json"), $"[\n{membersJson}\n]");
+            string campPath = Path.Combine(tacticalCopy, "campaign.json");
+            JsonObject campObj = JsonNode.Parse(File.ReadAllText(campPath))!.AsObject();
+            campObj["starting_party"] = new JsonArray(ids.Select(id => (JsonNode)id).ToArray());
+            File.WriteAllText(campPath, campObj.ToJsonString());
+
+            string tacticalPack = Path.Combine(scratch.Root, "tactical-12.rpak");
+            (int packCode, string packOut) = CampaignTests.Run(scratch, "module", "pack", tacticalCopy,
+                "--modules", Rules.FixturesRoot, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--output", tacticalPack);
+            Assert.True(packCode == 0, packOut);
+            List<string> containers = new[] { "three-action", "test-art", "test-tactical-ext" }
                 .Select(id => EngineContentTests.Pack(Rules.TestModulePath(id), scratch))
+                .Append(tacticalPack)
                 .ToList();
             GameSession session = new(new ModuleLibrary(_ => containers
                 .Select(path => ProductContentBundle.OpenContainer(engine.Content, path))
@@ -291,23 +326,7 @@ public sealed class LiveGameCombatTests
                 seed = "31",
             }));
 
-            for (int attempt = 0; session.Party.Count < 12 && attempt < 20; attempt++)
-            {
-                int member = session.Party.Count + 1;
-                Run(session, engine, JsonSerializer.Serialize(new
-                {
-                    action = "roll",
-                    name = $"Member {member}",
-                    creation = "three-action:standard",
-                    race = "three-action:human",
-                    @class = "three-action:fighter",
-                    features = new[] { "three-action:versatile_human", "three-action:warrior", "three-action:vicious_swing" },
-                    boosts = new[] { "str", "con", "str", "dex", "str", "str", "dex", "con", "wis" },
-                }));
-            }
-
-            Assert.Equal(12, session.Party.Count);
-            Run(session, engine, """{ "action": "begin" }""");
+            Assert.Equal(12, session.Runner!.State.Party.Count);
             Run(session, engine, """{ "action": "play", "command": "choose 2" }""");
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
             Assert.Equal(Screen.Combat, session.Screen);
@@ -367,18 +386,6 @@ public sealed class LiveGameCombatTests
                 campaign = Assert.Single(session.Campaigns).Bundle,
                 seed = "42",
             }));
-            Run(session, engine, JsonSerializer.Serialize(new
-            {
-                action = "roll",
-                name = "Ada",
-                creation = "three-action:standard",
-                race = "three-action:human",
-                @class = "three-action:fighter",
-                features = new[] { "three-action:versatile_human", "three-action:warrior", "three-action:vicious_swing" },
-                boosts = new[] { "str", "con", "str", "dex", "str", "str", "dex", "con", "wis" },
-            }));
-            Run(session, engine, """{ "action": "equip", "member": 0, "item": "three-action:longsword" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Run(session, engine, """{ "action": "play", "command": "choose 2" }""");
             Run(session, engine, """{ "action": "play", "command": "forward" }""");
             Assert.Equal(Screen.Combat, session.Screen);

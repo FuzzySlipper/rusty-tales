@@ -156,7 +156,6 @@ public sealed class TacticalChoreographyTests
             session.Refresh();
             string bundle = session.Campaigns.Single(campaign => campaign.Bundle.Contains("test-delve", StringComparison.Ordinal)).Bundle;
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "7" })).RootElement);
-            session.Begin(engine);
             using SceneView view = new(engine, library);
             ulong step = 0;
             void Update(uint steps)

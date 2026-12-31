@@ -111,14 +111,11 @@ public sealed class CampaignSkillMarkTests
             ITalesRandom streamRandom = new EngineRandom(engine.Random);
             using ITalesRandomStream stream = streamRandom.CreateScoped(13, "universal-campaign-skill");
             List<ModuleDiagnostic> creationProblems = [];
-            Character character = CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest(
-                "Ada", null, null,
-                Attributes: new Dictionary<string, decimal>
+            Character character = CharacterMaker.Build(set.Rules!, Character.StampsOf(set), new CharacterBuildSpec("Ada", Attributes: new Dictionary<string, decimal>
                 {
                     ["str"] = 10, ["con"] = 10, ["siz"] = 10, ["int"] = 10,
                     ["pow"] = 10, ["dex"] = 10, ["cha"] = 10,
-                },
-                Features: ["soldier"]), new DiceRoller(streamRandom, stream), creationProblems)!;
+                }, Features: ["soldier"]), new DiceRoller(streamRandom, stream), creationProblems)!;
             Assert.Empty(creationProblems);
 
             Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
@@ -136,7 +133,6 @@ public sealed class CampaignSkillMarkTests
     {
         Rules.WriteSmallRuleset(modules);
         modules.Write("rules/craft.json", """{ "type": "derived", "id": "craft", "name": "Craft", "value": "self.str" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "default": true }""");
         modules.Write("rules/advancement.json", """
             { "type": "advancement", "id": "improving", "name": "Improving skills", "kind": "improvement",
               "improvement": { "checks": [ { "skill": "craft", "when": "true", "amount": "1" } ] } }
@@ -164,10 +160,8 @@ public sealed class CampaignSkillMarkTests
         using ITalesRandomStream stream = streamRandom.CreateScoped(5, "campaign-skill-characters");
         DiceRoller dice = new(streamRandom, stream);
         List<ModuleDiagnostic> problems = [];
-        Character first = CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest(
-            "Failing", "warrior", null, Attributes: new Dictionary<string, decimal> { ["str"] = 9 }), dice, problems)!;
-        Character second = CharacterRules.Create(set.Rules!, Character.StampsOf(set), new CreationRequest(
-            "Successful", "warrior", null, Attributes: new Dictionary<string, decimal> { ["str"] = 10 }), dice, problems)!;
+        Character first = CharacterMaker.Build(set.Rules!, Character.StampsOf(set), new CharacterBuildSpec("Failing", Classes: ["warrior"], Attributes: new Dictionary<string, decimal> { ["str"] = 9 }), dice, problems)!;
+        Character second = CharacterMaker.Build(set.Rules!, Character.StampsOf(set), new CharacterBuildSpec("Successful", Classes: ["warrior"], Attributes: new Dictionary<string, decimal> { ["str"] = 10 }), dice, problems)!;
         Assert.Empty(problems);
         return [first, second];
     }

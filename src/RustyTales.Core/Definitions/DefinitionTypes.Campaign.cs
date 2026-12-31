@@ -1242,10 +1242,10 @@ public static partial class DefinitionTypes
             ]), true, "Where the party begins."),
             new("party", new ObjectKind(
             [
-                new("min", new IntegerKind(), true, "Fewest characters (0 for party-free campaigns)."),
+                new("min", new IntegerKind(), false, "Fewest characters allowed in the active party (default 0; 0 for party-free campaigns or campaigns that assemble a party in play)."),
                 new("max", new IntegerKind(), true, "Most characters (0 for party-free campaigns)."),
                 new("fallen", new EnumKind([Domains.PartyFields.Carried, Domains.PartyFields.Left]), false, "What happens to its dead: \"carried\" (the default) keeps them in the party, unable to act; \"left\" takes them out of it, lying where they died with their belongings, while anyone else in it still stands."),
-            ]), false, "Optional party size (0 <= min <= max). Omit (or set min: 0, max: 0) for a party-free campaign."),
+            ]), false, "Optional party size (0 <= min <= max; min defaults to 0). Omit (or set max: 0) for a party-free campaign."),
             new("player", new ReferenceKind("character"), false, "The one character the player plays, instead of a party: they carry their own pack, and nobody can join them. Goes without party, starting_party, starting_roster and wipe."),
             new("inventory", new ObjectKind(
             [
@@ -1263,7 +1263,7 @@ public static partial class DefinitionTypes
             new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
-            new("starting_party", new ListKind(new ReferenceKind("character")), false, "Pre-authored characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("starting_party", new ListKind(new ReferenceKind("character")), false, "Pre-authored characters who start the campaign as the party. Omit for campaigns that start empty or assemble a party in play."),
             new("hotbar_slots", new IntegerKind(), false, $"Optional initial hotbar slot count (1..{Domains.HotbarState.MaxSlot}; defaults to {Domains.HotbarState.DefaultSlotCount}). Can be expanded at runtime via the hotbar_capacity script op."),
             new("starting_hotbar", new ListKind(new ObjectKind(
             [
@@ -1355,8 +1355,7 @@ public static partial class DefinitionTypes
                 new("logo", new ReferenceKind("asset", "picture"), false, "Optional title logo picture asset displayed in place of the text heading."),
                 new("music", new ReferenceKind("asset", "music"), false, "Optional looping music track played while the campaign title screen is open."),
                 new("layout", new EnumKind(CampaignTitleScreen.Layouts), false, "Title menu framing over the backdrop: \"center\" (default), \"left\", or \"bottom\"."),
-                new("party_mode", new EnumKind(CampaignTitleScreen.PartyModes), false, "How New Game handles character creation: \"standard\" (enter built-in party forge), \"skip\" (enter play directly using starting_party or a module-owned fullscreen setup/intro), or \"choice\" (let the player pick Default Party vs. Custom Party; requires starting_party). Defaults to \"skip\" when starting_party is set, else \"standard\"."),
-                new("labels", new MapKind(new TextKind(), new TextKind()), false, "Optional button label overrides (keys: continue, new_game, load_game, options, credits, back, default_party, custom_party, start_game)."),
+                new("labels", new MapKind(new TextKind(), new TextKind()), false, "Optional button label overrides (keys: continue, new_game, load_game, options, credits, back, start_game)."),
                 new("hide", new ListKind(new TextKind()), false, "Optional built-in title menu items to hide: continue, new_game, load_game, options, credits, back."),
                 new("quick_starts", new ListKind(new ObjectKind(
                 [
@@ -1364,7 +1363,6 @@ public static partial class DefinitionTypes
                     new("label", new TextKind(), true, "Button label shown on the top-level title menu."),
                     new("description", new TextKind(), false, "Optional tooltip / subtitle describing this start mode."),
                     new("primary", new BooleanKind(), false, "If true, highlights this quick-start button as a primary call-to-action."),
-                    new("party_mode", new EnumKind(["default", "custom"]), false, "Optional party choice override when campaign party_mode is \"choice\" (\"default\" or \"custom\")."),
                     new("options", new MapKind(new TextKind(), new ScalarKind()), false, "Preset values for title_screen.new_game.options applied when launching this mode directly."),
                 ])), false, "Optional direct top-level mode launch buttons shown on the campaign title menu (each dispatches campaign-new-game with preset option overrides)."),
                 new("new_game", new ObjectKind(
@@ -1391,7 +1389,7 @@ public static partial class DefinitionTypes
                         new("command", new TextKind(), false, "Optional play command dispatched right after campaign start (supports {value} placeholder)."),
                     ])), false, "Optional pre-game options (difficulty, mode, name, etc.) configured before a new game starts."),
                 ]), false, "Optional New Game setup step shown when the player clicks New Game."),
-            ]), false, "Optional module-owned full-viewport title screen (backdrop, logo, music, Continue/New Game/Load/Options/Credits, pre-game options, and party-creation opt-in)."),
+            ]), false, "Optional module-owned full-viewport title screen (backdrop, logo, music, Continue/New Game/Load/Options/Credits, and pre-game options)."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),

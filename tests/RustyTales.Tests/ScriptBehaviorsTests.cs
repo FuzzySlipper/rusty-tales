@@ -121,7 +121,6 @@ public sealed class ScriptBehaviorsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               {
                 "type": "spell", "id": "vanish", "name": "Vanish", "lists": { "fighter": 1 },
                 "range": "3", "duration": "instant", "area": "1 object", "casting_time": "1",
@@ -251,10 +250,10 @@ public sealed class ScriptBehaviorsTests
         RuleSet rules = set.Rules!;
         Definition campaign = rules.Find(DefinitionTypes.Campaign, "bx-camp:quest", out _)!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Hero", "bx-rules:fighter", "bx-rules:human", Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new CharacterBuildSpec("Hero", Race: "bx-rules:human", Classes: ["bx-rules:fighter"], Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 7, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -372,7 +371,7 @@ public sealed class ScriptBehaviorsTests
 
         // And it plays: the packed behavior's compiled JavaScript answers the verb.
         string heroPath = Path.Combine(scratch.Root, "hero.json");
-        (int charCode, string charOut) = RunCli(scratch, "character", "new", "--module", Path.Combine(rpakDir, "bx-rules-0.1.0.rpak"), "--name", "Hero", "--class", "bx-rules:fighter", "--race", "bx-rules:human", "--seed", "5", "--out", heroPath);
+        (int charCode, string charOut) = RunCli(scratch, "character", "make", "--module", Path.Combine(rpakDir, "bx-rules-0.1.0.rpak"), "--name", "Hero", "--class", "bx-rules:fighter", "--race", "bx-rules:human", "--seed", "5", "--out", heroPath);
         Assert.True(charCode == TalesCli.Ok, charOut);
         string playScript = Path.Combine(scratch.Root, "light.script");
         File.WriteAllText(playScript, "light red barrel\nlight pressure plate\n");

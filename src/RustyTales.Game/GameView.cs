@@ -45,7 +45,7 @@ internal static class GameView
             .Where(source => source.Releases is not null)
             .Select(source => KeyValuePair.Create(source.Id, (JsonNode?)source.Releases)));
 
-        if (session.Screen is Screen.Party or Screen.CampaignTitle)
+        if (session.Screen == Screen.CampaignTitle)
         {
             view["campaign"] = new JsonObject
             {
@@ -55,7 +55,6 @@ internal static class GameView
                 ["extensions"] = new JsonArray(session.Set.Extensions.Select(id => (JsonNode)id).ToArray()),
                 ["seed"] = session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
             };
-            view["party"] = new JsonArray(session.Party.Select(character => JsonNode.Parse(CharacterFile.ToJson(character))).ToArray());
         }
 
         if (session.Runner is CampaignRunner runner)

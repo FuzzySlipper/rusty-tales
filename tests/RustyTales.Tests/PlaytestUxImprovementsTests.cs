@@ -32,7 +32,6 @@ public sealed class PlaytestUxImprovementsTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 14 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "14" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "30" }] },
               {
                 "type": "action",
@@ -90,7 +89,7 @@ public sealed class PlaytestUxImprovementsTests
                 "name": "Hero",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "ux-rules:std", "levels": [{ "class": "ux-rules:fighter", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ux-rules:fighter", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "event",

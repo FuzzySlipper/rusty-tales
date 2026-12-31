@@ -706,7 +706,7 @@ public sealed class LocalInferenceSidecarTests
             string partyPath = Path.Combine(tempDir, "ada.json");
             sw = new StringWriter();
             exit = TalesCli.Run(
-                ["character", "new", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", partyPath],
+                ["character", "make", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", partyPath],
                 sw,
                 Rules.RepositoryRoot);
             Assert.Equal(TalesCli.Ok, exit);

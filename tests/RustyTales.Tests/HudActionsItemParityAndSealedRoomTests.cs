@@ -123,7 +123,6 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                 }
               },
               { "type": "class", "id": "sailor", "name": "Sailor", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["grit"], "attribute_roll": "3d6", "assignment": "in-order" },
               {
                 "type": "action",
                 "id": "strike",
@@ -220,7 +219,6 @@ public sealed class HudActionsItemParityAndSealedRoomTests
               "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
               "stats": { "grit": 12 },
               "progression": {
-                "creation": "voyage-rules:standard",
                 "levels": [{ "class": "voyage-rules:sailor", "gain": 20 }],
                 "experience": 0
               },
@@ -488,7 +486,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
                   }
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
                 "belongings": { "pack": ["escape_gem"] }
               },
               {

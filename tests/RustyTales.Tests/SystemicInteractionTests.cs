@@ -48,9 +48,6 @@ public sealed class SystemicInteractionTests
     {
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
 
         // 1. Declared stimuli in the ruleset module.
         modules.Write("rules/stimuli.json", """
@@ -367,7 +364,7 @@ public sealed class SystemicInteractionTests
               "name": "Hero",
               "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } }, "conditions": ["rules:soaked"] },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 },
               "belongings": { "pack": ["rules:flint", "rules:waterskin", "rules:raw_dough"] },
               "spells": { "known": ["rules:fire_spark"] }
             }
@@ -1343,9 +1340,6 @@ public sealed class SystemicInteractionTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """
-            { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
-            """);
         modules.Write("rules/systemic.json", """
             [
               { "type": "stimulus", "id": "fire", "name": "Fire" },
@@ -1410,7 +1404,7 @@ public sealed class SystemicInteractionTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
                 "belongings": {
                   "pack": [
                     { "item": "rules:flint" },

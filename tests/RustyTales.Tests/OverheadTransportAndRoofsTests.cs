@@ -30,7 +30,6 @@ public sealed class OverheadTransportAndRoofsTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "avatar", "name": "Avatar", "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """);
@@ -80,7 +79,7 @@ public sealed class OverheadTransportAndRoofsTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ov-rules:std", "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "tileset",
@@ -330,7 +329,7 @@ public sealed class OverheadTransportAndRoofsTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ov-rules:std", "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ov-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "tileset",

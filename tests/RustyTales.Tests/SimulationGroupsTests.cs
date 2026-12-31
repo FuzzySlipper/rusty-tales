@@ -132,8 +132,7 @@ public sealed class SimulationGroupsTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
-              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" }
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """);
         scratch.Manifest("tiny-art", """

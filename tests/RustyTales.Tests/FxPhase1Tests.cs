@@ -108,7 +108,6 @@ public sealed class FxPhase1Tests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
 
         string artDir = modules.Module("art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(artDir, "sheet.png"));
@@ -186,7 +185,6 @@ public sealed class FxPhase1Tests
             string campaignBundle = Assert.Single(session.Campaigns).Bundle;
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
             Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
-            Run(session, engine, """{ "action": "begin" }""");
 
             view.Show(session);
             PresentationFactsResult facts = engine.Presentation.Read();
@@ -224,7 +222,6 @@ public sealed class FxPhase1Tests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
         File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), SolidPng(16, 16, 240, 220, 120));
@@ -261,7 +258,6 @@ public sealed class FxPhase1Tests
             session.Refresh();
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
             Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Core.Campaigns.CampaignRunner runner = session.Runner!;
             Core.Definitions.Definition area = runner.State.Area;
 
@@ -304,7 +300,6 @@ public sealed class FxPhase1Tests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
         modules.Write("art/assets.json", """[ { "type": "asset", "id": "scorch", "media": "image", "file": "scorch.png" } ]""");
@@ -362,7 +357,6 @@ public sealed class FxPhase1Tests
             using SceneView view = new(watched, library);
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
             Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Core.Campaigns.CampaignState state = session.Runner!.State;
             string yard = state.Area.QualifiedId;
             string[] Show()
@@ -407,7 +401,6 @@ public sealed class FxPhase1Tests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(artDir, "scorch.png"), SolidPng(16, 16, 40, 30, 20));
         File.WriteAllBytes(Path.Combine(artDir, "sigil.png"), SolidPng(16, 16, 240, 220, 120));
@@ -443,7 +436,6 @@ public sealed class FxPhase1Tests
             session.Refresh();
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
             Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Core.Definitions.Definition area = session.Runner!.State.Area;
             session.Runner.State.Features.ScriptDecals[$"{area.QualifiedId}@burn"] = new Core.Domains.ScriptDecal("tale:scorch", 0, 0, 0);
 
@@ -475,7 +467,6 @@ public sealed class FxPhase1Tests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
         string artDir = modules.Module("art", "assets");
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/campaign.json", """
@@ -503,7 +494,6 @@ public sealed class FxPhase1Tests
             session.Refresh();
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(session.Campaigns).Bundle, seed = "1" }));
             Run(session, engine, """{ "action": "roll", "name": "Ada" }""");
-            Run(session, engine, """{ "action": "begin" }""");
             Core.Campaigns.CampaignRunner runner = session.Runner!;
             Core.Definitions.Definition area = runner.State.Area;
 

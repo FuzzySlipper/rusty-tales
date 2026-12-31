@@ -60,7 +60,6 @@ public sealed class EconomyHooksAndSlicesTests
               { "type": "economy", "id": "econ", "sell_fraction": 0.5 },
               { "type": "item", "id": "blade", "name": "Steel Blade", "kind": "weapon", "cost": 100, "currency": "gold", "weight": 3 },
               { "type": "item", "id": "gem", "name": "Ruby", "kind": "misc", "cost": 100, "currency": "gold", "weight": 0.1 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["might"], "method": "roll", "attribute_roll": "14" },
               { "type": "class", "id": "knight", "name": "Knight", "levels": [{ "xp": 0, "hp": "30" }, { "xp": 1000, "hp": "10" }] },
               { "type": "check", "id": "impossible_steal", "name": "Impossible Steal", "roll": "1d20", "target": "99", "succeeds": "at-least" },
               { "type": "resting", "id": "camp_hours", "unit": "hours", "restore": [{ "track": "hp", "amount": "1" }] },
@@ -143,7 +142,7 @@ public sealed class EconomyHooksAndSlicesTests
                 "name": "Roland",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "might": 14 },
-                "progression": { "creation": "econ-rules:std", "levels": [{ "class": "econ-rules:knight", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "econ-rules:knight", "gain": 30 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               },
               {

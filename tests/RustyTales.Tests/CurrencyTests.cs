@@ -72,7 +72,6 @@ public sealed class CurrencyTests
         modules.Write("rules/str.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 }""");
         modules.Write("rules/warrior.json", """{ "type": "class", "id": "warrior", "name": "Warrior", "levels": [{ "xp": 0, "hp": "5" }] }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": {} } }""");
         ModuleSet set = ModuleLoader.Load(rules, []);
         Assert.Empty(set.Diagnostics);
         Assert.Empty(set.Rules!.Currencies);
@@ -81,7 +80,7 @@ public sealed class CurrencyTests
         host.Call(engine =>
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(set.Rules, Character.StampsOf(set), new CreationRequest("A", "warrior", "folk"), new DiceRoller(new EngineRandom(engine.Random), new EngineRandom(engine.Random).CreateScoped(1, "currency-none")), problems)!;
+            Character character = CharacterMaker.Build(set.Rules, Character.StampsOf(set), new CharacterBuildSpec("A", Race: "folk", Classes: ["warrior"]), new DiceRoller(new EngineRandom(engine.Random), new EngineRandom(engine.Random).CreateScoped(1, "currency-none")), problems)!;
             Assert.Empty(problems);
             Assert.Empty(character.Balances);
             string file = Path.Combine(modules.Root, "none.json");

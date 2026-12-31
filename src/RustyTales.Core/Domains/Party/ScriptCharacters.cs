@@ -5,11 +5,13 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Conditions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
@@ -101,10 +103,23 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
     public static DefinitionType CreateCharacter { get; } = new(
         "create_character",
-        "Creates a character from a character definition. Its ID is the one character_id(definition, key) gives, so it is known in advance; a key can be used once per definition. It starts in no party, where position or else its definition says (on no map without either), with this module's data already attached. An ID that was ever used is refused.",
+        "Creates a character either from a character definition or directly from bespoke overrides (name, race, class/classes, features, attributes, stat_bonuses, traits, tags, portrait, age) for custom module-driven character creation. When definition and key are given, its ID matches character_id(definition, key) and a key can be used once per definition; omitting key assigns a fresh never-reused runtime ID. By default it starts in no party, where position or else its definition says (on no map without either), or set join_party / wait_in_roster to place it in the player's party or reserve roster. An ID that was ever used is refused.",
         [
-            new("definition", new ReferenceKind("character"), true, "The definition to create it from."),
-            new("key", new TextKind(), true, "What tells it from others made from the same definition: lowercase letters, digits, underscores and hyphens, starting with a letter."),
+            new("definition", new ReferenceKind("character"), false, "Optional character definition to clone. Omit to build a fresh character directly from name/race/class/attributes."),
+            new("key", new TextKind(), false, "Optional key telling it from others made from the same definition (lowercase letters, digits, underscores and hyphens, starting with a letter). Omit to assign a fresh runtime ID."),
+            new("name", new TextKind(), false, "Display name (required when definition is omitted; otherwise overrides the definition's name)."),
+            new("race", new ReferenceKind("race"), false, "Optional race overriding the definition's race."),
+            new("class", new ReferenceKind("class"), false, "Optional level-1 class replacing the definition's starting levels."),
+            new("classes", new ListKind(new ReferenceKind("class")), false, "Optional starting classes (for multi-class characters); alternative to single class."),
+            new("features", new ListKind(new ReferenceKind("feature")), false, "Optional starting features to grant when building without a definition."),
+            new("attributes", new MapKind(new StatKind(true), new NumberKind()), false, "Optional initial attribute scores overriding the definition's stats."),
+            new("stat_bonuses", new MapKind(new StatKind(false), new NumberKind()), false, "Optional initial persistent numeric derived-stat bonuses."),
+            new("traits", new MapKind(new TextKind(), new TextKind()), false, "Optional initial first-class character traits (for example { \"gender\": \"female\" })."),
+            new("tags", new ListKind(new TextKind()), false, "Optional initial tags added to the character."),
+            new("portrait", new ReferenceKind("asset", "picture"), false, "Optional portrait asset overriding the definition's portrait."),
+            new("age", new IntegerKind(), false, "Optional nonnegative age in years."),
+            new("join_party", new BooleanKind(), false, "When true, adds the created character directly to the player's active party (enforcing campaign.party.max)."),
+            new("wait_in_roster", new BooleanKind(), false, "When true, places the created character in the campaign's reserve roster (mutually exclusive with join_party)."),
             new("position", new OrNullKind(Placing.Kind), false, "Where it starts, as set_position takes it, instead of where its definition says."),
             new("data", new CharacterDataKind(), false, "This module's data to attach, by name, as set_character_data takes it. Every value is checked before anyone is created."),
             new("behaviors", BehaviorAttachmentKinds.List, false, "Module behaviors attached to it, whose owners include \"character\": [{ \"id\": \"<module>:<behavior>\", \"config\": { ... } }]. Their start handlers run at once."),
@@ -193,6 +208,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
     [
         Field(new("name", ExprType.Text, "Its name now. Names can change or repeat, so keep the ID instead."), (_, character) => ScriptArg.Of(character.Name)),
         Field(new("definition", ExprType.Text, "Qualified ID of the definition it was made from, or null for one a player made.", Nullable: true), (_, character) => TextOrNull(character.Template?.QualifiedId)),
+        Field(new("stable_id", ExprType.Text, "Stable entry ID linking this character to the cross-module character stable, or null.", Nullable: true), (_, character) => TextOrNull(character.StableId)),
         Field(new("tags", ExprType.Text, "Its tags.", List: true), (_, character) => ScriptArg.List(character.Tags.Order(StringComparer.Ordinal))),
         Field(new("traits", ExprType.Text, "Its traits, such as traits[\"gender\"].", Map: true), (_, character) => Map(character.Traits, value => ScriptArg.Of(value))),
         Field(new("party", ExprType.Text, "ID of the party it is in, or null.", Nullable: true), (campaign, character) =>
@@ -331,7 +347,10 @@ internal sealed class ScriptCharacters : ICharacterDirectory
     {
         CampaignContext campaign = CampaignContext.Of(context);
         string module = context.OperatingModule ?? throw new ScriptValueException("create_character runs only as a script's op");
-        Definition definition = DefinitionNamed(campaign, json.GetProperty("definition").GetString()!, "create_character");
+        Definition? definition = json.OptionalText("definition") is string defId
+            ? DefinitionNamed(campaign, defId, "create_character")
+            : null;
+        string? explicitKey = json.OptionalText("key");
         ModuleScriptsLoaded? scripts = campaign.Rules.Scripts?.FindModule(module);
 
         // Everything is checked before anyone exists, so nobody is created without their data.
@@ -363,9 +382,183 @@ internal sealed class ScriptCharacters : ICharacterDirectory
                 BoardObjects.VisibleTo(campaign.Rules, module),
                 (path, message) => problems.Add($"{path}: {message}"))
             : [];
+        bool joinParty = json.OptionalBoolean("join_party") == true;
+        bool waitInRoster = json.OptionalBoolean("wait_in_roster") == true;
+        if (joinParty && waitInRoster)
+        {
+            problems.Add("join_party and wait_in_roster cannot both be true.");
+        }
+
+        string? overrideName = json.OptionalText("name");
+        if (json.TryGetProperty("name", out _) && string.IsNullOrWhiteSpace(overrideName))
+        {
+            problems.Add("name: must not be blank.");
+        }
+        else if (definition is null && string.IsNullOrWhiteSpace(overrideName))
+        {
+            problems.Add("name: required when definition is omitted.");
+        }
+
+        Definition? overrideRace = null;
+        if (json.OptionalText("race") is string raceId)
+        {
+            overrideRace = campaign.Rules.Find(DefinitionTypes.Race, raceId, out string? raceErr);
+            if (overrideRace is null)
+            {
+                problems.Add($"race: {raceErr}");
+            }
+        }
+
+        List<Definition> overrideClasses = [];
+        if (json.OptionalText("class") is string classId)
+        {
+            Definition? cls = campaign.Rules.Find(DefinitionTypes.Class, classId, out string? classErr);
+            if (cls is null)
+            {
+                problems.Add($"class: {classErr}");
+            }
+            else
+            {
+                overrideClasses.Add(cls);
+            }
+        }
+
+        if (json.TryGetProperty("classes", out JsonElement classesEl) && classesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement clsItem in classesEl.EnumerateArray())
+            {
+                if (clsItem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(clsItem.GetString()))
+                {
+                    Definition? cls = campaign.Rules.Find(DefinitionTypes.Class, clsItem.GetString()!, out string? clsErr);
+                    if (cls is null)
+                    {
+                        problems.Add($"classes: {clsErr}");
+                    }
+                    else
+                    {
+                        overrideClasses.Add(cls);
+                    }
+                }
+            }
+        }
+
+        List<string> overrideFeatures = [];
+        if (json.TryGetProperty("features", out JsonElement featuresEl) && featuresEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement featItem in featuresEl.EnumerateArray())
+            {
+                if (featItem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(featItem.GetString()))
+                {
+                    overrideFeatures.Add(featItem.GetString()!.Trim());
+                }
+            }
+        }
+
+        Definition? overridePortrait = null;
+        if (json.OptionalText("portrait") is string portraitId)
+        {
+            List<ModuleDiagnostic> portraitProblems = [];
+            overridePortrait = CharacterRules.FindPortrait(campaign.Rules, portraitId, portraitProblems);
+            if (overridePortrait is null)
+            {
+                problems.Add($"portrait: {string.Join(" ", portraitProblems.Select(p => p.Message))}");
+            }
+        }
+
+        int? overrideAge = null;
+        if (json.OptionalInt32("age") is int ageVal)
+        {
+            if (ageVal < 0)
+            {
+                problems.Add("age: must be nonnegative.");
+            }
+            else
+            {
+                overrideAge = ageVal;
+            }
+        }
+
+        List<(string Stat, decimal Value)> overrideAttributes = [];
+        if (json.TryGetProperty("attributes", out JsonElement attrsEl) && attrsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in attrsEl.EnumerateObject())
+            {
+                if (!campaign.Rules.Stats.TryGetValue(entry.Name, out Stat? stat) || !stat.IsAttribute)
+                {
+                    problems.Add($"attributes.{entry.Name}: '{entry.Name}' is not an attribute in this module set.");
+                }
+                else if (entry.Value.ValueKind != JsonValueKind.Number)
+                {
+                    problems.Add($"attributes.{entry.Name}: expected a number.");
+                }
+                else
+                {
+                    overrideAttributes.Add((entry.Name, entry.Value.GetDecimal()));
+                }
+            }
+        }
+
+        List<(string Stat, decimal Value)> overrideStatBonuses = [];
+        if (json.TryGetProperty("stat_bonuses", out JsonElement bonusesEl) && bonusesEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in bonusesEl.EnumerateObject())
+            {
+                if (!campaign.Rules.Stats.TryGetValue(entry.Name, out Stat? stat) || stat.IsAttribute || stat.Type != ExprType.Number)
+                {
+                    problems.Add($"stat_bonuses.{entry.Name}: '{entry.Name}' is not a numeric derived stat in this module set.");
+                }
+                else if (entry.Value.ValueKind != JsonValueKind.Number)
+                {
+                    problems.Add($"stat_bonuses.{entry.Name}: expected a number.");
+                }
+                else
+                {
+                    overrideStatBonuses.Add((entry.Name, entry.Value.GetDecimal()));
+                }
+            }
+        }
+
+        List<(string Key, string Value)> overrideTraits = [];
+        if (json.TryGetProperty("traits", out JsonElement traitsEl) && traitsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty entry in traitsEl.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.Value.GetString()))
+                {
+                    overrideTraits.Add((entry.Name.Trim(), entry.Value.GetString()!.Trim()));
+                }
+            }
+        }
+
+        List<string> overrideTags = [];
+        if (json.TryGetProperty("tags", out JsonElement tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement tag in tagsEl.EnumerateArray())
+            {
+                if (tag.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tag.GetString()))
+                {
+                    overrideTags.Add(tag.GetString()!.Trim());
+                }
+            }
+        }
+
         if (problems.Count > 0)
         {
             throw new ScriptValueException($"create_character: {string.Join(" ", problems)}");
+        }
+
+        if (joinParty)
+        {
+            if (PartyDomain.PlaysAlone(campaign.Campaign.Campaign))
+            {
+                throw new ScriptRefusedException("create_character: this campaign uses a single player character, not a party.");
+            }
+
+            (_, int maxParty) = PartyDomain.SizeOf(campaign.Campaign.Campaign);
+            if (campaign.Campaign.Party.Count >= maxParty)
+            {
+                throw new ScriptRefusedException($"create_character: {campaign.Campaign.Campaign.Name} allows at most {maxParty} party member(s).");
+            }
         }
 
         CharacterPosition? position = null;
@@ -376,19 +569,168 @@ internal sealed class ScriptCharacters : ICharacterDirectory
                 : Placing.Resolve(campaign, place, area => Placing.AreaNamed(campaign, "create_character", area), out string? nowhere) ?? throw new ScriptRefusedException($"create_character: {nowhere}");
         }
 
-        Character character = campaign.Rules.Prototypes[definition].Copy();
-        CharacterSource source = new(definition.QualifiedId, KeyedBy: module, Key: json.GetProperty("key").GetString());
-        if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
+        Character character;
+        if (definition is not null)
         {
-            throw new ScriptRefusedException(problem);
+            character = campaign.Rules.Prototypes[definition].Copy();
+            if (overrideName is not null)
+            {
+                character.Name = overrideName.Trim();
+            }
+
+            if (overrideRace is not null)
+            {
+                character.Race = overrideRace;
+            }
+
+            if (overridePortrait is not null)
+            {
+                character.Portrait = overridePortrait;
+            }
+
+            if (overrideAge is int explicitAge)
+            {
+                character.Age = explicitAge;
+            }
+
+            foreach ((string statName, decimal score) in overrideAttributes)
+            {
+                character.Attributes[statName] = score;
+            }
+
+            foreach ((string statName, decimal bonus) in overrideStatBonuses)
+            {
+                if (bonus == 0)
+                {
+                    character.StatBonuses.Remove(statName);
+                }
+                else
+                {
+                    character.StatBonuses[statName] = bonus;
+                }
+            }
+
+            foreach ((string traitKey, string traitValue) in overrideTraits)
+            {
+                character.Traits[traitKey] = traitValue;
+            }
+
+            foreach (string tag in overrideTags)
+            {
+                character.Tags.Add(tag);
+            }
+
+            if (explicitKey is not null)
+            {
+                CharacterSource source = new(definition.QualifiedId, KeyedBy: module, Key: explicitKey);
+                if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
+                {
+                    throw new ScriptRefusedException(problem);
+                }
+            }
+            else if (!campaign.Campaign.Characters.AllCharacters.AddNew(character, out string addErr))
+            {
+                throw new ScriptRefusedException(addErr);
+            }
+
+            if (overrideClasses.Count > 0)
+            {
+                character.Levels.Clear();
+                character.ActsAs = null;
+                Evaluator classEval = new(campaign.Rules, new DiceRoller(DeterministicRandom.Shared, campaign.Campaign.Seed, $"character.made:{character.Id}"));
+                List<(decimal Kept, decimal Bonus)>? taken = CharacterRules.TakeLevels(campaign.Rules, character, overrideClasses, classEval);
+                if (taken is not null && campaign.Rules.LevelTrack is Definition levelTrack)
+                {
+                    decimal totalGain = 0;
+                    for (int i = 0; i < overrideClasses.Count; i++)
+                    {
+                        decimal kept = overrideClasses.Count > 1 ? Math.Max(1, decimal.Floor(taken[i].Kept / overrideClasses.Count)) : taken[i].Kept;
+                        character.Levels[i] = character.Levels[i] with { Gain = kept };
+                        totalGain += kept;
+                        if (campaign.Rules.ExperienceSplit)
+                        {
+                            character.ClassExperience[overrideClasses[i]] = 0;
+                        }
+                    }
+
+                    character.Tracks[levelTrack.Id] = new TrackValue { Max = totalGain, Current = null };
+                }
+            }
+
+            CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign);
+        }
+        else
+        {
+            Dictionary<string, decimal>? attrMap = overrideAttributes.Count > 0
+                ? overrideAttributes.ToDictionary(pair => pair.Stat, pair => pair.Value, StringComparer.Ordinal)
+                : null;
+            Dictionary<string, string>? traitMap = overrideTraits.Count > 0
+                ? overrideTraits.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)
+                : null;
+            CharacterBuildSpec spec = new(
+                overrideName!.Trim(),
+                Race: overrideRace?.QualifiedId,
+                Classes: overrideClasses.Count > 0 ? overrideClasses.Select(c => c.QualifiedId).ToList() : null,
+                Attributes: attrMap,
+                Features: overrideFeatures.Count > 0 ? overrideFeatures : null,
+                Traits: traitMap,
+                Tags: overrideTags.Count > 0 ? overrideTags : null,
+                Age: overrideAge);
+            List<ModuleDiagnostic> buildProblems = [];
+            DiceRoller buildDice = new(DeterministicRandom.Shared, campaign.Campaign.Seed, $"character.custom:{campaign.Campaign.Characters.AllCharacters.All.Count()}:{overrideName.Trim()}");
+            Character? built = CharacterMaker.Build(campaign.Rules, Character.StampsOf(campaign.Rules), spec, buildDice, buildProblems);
+            if (built is null || buildProblems.Count > 0)
+            {
+                throw new ScriptRefusedException($"create_character: {string.Join(" ", buildProblems.Select(p => p.Message))}");
+            }
+
+            character = built;
+            if (overridePortrait is not null)
+            {
+                character.Portrait = overridePortrait;
+            }
+
+            foreach ((string statName, decimal bonus) in overrideStatBonuses)
+            {
+                if (bonus == 0)
+                {
+                    character.StatBonuses.Remove(statName);
+                }
+                else
+                {
+                    character.StatBonuses[statName] = bonus;
+                }
+            }
+
+            if (explicitKey is not null)
+            {
+                CharacterSource source = new($"{module}:custom", KeyedBy: module, Key: explicitKey);
+                if (!campaign.Campaign.Characters.AllCharacters.AddNamed(character, source, out string problem))
+                {
+                    throw new ScriptRefusedException(problem);
+                }
+            }
+            else if (!campaign.Campaign.Characters.AllCharacters.AddNew(character, out string addErr))
+            {
+                throw new ScriptRefusedException(addErr);
+            }
         }
 
-        CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign);
-        if (placed)
+        if (joinParty)
+        {
+            campaign.Campaign.Party.Add(character);
+            PackRules.Of(campaign.Campaign.Campaign, campaign.Campaign.Domains).Settle(campaign.Campaign);
+            PartyFormation.Settle(campaign.Rules, campaign.Campaign);
+        }
+        else if (waitInRoster)
+        {
+            campaign.Campaign.Characters.Wait(character, Waiting.Tavern);
+        }
+        else if (placed)
         {
             Whereabouts.Set(campaign.Runner, character, position);
         }
-        else
+        else if (definition is not null)
         {
             campaign.Runner.Actors.SendHome(character);
         }
@@ -401,7 +743,7 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
         bool silent = (json.TryGetProperty("silent", out JsonElement silentEl) && silentEl.ValueKind == JsonValueKind.True)
             || !campaign.Runner.IsNoticeable(character);
-        context.Emit(new CharacterCreatedFact(character.Id, character.Name, definition.QualifiedId, Silent: silent));
+        context.Emit(new CharacterCreatedFact(character.Id, character.Name, definition?.QualifiedId ?? "", Silent: silent));
         if (behaviors.Count > 0)
         {
             string key = BehaviorOwner.KeyOf(ScriptBehavior.CharacterOwner, character.Id);

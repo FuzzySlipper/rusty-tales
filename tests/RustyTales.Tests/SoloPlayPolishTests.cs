@@ -127,8 +127,8 @@ public sealed class SoloPlayPolishTests
             Assert.NotEqual(offered.Id, offered.Bundle); // Container bundle is a full .rpak path.
 
             // Opening by short ID succeeds even though Bundle is an .rpak file path.
-            session.Open("test-crypt", 7);
-            Assert.Equal(Screen.Party, session.Screen);
+            session.Open(engine, "test-crypt", 7);
+            Assert.Equal(Screen.Play, session.Screen);
             Assert.NotNull(session.Campaign);
         });
     }
@@ -200,7 +200,6 @@ public sealed class SoloPlayPolishTests
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
                 "progression": {
-                  "creation": "classic:standard",
                   "levels": [{ "class": "classic:fighter", "gain": 8 }],
                   "experience": 0,
                   "class_experience": { "classic:fighter": 0 }

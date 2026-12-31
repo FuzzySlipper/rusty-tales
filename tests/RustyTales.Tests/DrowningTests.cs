@@ -358,7 +358,6 @@ public sealed class DrowningTests
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "sailor", "name": "Sailor", "levels": [{ "xp": 0, "hp": "100" }] },
               { "type": "action", "id": "shove", "name": "Shove", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "5" }] },
               { "type": "character", "id": "deckhand", "name": "Deckhand", "vitals": { "tracks": { "hp": "100" } }, "stats": { "aim": 5 }, "combat": { "actions": [{ "action": "shove" }] } },
@@ -382,7 +381,7 @@ public sealed class DrowningTests
         scratch.Write("ferry/scripts/out/hold.js", script.Replace("]!)", "])", StringComparison.Ordinal));
         string Crew(string id, string name, int health) => $$"""
             { "type": "character", "id": "{{id}}", "name": "{{name}}", "vitals": { "tracks": { "hp": { "current": {{health}}, "max": 100 } } }, "stats": { "aim": 10 },
-              "progression": { "creation": "ferry-rules:standard", "levels": [{ "class": "ferry-rules:sailor", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } }
+              "progression": { "levels": [{ "class": "ferry-rules:sailor", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } }
             """;
         scratch.Write("ferry/all.json", $$"""
             [

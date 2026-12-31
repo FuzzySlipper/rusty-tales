@@ -23,7 +23,7 @@ public sealed class NpcPortraitTests
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
         (int code, string output) = CampaignTests.Run(modules,
-            "character", "new", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
+            "character", "make", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--class", "fighter", "--race", "human", "--name", "Guide",
             "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11",
             "--portrait", "test-art:fighter_portrait", "--out", "hero.json");
@@ -65,7 +65,7 @@ public sealed class NpcPortraitTests
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
 
         (int code, string output) = CampaignTests.Run(modules,
-            "character", "new", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
+            "character", "make", "--module", campaign, "--modules", repositoryModules, "--modules", Rules.FixturesRoot,
             "--class", "fighter", "--race", "human", "--name", "Hero",
             "--feature", "soldier,savage_attacker,defense", "--portrait", "test-art:fighter_portrait",
             "--seed", "3", "--out", "hero.json");

@@ -102,7 +102,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "torch", "name": "Torch", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold" }
             ]
             """);
@@ -134,7 +133,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [{ "class": "{{rulesId}}:fighter", "gain": 10 }],
                   "experience": 0
                 },
@@ -806,7 +804,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "relic", "name": "Relic", "unknown_name": "Strange Trinket", "kind": "gear", "weight": 1, "cost": 100, "currency": "gold" },
               { "type": "body", "id": "party_body", "name": "Party", "faction": "party", "step_ms": 200 }
             ]
@@ -838,7 +835,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "own-rules:standard",
                   "levels": [{ "class": "own-rules:fighter", "gain": 10 }],
                   "experience": 0
                 },
@@ -981,7 +977,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "blade", "name": "Steel Blade", "kind": "gear", "weight": 3, "cost": 100, "currency": "gold" },
               { "type": "check", "id": "bazaar_steal", "name": "Bazaar Steal", "roll": "1d20", "target": "15", "succeeds": "at-least" }
             ]
@@ -997,7 +992,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "theft-rules:standard",
                   "levels": [{ "class": "theft-rules:fighter", "gain": 10 }],
                   "experience": 0
                 },
@@ -1220,7 +1214,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               {
                 "type": "spell",
                 "id": "mend",
@@ -1250,7 +1243,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 5, "max": 20 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "spell-rules:standard",
                   "levels": [{ "class": "spell-rules:cleric", "gain": 20 }],
                   "experience": 0
                 },
@@ -1466,7 +1458,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               {
                 "type": "spell",
                 "id": "mend",
@@ -1495,7 +1486,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 5, "max": 20 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "drop-rules:standard",
                   "levels": [{ "class": "drop-rules:cleric", "gain": 20 }],
                   "experience": 0
                 },
@@ -1744,7 +1734,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "gold_ring", "name": "Gold Ring", "kind": "gear", "weight": 1, "cost": 10, "currency": "gold" }
             ]
             """);
@@ -1779,7 +1768,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "give-rules:standard",
                   "levels": [{ "class": "give-rules:fighter", "gain": 10 }],
                   "experience": 0
                 },
@@ -2039,7 +2027,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "item", "id": "herb", "name": "Herb", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold", "tags": ["ingredient"] },
               { "type": "item", "id": "spice", "name": "Spice", "kind": "gear", "weight": 1, "cost": 5, "currency": "gold", "tags": ["spice"] },
               { "type": "item", "id": "tart", "name": "Baked Tart", "kind": "gear", "weight": 1, "cost": 15, "currency": "gold" },
@@ -2076,7 +2063,6 @@ public sealed class ScriptHookChainingAndVerbExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "chem-rules:standard",
                   "levels": [{ "class": "chem-rules:fighter", "gain": 10 }],
                   "experience": 0
                 },

@@ -37,8 +37,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
               { "type": "track", "id": "vitality", "name": "Vitality", "from_levels": true },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
-              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["grit"], "attribute_roll": "3d6", "assignment": "in-order" }
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """);
         return rulesDir;
@@ -81,7 +80,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
           "name": "{{name}}",
           "vitals": { "tracks": { "vitality": { "current": 20, "max": 20 } } },
           "stats": { "grit": 12 },
-          "progression": { "creation": "watch-rules:standard", "levels": [{ "class": "watch-rules:scout", "gain": 20 }], "experience": 0 }
+          "progression": { "levels": [{ "class": "watch-rules:scout", "gain": 20 }], "experience": 0 }
         }
         """;
 
@@ -855,7 +854,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
                   }
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               { "type": "event", "id": "watch_day", "kind": "text", "text": "Good day." },
               { "type": "event", "id": "watch_halt", "kind": "text", "text": "Halt! Who goes there?" },

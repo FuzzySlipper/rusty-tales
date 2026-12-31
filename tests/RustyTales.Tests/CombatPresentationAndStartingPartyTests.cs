@@ -51,7 +51,7 @@ public sealed class CombatPresentationAndStartingPartyTests
         Assert.Equal(TalesCli.Ok, code);
         Assert.Contains("Ada", cliOut.ToString(), StringComparison.Ordinal);
 
-        // Game single-player `open` skips Screen.Party straight into Screen.Play, and switches combat views cleanly.
+        // Game single-player `open` enters Screen.Play directly, and switches combat views cleanly.
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
@@ -117,7 +117,7 @@ public sealed class CombatPresentationAndStartingPartyTests
         string classic = Path.Combine(Rules.RepositoryRoot, "modules", "classic");
         using StringWriter output = new();
         int created = TalesCli.Run(
-            ["character", "new", "--module", classic, "--class", "fighter", "--race", "human", "--name", name, "--attributes", "str=15,dex=12,con=14,int=10,wis=10,cha=10", "--equipment", "long_sword,chain_mail", "--seed", "1", "--out", charPath],
+            ["character", "make", "--module", classic, "--class", "fighter", "--race", "human", "--name", name, "--attributes", "str=15,dex=12,con=14,int=10,wis=10,cha=10", "--equipment", "long_sword,chain_mail", "--seed", "1", "--out", charPath],
             output,
             scratch.Root);
         Assert.Equal(TalesCli.Ok, created);

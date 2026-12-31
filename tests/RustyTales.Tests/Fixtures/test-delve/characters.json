@@ -25,7 +25,6 @@
       "agility": 12
     },
     "progression": {
-      "creation": "wizardry-rules:standard",
       "levels": [
         {
           "class": "wizardry-rules:knight",
@@ -79,7 +78,6 @@
       "agility": 10
     },
     "progression": {
-      "creation": "wizardry-rules:standard",
       "levels": [
         {
           "class": "wizardry-rules:priest",
@@ -136,7 +134,6 @@
       "agility": 13
     },
     "progression": {
-      "creation": "wizardry-rules:standard",
       "levels": [
         {
           "class": "wizardry-rules:mage",
@@ -192,7 +189,6 @@
       "agility": 15
     },
     "progression": {
-      "creation": "wizardry-rules:standard",
       "levels": [
         {
           "class": "wizardry-rules:rogue",

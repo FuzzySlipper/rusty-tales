@@ -29,9 +29,9 @@ namespace RustyTales.Cli;
 internal static class PlayCommand
 {
     public const string Usage =
-        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--seed <n>] [--rng-sequence <file>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "       tales play --campaign <path> --load <save> [--rng-sequence <file>] [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
-        + "Omit --party/--roster only for campaigns that declare starting_party. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
+        "Usage: tales play --campaign <path> [--party <file>,... | --roster <dir>] [--stable <dir>] [--seed <n>] [--rng-sequence <file>] [--new-game <id>=<value>]... [--script <file>] [--save <save>] [--combat-control auto|manual] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "       tales play --campaign <path> --load <save> [--stable <dir>] [--rng-sequence <file>] [--script <file>] [--save <save>] [--helpers disabled|remote|bundled] [--helpers-url <url>] [--helpers-config <file>] [--trace [<path.jsonl|json>]] [--trace-out <path.jsonl|json>] [--pause-on-page-wait] [--verbose] [--fail-on-refusal] [--store <dir>] [--modules <dir>]... [--extension <id>]...\n"
+        + "Omit --party/--roster for campaigns that declare starting_party or allow an empty starting party (party.min == 0). --stable attaches a FileStateStore for cross-module character stable TS operations. A save is a file, or with --store a save slot in that Engine persistence root (the Game's is .runtime/persistence under rusty dev).";
 
     private sealed record ScriptLine(string Text, int Number);
 
@@ -56,7 +56,7 @@ internal static class PlayCommand
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(NormalizeTraceArgs(args), ["--campaign", "--modules", "--extension", "--party", "--roster", "--seed", "--rng-sequence", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config", "--trace-out"], ["--trace", "--pause-on-page-wait", "--verbose", "--fail-on-refusal"]);
+        (Arguments parsed, string? error) = Arguments.Parse(NormalizeTraceArgs(args), ["--campaign", "--modules", "--extension", "--party", "--roster", "--stable", "--seed", "--rng-sequence", "--new-game", "--script", "--save", "--load", "--store", "--combat-control", "--helpers", "--helpers-url", "--helpers-config", "--trace-out"], ["--trace", "--pause-on-page-wait", "--verbose", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--campaign") is null || (loading && (parsed.Single("--party") is not null || parsed.Single("--roster") is not null))))
         {
@@ -234,7 +234,11 @@ internal static class PlayCommand
         CanonicalTraceEmitter? traceEmitter = traceOutPath is not null ? new CanonicalTraceEmitter() : null;
         traceEmitter?.BeginRun(state.Seed, state.Campaign.QualifiedId, forcedRandom?.Metadata.ToJsonObject());
         int traceStepIndex = 0;
-        CampaignRunner runner = new(rules, state);
+        string? stableDir = parsed.Single("--stable") is string stableText ? Path.GetFullPath(stableText, workingDirectory)
+            : parsed.Single("--roster") is string rosterText ? Path.GetFullPath(rosterText, workingDirectory)
+            : null;
+        using FileStateStore? stableStore = stableDir is not null ? new FileStateStore(stableDir, CharacterStableStore.Scope) : null;
+        CampaignRunner runner = new(rules, state) { StableStore = stableStore };
         runner.DefaultCombatControl = control;
         runner.CollectCombatBehaviorTraces = parsed.Has("--trace");
         runner.PauseOnPageWait = parsed.Has("--pause-on-page-wait");

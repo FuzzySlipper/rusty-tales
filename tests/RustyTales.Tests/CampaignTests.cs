@@ -38,7 +38,6 @@ public sealed class CampaignTests
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
         modules.Write("rules/statues.json", """{ "type": "encounter", "id": "statues", "name": "Statues", "members": [ { "character": "statue", "count": "1" } ] }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
@@ -93,7 +92,6 @@ public sealed class CampaignTests
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
         modules.Write("rules/statues.json", """{ "type": "encounter", "id": "statues", "name": "Statues", "members": [ { "character": "statue", "count": "1" } ] }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
@@ -150,7 +148,6 @@ public sealed class CampaignTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
@@ -189,7 +186,6 @@ public sealed class CampaignTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
@@ -232,7 +228,6 @@ public sealed class CampaignTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         modules.Write("rules/luck.json", """{ "type": "check", "id": "luck", "name": "Luck", "roll": "1d20", "target": "10", "succeeds": "at-least" }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
@@ -277,7 +272,6 @@ public sealed class CampaignTests
         using TempModules modules = new();
         Rules.WriteSmallRuleset(modules);
         modules.Module("art", "assets");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         modules.Write("rules/luck.json", """{ "type": "check", "id": "luck", "name": "Luck", "roll": "1d20", "target": "10", "succeeds": "at-least" }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
@@ -586,7 +580,6 @@ public sealed class CampaignTests
         modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
         modules.Write("rules/statue.json", """{ "type": "character", "id": "statue", "name": "Statue", "vitals": { "tracks": { "hit_points": "5" } }, "combat": { "actions": [ { "action": "wait" } ] } }""");
         modules.Write("rules/statues.json", """{ "type": "encounter", "id": "statues", "name": "Statues", "members": [ { "character": "statue", "count": "1" } ] }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
@@ -594,8 +587,8 @@ public sealed class CampaignTests
         modules.Write("tale/standoff.json", """{ "type": "event", "id": "standoff", "kind": "combat", "encounter": "rules:statues", "on_draw": "coins" }""");
         modules.Write("tale/coins.json", """{ "type": "event", "id": "coins", "kind": "treasure", "currency": "rules:gold", "amount": "7" }""");
         using TempModules scratch = new();
-        Run(scratch, "character", "new", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "A", "--out", "a.json");
-        Run(scratch, "character", "new", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "B", "--out", "b.json");
+        Run(scratch, "character", "make", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "A", "--out", "a.json");
+        Run(scratch, "character", "make", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "B", "--out", "b.json");
         File.WriteAllText(Path.Combine(scratch.Root, "status.script"), "status\n");
 
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "a.json,b.json", "--script", "status.script");
@@ -623,7 +616,6 @@ public sealed class CampaignTests
             { "type": "character", "id": "coward", "name": "Coward", "vitals": { "tracks": { "hit_points": "10" } }, "stats": { "str": "15" }, "combat": { "acts_as": { "class": "warrior", "level": 1 }, "actions": [ { "action": "run" } ] } }
             """);
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         modules.Write("rules/cowards.json", """
             { "type": "encounter", "id": "cowards", "name": "Cowards", "members": [ { "character": "coward", "count": "1" } ] }
             """);
@@ -635,7 +627,7 @@ public sealed class CampaignTests
         modules.Write("tale/won.json", """{ "type": "event", "id": "won", "kind": "text", "text": "The party wins." }""");
 
         using TempModules scratch = new();
-        (int createCode, string createOutput) = Run(scratch, "character", "new", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "Hero", "--out", "hero.json");
+        (int createCode, string createOutput) = Run(scratch, "character", "make", "--module", Path.Combine(modules.Root, "rules"), "--class", "warrior", "--race", "folk", "--name", "Hero", "--out", "hero.json");
         Assert.True(createCode == 0, createOutput);
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--party", "hero.json");
 
@@ -660,8 +652,8 @@ public sealed class CampaignTests
         modules.Write("camp/camp.json", $$"""{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest.", "tracks": ["ascend:arcana_1", "ascend:hit_points"], "prepare": {{(prepare ? "true" : "false")}}, "next": "second" }""");
         modules.Write("camp/second.json", """{ "type": "event", "id": "second", "kind": "combat", "encounter": "ascend:imps" }""");
         using TempModules scratch = new();
-        Run(scratch, "character", "new", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
-        Run(scratch, "character", "new", "--module", ascend, "--class", "adept", "--race", "folk", "--name", "Ilse", "--attributes", "might=9,grace=12,grit=16,wit=16", "--feature", "lightning_reflexes", "--spells", "flare", "--out", "ilse.json");
+        Run(scratch, "character", "make", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
+        Run(scratch, "character", "make", "--module", ascend, "--class", "adept", "--race", "folk", "--name", "Ilse", "--attributes", "might=9,grace=12,grit=16,wit=16", "--feature", "lightning_reflexes", "--spells", "flare", "--out", "ilse.json");
         Equip(scratch, "kara.json", "ascend:longsword");
         File.WriteAllText(Path.Combine(scratch.Root, "status.script"), "status\n");
 
@@ -686,8 +678,8 @@ public sealed class CampaignTests
         modules.Write("deeds/thanks.json", """{ "type": "event", "id": "thanks", "kind": "experience", "amount": "2000", "text": "The town thanks you." }""");
         modules.Write("deeds/praise.json", """{ "type": "event", "id": "praise", "kind": "experience", "amount": "2000", "each": true }""");
         using TempModules scratch = new();
-        Run(scratch, "character", "new", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
-        Run(scratch, "character", "new", "--module", ascend, "--class", "adept", "--race", "folk", "--name", "Ilse", "--attributes", "might=9,grace=12,grit=16,wit=16", "--feature", "lightning_reflexes", "--out", "ilse.json");
+        Run(scratch, "character", "make", "--module", ascend, "--class", "warrior", "--race", "folk", "--name", "Kara", "--attributes", "might=16,grace=12,grit=14,wit=12", "--feature", "iron_will,improved_initiative", "--out", "kara.json");
+        Run(scratch, "character", "make", "--module", ascend, "--class", "adept", "--race", "folk", "--name", "Ilse", "--attributes", "might=9,grace=12,grit=16,wit=16", "--feature", "lightning_reflexes", "--out", "ilse.json");
         File.WriteAllText(Path.Combine(scratch.Root, "deeds.script"), string.Join("\n",
             "status",
             "level 1",            // refused: a warrior level grants a combat feat
@@ -716,10 +708,10 @@ public sealed class CampaignTests
         modules.Write("hunt/wolves.json", """{ "type": "event", "id": "wolves", "kind": "combat", "encounter": "three-action:wolf_pack" }""");
         using TempModules scratch = new();
         string three = Path.Combine(Rules.RepositoryRoot, "modules", "three-action");
-        Run(scratch, "character", "new", "--module", three, "--class", "fighter", "--race", "human", "--name", "Bram", "--feature", "skilled_human,warrior,sudden_charge",
-            "--boosts", "str,con,str,dex,str,str,con,dex,wis", "--out", "bram.json");
-        Run(scratch, "character", "new", "--module", three, "--class", "fighter", "--race", "dwarf", "--name", "Dagna", "--feature", "rock_dwarf,guard,vicious_swing",
-            "--boosts", "str,str,con,str,str,dex,con,wis", "--out", "dagna.json");
+        Run(scratch, "character", "make", "--module", three, "--class", "fighter", "--race", "human", "--name", "Bram", "--feature", "skilled_human,warrior,sudden_charge",
+            "--attributes", "str=18,dex=14,con=14,int=10,wis=12,cha=10", "--out", "bram.json");
+        Run(scratch, "character", "make", "--module", three, "--class", "fighter", "--race", "dwarf", "--name", "Dagna", "--feature", "rock_dwarf,guard,vicious_swing",
+            "--attributes", "str=18,dex=12,con=16,int=10,wis=14,cha=8", "--out", "dagna.json");
         Equip(scratch, "bram.json", "three-action:longsword", "three-action:chain_mail", "three-action:steel_shield");
         Equip(scratch, "dagna.json", "three-action:greatsword", "three-action:full_plate");
         File.WriteAllText(Path.Combine(scratch.Root, "hunt.script"), "forward\nstatus\n");
@@ -743,10 +735,10 @@ public sealed class CampaignTests
         modules.Write("trial/praise.json", """{ "type": "event", "id": "praise", "kind": "experience", "amount": "100", "each": true }""");
         using TempModules scratch = new();
         string classic = Rules.ClassicPath;
-        Run(scratch, "character", "new", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Aldo", "--attributes", "str=16,dex=12,con=13,int=17,wis=10,cha=10", "--out", "aldo.json");
+        Run(scratch, "character", "make", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Aldo", "--attributes", "str=16,dex=12,con=13,int=17,wis=10,cha=10", "--out", "aldo.json");
         Run(scratch, "character", "level", "aldo.json", "--module", classic, "--xp", "4500", "--seed", "2", "--trained");
         Run(scratch, "character", "level", "aldo.json", "--module", classic, "--xp", "0", "--class", "magic_user", "--seed", "5", "--trained");
-        Run(scratch, "character", "new", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", "ada.json");
+        Run(scratch, "character", "make", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", "ada.json");
         Equip(scratch, "aldo.json", "classic:dagger");
         Equip(scratch, "ada.json", "classic:long_sword", "classic:chain_mail", "classic:shield");
         File.WriteAllText(Path.Combine(scratch.Root, "trial.script"), string.Join("\n",
@@ -876,8 +868,8 @@ public sealed class CampaignTests
 
     internal static void WriteParty(TempModules scratch, string classic)
     {
-        Run(scratch, "character", "new", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", "ada.json");
-        Run(scratch, "character", "new", "--module", classic, "--class", "cleric", "--race", "dwarf", "--name", "Brom", "--attributes", "str=13,dex=10,con=14,int=9,wis=15,cha=10", "--spells", "cure_light_wounds", "--seed", "4", "--out", "brom.json");
+        Run(scratch, "character", "make", "--module", classic, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", "ada.json");
+        Run(scratch, "character", "make", "--module", classic, "--class", "cleric", "--race", "dwarf", "--name", "Brom", "--attributes", "str=13,dex=10,con=15,int=9,wis=15,cha=9", "--spells", "cure_light_wounds", "--seed", "4", "--out", "brom.json");
         Equip(scratch, "ada.json", "classic:long_sword", "classic:chain_mail", "classic:shield");
         Equip(scratch, "brom.json", "classic:heavy_mace", "classic:chain_mail");
     }

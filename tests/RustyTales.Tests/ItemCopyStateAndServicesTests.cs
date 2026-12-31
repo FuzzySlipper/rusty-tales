@@ -449,14 +449,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "fighter": { "gp": "50" } }
               }
             ]
             """);
@@ -536,7 +528,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 50 } }, "pools": { "mana": { "current": 6, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "reg-rules:standard",
                   "levels": [ { "class": "reg-rules:fighter", "gain": 50 } ],
                   "experience": 0
                 },
@@ -811,14 +802,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "cleric": { "gp": "50" } }
               }
             ]
             """);
@@ -875,7 +858,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "r3-rules:standard",
                   "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
                   "experience": 0
                 },
@@ -891,7 +873,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "r3-rules:standard",
                   "levels": [ { "class": "r3-rules:cleric", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1265,14 +1246,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "attribute_roll": "10",
-                "starting": { "explorer": { "gp": "50" } }
               }
             ]
             """);
@@ -1329,7 +1302,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 15, "max": 50 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "itm-rules:standard",
                   "levels": [ { "class": "itm-rules:explorer", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1496,8 +1468,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "defeated": "self.hp <= 0",
                 "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "novice": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1530,7 +1501,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 40 }, "mana": { "current": 10, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "dv-rules:standard",
                   "levels": [ { "class": "dv-rules:novice", "gain": 40 } ],
                   "experience": 0
                 },
@@ -1637,8 +1607,7 @@ public sealed class ItemCopyStateAndServicesTests
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "track": "hp", "round_seconds": 6, "budget": [ { "id": "act", "per_turn": 1 } ], "defeated": "self.hp <= 0", "dead": "never",
                 "actions": [ { "action": "wait" } ]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "vancian": { "gp": "10" }, "spontaneous": { "gp": "10" } } }
+              }
             ]
             """);
 
@@ -1659,7 +1628,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 1, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "dp-rules:standard",
                   "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1671,7 +1639,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 5, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "dp-rules:standard",
                   "levels": [ { "class": "dp-rules:vancian", "gain": 50 } ],
                   "experience": 0
                 },
@@ -1684,7 +1651,6 @@ public sealed class ItemCopyStateAndServicesTests
                 "vitals": { "tracks": { "hp": { "current": 50, "max": 50 }, "mana": { "current": 2, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "dp-rules:standard",
                   "levels": [ { "class": "dp-rules:spontaneous", "gain": 50 } ],
                   "experience": 0
                 },

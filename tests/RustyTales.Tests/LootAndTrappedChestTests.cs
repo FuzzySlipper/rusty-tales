@@ -55,14 +55,6 @@ public sealed class LootAndTrappedChestTests
           { "type": "track", "id": "hit_points", "name": "Hit points", "from_levels": true, "min": 0 },
           { "type": "track", "id": "divine_2", "name": "Rank 2 divine slots", "max": "2", "min": 0 },
           { "type": "derived", "id": "ac", "name": "Armour class", "value": "10", "show_on_sheet": true },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["dex", "wis"],
-            "attribute_roll": "3d6",
-            "default": true
-          },
           { "type": "race", "id": "human", "name": "Human" }
         ]
         """);
@@ -278,7 +270,7 @@ public sealed class LootAndTrappedChestTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 }, "divine_2": { "current": 0 } } },
             "stats": { "dex": 10, "wis": 10 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:fighter", "gain": 20 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {
@@ -288,7 +280,7 @@ public sealed class LootAndTrappedChestTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 16, "max": 16 }, "divine_2": { "current": 0 } } },
             "stats": { "dex": 16, "wis": 10 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:rogue", "gain": 16 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:rogue", "gain": 16 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {
@@ -298,7 +290,7 @@ public sealed class LootAndTrappedChestTests
             "race": "rules:human",
             "vitals": { "tracks": { "hit_points": { "current": 18, "max": 18 }, "divine_2": { "current": 2 } } },
             "stats": { "dex": 10, "wis": 16 },
-            "progression": { "creation": "rules:standard", "levels": [{ "class": "rules:cleric", "gain": 18 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "rules:cleric", "gain": 18 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } },
             "spells": { "known": ["rules:reveal_trap"] }
           }
@@ -776,7 +768,7 @@ public sealed class LootAndTrappedChestTests
               "tracks": { "hit_points": { "current": 8, "max": 8 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
             },
             "stats": { "str": 15, "dex": 10, "con": 14, "int": 10, "wis": 10, "cha": 10 },
-            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {
@@ -788,7 +780,7 @@ public sealed class LootAndTrappedChestTests
               "tracks": { "hit_points": { "current": 4, "max": 4 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }
             },
             "stats": { "str": 10, "dex": 17, "con": 12, "int": 12, "wis": 10, "cha": 10 },
-            "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:thief", "gain": 4 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "classic:thief", "gain": 4 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           }
         ]

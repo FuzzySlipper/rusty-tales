@@ -203,8 +203,7 @@ public sealed class CombatSemanticsTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
-        Character heroChar = MakeHeroCharacter(heroClass, creationDef, "Mage", hp: 50);
+        Character heroChar = MakeHeroCharacter(heroClass, "Mage", hp: 50);
         heroChar.Spells.Add(rules.OfType(DefinitionTypes.Spell).Single(s => s.Id == "eclipse"));
 
         // 1. Exploration field spell Eclipse: darkens area, persists across SaveFile, expires after 2 steps!
@@ -282,8 +281,7 @@ public sealed class CombatSemanticsTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
-        Character heroChar = MakeHeroCharacter(heroClass, creationDef, "Mage", hp: 80);
+        Character heroChar = MakeHeroCharacter(heroClass, "Mage", hp: 80);
 
         CampaignState state = CampaignRunner.NewState(rules, campaignDef, [heroChar], seed: 88);
         CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
@@ -345,14 +343,13 @@ public sealed class CombatSemanticsTests
         Assert.Contains("set_lighting", text, StringComparison.Ordinal);
     }
 
-    private static Character MakeHeroCharacter(Definition cls, Definition? creation, string name, decimal hp)
+    private static Character MakeHeroCharacter(Definition cls, string name, decimal hp)
     {
         Character ch = new()
         {
             Name = name,
             Modules = [],
             Race = null,
-            Creation = creation ?? cls,
         };
         ch.Levels.Add(new LevelTaken(cls, hp, []));
         ch.Attributes["dex"] = 18;
@@ -361,7 +358,7 @@ public sealed class CombatSemanticsTests
 
     private static Combatant MakeHero(RuleSet rules, Definition cls, string name, string id, decimal hp)
     {
-        Character ch = MakeHeroCharacter(cls, null, name, hp);
+        Character ch = MakeHeroCharacter(cls, name, hp);
         Combatant c = TestFighters.Of(rules, ch, id, side: 0);
         c.Creature.Track("hit_points").Max = hp;
         c.Creature.Track("hit_points").Current = hp;
@@ -379,8 +376,7 @@ public sealed class CombatSemanticsTests
         scratch.Write("sem-rules/stats.json", """
             [
               { "type": "attribute", "id": "dex", "name": "Dexterity", "min": 3, "max": 20, "default": 10 },
-              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "80" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": [ "dex" ], "method": "roll", "attribute_roll": "10" }
+              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "80" }
             ]
             """);
         scratch.Write("sem-rules/classes.json", """

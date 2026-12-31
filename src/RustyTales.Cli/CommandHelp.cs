@@ -113,34 +113,13 @@ internal sealed record CommandHelp(string Name, string Summary, Func<string> Usa
             reach/obstruction/transmission exclusions, and material outcomes with zero state mutation
             or random draws, or prints the Stimuli x Materials/Conditions matrix with blank cells visible.
             """),
-        new("character", "Creates, advances, converts and shows character files.", () => CharacterCommand.Usage, """
-            new:
-              --class and --race are needed where the ruleset has classes and races.
-              Makes attributes by the creation's method (roll, array, point buy or boosts), applies the race, checks requirements, rolls the
-              first level's gain for the level track (usually hit points), starts every
-              track, and rolls any declared starting balances. --priority arranges rolls where the ruleset allows.
-              --attributes skips the ruleset's roll entirely (for given or point-bought scores);
-              scores must be within each attribute's range. --portrait gives the character a
-              portrait asset from the module set. --look draws the character's figure with that sheet
-              (a body type) instead of its class figure's, and --choices picks wardrobe choices from
-              the sheet's "wardrobe", such as head=braided; equipped items with a figure's "wears"
-              dress it further. --equipment gives the character the listed
-              item IDs after creation, checking each against the class and race equipment rules;
-              repeat the option or comma-separate IDs. --feature fills the choices creation and the
-              first level grant (a background, a feat), matched to them by kind in order.
-              Where creation makes scores by boosts, --boosts names the attribute for each
-              boost that offers a choice: race, creation features, class, then creation.
-              Where it uses point buy, --attributes are the bought scores.
-              Where experience is split between classes, --class fighter,thief starts with
-              both, as the race's multiclasses allow.
-              With --lifepath, --career chooses one career per term (or repeat one with --terms);
-              --skill-table supplies the visible table choice for each actual skill roll (one
-              choice repeats when the policy asks for more), and --benefit chooses cash or
-              material for each mustering-out roll (one choice repeats too). The saved character
-              records every term roll, choice and result in career_terms.
-            skills:
-              Commits a staged character's skill points, profession and personal per skill,
-              and saves the character. It also takes the lifepath options above.
+        new("character", "Builds, advances, imports, converts and shows character files.", () => CharacterCommand.Usage, """
+            make:
+              Instantiates a canonical character JSON file from a --character template
+              definition or directly from --name, --race, --class, --attributes, --feature,
+              --trait, --equipment, --spells, --portrait, --look/--choices, and --palette.
+              Rolls level-1 HP (when the ruleset defines a level track), initializes tracks
+              and starting pools, and validates against CharacterFile.
             level:
               Adds experience, gains every level reached and saves the file. Where the
               advancement counts experience by character level, levels go to --class (a

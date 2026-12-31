@@ -68,7 +68,6 @@ public sealed class WorldQueriesAndModifiersTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "econ", "sell_fraction": 0.5 },
               { "type": "item", "id": "blade", "name": "Steel Blade", "kind": "weapon", "cost": 100, "currency": "gold", "weight": 3 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["might"], "method": "roll", "attribute_roll": "14" },
               { "type": "class", "id": "knight", "name": "Knight", "levels": [{ "xp": 0, "hp": "30" }, { "xp": 100000, "hp": "10" }] },
               { "type": "check", "id": "sneak", "name": "Sneak", "roll": "10", "target": "12", "succeeds": "at-least" },
               { "type": "loot-table", "id": "pouch", "name": "Coin Pouch", "currency": "gold", "amount": "40" }
@@ -95,7 +94,7 @@ public sealed class WorldQueriesAndModifiersTests
                 "name": "Roland",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "might": 14 },
-                "progression": { "creation": "wq-rules:std", "levels": [{ "class": "wq-rules:knight", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "wq-rules:knight", "gain": 30 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               },
               {

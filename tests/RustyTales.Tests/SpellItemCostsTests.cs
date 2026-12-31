@@ -31,7 +31,6 @@ public sealed class SpellItemCostsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
               { "type": "track", "id": "mp", "name": "MP", "max": "10", "min": 0 },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["int"], "method": "array", "array": [18] },
               {
                 "type": "class",
                 "id": "mage",
@@ -128,7 +127,7 @@ public sealed class SpellItemCostsTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 8, "max": 20 }, "mp": { "current": 10, "max": 10 } } },
                 "stats": { "int": 18 },
-                "progression": { "creation": "u6-rules:std", "levels": [ { "class": "u6-rules:mage", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "u6-rules:mage", "gain": 20 } ], "experience": 0 },
                 "belongings": {
                   "balances": { "gold": 100 },
                   "pack": [

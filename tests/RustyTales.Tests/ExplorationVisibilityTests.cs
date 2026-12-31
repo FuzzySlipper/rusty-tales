@@ -194,13 +194,11 @@ public sealed class ExplorationVisibilityTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
         Character mage = new()
         {
             Name = "Mage",
             Modules = [],
             Race = null,
-            Creation = creationDef,
         };
         mage.Levels.Add(new LevelTaken(heroClass, 30, []));
         mage.Attributes["int"] = 16;
@@ -238,8 +236,7 @@ public sealed class ExplorationVisibilityTests
         scratch.Write("vis-rules/stats.json", """
             [
               { "type": "attribute", "id": "int", "name": "Intelligence", "min": 3, "max": 20, "default": 10 },
-              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "30" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": [ "int" ], "method": "roll", "attribute_roll": "10" }
+              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "30" }
             ]
             """);
         scratch.Write("vis-rules/classes.json", """

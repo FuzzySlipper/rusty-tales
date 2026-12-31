@@ -17,8 +17,6 @@ export function createTitle(send, openOptions) {
   let shown = null;
   let togetherOpen = false;
   let modulesOpen = false;
-  let stableOpen = false;
-  const importJson = element('textarea', { rows: '3', placeholder: 'Paste character JSON to add to your stable…', 'aria-label': 'Character JSON', 'data-focus-key': 'title:stable-json' });
   // Playing together: the player's name (also how they rejoin), the relay and a pasted invitation.
   const playerName = element('input', { size: '14', placeholder: 'your name', 'aria-label': 'Your name', 'data-focus-key': 'title:player-name' });
   const relay = element('input', { size: '18', value: 'n0', 'aria-label': 'Relay', title: 'n0 (free test relays), a relay URL, or empty for the same network only', 'data-focus-key': 'title:relay' });
@@ -101,45 +99,6 @@ export function createTitle(send, openOptions) {
     return drawer;
   };
 
-  const renderStable = (entries) => {
-    const list = entries ?? [];
-    const grouped = new Map();
-    for (const entry of list) {
-      const groupKey = `${entry.rulesetTitle ?? entry.rulesetId} (${entry.rulesetId} ${entry.rulesetVersion})`;
-      if (!grouped.has(groupKey)) {
-        grouped.set(groupKey, []);
-      }
-      grouped.get(groupKey).push(entry);
-    }
-
-    const groups = [...grouped.entries()].map(([rulesetLabel, heroes]) => element('div', { class: 'gb-subbox' },
-      element('span', { class: 'gb-field-label' }, rulesetLabel),
-      ...heroes.map((hero) => element('div', { class: 'gb-stable-row' },
-        element('div', { class: 'gb-stable-info' },
-          element('strong', {}, hero.name),
-          element('span', { class: 'gb-muted' }, ` ${[hero.race, hero.classText].filter(Boolean).join(' · ')}`),
-          ...(hero.originCampaign ? [element('div', { class: 'gb-muted gb-stable-origin' }, `Last in ${hero.originCampaign}`)] : [])),
-        element('div', { class: 'gb-badge-row' },
-          button('Copy JSON', () => navigator.clipboard?.writeText(hero.json ?? ''), { class: 'gb-btn-xs', title: 'Copy character JSON to clipboard' }),
-          button('Remove', () => send({ action: 'stable-remove', id: hero.id }), { class: 'gb-btn-xs' }))))));
-
-    const drawer = element('details', { class: 'gb-drawer' },
-      element('summary', {}, `Character stable (${list.length})`),
-      element('div', { class: 'gb-drawer-body' },
-        ...(groups.length > 0 ? groups : [element('p', { class: 'gb-muted' }, 'No characters saved yet. Roll or export characters in any campaign to reuse them across modules sharing the same ruleset.')]),
-        element('div', { class: 'gb-divider' }),
-        element('div', { class: 'gb-field' },
-          element('span', { class: 'gb-field-label' }, 'Import character JSON'),
-          importJson,
-          row(button('Add to stable', () => {
-            send({ action: 'stable-import-json', json: importJson.value });
-            importJson.value = '';
-          }, { class: 'gb-btn-xs' })))));
-    drawer.open = stableOpen;
-    drawer.addEventListener('toggle', () => { stableOpen = drawer.open; });
-    return drawer;
-  };
-
   /** The title body for <view>, or null when only download progress changed and was updated in place. */
   return (view) => {
     const key = JSON.stringify({ ...view, modules: { ...(view.modules ?? {}), received: 0, expected: 0 } });
@@ -199,11 +158,10 @@ export function createTitle(send, openOptions) {
       element('section', { class: 'gb-title-main' },
         element('div', { class: 'gb-section-head' },
           element('h2', {}, 'Campaigns'),
-          element('span', { class: 'gb-muted' }, 'Choose a module to begin or assemble a party')),
+          element('span', { class: 'gb-muted' }, 'Choose a module to begin')),
         campaigns.length > 0 ? cards : element('p', { class: 'gb-muted' }, 'No campaign modules found. Run tales workspace launch in a module workspace, or install a module with tales workspace install.')),
       element('aside', { class: 'gb-title-side' },
         loadCard,
-        renderStable(view.stable),
         renderTogether(view.hosting),
         renderModules(view.modules ?? {})));
 

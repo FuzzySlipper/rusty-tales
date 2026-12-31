@@ -49,8 +49,7 @@ public sealed class TypedDialogueAndActionTableTests
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
               { "type": "check", "id": "str_test", "name": "Strength Test", "roll": "1d20 + self.str", "target": "10", "succeeds": "at-least" },
-              { "type": "item", "id": "token", "name": "Guild Token", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "50" } } }
+              { "type": "item", "id": "token", "name": "Guild Token", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
 
@@ -149,7 +148,6 @@ public sealed class TypedDialogueAndActionTableTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "td-rules:standard",
                   "levels": [ { "class": "td-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -163,7 +161,6 @@ public sealed class TypedDialogueAndActionTableTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "td-rules:standard",
                   "levels": [ { "class": "td-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -445,8 +442,7 @@ public sealed class TypedDialogueAndActionTableTests
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "item", "id": "medal", "name": "Honor Medal", "kind": "treasure", "cost": 25, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              { "type": "item", "id": "medal", "name": "Honor Medal", "kind": "treasure", "cost": 25, "currency": "gp", "weight": 1 }
             ]
             """);
 
@@ -540,7 +536,6 @@ public sealed class TypedDialogueAndActionTableTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "at-rules:standard",
                   "levels": [ { "class": "at-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },
@@ -759,8 +754,7 @@ public sealed class TypedDialogueAndActionTableTests
               { "type": "economy", "id": "std", "sell_fraction": 0.5 },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "advancement", "id": "adv", "name": "Standard", "experience": "class", "max_level": 10 },
-              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "starting": { "fighter": { "gp": "10" } } }
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [ { "xp": 0, "hp": "20" } ] }
             ]
             """);
 
@@ -878,7 +872,6 @@ public sealed class TypedDialogueAndActionTableTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "guard-rules:standard",
                   "levels": [ { "class": "guard-rules:fighter", "gain": 20 } ],
                   "experience": 0
                 },

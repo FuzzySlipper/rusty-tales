@@ -41,11 +41,33 @@ Some definitions are one person, and others are a pattern for any number:
 | written in an area's `characters` | the one it describes | `tale.market.oda` |
 | an encounter, a spawned body, a `summon`, a party's `count` | a new one each time | `tale.wolf.21` |
 | `create_character` with a key | one for each key | `tale.porter.reed_house` |
-| made by a player, or imported | one | `kara.3` |
+| bespoke TS `create_character` (no key), CLI `character make`, or imported | one | `kara.3` |
 
 Once made, a character is their own: changing one wolf changes no other. IDs survive reordering, renaming, joining,
 leaving and reloading, and are never given to someone else. Scripts, facts and saves use only the ID. A player may type
 a name or a party number, which the command turns into one.
+
+## Module-owned creation and the opt-in cross-module stable
+
+Tales does **not** impose an out-of-the-box character creation wizard or Party Forge screen. Launching a campaign goes
+straight to its `campaign.title_screen` (if declared) or directly into play (`starting_party`, or an empty party when
+`campaign.party.min` is `0`/omitted). Modules that want character creation author their own flow in TypeScript using
+fullscreen or modal `panel` definitions, `create_character` (which accepts optional `name`, `race`, `class`/`classes`,
+`features`, `attributes`, `stat_bonuses`, `traits`, `tags`, `portrait`, `age`, `join_party`, and `wait_in_roster` with
+or without a `character` template), and `tales character make` for CLI workflows.
+
+For ruleset ecosystems whose modules want to share characters across campaigns (e.g. sequel campaigns or tavern
+imports), Tales provides an **opt-in Cross-Module Character Stable & Interchange Framework** with no forced launcher UI:
+
+- **`stable_characters(compatible_only?: boolean)`** (TS query) lists persisted entries from the host's `IStateStore`
+  stable (`GameSession` Engine persistence or `tales play --stable <dir>`), marking each entry's `compatible` flag
+  against the active campaign's baseline ruleset ID.
+- **`export_to_stable`** persists a campaign character into the stable (updating in place via `character(id).stable_id`
+  when already linked, and stamping `origin_campaign` and `ruleset_id`).
+- **`import_from_stable`** reconciles a stable entry through `CharacterImport` (enforcing baseline ruleset matching,
+  campaign `import` level policies, and fail-open item/spell/portrait logging) into the active party or reserve roster.
+- **`remove_from_stable`** deletes an entry from the persistent stable.
+- **`character.import`** remains available as a module hook for decoding external or legacy binary character files.
 
 ## Where someone is
 

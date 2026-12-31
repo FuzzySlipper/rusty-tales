@@ -270,10 +270,10 @@ public sealed class TilemapTests
         {
             using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(attempt, "tilemap.char");
             List<ModuleDiagnostic> problems = [];
-            hero = CharacterRules.Create(
+            hero = CharacterMaker.Build(
                 rules,
                 Character.StampsOf(set),
-                new CreationRequest("Ada", "classic:fighter", "classic:human"),
+                new CharacterBuildSpec("Ada", Race: "classic:human", Classes: ["classic:fighter"]),
                 new DiceRoller(DeterministicRandom.Shared, stream),
                 problems);
         }

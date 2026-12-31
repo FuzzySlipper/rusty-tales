@@ -166,7 +166,6 @@ public sealed class SurfaceReliefTests
     {
         using TempModules scratch = new();
         string rulesDir = Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string artDir = WriteArtModule(scratch, """
             {
@@ -213,7 +212,7 @@ public sealed class SurfaceReliefTests
                 "name": "Hero",
                 "stats": { "str": 12 },
                 "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

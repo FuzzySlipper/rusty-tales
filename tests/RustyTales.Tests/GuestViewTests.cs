@@ -14,7 +14,7 @@ namespace RustyTales.Tests;
 public sealed class GuestViewTests
 {
     [Fact]
-    public void AGuestMirrorsTheHostThroughCreationPlayALiveFightAndItsEnd()
+    public void AGuestMirrorsTheHostThroughPlayALiveFightAndItsEnd()
     {
         using TempModules scratch = new();
         List<string> containers = new[] { "classic", "test-art", "test-crypt" }
@@ -33,20 +33,6 @@ public sealed class GuestViewTests
             GameSession guest = new(Library());
             leader.Refresh();
             Run(leader, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(leader.Campaigns).Bundle, seed = "12" }));
-            Mirror(leader, guest, engine);
-
-            foreach ((string name, string characterClass, string item) in new[] { ("Ada", "classic:fighter", "classic:long_sword"), ("Brom", "classic:cleric", "classic:heavy_mace") })
-            {
-                for (int attempt = 0; attempt < 50 && leader.Party.All(member => member.Name != name); attempt++)
-                {
-                    Run(leader, engine, JsonSerializer.Serialize(new { action = "roll", name, race = "classic:human", @class = characterClass }));
-                }
-
-                Run(leader, engine, JsonSerializer.Serialize(new { action = "equip", member = leader.Party.FindIndex(member => member.Name == name), item }));
-                Mirror(leader, guest, engine);
-            }
-
-            Run(leader, engine, """{ "action": "begin" }""");
             Mirror(leader, guest, engine);
 
             // Walk to the first fight, comparing every step.
@@ -121,15 +107,6 @@ public sealed class GuestViewTests
             GameSession leader = new(Library(containers));
             leader.Refresh();
             Run(leader, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(leader.Campaigns).Bundle, seed = "12" }));
-            foreach ((string name, string characterClass) in new[] { ("Ada", "classic:fighter"), ("Brom", "classic:cleric") })
-            {
-                for (int attempt = 0; attempt < 50 && leader.Party.All(member => member.Name != name); attempt++)
-                {
-                    Run(leader, engine, JsonSerializer.Serialize(new { action = "roll", name, race = "classic:human", @class = characterClass }));
-                }
-            }
-
-            Run(leader, engine, """{ "action": "begin" }""");
             Assert.NotNull(leader.Runner);
 
             GameSession guest = new(Library(guestContainers));
@@ -165,7 +142,7 @@ public sealed class GuestViewTests
     private static string Projection(GameSession session)
     {
         JsonObject projection = SessionProjection.Build(session);
-        foreach (string own in new[] { "modules", "skin", "controls", "layout", "campaigns", "notes", "stable", "draftScores" })
+        foreach (string own in new[] { "modules", "skin", "controls", "layout", "campaigns", "notes" })
         {
             projection.Remove(own);
         }

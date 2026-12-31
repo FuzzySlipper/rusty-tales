@@ -54,7 +54,6 @@ public sealed class DualContourVoxelsTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -65,7 +64,7 @@ public sealed class DualContourVoxelsTests
             """{ "format": 1, "id": "dc-bad-camp", "kind": "campaign", "version": "0.1.0", "title": "DC Bad Camp", "requires": [{ "id": "dc-bad-rules", "version": "^0.1.0" }, { "id": "dc-bad-art", "version": "^0.1.0" }], "provenance": "Test fixture." }""",
             ("campaign.json", """
             [
-              { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "dc-bad-rules:std", "levels": [{ "class": "dc-bad-rules:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "dc-bad-rules:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",
@@ -193,7 +192,6 @@ public sealed class DualContourVoxelsTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -217,7 +215,7 @@ public sealed class DualContourVoxelsTests
             """,
             ("campaign.json", """
             [
-              { "type": "character", "id": "delver", "name": "Delver", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "dc-rules:std", "levels": [{ "class": "dc-rules:hero", "gain": 10 }], "experience": 0 } },
+              { "type": "character", "id": "delver", "name": "Delver", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "dc-rules:hero", "gain": 10 }], "experience": 0 } },
               {
                 "type": "campaign",
                 "id": "main",

@@ -11,7 +11,7 @@ namespace RustyTales.Tests;
 public sealed class HostedGameTests
 {
     [Fact]
-    public void AGuestJoinsByInvitationSeesTheHostsGameAndMakesItsOwnCharacter()
+    public void AGuestJoinsByInvitationSeesTheHostsGameAndClaimsACharacter()
     {
         using TempModules scratch = new();
         List<string> containers = new[] { "classic", "test-art", "test-crypt" }
@@ -39,23 +39,24 @@ public sealed class HostedGameTests
         string invitation = Until(hostEngine, engine => { leader!.Hosting.Tick(engine); return leader.Hosting.Invitation(engine); });
         guestEngine.Call(engine => Run(guest!, engine, JsonSerializer.Serialize(new { action = "join", name = "Ann", invitation })));
 
-        // The guest is seated and shows the host's party screen.
-        Until(hostEngine, guestEngine, leader!, guest!, () => guest!.Screen == Screen.Party && leader!.Table!.Seats.Any(seat => seat.Name == "Ann"));
+        // The guest is seated and shows the host's live play screen.
+        Until(hostEngine, guestEngine, leader!, guest!, () => guest!.Screen == Screen.Play && leader!.Table!.Seats.Any(seat => seat.Name == "Ann"));
         Assert.True(guest!.Guest);
 
         GameSession host = leader!;
         GameSession player = guest!;
 
-        // The guest makes a character; it runs on the host, belongs to the guest's seat and shows on both.
-        guestEngine.Call(engine => Run(player, engine, """{ "action": "roll", "name": "Ann", "race": "classic:human", "class": "classic:fighter" }"""));
-        Until(hostEngine, guestEngine, host, player, () => player.Party.Any(member => member.Name == "Ann"));
+        // The guest claims a character; it runs on the host, belongs to the guest's seat and shows on both.
+        int annIndex = host.Runner!.State.Party.FindIndex(member => member.Name == "Ann");
+        guestEngine.Call(engine => Run(player, engine, JsonSerializer.Serialize(new { action = "claim-character", member = annIndex })));
         Seat ann = host.Table!.Seats.Single(seat => seat.Name == "Ann");
-        Assert.Equal(ann.Member, host.Table.OwnerOf(host.Party.FindIndex(member => member.Name == "Ann")));
+        Until(hostEngine, guestEngine, host, player, () => host.Table.OwnerOf(annIndex) == ann.Member);
+        Assert.Equal(ann.Member, host.Table.OwnerOf(annIndex));
 
-        // A guest can't begin; the refusal comes back to them.
-        guestEngine.Call(engine => Run(player, engine, """{ "action": "begin" }"""));
+        // A guest can't save; the refusal comes back to them.
+        guestEngine.Call(engine => Run(player, engine, """{ "action": "save", "slot": "guest-save" }"""));
         Until(hostEngine, guestEngine, host, player, () => player.Notes.Contains("Only the host can do that."));
-        Assert.Equal(Screen.Party, host.Screen);
+        Assert.Equal(Screen.Play, host.Screen);
 
         // The guest leaves; the host keeps the seat for a rejoin.
         guestEngine.Call(engine => Run(player, engine, """{ "action": "leave" }"""));
@@ -110,28 +111,16 @@ public sealed class HostedGameTests
             string invitation = Until(hostEngine, engine => { host.Hosting.Tick(engine); return host.Hosting.Invitation(engine); });
             Do(1, new { action = "join", name = "Ann", invitation });
             Do(2, new { action = "join", name = "Bo", invitation });
-            Settle(() => ann.Screen == Screen.Party && bo.Screen == Screen.Party && host.Table!.Seats.Count(seat => seat.Connected && seat.Name is "Ann" or "Bo") == 2);
+            Settle(() => ann.Screen == Screen.Play && bo.Screen == Screen.Play && host.Table!.Seats.Count(seat => seat.Connected && seat.Name is "Ann" or "Bo") == 2);
 
-            // Everyone makes a character. Wait for the host to answer each roll (accepted into host.Party
-            // or refused via a notice) before rolling again so guests never overlap rolls on a slow tick.
-            foreach ((int player, string name, string characterClass) in new[] { (0, "Hana", "classic:cleric"), (1, "Ann", "classic:fighter"), (2, "Bo", "classic:fighter") })
-            {
-                for (int attempt = 0; attempt < 50 && host.Party.All(member => member.Name != name); attempt++)
-                {
-                    table[player].Game.Notes.Clear();
-                    Do(player, new { action = "roll", name, race = "classic:human", @class = characterClass });
-                    Settle(() => table[player].Game.Outbox.Count == 0
-                        && (host.Party.Any(member => member.Name == name) || table[player].Game.Notes.Count > 0));
-                }
-
-                Assert.Contains(host.Party, member => member.Name == name);
-            }
-
-            Settle(() => ann.Party.Count == 3 && bo.Party.Count == 3);
+            // Ann and Bo each claim their own party member.
             Seat annSeat = host.Table!.Seats.Single(seat => seat.Name == "Ann");
             Seat boSeat = host.Table.Seats.Single(seat => seat.Name == "Bo");
-            Do(0, new { action = "begin" });
-            Settle(() => ann.Screen == Screen.Play && bo.Screen == Screen.Play);
+            int annIndex = host.Runner!.State.Party.FindIndex(member => member.Name == "Ann");
+            int boIndex = host.Runner.State.Party.FindIndex(member => member.Name == "Bo");
+            Do(1, new { action = "claim-character", member = annIndex });
+            Do(2, new { action = "claim-character", member = boIndex });
+            Settle(() => host.Table.OwnerOf(annIndex) == annSeat.Member && host.Table.OwnerOf(boIndex) == boSeat.Member);
 
             // Everyone chats.
             Do(0, new { action = "chat", text = "Stay close." });
@@ -259,9 +248,7 @@ public sealed class HostedGameTests
         });
         string invitation = Until(hostEngine, engine => { host.Hosting.Tick(engine); return host.Hosting.Invitation(engine); });
         guestEngine.Call(engine => Run(guest, engine, JsonSerializer.Serialize(new { action = "join", name = "Ann", invitation })));
-        Until(hostEngine, guestEngine, host, guest, () => guest.Screen == Screen.Party);
-        hostEngine.Call(engine => Run(host, engine, """{ "action": "begin" }"""));
-        Until(hostEngine, guestEngine, host, guest, () => guest.Screen == Screen.Play && guest.Runner is not null);
+        Until(hostEngine, guestEngine, host, guest, () => guest.Screen == Screen.Play && guest.Runner is not null && host.Table!.Seats.Any(seat => seat.Name == "Ann"));
         Assert.True(host.RunsRealTime);
         Assert.Equal(0, guest.Runner!.Step);
 

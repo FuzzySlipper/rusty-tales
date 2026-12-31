@@ -519,34 +519,18 @@ attempts practice the skill too (classic practice-by-doing), and optional
 preserve these choices between commands and saves. An experience advancement
 remains the default when the legacy `experience` field is present.
 
-A **character-creation** definition makes attribute scores by one method:
-rolled (in order or arranged by the player's priority), a fixed array the
-player arranges, point buy (a base, a budget and a table of each score's
-cost), or boosts. Under boosts every attribute starts at a base, and the race,
-the features creation grants (a background), the class and the creation
-definition each list boosts, fixed or a choice among attributes, that raise
-one attribute by the creation's boost; one source never boosts the same
-attribute twice. A creation may then declare a staged `skill_points` step with
-profession and personal budget expressions and a map of derived-skill base
-expressions. After the attributes and profession features are known, the CLI
-and Game show those actual values and accept separate point allocations;
-profession points are accepted only for skills listed by the chosen profession,
-while personal points may use any listed skill. The evaluated budgets, base
-values and profession eligibility are saved with a pending draft, then the
-committed allocation and resulting stat bonus are saved with the character. A ruleset may offer
-several creation definitions and mark one the default.
-
-A character-creation definition may also name a **lifepath** definition. It
-describes term careers as data: qualification, survival, optional commission
-and advancement, reenlistment, configured dice and skill-table rolls, ageing
-changes and mustering-out cash or material benefits. `tales character new`
-and the Game party command supply career, table and benefit choices; a single
-table or benefit choice repeats when the selected policy needs more rolls, and
-explicit sequences remain available. Every throw uses the Engine-backed dice
-stream and a character file records its age, choices, roll
-totals, results and whether a failed term ended the career. The procedure
-raises existing attributes or stat bonuses, balances and equipment, so it does
-not introduce a second character progression owner.
+Character creation is **module-owned** rather than hardcoded by the engine:
+campaigns either ship a `starting_party` of `character` definitions or start
+with an empty party (`campaign.party.min` defaults to `0`) and build heroes in
+TypeScript using `create_character` (from a template or directly from
+`name`, `race`, `class`/`classes`, `features`, `attributes`, `stat_bonuses`,
+`traits`, `tags`, `portrait`, and `age`) alongside fullscreen or modal `panel`
+UIs. `tales character make` constructs canonical character files from the CLI.
+Campaigns sharing a baseline ruleset can optionally opt into the cross-module
+**Character Stable** through TypeScript (`stable_characters`,
+`export_to_stable`, `import_from_stable`, `remove_from_stable`), backed by
+`CharacterImport` and `IStateStore` persistence (`tales play --stable <dir>`
+in CLI, `CharacterStable` in the Game).
 
 A condition may declare **values** with defaults (`{ "amount": 5 }`) that
 `apply_condition` sets when it applies the condition ("ongoing 5"); its
@@ -2078,7 +2062,7 @@ play syntax.
 | `tales module inspect <path> [selector]` | Show resolved definitions after dependencies and patches. |
 | `tales module deps <path>` | Show the resolved dependency graph and versions. |
 | `tales eval <expr> --module … [--context …]` | Evaluate an expression or check, for example a level-5 fighter's THAC0 or a saving throw against a given spell; a context creature can be a saved character (`{"self": "@brom.json"}`). |
-| `tales character new\|skills\|level …` | Create a character (including starting equipment and a staged skill-choice draft), commit its profession/personal skill points, or advance it under an experience ruleset. |
+| `tales character make\|level …` | Build a canonical character file (from a template or explicit race/class/attributes/equipment/spells) or advance it under an experience ruleset. |
 | `tales character milestone\|mark\|improve …` | Apply milestone choices, record a successful skill use, or roll marked-skill improvement under the selected advancement kind. |
 | `tales map render <area>` | Print an area as text: edge walls, doors, triggers and entry points. |
 | `tales gen run <generator> --module <path> --seed N [--instance <key>] [--param name=value] [--set <path>=<value>] [--through <layer>] [--trace]` | Run a generator and print the canvas as glyph rows (after each layer with `--trace`) and the area it emits; `--set` tries a change to the generator without writing it. |

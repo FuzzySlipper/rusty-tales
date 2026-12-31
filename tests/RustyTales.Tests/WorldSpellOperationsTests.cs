@@ -243,13 +243,11 @@ public sealed class WorldSpellOperationsTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
         mage = new Character
         {
             Name = "Mage",
             Modules = [],
             Race = null,
-            Creation = creationDef,
         };
         mage.Levels.Add(new LevelTaken(heroClass, 30, []));
         mage.Attributes["int"] = 16;
@@ -283,8 +281,7 @@ public sealed class WorldSpellOperationsTests
               { "type": "attribute", "id": "int", "name": "Intelligence", "min": 3, "max": 20, "default": 10 },
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "30" },
-              { "type": "track", "id": "mp", "name": "Mana", "min": 0, "max": "20" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": [ "int" ], "method": "roll", "attribute_roll": "10" }
+              { "type": "track", "id": "mp", "name": "Mana", "min": 0, "max": "20" }
             ]
             """);
         scratch.Write("world-rules/classes.json", """

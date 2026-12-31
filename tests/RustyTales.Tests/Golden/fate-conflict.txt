@@ -1,4 +1,4 @@
-$ tales character new --module modules/fate-condensed --name Ruth --priority fight,athletics,physique,notice,will,shoot,empathy,lore,provoke,stealth --feature heavy_hitter,tough_as_nails,quick_feet --out ruth.json
+$ tales character make --module modules/fate-condensed --name Ruth --attributes fight=4,athletics=3,physique=3,notice=2,will=2,shoot=2,empathy=1,lore=1,provoke=1,stealth=1 --feature heavy_hitter,tough_as_nails,quick_feet --out ruth.json
 Ruth
   fate points 3/3
   mental stress 4/4
@@ -28,7 +28,7 @@ Saved to ruth.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/fate-condensed --name Ethan --priority shoot,notice,athletics,burglary,will,provoke,fight,crafts,stealth,deceive --feature deadeye,iron_will,cutting_words --out ethan.json
+$ tales character make --module modules/fate-condensed --name Ethan --attributes shoot=4,notice=3,athletics=3,burglary=2,will=2,provoke=2,fight=1,crafts=1,stealth=1,deceive=1 --feature deadeye,iron_will,cutting_words --out ethan.json
 Ethan
   fate points 3/3
   mental stress 5/5
@@ -58,9 +58,9 @@ Saved to ethan.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/fate-condensed --name Nobody --class fighter
+$ tales character make --module modules/fate-condensed --name Nobody --class fighter
 error[character.class] 
-  The module set has no classes, so a character has no class; leave it out.
+  There is no class 'fighter'. No class definitions are loaded.
 1 error.
 [exit 1]
 

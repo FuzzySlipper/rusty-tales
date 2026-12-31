@@ -66,20 +66,6 @@ public static partial class GenreKits
                   { "track": "hit_points", "amount": "self.max_hit_points" },
                   { "track": "spells_1", "amount": "self.max_spells_1" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str", "dex", "con", "wis"],
-                "method": "roll",
-                "attribute_roll": "3d6",
-                "assignment": "arrange",
-                "default": true,
-                "starting": {
-                  "fighter": { "gold": "40" },
-                  "cleric": { "gold": "30" }
-                }
               }
             ]
             """);
@@ -378,7 +364,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hit_points": { "current": 14, "max": 14 }, "spells_1": { "current": 0 } } },
                 "stats": { "str": 16, "dex": 12, "con": 14, "wis": 10 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:fighter", "gain": 12 } ],
                   "experience": 0,
                   "class_experience": { "{{rulesId}}:fighter": 0 }
@@ -393,7 +378,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 }, "spells_1": { "current": 2 } } },
                 "stats": { "str": 12, "dex": 10, "con": 14, "wis": 16 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:cleric", "gain": 10 } ],
                   "experience": 0,
                   "class_experience": { "{{rulesId}}:cleric": 0 }

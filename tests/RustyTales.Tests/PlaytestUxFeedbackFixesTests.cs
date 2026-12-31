@@ -53,7 +53,6 @@ public sealed class PlaytestUxFeedbackFixesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "fused_bomb", "name": "Fused Bomb", "kind": "consumable", "cost": 5, "currency": "coin", "weight": 1 },
               { "type": "item", "id": "rock", "name": "Rock", "kind": "trinket", "cost": 0, "currency": "coin", "weight": 1 },
@@ -75,7 +74,7 @@ public sealed class PlaytestUxFeedbackFixesTests
                 "name": "Delver",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "throw-rules:std", "levels": [{ "class": "throw-rules:delver", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "throw-rules:delver", "gain": 20 }], "experience": 0 },
                 "belongings": { "pack": ["throw-rules:fused_bomb"] }
               },
               {
@@ -146,7 +145,6 @@ public sealed class PlaytestUxFeedbackFixesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "iron_key", "name": "Iron Key", "kind": "key", "cost": 0, "currency": "coin", "weight": 0 }
             ]
@@ -164,7 +162,7 @@ public sealed class PlaytestUxFeedbackFixesTests
                 "name": "Scout",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "door-rules:std", "levels": [{ "class": "door-rules:scout", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "door-rules:scout", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -231,7 +229,6 @@ public sealed class PlaytestUxFeedbackFixesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "rifleman", "name": "Rifleman", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "brass_key", "name": "Brass Gate Key", "kind": "key", "cost": 0, "currency": "coin", "weight": 0 },
               { "type": "body", "id": "company", "name": "Rifle Company", "faction": "party", "step_ms": 360, "actions": [] }
@@ -261,7 +258,7 @@ public sealed class PlaytestUxFeedbackFixesTests
                 "name": "Alden",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "tac-rules:std", "levels": [{ "class": "tac-rules:rifleman", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "tac-rules:rifleman", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

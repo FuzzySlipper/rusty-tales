@@ -1,8 +1,0 @@
-# Light the white keg (3 s fuse), let 1 s pass, then save with 2 s left.
-forward
-forward
-forward
-forward
-forward
-light white keg
-wait 1s

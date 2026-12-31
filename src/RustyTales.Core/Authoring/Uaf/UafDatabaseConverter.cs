@@ -45,8 +45,6 @@ internal sealed class UafRulesetProfile
 
     public string? Resting { get; init; }
 
-    public required string Creation { get; init; }
-
     public required IReadOnlyList<string> Attributes { get; init; }
 
     public required IReadOnlyList<string> AllTracks { get; init; }
@@ -274,7 +272,6 @@ internal static class UafDatabaseConverter
                 SpellHealAction = $"{contentModuleId}:spell_heal",
                 Combat = $"{contentModuleId}:standard",
                 Resting = $"{contentModuleId}:camp",
-                Creation = $"{contentModuleId}:standard",
                 Attributes = ["str", "int", "wis", "dex", "con", "cha"],
                 AllTracks = ["hit_points", "spells_1", "spells_2", "spells_3", "spells_4", "spells_5", "spells_6", "spells_7"],
                 AllCurrencies = ["cp", "sp", "ep", "gp", "pp"],
@@ -342,9 +339,6 @@ internal static class UafDatabaseConverter
 
         string combat = OfType(DefinitionTypes.Combat).First().QualifiedId;
         string? resting = OfType(RestDomain.Policy).FirstOrDefault()?.QualifiedId;
-        IReadOnlyList<Definition> creations = OfType(DefinitionTypes.CharacterCreation);
-        string creation = creations.FirstOrDefault(c => c.Json.TryGetProperty("default", out JsonElement d) && d.ValueKind == JsonValueKind.True)?.QualifiedId
-            ?? creations.First().QualifiedId;
 
         Dictionary<string, string> knownClasses = new(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<Definition> baseClasses = OfType(DefinitionTypes.Class);
@@ -408,7 +402,6 @@ internal static class UafDatabaseConverter
             SpellHealAction = spellHealDef?.QualifiedId,
             Combat = combat,
             Resting = resting,
-            Creation = creation,
             Attributes = attrs,
             AllTracks = baseRuleset.Tracks.Keys.ToList(),
             AllCurrencies = baseRuleset.Currencies.Keys.ToList(),
@@ -571,25 +564,6 @@ internal static class UafDatabaseConverter
                 ["currency"] = "gp",
                 ["days"] = "7",
             },
-        });
-
-        JsonObject startingBalances = [];
-        foreach (string classId in classIds)
-        {
-            startingBalances[classId] = new JsonObject { ["gp"] = "(3d6 + 2) * 10" };
-        }
-
-        defs.Add((JsonNode?)new JsonObject
-        {
-            ["type"] = "character-creation",
-            ["id"] = "standard",
-            ["name"] = "Standard 3d6",
-            ["attributes"] = new JsonArray("str", "int", "wis", "dex", "con", "cha"),
-            ["method"] = "roll",
-            ["attribute_roll"] = "3d6",
-            ["assignment"] = "arrange",
-            ["default"] = true,
-            ["starting"] = startingBalances,
         });
 
         defs.Add((JsonNode?)new JsonObject { ["type"] = "slot", ["id"] = "weapon", ["name"] = "Weapon", ["kinds"] = new JsonArray("weapon") });

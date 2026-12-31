@@ -67,7 +67,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -83,7 +82,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Scout",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "c3d-rules:std", "levels": [{ "class": "c3d-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "c3d-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -195,7 +194,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -219,7 +217,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rf-rules:std", "levels": [{ "class": "rf-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "rf-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -299,7 +297,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "trooper", "name": "Trooper", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "item",
@@ -358,7 +355,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:trooper", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "comp-rules:trooper", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "character",
@@ -366,7 +363,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Brom",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "comp-rules:std", "levels": [{ "class": "comp-rules:trooper", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "comp-rules:trooper", "gain": 20 }], "experience": 0 },
                 "belongings": { "equipment": ["comp-rules:carbine"] }
               },
               {
@@ -475,7 +472,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
               { "type": "character", "id": "guard", "name": "Wall Guard", "vitals": { "tracks": { "hp": 10 } } },
@@ -494,7 +490,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "fog-rules:std", "levels": [{ "class": "fog-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "fog-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -599,7 +595,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
               { "type": "character", "id": "scout", "name": "Far Scout", "vitals": { "tracks": { "hp": 10 } } },
@@ -620,7 +615,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "cor-rules:std", "levels": [{ "class": "cor-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "cor-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -732,7 +727,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "race": "classic:human",
                 "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -1014,7 +1009,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
               { "type": "character", "id": "guard", "name": "Guard", "vitals": { "tracks": { "hp": 10 } } },
@@ -1033,7 +1027,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "blk-rules:std", "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -1133,7 +1127,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "blk-rules:std", "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "blk-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -1230,7 +1224,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -1248,7 +1241,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "wi-rules:std", "levels": [{ "class": "wi-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "wi-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -1327,7 +1320,6 @@ public sealed class PlaytestAndTacticsFixesWaveTests
             [
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 200, "actions": [] },
               { "type": "character", "id": "ally", "name": "Scout Mira", "vitals": { "tracks": { "hp": 10 } } },
@@ -1346,7 +1338,7 @@ public sealed class PlaytestAndTacticsFixesWaveTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "obs-rules:std", "levels": [{ "class": "obs-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "obs-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

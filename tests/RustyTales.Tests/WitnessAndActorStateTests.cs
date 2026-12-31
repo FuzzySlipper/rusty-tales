@@ -102,7 +102,6 @@ public sealed class WitnessAndActorStateTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "20" },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0 }] }
             ]
             """);
@@ -138,7 +137,7 @@ public sealed class WitnessAndActorStateTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "wit-rules:standard", "levels": [{ "class": "wit-rules:scout", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "wit-rules:scout", "gain": 20 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 10 } }
               },
               {

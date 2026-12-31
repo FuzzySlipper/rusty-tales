@@ -35,7 +35,6 @@ public sealed class TacticsAndRenderingTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "track", "id": "sp", "name": "SP", "max": "15" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "knight", "name": "Knight", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "30" }] },
               { "type": "class", "id": "mage", "name": "Mage", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "20" }] },
               {
@@ -90,7 +89,7 @@ public sealed class TacticsAndRenderingTests
                 "name": "Roderick",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "sp": { "current": 0, "max": 0 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "tr-rules:std", "levels": [{ "class": "tr-rules:knight", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "tr-rules:knight", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "character",
@@ -98,7 +97,7 @@ public sealed class TacticsAndRenderingTests
                 "name": "Zoltan",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "sp": { "current": 15, "max": 15 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "tr-rules:std", "levels": [{ "class": "tr-rules:mage", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "tr-rules:mage", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "timed_action",
@@ -217,7 +216,6 @@ public sealed class TacticsAndRenderingTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "30" }] },
               {
                 "type": "action",
@@ -271,7 +269,7 @@ public sealed class TacticsAndRenderingTests
                 "name": "Scout",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 30 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "lr-rules:std", "levels": [{ "class": "lr-rules:hero", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "lr-rules:hero", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "tactical_behavior",
@@ -407,7 +405,6 @@ public sealed class TacticsAndRenderingTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 30, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "hero", "name": "Hero", "actions": [{ "action": "hit" }], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "action", "id": "hit", "name": "Hit", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "4" }] },
               {
@@ -493,7 +490,7 @@ public sealed class TacticsAndRenderingTests
                 "name": "Hiker",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "mat-rules:std", "levels": [{ "class": "mat-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "mat-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "area",

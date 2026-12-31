@@ -2802,7 +2802,7 @@ public static class FruaImporter
             balancesObj[currencyLocal] = gold;
         }
 
-        return ImportedCharacters.Person(npcId, name, profile.DefaultRace, profile.Creation, profile.DefaultClass, hp, attrs, tracksObj, balancesObj, []);
+        return ImportedCharacters.Person(npcId, name, profile.DefaultRace, profile.DefaultClass, hp, attrs, tracksObj, balancesObj, []);
     }
 
     private static string? ResolveExactBaseMatch(string name, Dictionary<string, string> lookup, bool usesBase)

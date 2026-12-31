@@ -5,5 +5,5 @@
   { "type": "character", "id": "sergeant", "name": "Sergeant",
     "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
     "stats": { "str": 12 },
-    "progression": { "creation": "volley:recruit", "levels": [{ "class": "volley:musketeer", "gain": 8 }], "experience": 0 } }
+    "progression": { "levels": [{ "class": "volley:musketeer", "gain": 8 }], "experience": 0 } }
 ]

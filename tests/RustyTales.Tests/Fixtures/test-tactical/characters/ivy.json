@@ -41,20 +41,19 @@
     "cha": 12
   },
   "progression": {
-    "creation": "three-action:standard",
     "levels": [
       {
         "class": "three-action:cleric",
         "gain": 16,
         "features": [
-          "three-action:versatile_human",
-          "three-action:acolyte",
           "three-action:warpriest"
         ]
       }
     ],
     "milestone_features": [
-      "test-tactical-ext:warder_training"
+      "test-tactical-ext:warder_training",
+      "three-action:versatile_human",
+      "three-action:acolyte"
     ],
     "experience": 0
   },
@@ -79,5 +78,8 @@
       "three-action:heal"
     ]
   },
-  "combat": { "behavior": "test-tactical-ext:warder", "control": "automatic" }
+  "combat": {
+    "behavior": "test-tactical-ext:warder",
+    "control": "automatic"
+  }
 }

@@ -304,16 +304,7 @@ public sealed class SceneDialogueTests
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "check", "id": "persuade", "name": "Persuade", "roll": "1d20", "bonus": "self.str", "target": "5", "succeeds": "at-least" },
               { "type": "item", "id": "lantern", "name": "Brass lantern", "kind": "gear", "cost": 5, "currency": "gold", "weight": 1 },
-              { "type": "item", "id": "cellar_key", "name": "Cellar key", "kind": "key", "cost": 0, "currency": "gold", "weight": 0 },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["str"],
-                "method": "array",
-                "array": [14],
-                "default": true
-              }
+              { "type": "item", "id": "cellar_key", "name": "Cellar key", "kind": "key", "cost": 0, "currency": "gold", "weight": 0 }
             ]
             """);
         modules.Module("art", "assets");
@@ -335,7 +326,6 @@ public sealed class SceneDialogueTests
                 "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
                 "stats": { "str": 14 },
                 "progression": {
-                  "creation": "rules:standard",
                   "levels": [ { "class": "rules:warrior", "gain": 10 } ],
                   "experience": 0,
                   "class_experience": { "rules:warrior": 0 }

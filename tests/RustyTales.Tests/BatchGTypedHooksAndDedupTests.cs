@@ -84,8 +84,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                   { "xp": 400, "hp": "8" }
                 ]
               },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [12] }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
 
@@ -131,7 +130,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "bg-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 14 },
-                "progression": { "creation": "bg-rules:standard", "levels": [{ "class": "bg-rules:fighter", "gain": 10 }], "experience": 150 },
+                "progression": { "levels": [{ "class": "bg-rules:fighter", "gain": 10 }], "experience": 150 },
                 "belongings": { "balances": { "gp": 100 } }
               },
               {
@@ -295,8 +294,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "field": { "target": "self", "text": "Spark." },
                 "description": "Spark."
               },
-              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "wi-camp");
@@ -336,7 +334,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "wi-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "wi-rules:standard", "levels": [{ "class": "wi-rules:scout", "gain": 20 }] }
+                "progression": { "levels": [{ "class": "wi-rules:scout", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -394,8 +392,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "description": "Spark."
               },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
+              { "type": "item", "id": "gem", "name": "Gem", "kind": "treasure", "cost": 10, "currency": "gp", "weight": 1 }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "gt-camp");
@@ -422,7 +419,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "gt-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "gt-rules:standard", "levels": [{ "class": "gt-rules:scout", "gain": 20 }] },
+                "progression": { "levels": [{ "class": "gt-rules:scout", "gain": 20 }] },
                 "belongings": { "balances": { "gp": 50 } }
               },
               {
@@ -548,8 +545,7 @@ public sealed class BatchGTypedHooksAndDedupTests
               },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item_state", "id": "lit", "value_type": "boolean", "initial": "false" },
-              { "type": "item", "id": "torch", "name": "Torch", "kind": "tool", "weight": 1, "cost": 1, "currency": "gp", "state": { "lit": "false" } },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "method": "array", "attributes": ["str"], "array": [10] }
+              { "type": "item", "id": "torch", "name": "Torch", "kind": "tool", "weight": 1, "cost": 1, "currency": "gp", "state": { "lit": "false" } }
             ]
             """);
         string campDir = Path.Combine(scratch.Root, "fl-camp");
@@ -576,7 +572,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "fl-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "fl-rules:standard", "levels": [{ "class": "fl-rules:scout", "gain": 20 }] }
+                "progression": { "levels": [{ "class": "fl-rules:scout", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -654,35 +650,11 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "description": "Spark."
               },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
-              { "type": "item", "id": "tonic", "name": "Tonic", "kind": "consumable", "weight": 1, "cost": 5, "currency": "gp", "use": { "target": "ally", "text": "Refreshed." } },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "method": "array",
-                "attributes": ["str"],
-                "array": [12],
-                "starting_kits": [{ "class": "scout", "pack": ["tonic"] }]
-              }
+              { "type": "item", "id": "tonic", "name": "Tonic", "kind": "consumable", "weight": 1, "cost": 5, "currency": "gp", "use": { "target": "ally", "text": "Refreshed." } }
             ]
             """);
         Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
         File.WriteAllText(Path.Combine(rulesDir, "scripts", "hooks.ts"), """
-            hook("creation.step", (q) => {
-              if (q.name === "BadStep" && q.stage === "traits") {
-                return { attributes: true } as unknown as { attributes: Record<string, number> };
-              }
-              return null;
-            });
-
-            hook("creation.finalize", (q) => {
-              if (q.name === "CheckLevel") {
-                const lvl = q.character.pack_items[0]?.level;
-                return { traits: { item_level_state: lvl === null ? "null" : String(lvl) } };
-              }
-              return null;
-            });
-
             hook("character.import", (q) => {
               if (q.format === "bad-wrapped") {
                 return { character: { name: 42, attributes: false } } as unknown as { error: string };
@@ -759,7 +731,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "hr-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "hr-rules:standard", "levels": [{ "class": "hr-rules:scout", "gain": 20 }] },
+                "progression": { "levels": [{ "class": "hr-rules:scout", "gain": 20 }] },
                 "belongings": { "pack": ["hr-rules:tonic"] }
               },
               {
@@ -769,7 +741,7 @@ public sealed class BatchGTypedHooksAndDedupTests
                 "race": "hr-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "hr-rules:standard", "levels": [{ "class": "hr-rules:scout", "gain": 20 }] }
+                "progression": { "levels": [{ "class": "hr-rules:scout", "gain": 20 }] }
               },
               {
                 "type": "campaign",
@@ -801,41 +773,10 @@ public sealed class BatchGTypedHooksAndDedupTests
             Assert.True(TalesCli.Run(["module", "validate", dir, "--json"], sw, scratch.Root, TalesDomains.Default) == TalesCli.Ok, sw.ToString());
         }
 
-        // R12076-4: Generated tales.d.ts declares nullable level on creation item summary!
-        string dts = File.ReadAllText(Path.Combine(rulesDir, "scripts", "out", "tales.d.ts"));
-        Assert.Contains("readonly level: number | null;", dts, StringComparison.Ordinal);
-
         ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
         RuleSet rules = set.Rules!;
-        Definition creation = rules.Find(DefinitionTypes.CharacterCreation, "hr-rules:standard", out _) ?? throw new InvalidOperationException();
-        Definition race = rules.Find(DefinitionTypes.Race, "hr-rules:human", out _) ?? throw new InvalidOperationException();
-        Definition cls = rules.Find(DefinitionTypes.Class, "hr-rules:scout", out _) ?? throw new InvalidOperationException();
-
-        // R12076-3: Single-function creation.step returning malformed { attributes: true } MUST fail creation with hook + field path!
-        IReadOnlyList<ModuleStamp> stamps = Character.StampsOf(set);
         DiceRoller dice = new(DeterministicRandom.Shared, 7, "test");
-        List<ModuleDiagnostic> badStepProblems = [];
-        Character? badChar = CharacterRules.Create(
-            rules,
-            stamps,
-            new CreationRequest("BadStep", cls.QualifiedId, race.QualifiedId),
-            dice,
-            badStepProblems);
-        Assert.Null(badChar);
-        Assert.Contains(badStepProblems, p => p.Message.Contains("creation.step", StringComparison.Ordinal) && p.Message.Contains("attributes", StringComparison.Ordinal));
-
-        // R12076-4: Ordinary kit item with no level passes level === null to creation.finalize without throwing!
-        List<ModuleDiagnostic> okProblems = [];
-        Character? goodChar = CharacterRules.Create(
-            rules,
-            stamps,
-            new CreationRequest("CheckLevel", cls.QualifiedId, race.QualifiedId),
-            dice,
-            okProblems);
-        Assert.NotNull(goodChar);
-        Assert.Empty(okProblems);
-        Assert.Equal("null", goodChar!.Traits["item_level_state"]);
 
         // R12076-1 & R12076-3: Malformed wrapped, bare, and log-field character.import answers MUST fail through the shared schema validator (NOT "No character.import handler recognized format")!
         LegacyCharacterImportResult badWrapped = CharacterImport.ImportLegacy([1, 2], "bad-wrapped", "bad-wrapped.bin", set, dice: dice);

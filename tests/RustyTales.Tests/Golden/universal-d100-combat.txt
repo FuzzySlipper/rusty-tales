@@ -1,15 +1,15 @@
-$ tales character new --module modules/universal-d100 --name Aldric --feature soldier --seed 4 --out aldric.json
+$ tales character make --module modules/universal-d100 --name Aldric --attributes str=12,con=8,siz=14,int=14,pow=14,dex=9,cha=6 --feature soldier --seed 4 --out aldric.json
 Aldric
   hit points 11/11
   credits 0
   features: Soldier (profession)
-  str            12     Strength
+  cha            6      Charisma
   con            8      Constitution
-  siz            14     Size
+  dex            9      Dexterity
   int            14     Intelligence
   pow            14     Power
-  dex            9      Dexterity
-  cha            6      Charisma
+  siz            14     Size
+  str            12     Strength
   armour         0      Armour points
   axe            15     Melee Weapon (Axe)
   bow            25     Missile Weapon (Bow)
@@ -25,21 +25,21 @@ Aldric
   spear          15     Melee Weapon (Spear)
   sword          60     Melee Weapon (Sword)
 Saved to aldric.json.
-  seed 4: 3d6: 6+3+3 = 12; 3d6: 1+2+5 = 8; 2d6: 5+3 = 8; 2d6: 2+6 = 8; 3d6: 4+6+4 = 14; 3d6: 3+4+2 = 9; 3d6: 2+3+1 = 6
+  seed 4: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/universal-d100 --name Mira --feature hunter --seed 9 --out mira.json
+$ tales character make --module modules/universal-d100 --name Mira --attributes str=13,con=13,siz=15,int=16,pow=11,dex=13,cha=12 --feature hunter --seed 9 --out mira.json
 Mira
   hit points 14/14
   credits 0
   features: Hunter (profession)
-  str            13     Strength
+  cha            12     Charisma
   con            13     Constitution
-  siz            15     Size
+  dex            13     Dexterity
   int            16     Intelligence
   pow            11     Power
-  dex            13     Dexterity
-  cha            12     Charisma
+  siz            15     Size
+  str            13     Strength
   armour         0      Armour points
   axe            15     Melee Weapon (Axe)
   bow            60     Missile Weapon (Bow)
@@ -55,7 +55,7 @@ Mira
   spear          50     Melee Weapon (Spear)
   sword          15     Melee Weapon (Sword)
 Saved to mira.json.
-  seed 9: 3d6: 2+6+5 = 13; 3d6: 3+6+4 = 13; 2d6: 5+4 = 9; 2d6: 4+6 = 10; 3d6: 5+5+1 = 11; 3d6: 5+5+3 = 13; 3d6: 2+5+5 = 12
+  seed 9: no dice rolled
 [exit 0]
 
 $ tales character show aldric.json --module modules/universal-d100
@@ -63,13 +63,13 @@ Aldric
   hit points 11/11
   credits 0
   features: Soldier (profession)
-  str            12     Strength
+  cha            6      Charisma
   con            8      Constitution
-  siz            14     Size
+  dex            9      Dexterity
   int            14     Intelligence
   pow            14     Power
-  dex            9      Dexterity
-  cha            6      Charisma
+  siz            14     Size
+  str            12     Strength
   armour         5      Armour points
   axe            15     Melee Weapon (Axe)
   bow            25     Missile Weapon (Bow)

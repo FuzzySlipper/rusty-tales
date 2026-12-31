@@ -53,7 +53,6 @@ public sealed class StepEventsRecipesAndTriggersTests
               { "type": "check", "id": "easy_mix", "name": "Easy Alchemy", "roll": "1d20", "bonus": "self.wit", "target": "5", "succeeds": "at-least" },
               { "type": "check", "id": "impossible_mix", "name": "Impossible Alchemy", "roll": "1d20", "bonus": "self.wit", "target": "99", "succeeds": "at-least" },
               { "type": "class", "id": "alchemist", "name": "Alchemist", "levels": [{ "xp": 0, "hp": "16" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["wit"], "attribute_roll": "3d6", "assignment": "in-order" },
               {
                 "type": "action",
                 "id": "strike",
@@ -275,7 +274,6 @@ public sealed class StepEventsRecipesAndTriggersTests
                 },
                 "stats": { "wit": 12 },
                 "progression": {
-                  "creation": "alchemy-rules:standard",
                   "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
                   "experience": 0
                 },
@@ -919,10 +917,10 @@ public sealed class StepEventsRecipesAndTriggersTests
         Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Bram", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Bram", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 14, ["dex"] = 12, ["con"] = 12, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),
@@ -1014,7 +1012,6 @@ public sealed class StepEventsRecipesAndTriggersTests
                 },
                 "stats": { "wit": 12 },
                 "progression": {
-                  "creation": "alchemy-rules:standard",
                   "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
                   "experience": 0
                 }

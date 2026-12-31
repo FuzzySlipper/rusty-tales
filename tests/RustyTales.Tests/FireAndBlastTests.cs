@@ -73,7 +73,6 @@ public sealed class FireAndBlastTests
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "smith", "name": "Smith", "levels": [{ "xp": 0, "hp": "100" }] },
               { "type": "action", "id": "shove", "name": "Shove", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "5" }] },
               { "type": "character", "id": "keg", "name": "Keg", "vitals": { "tracks": { "hp": "20" } }, "stats": { "aim": 1 }, "combat": { "actions": [{ "action": "shove" }] } },
@@ -91,7 +90,7 @@ public sealed class FireAndBlastTests
               { "type": "fx", "id": "jet", "name": "Jet", "particles": [{ "sprite": "brick" }] },
               { "type": "surface_set", "id": "set", "surfaces": {{surfaces}} },
               { "type": "character", "id": "ada", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } }, "stats": { "aim": 10 },
-                "progression": { "creation": "foundry-rules:standard", "levels": [{ "class": "foundry-rules:smith", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
+                "progression": { "levels": [{ "class": "foundry-rules:smith", "gain": 100 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
               { "type": "event", "id": "keg_bursts", "kind": "blast", "radius": 3, "damage": "40", "charge": {{charge}} },
               { "type": "event", "id": "shell_bursts", "kind": "blast", "radius": 3, "damage": "40", "origin": [1.5, 0.5, 0.5], "charge": {{charge}} },
               { "type": "event", "id": "dice_bursts", "kind": "blast", "radius": 3, "damage": "6d6", "origin": [1.5, 0.5, 0.5], "charge": {{charge}} },
@@ -760,8 +759,7 @@ public sealed class FireAndBlastTests
         // The yard has no smoke, so its clock runs at once, until halfway through a long update the party is in the forge.
         Update(1, engine =>
         {
-            session.Open(Assert.Single(session.Campaigns).Bundle, 1, null, true);
-            session.Begin(engine);
+            session.Open(engine, Assert.Single(session.Campaigns).Bundle, 1, null);
         });
         for (int i = 0; i < Tries && Update(1); i++)
         {

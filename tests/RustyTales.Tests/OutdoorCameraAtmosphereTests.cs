@@ -215,7 +215,6 @@ public sealed class OutdoorCameraAtmosphereTests
         string terrainBlend = "nearest")
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string art = scratch.Module("out-art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "grass.png"));
@@ -244,7 +243,7 @@ public sealed class OutdoorCameraAtmosphereTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         string camLine = campaignCameraJson is not null ? $$"""  "camera": {{campaignCameraJson}},""" : "";

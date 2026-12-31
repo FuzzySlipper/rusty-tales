@@ -494,7 +494,6 @@ public sealed class FireteamCompanionTests
               { "type": "track", "id": "armor", "name": "Armor", "min": 0, "max": "100" },
               { "type": "track", "id": "hp", "name": "HP", "min": 0, "max": "100", "from_levels": true },
               { "type": "currency", "id": "credits", "name": "Credits" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "trooper", "name": "Trooper", "levels": [{ "xp": 0, "hp": "100" }] },
               { "type": "combat", "id": "ft_combat", "name": "Fireteam Combat", "round_seconds": 6, "budget": [{ "id": "act", "per_turn": 1 }], "track": "hp", "initiative": "1d20", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "item", "id": "pistol", "name": "Sidearm", "kind": "weapon", "tags": ["pistol"], "cost": 10, "currency": "credits", "weight": 1 },
@@ -647,7 +646,6 @@ public sealed class FireteamCompanionTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
                 "stats": { "aim": 14 },
                 "progression": {
-                  "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
                   "experience": 0
                 },
@@ -660,7 +658,6 @@ public sealed class FireteamCompanionTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
                 "stats": { "aim": 14 },
                 "progression": {
-                  "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
                   "experience": 0
                 },
@@ -673,7 +670,6 @@ public sealed class FireteamCompanionTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "armor": { "current": 50, "max": 100 } } },
                 "stats": { "aim": 14 },
                 "progression": {
-                  "creation": "ft-rules:standard",
                   "levels": [{ "class": "ft-rules:trooper", "gain": 100 }],
                   "experience": 0
                 },

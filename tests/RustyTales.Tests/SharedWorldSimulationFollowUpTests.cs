@@ -39,7 +39,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "stimulus", "id": "heat", "name": "Heat", "default_track": "hp" },
               {
                 "type": "condition",
@@ -104,7 +103,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "sw-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               },
               {
@@ -119,7 +118,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                   "condition_next_emit_ms": { "sw-rules:burning": 2000 }
                 },
                 "stats": { "body": 10 },
-                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               }{{extraNpc}},
               {
@@ -281,7 +280,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                   "condition_next_emit_ms": { "sw-rules:not_real": 2000 }
                 },
                 "stats": { "body": 10 },
-                "progression": { "creation": "sw-rules:std", "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "sw-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               }
             """);
@@ -318,7 +317,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "stimulus", "id": "ping", "name": "Ping" },
               { "type": "condition", "id": "charred", "name": "Charred" },
               { "type": "condition", "id": "dazed", "name": "Dazed" },
@@ -416,7 +414,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "tc-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "tc-rules:std", "levels": [ { "class": "tc-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "tc-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               },
               {
@@ -570,7 +568,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "stimulus", "id": "ping", "name": "Ping" },
               { "type": "condition", "id": "dazed", "name": "Dazed" },
@@ -719,7 +716,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "tc2-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "tc2-rules:std", "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               },
               {
@@ -729,7 +726,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "tc2-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "tc2-rules:std", "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "tc2-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               },
               {
@@ -977,7 +974,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "20" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "variable", "id": "alarm", "scope": "area", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "global_ok", "value_type": "boolean", "initial": "true" },
               { "type": "stimulus", "id": "sound", "name": "Sound" },
@@ -1103,7 +1099,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "ag-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "ag-rules:std", "levels": [ { "class": "ag-rules:explorer", "gain": 20 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "ag-rules:explorer", "gain": 20 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 } }
               },
               {
@@ -1243,7 +1239,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "10" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "stimulus", "id": "fire", "name": "Fire", "default_track": "hp" },
               {
@@ -1386,7 +1381,6 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "vitals": { "tracks": { "hp": { "current": 2, "max": 10 } } },
                     "stats": { "body": 10 },
                     "progression": {
-                      "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
                       "experience": 0
                     },
@@ -1400,7 +1394,6 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                     "stats": { "body": 10 },
                     "progression": {
-                      "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
                       "experience": 0
                     },
@@ -1414,7 +1407,6 @@ public sealed class SharedWorldSimulationFollowUpTests
                     "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                     "stats": { "body": 10 },
                     "progression": {
-                      "creation": "pd-rules:std",
                       "levels": [ { "class": "pd-rules:explorer", "gain": 10 } ],
                       "experience": 0
                     },
@@ -1785,7 +1777,6 @@ public sealed class SharedWorldSimulationFollowUpTests
               { "type": "currency", "id": "gp", "name": "Gold" },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [ { "xp": 0, "hp": "10" } ] },
-              { "type": "character-creation", "id": "std", "name": "Std", "default": true, "attributes": ["body"], "attribute_roll": "10" },
               { "type": "combat", "id": "std_combat", "name": "Combat", "initiative_mode": "elective", "round_seconds": 6, "budget": [ { "id": "action", "per_turn": "1" } ], "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
               { "type": "item", "id": "ration", "name": "Ration", "kind": "consumable", "cost": 1, "currency": "gp", "weight": 1, "tags": ["food"] },
               { "type": "character", "id": "scout", "name": "Scout", "vitals": { "tracks": { "hp": "10" } }, "combat": { "xp": 5 } },
@@ -2005,7 +1996,7 @@ public sealed class SharedWorldSimulationFollowUpTests
                 "race": "nm-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "body": 10 },
-                "progression": { "creation": "nm-rules:std", "levels": [ { "class": "nm-rules:explorer", "gain": 10 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "nm-rules:explorer", "gain": 10 } ], "experience": 0 },
                 "belongings": { "balances": { "gp": 0 }, "pack": [ "nm-rules:ration", "nm-rules:ration", "nm-rules:ration" ] }
               },
               {

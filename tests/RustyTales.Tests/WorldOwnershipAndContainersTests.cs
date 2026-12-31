@@ -136,7 +136,6 @@ public sealed class WorldOwnershipAndContainersTests
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "item", "id": "iron_blade", "name": "Iron Blade", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 2 },
               { "type": "item", "id": "spark_wand", "name": "Spark Wand", "unknown_name": "Carved Wand", "kind": "consumable", "cost": 25, "currency": "gold", "weight": 1, "charges": 5, "use": { "operations": [{ "op": "heal", "track": "hp", "amount": "1" }] } },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0 }] }
             ]
             """);
@@ -159,7 +158,7 @@ public sealed class WorldOwnershipAndContainersTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "own-rules:standard", "levels": [{ "class": "own-rules:scout", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "own-rules:scout", "gain": 20 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 100 } }
               },
               {

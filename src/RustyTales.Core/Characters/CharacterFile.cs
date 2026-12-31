@@ -27,16 +27,6 @@ public static class CharacterFile
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static readonly IReadOnlyList<Kernel.Definitions.Field> LifepathRollFields =
-    [
-        new("kind", new RustyTales.Kernel.Definitions.TextKind(), true, "Qualification, survival, commission, advancement or ageing."),
-        new("roll", new RustyTales.Kernel.Definitions.NumberKind(), true, "Raw dice result."),
-        new("modifier", new RustyTales.Kernel.Definitions.NumberKind(), true, "Stat and fixed modifiers included in the total."),
-        new("total", new RustyTales.Kernel.Definitions.NumberKind(), true, "Final result."),
-        new("target", new RustyTales.Kernel.Definitions.NumberKind(), true, "Target for a success check, or 0 for ageing."),
-        new("success", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether the check succeeded."),
-    ];
-
     /// <summary>The saved field for when a timer of <see cref="Conditions.ActiveCondition"/> began to wait.</summary>
     private static Kernel.Definitions.Field HeldAt(string name, string timer) => new(
         name,
@@ -47,29 +37,10 @@ public static class CharacterFile
     public static IReadOnlyList<Kernel.Definitions.Field> DataFields { get; } =
     [
         new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
+        new("stable_id", new RustyTales.Kernel.Definitions.TextKind(), false, "Optional stable entry ID linking this character to a cross-module character stable."),
         new("capabilities", new RustyTales.Kernel.Definitions.JsonObjectKind(), false, "Versioned, domain-owned capability state attached to this character."),
-        new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit for a character without one. A character made with creation needs one if the ruleset has races."),
-        new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), false, "The creation rules that granted its first level choices; omit in a ruleset without character-creation or for fixed avatars."),
-        new("lifepath", new RustyTales.Kernel.Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
-        new("age", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Age after the recorded career terms."),
-        new("career_terms", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
-        [
-            new("career", new RustyTales.Kernel.Definitions.TextKind(), true, "Career ID within the lifepath."),
-            new("number", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Term number, starting at 1."),
-            new("age_before", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Age before this term."),
-            new("age_after", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Age after this term."),
-            new("rank_before", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Career rank before the term."),
-            new("rank_after", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Career rank after the term."),
-            new("qualification", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Qualification roll result."),
-            new("survival", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Survival roll result."),
-            new("commission", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Commission roll result."),
-            new("advancement", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Advancement roll result."),
-            new("aging", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Ageing roll result."),
-            new("ended", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether this term ended prior history."),
-            new("benefits_lost", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether this term contributes no benefits."),
-            new("choices", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), true, "Table choices supplied while resolving the term."),
-            new("results", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), true, "Human-readable gains and outcomes from the term."),
-        ])), false, "Persisted term ledger; it explains the actual rolls and choices that produced the character."),
+        new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit for a character without one."),
+        new("age", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Age in years (0 when unused)."),
         new("levels", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
             new("class", new RustyTales.Kernel.Definitions.ReferenceKind("class"), false, "Class taken. A character's levels all have a class, or all leave it out."),
@@ -77,12 +48,12 @@ public static class CharacterFile
             new("features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
             new("boosts", new RustyTales.Kernel.Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
             new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), false, "Optional attribute snapshot when conditional grants were evaluated at this level."),
-        ])), false, "Levels in order, as exported from a character; omit (or leave empty) for a character without levels. A character made with creation needs a class at each level if the ruleset has classes."),
+        ])), false, "Levels in order, as exported from a character; omit (or leave empty) for a character without levels."),
         new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
         new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
         new("experience", new RustyTales.Kernel.Definitions.NumberKind(), false, "Total experience (defaults to 0 when omitted)."),
-        new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), true, "Final attribute scores, including racial adjustments and boosts."),
-        new("stat_bonuses", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.NumberKind()), false, "Persistent bonuses from staged creation, milestones or improvement checks."),
+        new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), true, "Attribute scores."),
+        new("stat_bonuses", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.NumberKind()), false, "Persistent bonuses from milestones, improvement checks, or scripts."),
         new("keyed_modifiers", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
             new("source", new RustyTales.Kernel.Definitions.TextKind(), true, "The source tag that set it (clear_modifier removes by it)."),
@@ -90,24 +61,6 @@ public static class CharacterFile
             new("target", new RustyTales.Kernel.Definitions.TextKind(), true, "The stat ID or the check's qualified ID."),
             new("value", new RustyTales.Kernel.Definitions.NumberKind(), true, "Added to the stat or to the check's modifiers."),
         ])), false, "Runtime stat and check modifiers a set_modifier operation put on the character, keyed by source tag."),
-        new("skill_allocations", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.ObjectKind(
-        [
-            new("profession", new RustyTales.Kernel.Definitions.NumberKind(), true, "Profession points spent on the skill."),
-            new("personal", new RustyTales.Kernel.Definitions.NumberKind(), true, "Personal points spent on the skill."),
-        ])), false, "Profession and personal points already committed by staged creation."),
-        new("skill_point_options", new RustyTales.Kernel.Definitions.ObjectKind(
-        [
-            new("profession", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated profession budget from the first creation stage."),
-            new("personal", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated personal budget from the first creation stage."),
-            new("skills", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
-            [
-                new("id", new RustyTales.Kernel.Definitions.TextKind(), true, "Derived skill ID."),
-                new("base", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated skill base from the first creation stage."),
-                new("current", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated current skill value from the first creation stage."),
-                new("profession", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether the selected profession allows points on this skill."),
-            ])), true, "The evaluated skill choices."),
-        ]), false, "Evaluated staged skill budgets, bases and profession eligibility."),
-        new("skill_points_committed", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether the staged skill choices have been committed."),
         new("skill_marks", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Successful skill uses waiting for an improvement check."),
         new("skill_points", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Spendable ranked-skill points available to raise learned skills."),
         new("ranked_skills", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind(
@@ -206,6 +159,12 @@ public static class CharacterFile
             {
                 writer.WriteString("id", character.Id);
             }
+
+            if (!string.IsNullOrWhiteSpace(character.StableId))
+            {
+                writer.WriteString("stable_id", character.StableId);
+            }
+
             writer.WriteString("name", character.Name);
             if (character.Capabilities.All.Any())
             {
@@ -256,11 +215,6 @@ public static class CharacterFile
             if (character.Race is Definition race)
             {
                 writer.WriteString("race", race.QualifiedId);
-            }
-
-            if (character.Creation is Definition creation)
-            {
-                writer.WriteString("creation", creation.QualifiedId);
             }
 
             if (character.Tags.Count > 0)
@@ -405,35 +359,7 @@ public static class CharacterFile
 
                 writer.WriteEndObject();
             }
-            if (character.Lifepath is Definition lifepath)
-            {
-                writer.WriteString("lifepath", lifepath.QualifiedId);
-                writer.WriteNumber("age", character.Age);
-                writer.WriteStartArray("career_terms");
-                foreach (LifepathTerm term in character.CareerTerms)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("career", term.Career);
-                    writer.WriteNumber("number", term.Number);
-                    writer.WriteNumber("age_before", term.AgeBefore);
-                    writer.WriteNumber("age_after", term.AgeAfter);
-                    writer.WriteNumber("rank_before", term.RankBefore);
-                    writer.WriteNumber("rank_after", term.RankAfter);
-                    WriteLifepathRoll(writer, "qualification", term.Qualification);
-                    WriteLifepathRoll(writer, "survival", term.Survival);
-                    WriteLifepathRoll(writer, "commission", term.Commission);
-                    WriteLifepathRoll(writer, "advancement", term.Advancement);
-                    WriteLifepathRoll(writer, "aging", term.Aging);
-                    writer.WriteBoolean("ended", term.Ended);
-                    writer.WriteBoolean("benefits_lost", term.BenefitsLost);
-                    WriteStrings(writer, "choices", term.Choices);
-                    WriteStrings(writer, "results", term.Results);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-            }
-            else if (character.Age > 0)
+            if (character.Age > 0)
             {
                 writer.WriteNumber("age", character.Age);
             }
@@ -527,44 +453,6 @@ public static class CharacterFile
                 }
 
                 writer.WriteEndArray();
-            }
-
-            if (character.SkillAllocations.Count > 0)
-            {
-                writer.WriteStartObject("skill_allocations");
-                foreach ((string id, SkillAllocation allocation) in character.SkillAllocations)
-                {
-                    writer.WriteStartObject(id);
-                    writer.WriteNumber("profession", allocation.Profession);
-                    writer.WriteNumber("personal", allocation.Personal);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndObject();
-            }
-
-            if (character.SkillPointData is SkillPointOptions options)
-            {
-                writer.WriteStartObject("skill_point_options");
-                writer.WriteNumber("profession", options.Profession);
-                writer.WriteNumber("personal", options.Personal);
-                writer.WriteStartArray("skills");
-                foreach (SkillPointOption skill in options.Skills)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("id", skill.Skill);
-                    writer.WriteNumber("base", skill.Base);
-                    writer.WriteNumber("current", skill.Current);
-                    writer.WriteBoolean("profession", skill.ProfessionAllowed);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-                writer.WriteEndObject();
-                if (character.SkillPointsCommitted)
-                {
-                    writer.WriteBoolean("skill_points_committed", true);
-                }
             }
 
             if (character.SkillMarks.Count > 0)
@@ -1151,23 +1039,6 @@ public static class CharacterFile
         writer.WriteEndArray();
     }
 
-    private static void WriteLifepathRoll(Utf8JsonWriter writer, string name, LifepathRoll? roll)
-    {
-        if (roll is not LifepathRoll result)
-        {
-            return;
-        }
-
-        writer.WriteStartObject(name);
-        writer.WriteString("kind", result.Kind);
-        writer.WriteNumber("roll", result.Roll);
-        writer.WriteNumber("modifier", result.Modifier);
-        writer.WriteNumber("total", result.Total);
-        writer.WriteNumber("target", result.Target);
-        writer.WriteBoolean("success", result.Success);
-        writer.WriteEndObject();
-    }
-
     /// <summary>What a read asks of a character beyond its shape.</summary>
     private enum ReadMode
     {
@@ -1193,7 +1064,7 @@ public static class CharacterFile
         {
             if (root.ValueKind != JsonValueKind.Object)
             {
-                Error("$", "A character file must be a JSON object, as written by `tales character new`.");
+                Error("$", "A character file must be a JSON object.");
                 return null;
             }
 
@@ -1212,12 +1083,7 @@ public static class CharacterFile
 
             List<ModuleStamp> modules = ReadModules(root);
             string? name = Text(root, "name");
-            Definition? creation = root.TryGetProperty("creation", out _) ? Reference(root, "creation", DefinitionTypes.CharacterCreation) : null;
-            // Creation asks for a race and class when the ruleset has them; any other character may go without.
-            Definition? race = root.TryGetProperty("race", out _) || (creation is not null && _rules.OfType(DefinitionTypes.Race).Any())
-                ? Reference(root, "race", DefinitionTypes.Race)
-                : null;
-            Definition? lifepath = root.TryGetProperty("lifepath", out _) ? Reference(root, "lifepath", DefinitionTypes.Lifepath) : null;
+            Definition? race = root.TryGetProperty("race", out _) ? Reference(root, "race", DefinitionTypes.Race) : null;
             decimal? experience = root.TryGetProperty("experience", out _) ? Number(root, "experience") : 0m;
             Dictionary<string, decimal> balances = ReadBalances(root);
             if (_errors > 0 || name is null)
@@ -1225,7 +1091,14 @@ public static class CharacterFile
                 return null;
             }
 
-            Character character = new() { Id = root.TryGetProperty("id", out _) ? (Text(root, "id") ?? "") : "", Name = name, Modules = modules, Race = race, Creation = creation, Lifepath = lifepath };
+            Character character = new()
+            {
+                Id = root.TryGetProperty("id", out _) ? (Text(root, "id") ?? "") : "",
+                StableId = root.TryGetProperty("stable_id", out _) ? Text(root, "stable_id") : null,
+                Name = name,
+                Modules = modules,
+                Race = race,
+            };
             if (root.TryGetProperty("definition", out _))
             {
                 character.Template = ReadTemplate(root);
@@ -1403,7 +1276,7 @@ public static class CharacterFile
                 return null;
             }
 
-            ReadLifepath(root, character);
+            ReadAge(root, character);
 
             character.Experience = experience ?? 0;
             ReadList(root, "left_classes", DefinitionTypes.Class, character.LeftClasses);
@@ -1419,8 +1292,6 @@ public static class CharacterFile
             ReadAttributes(root, character);
             ReadStatBonuses(root, character);
             ReadKeyedModifiers(root, character);
-            ReadSkillAllocations(root, character);
-            ReadSkillPointOptions(root, character);
             ReadSkillMarks(root, character);
             ReadRankedSkills(root, character);
             ReadList(root, "milestone_features", DefinitionTypes.Feature, droppable: true, into: character.MilestoneFeatures);
@@ -1603,13 +1474,6 @@ public static class CharacterFile
                 }
             }
 
-            List<ModuleDiagnostic> stagedProblems = [];
-            CharacterRules.ValidateSkillPointState(_rules, character, stagedProblems);
-            foreach (ModuleDiagnostic problem in stagedProblems)
-            {
-                Error(problem.JsonPath ?? "$.skill_point_options", problem.Message);
-            }
-
             if (_errors == 0)
             {
                 List<ModuleDiagnostic> history = [];
@@ -1664,30 +1528,23 @@ public static class CharacterFile
             }
         }
 
-        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level. A character not made with creation may have none, or leave out every class.</summary>
+        /// <summary>Reads "levels": one { "class", "gain", "features"? } per character level, none past its class's last level.</summary>
         private bool ReadLevels(JsonElement root, Character character)
         {
-            bool needsClass = character.Creation is not null && _rules.OfType(DefinitionTypes.Class).Any();
             if (!root.TryGetProperty("levels", out JsonElement levels))
             {
-                if (!needsClass)
-                {
-                    return true;
-                }
-
-                Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last, and at least one.");
-                return false;
+                return true;
             }
 
-            if (levels.ValueKind != JsonValueKind.Array || (levels.GetArrayLength() == 0 && needsClass))
+            if (levels.ValueKind != JsonValueKind.Array)
             {
-                Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last, and at least one.");
+                Error("$.levels", "\"levels\" must be an array with one { \"class\", \"gain\", \"features\"?, \"boosts\"? } per character level, first to last.");
                 return false;
             }
 
             int before = _errors;
             int index = 0;
-            bool classless = !needsClass && levels.EnumerateArray().All(level => level.ValueKind == JsonValueKind.Object && !level.TryGetProperty("class", out _));
+            bool classless = levels.EnumerateArray().All(level => level.ValueKind == JsonValueKind.Object && !level.TryGetProperty("class", out _));
             foreach (JsonElement level in levels.EnumerateArray())
             {
                 string at = $"$.levels[{index}]";
@@ -1698,7 +1555,7 @@ public static class CharacterFile
                     continue;
                 }
 
-                if (!classless && !needsClass && !level.TryGetProperty("class", out _))
+                if (!classless && !level.TryGetProperty("class", out _))
                 {
                     Error($"{at}.class", "This level has no \"class\" and another has one: a character's levels all have a class or all leave it out.");
                     continue;
@@ -1770,179 +1627,20 @@ public static class CharacterFile
             return _errors == before;
         }
 
-        private void ReadLifepath(JsonElement root, Character character)
+        private void ReadAge(JsonElement root, Character character)
         {
-            bool hasAge = root.TryGetProperty("age", out JsonElement age);
-            bool hasTerms = root.TryGetProperty("career_terms", out JsonElement terms);
-            if (character.Lifepath is null)
+            if (!root.TryGetProperty("age", out JsonElement age))
             {
-                if (hasTerms)
-                {
-                    Error("$.lifepath", "A character with career_terms must name its lifepath definition.");
-                }
-
-                if (hasAge)
-                {
-                    if (age.ValueKind != JsonValueKind.Number || !age.TryGetInt32(out int plainAge) || plainAge < 0)
-                    {
-                        Error("$.age", "Character age must be a nonnegative whole number.");
-                    }
-                    else
-                    {
-                        character.Age = plainAge;
-                    }
-                }
-
                 return;
             }
 
-            int? recordedAge = null;
-            if (!hasAge || age.ValueKind != JsonValueKind.Number || !age.TryGetInt32(out int years) || years < 0)
+            if (age.ValueKind != JsonValueKind.Number || !age.TryGetInt32(out int plainAge) || plainAge < 0)
             {
-                Error("$.age", "A lifepath character needs a nonnegative whole-number age.");
-            }
-            else
-            {
-                character.Age = years;
-                recordedAge = years;
-            }
-
-            if (!hasTerms || terms.ValueKind != JsonValueKind.Array)
-            {
-                Error("$.career_terms", "A lifepath character needs career_terms: an array of recorded terms.");
+                Error("$.age", "Character age must be a nonnegative whole number.");
                 return;
             }
 
-            int index = 0;
-            int? previousAgeAfter = null;
-            int startAge = character.Lifepath.Json.GetProperty("start_age").GetInt32();
-            foreach (JsonElement term in terms.EnumerateArray())
-            {
-                string at = $"$.career_terms[{index}]";
-                int expectedNumber = index + 1;
-                index++;
-                if (term.ValueKind != JsonValueKind.Object)
-                {
-                    Error(at, "Each career term must be an object with its career, ages, ranks, rolls, choices and results.");
-                    continue;
-                }
-
-                if (Text(term, "career", at) is not string career
-                    || Number(term, "number", at) is not decimal number
-                    || Number(term, "age_before", at) is not decimal ageBefore
-                    || Number(term, "age_after", at) is not decimal ageAfter
-                    || Number(term, "rank_before", at) is not decimal rankBefore
-                    || Number(term, "rank_after", at) is not decimal rankAfter
-                    || FlagRequired(term, "ended", at) is not bool ended
-                    || FlagRequired(term, "benefits_lost", at) is not bool benefitsLost)
-                {
-                    continue;
-                }
-
-                bool careerKnown = character.Lifepath.Json.GetProperty("careers").EnumerateArray().Any(candidate => candidate.GetProperty("id").GetString() == career);
-                if (!careerKnown)
-                {
-                    Error($"{at}.career", $"'{career}' is not a career in {character.Lifepath.QualifiedId}; the term ledger must use one of {string.Join(", ", character.Lifepath.Json.GetProperty("careers").EnumerateArray().Select(candidate => candidate.GetProperty("id").GetString()))}.");
-                }
-
-                bool numberValid = TryWholeInt(number, 1, out int termNumber);
-                if (!numberValid)
-                {
-                    Error($"{at}.number", "A career term number must be a positive whole number.");
-                }
-
-                bool ageBeforeValid = TryWholeInt(ageBefore, 0, out int termAgeBefore);
-                bool ageAfterValid = TryWholeInt(ageAfter, 0, out int termAgeAfter);
-                bool agesValid = ageBeforeValid && ageAfterValid;
-                if (!agesValid || (ageAfterValid && termAgeAfter < termAgeBefore))
-                {
-                    Error(at, "A career term must have nonnegative whole-number ages, with age_after no less than age_before.");
-                }
-
-                bool rankBeforeValid = TryWholeInt(rankBefore, 0, out int termRankBefore);
-                bool rankAfterValid = TryWholeInt(rankAfter, 0, out int termRankAfter);
-                bool ranksValid = rankBeforeValid && rankAfterValid;
-                if (!ranksValid)
-                {
-                    Error(at, "A career term must have nonnegative whole-number ranks.");
-                }
-
-                if (numberValid && termNumber != expectedNumber)
-                {
-                    Error($"{at}.number", $"Career term numbers must be sequential starting at 1; this term is numbered {termNumber}, expected {expectedNumber}.");
-                }
-
-                if (agesValid)
-                {
-                    if (expectedNumber == 1 && termAgeBefore != startAge)
-                    {
-                        Error($"{at}.age_before", $"The first career term must start at the lifepath start age {startAge}, not {termAgeBefore}.");
-                    }
-                    else if (previousAgeAfter is int previous && termAgeBefore != previous)
-                    {
-                        Error($"{at}.age_before", $"This career term starts at age {termAgeBefore}, but the previous term ends at age {previous}; term ages must be continuous.");
-                    }
-
-                    previousAgeAfter = termAgeAfter;
-                }
-
-                List<string> choices = Strings(term, "choices", at);
-                List<string> results = Strings(term, "results", at);
-                LifepathRoll? qualification = ReadLifepathRoll(term, "qualification", at);
-                LifepathRoll? survival = ReadLifepathRoll(term, "survival", at);
-                LifepathRoll? commission = ReadLifepathRoll(term, "commission", at);
-                LifepathRoll? advancement = ReadLifepathRoll(term, "advancement", at);
-                LifepathRoll? aging = ReadLifepathRoll(term, "aging", at);
-                if (careerKnown && numberValid && agesValid && ranksValid)
-                {
-                    character.CareerTerms.Add(new LifepathTerm(career, termNumber, termAgeBefore, termAgeAfter, termRankBefore, termRankAfter, qualification, survival, commission, advancement, aging, ended, benefitsLost, choices, results));
-                }
-            }
-
-            // Play changes an age after the last term; a ruleset with a creation.finalize hook may also override age at creation.
-            bool hasFinalizeHook = _rules.Domains.HasHookHandlers(Sdk.RpgHooks.CreationFinalize, _rules.Scripts);
-            if (mode == ReadMode.Made && !hasFinalizeHook && previousAgeAfter is int lastAge && recordedAge is int actualAge && actualAge != lastAge)
-            {
-                Error("$.age", $"The character age {actualAge} must equal the last career term's age_after {lastAge}.");
-            }
-
-            character.LifepathEnded = character.CareerTerms.Any(term => term.Ended) || character.CareerTerms.Count > 0;
-        }
-
-        private LifepathRoll? ReadLifepathRoll(JsonElement term, string name, string at)
-        {
-            if (!term.TryGetProperty(name, out JsonElement roll))
-            {
-                return null;
-            }
-
-            string path = $"{at}.{name}";
-            if (roll.ValueKind != JsonValueKind.Object
-                || Text(roll, "kind", path) is not string kind
-                || Number(roll, "roll", path) is not decimal raw
-                || Number(roll, "modifier", path) is not decimal modifier
-                || Number(roll, "total", path) is not decimal total
-                || Number(roll, "target", path) is not decimal target
-                || FlagRequired(roll, "success", path) is not bool success)
-            {
-                Error(path, "A lifepath roll must contain kind, roll, modifier, total, target and success.");
-                return null;
-            }
-
-            try
-            {
-                decimal expectedTotal = checked(raw + modifier);
-                if (expectedTotal != total)
-                {
-                    Error($"{path}.total", $"A lifepath roll total must equal roll + modifier ({raw} + {modifier} = {expectedTotal}), but it is {total}.");
-                }
-            }
-            catch (OverflowException)
-            {
-                Error($"{path}.total", "A lifepath roll's roll plus modifier is too large to calculate safely.");
-            }
-
-            return new LifepathRoll(kind, raw, modifier, total, target, success);
+            character.Age = plainAge;
         }
 
         private static bool TryWholeInt(decimal value, int minimum, out int result)
@@ -2302,102 +2000,6 @@ public static class CharacterFile
                 }
 
                 character.KeyedModifiers.Add(new KeyedModifier(source, scope, target, value));
-            }
-        }
-
-        private void ReadSkillAllocations(JsonElement root, Character character)
-        {
-            if (!root.TryGetProperty("skill_allocations", out JsonElement allocations))
-            {
-                return;
-            }
-
-            if (allocations.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.skill_allocations", "\"skill_allocations\" must be an object of stat IDs and profession/personal numbers.");
-                return;
-            }
-
-            foreach (JsonProperty entry in allocations.EnumerateObject())
-            {
-                string at = $"$.skill_allocations.{entry.Name}";
-                if (!_rules.Stats.TryGetValue(entry.Name, out Stat? stat))
-                {
-                    Error(at, $"'{entry.Name}' is not a stat of this module set.");
-                    continue;
-                }
-
-                if (stat.IsAttribute)
-                {
-                    Error(at, $"'{entry.Name}' is an attribute; staged allocations must name derived skills.");
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Object
-                    || !entry.Value.TryGetProperty("profession", out JsonElement profession)
-                    || !entry.Value.TryGetProperty("personal", out JsonElement personal)
-                    || profession.ValueKind != JsonValueKind.Number
-                    || personal.ValueKind != JsonValueKind.Number
-                    || !profession.TryGetDecimal(out decimal professionPoints)
-                    || !personal.TryGetDecimal(out decimal personalPoints)
-                    || professionPoints < 0
-                    || personalPoints < 0)
-                {
-                    Error(at, "A staged skill allocation needs nonnegative numeric profession and personal fields.");
-                    continue;
-                }
-
-                character.SkillAllocations[entry.Name] = new SkillAllocation(entry.Name, professionPoints, personalPoints);
-            }
-        }
-
-        private void ReadSkillPointOptions(JsonElement root, Character character)
-        {
-            character.SkillPointsCommitted = Flag(root, "skill_points_committed");
-            if (!root.TryGetProperty("skill_point_options", out JsonElement options))
-            {
-                return;
-            }
-
-            if (options.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.skill_point_options", "\"skill_point_options\" must be an object with profession, personal and skills.");
-                return;
-            }
-
-            decimal? profession = Number(options, "profession", "$.skill_point_options");
-            decimal? personal = Number(options, "personal", "$.skill_point_options");
-            if (!options.TryGetProperty("skills", out JsonElement skills) || skills.ValueKind != JsonValueKind.Array)
-            {
-                Error("$.skill_point_options.skills", "\"skills\" must be an array of { \"id\", \"base\", \"current\", \"profession\" }.");
-                return;
-            }
-
-            List<SkillPointOption> offered = [];
-            int index = 0;
-            foreach (JsonElement entry in skills.EnumerateArray())
-            {
-                string at = $"$.skill_point_options.skills[{index}]";
-                index++;
-                if (entry.ValueKind != JsonValueKind.Object
-                    || !entry.TryGetProperty("id", out JsonElement id)
-                    || id.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(id.GetString())
-                    || Number(entry, "base", at) is not decimal baseChance
-                    || Number(entry, "current", at) is not decimal current
-                    || !entry.TryGetProperty("profession", out JsonElement allowed)
-                    || (allowed.ValueKind != JsonValueKind.True && allowed.ValueKind != JsonValueKind.False))
-                {
-                    Error(at, "Each staged skill option needs text id, numeric base/current and a true/false profession field.");
-                    continue;
-                }
-
-                offered.Add(new SkillPointOption(id.GetString()!, baseChance, current, allowed.GetBoolean()));
-            }
-
-            if (profession is decimal professionPoints && personal is decimal personalPoints && _errors == 0)
-            {
-                character.SkillPointData = new SkillPointOptions(professionPoints, personalPoints, offered);
             }
         }
 

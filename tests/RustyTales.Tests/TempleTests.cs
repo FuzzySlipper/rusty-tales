@@ -109,7 +109,7 @@ public sealed class TempleTests
         string campaign = Fixture(modules);
         modules.Write("services.script", "serve 1 1\nserve 2 1\nstatus\nleave\n");
         Golden.Verify("fixture-temple-play.txt", CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
             ["play", "--campaign", campaign, "--modules", ".", "--party", "a.json", "--seed", "1", "--script", "services.script"]));
     }
 

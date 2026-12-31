@@ -78,16 +78,6 @@ public sealed class CoreHygieneFollowupTests
               "entries": { "in": { "at": [0, 0], "facing": "east" } }
             }
             """);
-        modules.Write("rules/creation.json", """
-            {
-              "type": "character-creation",
-              "id": "c",
-              "name": "C",
-              "attributes": ["str"],
-              "attribute_roll": "10",
-              "assignment": "in-order"
-            }
-            """);
         modules.Write("tale/campaign.json", """
             {
               "type": "campaign",
@@ -105,7 +95,7 @@ public sealed class CoreHygieneFollowupTests
               "name": "Keeper",
               "vitals": { "tracks": { "hit_points": { "current": 8, "max": 8 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 8 }], "experience": 0 }
             }
             """);
         if (extraCampaign is not null)

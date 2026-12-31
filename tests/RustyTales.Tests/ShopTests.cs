@@ -205,7 +205,6 @@ public sealed class ShopTests
     internal static string Fixture(TempModules modules)
     {
         Rules.WriteSmallRuleset(modules);
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         modules.Write("rules/economy.json", """{ "type": "economy", "id": "standard", "sell_fraction": 0.25 }""");
         modules.Write("rules/tool.json", """{ "type": "item", "id": "tool", "name": "Tool", "kind": "gear", "cost": 3.5, "currency": "gold", "weight": 1 }""");
@@ -226,7 +225,7 @@ public sealed class ShopTests
         foreach (string name in new[] { "A", "B" })
         {
             string file = name.ToLowerInvariant() + ".json";
-            (int code, string output) = CampaignTests.Run(scratch, "character", "new", "--module", campaign, "--modules", scratch.Root,
+            (int code, string output) = CampaignTests.Run(scratch, "character", "make", "--module", campaign, "--modules", scratch.Root,
                 "--class", "warrior", "--race", "folk", "--name", name, "--seed", "1", "--out", file);
             Assert.True(code == 0, output);
             List<ModuleDiagnostic> problems = [];

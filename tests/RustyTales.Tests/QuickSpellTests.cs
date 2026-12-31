@@ -105,7 +105,6 @@ public sealed class QuickSpellTests
     private static string WriteQuickSpellFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/spells.json", """
             [
               {
@@ -172,7 +171,7 @@ public sealed class QuickSpellTests
                 "name": "Serena",
                 "vitals": { "tracks": { "hit_points": { "current": 8, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 25 } },
                 "spells": { "known": ["rules:mend"] }
               },

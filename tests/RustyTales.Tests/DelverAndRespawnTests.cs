@@ -54,7 +54,6 @@ public sealed class DelverAndRespawnTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"], "count": 1 },
               { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"], "count": 1 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "delver", "name": "Delver", "actions": [{ "action": "strike" }], "levels": [{ "xp": 0, "hp": "10" }] },
               {
                 "type": "action",
@@ -96,10 +95,10 @@ public sealed class DelverAndRespawnTests
         Assert.True(set.Diagnostics.Count == 0, string.Join("\n", set.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest(heroName, $"{rulesId}:delver", null, Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
+            new CharacterBuildSpec(heroName, Classes: [$"{rulesId}:delver"], Attributes: new Dictionary<string, decimal> { ["str"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, seed, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -393,7 +392,7 @@ public sealed class DelverAndRespawnTests
                 "name": "Delver",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "hold-rules:std", "levels": [{ "class": "hold-rules:delver", "gain": 10 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "hold-rules:delver", "gain": 10 }], "experience": 0 }
               },
               {
                 "type": "campaign",

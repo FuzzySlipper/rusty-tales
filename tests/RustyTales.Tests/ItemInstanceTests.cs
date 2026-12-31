@@ -81,16 +81,16 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character scholar = CharacterRules.Create(
+        Character scholar = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Mirek", "rules:scholar", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
+            new CharacterBuildSpec("Mirek", Classes: ["rules:scholar"], Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.scholar"),
             problems)!;
-        Character guard = CharacterRules.Create(
+        Character guard = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Bram", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
+            new CharacterBuildSpec("Bram", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "test.guard"),
             problems)!;
         Assert.Empty(problems);
@@ -202,10 +202,10 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character guard = CharacterRules.Create(
+        Character guard = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Bram", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
+            new CharacterBuildSpec("Bram", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.guard"),
             problems)!;
         Assert.Empty(problems);
@@ -287,16 +287,16 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero1 = CharacterRules.Create(
+        Character hero1 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("Kael", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.h1"),
             problems)!;
-        Character hero2 = CharacterRules.Create(
+        Character hero2 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Lyra", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new CharacterBuildSpec("Lyra", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "test.h2"),
             problems)!;
         Assert.Empty(problems);
@@ -438,10 +438,10 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character fighter = CharacterRules.Create(
+        Character fighter = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Alden", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 14, ["dex"] = 12, ["con"] = 12, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),
@@ -572,10 +572,10 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character guard = CharacterRules.Create(
+        Character guard = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Sera", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new CharacterBuildSpec("Sera", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.guard"),
             problems)!;
         Assert.Empty(problems);
@@ -682,16 +682,16 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero1 = CharacterRules.Create(
+        Character hero1 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "tale:weapon_master", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
+            new CharacterBuildSpec("Kael", Classes: ["tale:weapon_master"], Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.hero1"),
             problems)!;
-        Character hero2 = CharacterRules.Create(
+        Character hero2 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Lyra", "tale:weapon_master", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new CharacterBuildSpec("Lyra", Classes: ["tale:weapon_master"], Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "test.hero2"),
             problems)!;
         Assert.Empty(problems);
@@ -835,10 +835,10 @@ public sealed class ItemInstanceTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Kael", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
+            new CharacterBuildSpec("Kael", Classes: ["rules:guard"], Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.hero"),
             problems)!;
         Assert.Empty(problems);
@@ -971,7 +971,6 @@ public sealed class ItemInstanceTests
               { "type": "class", "id": "guard", "name": "Guard",
                 "levels": [{ "xp": 0, "hp": "20" }],
                 "actions": [{ "action": "strike", "damage": "1" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "character", "id": "slime", "name": "Slime",
                 "vitals": { "tracks": { "hp": "18" } },
                 "stats": { "mind": 5 },

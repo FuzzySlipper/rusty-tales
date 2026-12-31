@@ -18,20 +18,5 @@
       { "track": "hp", "amount": "self.max_hp" },
       { "track": "mp", "amount": "self.max_mp" }
     ]
-  },
-  {
-    "type": "character-creation",
-    "id": "standard",
-    "name": "Standard array",
-    "attributes": ["might", "mind", "grit", "agility"],
-    "method": "array",
-    "array": [15, 13, 12, 10],
-    "default": true,
-    "starting": {
-      "knight": { "gold": "40" },
-      "priest": { "gold": "30" },
-      "mage": { "gold": "25" },
-      "rogue": { "gold": "35" }
-    }
   }
 ]

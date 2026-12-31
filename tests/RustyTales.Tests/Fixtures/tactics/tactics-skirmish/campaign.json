@@ -15,7 +15,6 @@
       "might": 13
     },
     "progression": {
-      "creation": "tactics-rules:standard",
       "levels": [
         {
           "class": "tactics-rules:fighter",
@@ -49,7 +48,6 @@
       "might": 12
     },
     "progression": {
-      "creation": "tactics-rules:standard",
       "levels": [
         {
           "class": "tactics-rules:fighter",
@@ -83,7 +81,6 @@
       "might": 11
     },
     "progression": {
-      "creation": "tactics-rules:standard",
       "levels": [
         {
           "class": "tactics-rules:fighter",

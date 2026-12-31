@@ -178,7 +178,6 @@ public sealed class RendererContractTests
             session.Refresh();
             CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" })).RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
             ModuleSet set = session.Set!;
             RuleSet rules = set.Rules!;
             Definition sentinel = rules.OfType(DefinitionTypes.Asset).Single(asset => asset.QualifiedId == "test-rig-art:clockwork_sentinel");
@@ -346,7 +345,6 @@ public sealed class RendererContractTests
             session.Refresh();
             CampaignChoice strata = Assert.Single(session.Campaigns, c => c.Id == "strata");
             GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = strata.Bundle, seed = "1" })).RootElement);
-            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
             Assert.Equal("strata:vault", session.Runner!.State.Area.QualifiedId);
 
             using SceneView view = new(engine, library, renderers);

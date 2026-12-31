@@ -426,7 +426,6 @@ public sealed class CombatOperationResumeTests
     {
         string root = Rules.WriteSmallRuleset(modules);
         modules.Write("rules/craft.json", """{ "type": "derived", "id": "craft", "name": "Craft", "value": "self.str" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "10", "default": true }""");
         modules.Write("rules/advancement.json", """
             { "type": "advancement", "id": "improving", "name": "Improving skills", "kind": "improvement",
               "improvement": { "checks": [ { "skill": "craft", "when": "true", "amount": "1" } ] } }
@@ -517,10 +516,10 @@ public sealed class CombatOperationResumeTests
     private static Character CreateImprovementCharacter(ModuleSet set, Rusty.Engine.IRandomService random, string scope)
     {
         List<ModuleDiagnostic> problems = [];
-        Character character = CharacterRules.Create(
+        Character character = CharacterMaker.Build(
             set.Rules!,
             Character.StampsOf(set),
-            new CreationRequest("Ada", "warrior", null, Attributes: new Dictionary<string, decimal> { ["str"] = 15 }),
+            new CharacterBuildSpec("Ada", Classes: ["warrior"], Attributes: new Dictionary<string, decimal> { ["str"] = 15 }),
             new DiceRoller(new EngineRandom(random), 7798, scope),
             problems)!;
         Assert.Empty(problems);

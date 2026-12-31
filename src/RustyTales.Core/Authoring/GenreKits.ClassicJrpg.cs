@@ -73,19 +73,6 @@ public static partial class GenreKits
                 "experience": "character",
                 "levels": [0, 50, 140, 280],
                 "experience_to": "each"
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Hero baseline",
-                "attributes": ["atk", "def", "mag", "spd"],
-                "method": "array",
-                "array": [10, 8, 8, 9],
-                "default": true,
-                "starting": {
-                  "blade": { "coins": "50" },
-                  "sage": { "coins": "50" }
-                }
               }
             ]
             """);
@@ -363,7 +350,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 }, "mp": { "current": 16 } } },
                 "stats": { "atk": 10, "def": 9, "mag": 8, "spd": 8 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:blade", "gain": 24 } ],
                   "experience": 0
                 },
@@ -377,7 +363,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 18 } } },
                 "stats": { "atk": 8, "def": 8, "mag": 10, "spd": 9 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:sage", "gain": 18 } ],
                   "experience": 0
                 },

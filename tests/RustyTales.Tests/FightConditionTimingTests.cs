@@ -217,8 +217,7 @@ public sealed class FightConditionTimingTests
                 "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "dead": "never",
                 "initiative": "self.wit", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }]
-              },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["wit"], "attribute_roll": "10", "starting": { "fighter": { "gold": "0" } } }
+              }
             ]
             """.Replace("/*calendar*/", calendar, StringComparison.Ordinal)
             .Replace("\"cost\": { \"action\": 1 }, \"target\": \"enemy\",", "\"cost\": { \"action\": 1 }, \"target\": \"enemy\"," + (caster ? "\"available\": \"self.mana == 0\"," : ""), StringComparison.Ordinal)
@@ -233,7 +232,7 @@ public sealed class FightConditionTimingTests
                 "type": "character", "id": "ada", "name": "Ada", "race": "timing:human",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mana": { "current": 1 } } },
                 "stats": { "wit": 12 },
-                "progression": { "creation": "timing:standard", "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "timing:fighter", "gain": 10 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } },
                 "spells": { "known": [/*spells*/] },
                 "combat": { "control": "/*control*/" }

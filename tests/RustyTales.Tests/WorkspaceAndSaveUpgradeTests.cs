@@ -37,7 +37,6 @@ public sealed class WorkspaceAndSaveUpgradeTests
         [
           { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 20, "default": 10 },
           { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
-          { "type": "character-creation", "id": "std", "name": "Standard", "default": true, "attributes": ["might"], "attribute_roll": "3d6", "assignment": "in-order" },
           { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] }
         ]
         """);
@@ -162,7 +161,6 @@ public sealed class WorkspaceAndSaveUpgradeTests
         [
           { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 20, "default": 10 },
           { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
-          { "type": "character-creation", "id": "std", "name": "Standard", "default": true, "attributes": ["might"], "attribute_roll": "3d6", "assignment": "in-order" },
           { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] }
         ]
         """);

@@ -22,7 +22,6 @@ public sealed class VoxelKitCompositionAndTilesetTests
           { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
           { "type": "currency", "id": "coin", "name": "Coin" },
           { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-          { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
           { "type": "class", "id": "delver", "name": "Delver", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] }
         ]
         """,
@@ -257,7 +256,7 @@ public sealed class VoxelKitCompositionAndTilesetTests
               },
               {
                 "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
-                "progression": { "creation": "theme-rules:std", "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
@@ -400,7 +399,7 @@ public sealed class VoxelKitCompositionAndTilesetTests
               },
               {
                 "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
-                "progression": { "creation": "theme-rules:std", "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
@@ -512,7 +511,7 @@ public sealed class VoxelKitCompositionAndTilesetTests
               },
               {
                 "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
-                "progression": { "creation": "theme-rules:std", "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },
@@ -739,7 +738,7 @@ public sealed class VoxelKitCompositionAndTilesetTests
               },
               {
                 "type": "character", "id": "hero", "name": "Ada", "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } }, "stats": { "str": 12 },
-                "progression": { "creation": "theme-rules:std", "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "theme-rules:delver", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "run", "name": "Run", "party": { "min": 1, "max": 1 },

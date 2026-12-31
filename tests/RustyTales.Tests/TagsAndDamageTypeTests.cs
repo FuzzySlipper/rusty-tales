@@ -66,8 +66,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["might"], "attribute_roll": "10" }
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" }
             ]
             """);
         modules.Write("art/module.json", """
@@ -116,13 +115,13 @@ public sealed class TagsAndDamageTypeTests
 
         // 2. Combat: fire immunity (0 damage) + cold vulnerability (2x damage) + DamageFact.DamageType.
         List<ModuleDiagnostic> problems = [];
-        Character pyromancer = CharacterRules.Create(
+        Character pyromancer = CharacterMaker.Build(
             rules, Character.StampsOf(set),
-            new CreationRequest("Pyro", "mage", "folk", Attributes: new Dictionary<string, decimal> { ["might"] = 10 }),
+            new CharacterBuildSpec("Pyro", Race: "folk", Classes: ["mage"], Attributes: new Dictionary<string, decimal> { ["might"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "pyro"), problems)!;
-        Character cryomancer = CharacterRules.Create(
+        Character cryomancer = CharacterMaker.Build(
             rules, Character.StampsOf(set),
-            new CreationRequest("Cryo", "frost_mage", "folk", Attributes: new Dictionary<string, decimal> { ["might"] = 10 }),
+            new CharacterBuildSpec("Cryo", Race: "folk", Classes: ["frost_mage"], Attributes: new Dictionary<string, decimal> { ["might"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 2, "cryo"), problems)!;
         Assert.Empty(problems);
 
@@ -214,9 +213,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "attribute_roll": "10",
-                "features": [{ "kind": "alignment" }] }
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" }
             ]
             """);
 
@@ -230,13 +227,13 @@ public sealed class TagsAndDamageTypeTests
         Definition combat = rules.Find(DefinitionTypes.Combat, "rules:duel", out _)!;
 
         List<ModuleDiagnostic> problems = [];
-        Character goodKnight = CharacterRules.Create(
+        Character goodKnight = CharacterMaker.Build(
             rules, Character.StampsOf(set),
-            new CreationRequest("Roland", "knight", "elf", Attributes: new Dictionary<string, decimal> { ["str"] = 14 }, Features: ["align_good"]),
+            new CharacterBuildSpec("Roland", Race: "elf", Classes: ["knight"], Attributes: new Dictionary<string, decimal> { ["str"] = 14 }, Features: ["align_good"]),
             new DiceRoller(DeterministicRandom.Shared, 1, "good"), problems)!;
-        Character evilKnight = CharacterRules.Create(
+        Character evilKnight = CharacterMaker.Build(
             rules, Character.StampsOf(set),
-            new CreationRequest("Mordred", "knight", "elf", Attributes: new Dictionary<string, decimal> { ["str"] = 14 }, Features: ["align_evil"]),
+            new CharacterBuildSpec("Mordred", Race: "elf", Classes: ["knight"], Attributes: new Dictionary<string, decimal> { ["str"] = 14 }, Features: ["align_evil"]),
             new DiceRoller(DeterministicRandom.Shared, 2, "evil"), problems)!;
         Assert.Empty(problems);
 
@@ -305,8 +302,7 @@ public sealed class TagsAndDamageTypeTests
                 "initiative": "if self.hp == 10 then 20 else 1", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
                 "round_seconds": 6, "round_limit": 1,
                 "budget": [{ "id": "act", "per_turn": 1 }, { "id": "reaction", "per_turn": 1 }],
-                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "attribute_roll": "10" }
+                "track": "hp", "defeated": "self.hp <= 0", "dead": "never" }
             ]
             """);
 
@@ -317,9 +313,9 @@ public sealed class TagsAndDamageTypeTests
         Definition imp = rules.Find(DefinitionTypes.Character, "rules:imp", out _)!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules, Character.StampsOf(set),
-            new CreationRequest("Hero", "defender", null, Attributes: new Dictionary<string, decimal> { ["str"] = 10 }),
+            new CharacterBuildSpec("Hero", Classes: ["defender"], Attributes: new Dictionary<string, decimal> { ["str"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "hero"), problems)!;
         Assert.Empty(problems);
 

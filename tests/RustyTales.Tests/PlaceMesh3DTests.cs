@@ -374,12 +374,11 @@ public sealed class PlaceMesh3DTests
         Directory.CreateDirectory(Path.Combine(campDir, "meshes"));
         File.WriteAllBytes(Path.Combine(campDir, "meshes", "hall.pmesh"), bytes);
 
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("binmod/hero.json", """
             { "type": "character", "id": "hero", "name": "Hero",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 10 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("binmod/hall.json", """
             {
@@ -442,7 +441,6 @@ public sealed class PlaceMesh3DTests
     internal static string WriteIndoorDungeonFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/gold.json", """{ "type": "currency", "id": "gold", "name": "Gold" }""");
 
         string art = scratch.Module("art", "assets");
@@ -456,7 +454,7 @@ public sealed class PlaceMesh3DTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
               "stats": { "str": 14 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 12 }], "experience": 0 },
               "belongings": { "balances": { "gold": 10 } } }
             """);
 
@@ -625,7 +623,6 @@ public sealed class PlaceMesh3DTests
     private static string WriteOutdoorTerrainWithPlaceMeshFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string art = scratch.Module("art", "assets");
         File.WriteAllBytes(Path.Combine(art, "grass.png"), CreateSolidPng(8, 8, 80, 140, 70, 255));
@@ -649,7 +646,7 @@ public sealed class PlaceMesh3DTests
             { "type": "character", "id": "hero", "name": "Ada",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
 
         scratch.Write("out/valley.json", """

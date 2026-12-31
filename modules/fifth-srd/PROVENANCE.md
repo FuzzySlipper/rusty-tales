@@ -17,7 +17,7 @@ English SRD 5.2.1 PDF from https://media.dndbeyond.com/compendium-images/srd/5.2
 
 | Definitions | Source (SRD 5.2.1) |
 | --- | --- |
-| `attributes/`, `derived/*_mod`, `derived/proficiency`, `creation/` (standard array; point cost with 27 points) | Playing the Game: The Six Abilities, Proficiency; Character Creation |
+| `attributes/`, `derived/*_mod`, `derived/proficiency` | Playing the Game: The Six Abilities, Proficiency |
 | `advancement/standard` (300, 900, 2,700, 6,500 XP) | Character Advancement |
 | `classes/` (Fighter, Rogue, Cleric, Wizard to level 5: hit points, Second Wind, Action Surge, Extra Attack, Sneak Attack, Uncanny Dodge, spell slots, subclass at level 3, Ability Score Improvement at 4) | Classes |
 | `features/` (Acolyte, Criminal, Sage and Soldier backgrounds; Alert, Tough and Savage Attacker; Archery, Defense and Dueling; Champion, Thief, Life Domain and Evoker; Ability Score Improvement) | Character Origins, Feats, Classes |

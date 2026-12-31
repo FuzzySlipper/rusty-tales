@@ -29,7 +29,6 @@ import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
 import { createCampaignTitle } from './screens/campaignTitle.js';
-import { createParty } from './screens/party.js';
 import { asKeyPress, buildActiveKeyMap, activeKeyLabel, isKeyOf, pageOwnsControl } from './controlsRegistry.js';
 import { installPageWorkspace } from './pageWorkspace.js';
 
@@ -517,7 +516,7 @@ export function mountProductUi(root, context) {
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
   const playPanels = [status.node, view, logRow, side, centerHud, fpsBar.node, overlay.node, spellbook.node, inventory.node];
 
-  // Title and party screens: one sheet and its notes (made once, never moved).
+  // Title screen: one sheet and its notes (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
   const sheetNotes = element('ul', { id: 'rusty-tales-notes', class: 'gb-notes', role: 'status' });
   let shownNotes = '';
@@ -525,7 +524,6 @@ export function mountProductUi(root, context) {
   const sheet = element('section', { class: 'gb-panel gb-sheet', 'data-rusty-ui-interactive': '' }, sheetNotes, sheetBody);
   const renderTitle = createTitle(send, () => ui.openMenu());
   const campaignTitle = createCampaignTitle(send, () => ui.openMenu());
-  const renderParty = createParty(send, rerender, () => ui.openMenu());
 
   const videoSkip = element(
     'button',
@@ -744,7 +742,7 @@ export function mountProductUi(root, context) {
     }
     overlay.render(projection, null);
     syncOverlayPause();
-    const body = screen === 'title' ? renderTitle(projection) : screen === 'party' ? renderParty(projection) : '';
+    const body = screen === 'title' ? renderTitle(projection) : '';
     if (body !== null) {
       sheetBody.replaceChildren(body);
     }

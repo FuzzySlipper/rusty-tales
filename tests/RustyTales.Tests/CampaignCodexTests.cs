@@ -37,8 +37,7 @@ public sealed class CampaignCodexTests
               { "type": "track", "id": "vitality", "name": "Vitality", "from_levels": true },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
-              { "type": "class", "id": "scribe", "name": "Scribe", "levels": [{ "xp": 0, "hp": "16" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["wit"], "attribute_roll": "3d6", "assignment": "in-order" }
+              { "type": "class", "id": "scribe", "name": "Scribe", "levels": [{ "xp": 0, "hp": "16" }] }
             ]
             """);
         return dir;
@@ -90,7 +89,6 @@ public sealed class CampaignCodexTests
                 "vitals": { "tracks": { "vitality": { "current": 16, "max": 16 } } },
                 "stats": { "wit": 14 },
                 "progression": {
-                  "creation": "lore-rules:standard",
                   "levels": [{ "class": "lore-rules:scribe", "gain": 16 }],
                   "experience": 0
                 }
@@ -292,7 +290,7 @@ public sealed class CampaignCodexTests
                   }
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "area",
@@ -498,7 +496,7 @@ public sealed class CampaignCodexTests
                   }
                 },
                 "stats": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
-                "progression": { "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 8 }], "experience": 0 }
               },
               {
                 "type": "area",

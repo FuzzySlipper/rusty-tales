@@ -1,28 +1,89 @@
 [
   {
-    "type": "campaign", "id": "campaign", "name": "Range Drill",
-    "start": { "area": "range", "entry": "gate" },
-    "party": { "min": 1, "max": 6 }, "starting_party": ["sapper"],
-    "intro": "intro", "skin": "powder-art:stone_slate"
+    "type": "campaign",
+    "id": "campaign",
+    "name": "Range Drill",
+    "start": {
+      "area": "range",
+      "entry": "gate"
+    },
+    "party": {
+      "min": 1,
+      "max": 6
+    },
+    "starting_party": [
+      "sapper"
+    ],
+    "intro": "intro",
+    "skin": "powder-art:stone_slate"
   },
-  { "type": "event", "id": "intro", "kind": "text", "text": "The range officer checks the alarm before the day's blasting." },
   {
-    "type": "character", "id": "sapper",
+    "type": "event",
+    "id": "intro",
+    "kind": "text",
+    "text": "The range officer checks the alarm before the day's blasting."
+  },
+  {
+    "type": "character",
+    "id": "sapper",
     "name": "Vell",
     "portrait": "powder-art:hero_icon",
-    "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 }, "spells_1": { "current": 0 } } },
-    "stats": { "str": 13, "dex": 15, "con": 14, "wis": 11 },
-    "progression": {
-      "creation": "powder-rules:standard",
-      "levels": [{ "class": "powder-rules:fighter", "gain": 12 }],
-      "experience": 0,
-      "class_experience": { "powder-rules:fighter": 0 }
+    "vitals": {
+      "tracks": {
+        "hit_points": {
+          "current": 20,
+          "max": 20
+        },
+        "spells_1": {
+          "current": 0
+        }
+      }
     },
-    "belongings": { "balances": { "gold": 10 }, "equipment": ["powder-rules:longsword"] }
+    "stats": {
+      "str": 13,
+      "dex": 15,
+      "con": 14,
+      "wis": 11
+    },
+    "progression": {
+      "levels": [
+        {
+          "class": "powder-rules:fighter",
+          "gain": 12
+        }
+      ],
+      "experience": 0,
+      "class_experience": {
+        "powder-rules:fighter": 0
+      }
+    },
+    "belongings": {
+      "balances": {
+        "gold": 10
+      },
+      "equipment": [
+        "powder-rules:longsword"
+      ]
+    }
   },
   {
-    "type": "area", "id": "range", "name": "Blasting Range", "wall_set": "powder-art:wall_set",
-    "map": ["+--+--+", "|     |", "+--+--+"],
-    "entries": { "gate": { "at": [0, 0], "facing": "east" } }
+    "type": "area",
+    "id": "range",
+    "name": "Blasting Range",
+    "wall_set": "powder-art:wall_set",
+    "map": [
+      "+--+--+",
+      "|     |",
+      "+--+--+"
+    ],
+    "entries": {
+      "gate": {
+        "at": [
+          0,
+          0
+        ],
+        "facing": "east"
+      }
+    }
   }
 ]

@@ -531,14 +531,16 @@ campaigns sharing art/rules:
   rig bases and motion clips from a common base art module.
 - **Own your title screen and new-game flow with `campaign.title_screen`:**
   Campaigns can declare an optional `title_screen` block (`backdrop`, `logo`,
-  `music`, `layout`, `party_mode: "standard" | "skip" | "choice"`, and
-  `new_game.options`) so launching the campaign presents a branded
-  Continue / New Game / Load / Options / Credits screen instead of dropping
-  straight into the standardized party forge. `new_game.options` initialize
-  campaign variables / script state before `campaign.intro` runs (and are
-  testable headlessly via `tales play --new-game <id>=<value>`). Modules that
-  want completely bespoke character creation or briefings can combine
-  `party_mode: "skip"` with a TS-driven `panel` using `"placement": "fullscreen"`.
+  `music`, `layout`, and `new_game.options`) so launching the campaign presents
+  a branded Continue / New Game / Load / Options / Credits screen before
+  entering play directly (no forced engine party forge). `new_game.options`
+  initialize campaign variables / script state before `campaign.intro` runs
+  (and are testable headlessly via `tales play --new-game <id>=<value>`).
+  Modules that want bespoke character creation, tavern rosters, or briefings
+  can combine `campaign.party.min: 0` (the default) with a TS-driven `panel`
+  using `"placement": "fullscreen"`, `create_character`, and the opt-in
+  cross-module stable surface (`stable_characters`, `export_to_stable`,
+  `import_from_stable`, `remove_from_stable`).
 - **Keep `.rusty-exclude` on every module:** include `source/**` and
   `**/Thumbs.db` so source blends, raw exports, and scripts never bloat
   staged bundles or `.rpak` containers.

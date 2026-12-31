@@ -313,10 +313,10 @@ public sealed class GridTopologyTests
         Character MakeHero(string name)
         {
             List<ModuleDiagnostic> creationProblems = [];
-            Character? created = CharacterRules.Create(
+            Character? created = CharacterMaker.Build(
                 rules,
                 Character.StampsOf(set),
-                new CreationRequest(name, "classic:fighter", "classic:human"),
+                new CharacterBuildSpec(name, Race: "classic:human", Classes: ["classic:fighter"]),
                 new DiceRoller(DeterministicRandom.Shared, DeterministicRandom.Shared.CreateScoped(11, "test.hero")),
                 creationProblems);
             Assert.NotNull(created);

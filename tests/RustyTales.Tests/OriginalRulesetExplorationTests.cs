@@ -49,7 +49,7 @@ public sealed class OriginalRulesetExplorationTests
 
         using TempModules scratch = new();
         string percentile = Path.Combine(fixtureRoot, "percentile");
-        (int code, string output) = CampaignTests.Run(scratch, "character", "new", "--module", percentile,
+        (int code, string output) = CampaignTests.Run(scratch, "character", "make", "--module", percentile,
             "--class", "soldier", "--race", "human", "--name", "Scout", "--attributes", "body=18,agility=18,mind=18", "--seed", "2", "--out", "scout.json");
         Assert.True(code == 0, output);
         List<ModuleDiagnostic> characterProblems = [];

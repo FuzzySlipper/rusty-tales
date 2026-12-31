@@ -1,17 +1,17 @@
-$ tales character new --module modules/fifth-srd --class fighter --race human --name Bram --priority str,con,dex,wis,cha,int --feature soldier,savage_attacker,defense --out bram.json
+$ tales character make --module modules/fifth-srd --class fighter --race human --name Bram --attributes str=15,dex=13,con=14,int=8,wis=12,cha=10 --feature soldier,savage_attacker,defense --out bram.json
 Bram: Human Fighter 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
   hit points 12/12
   second wind uses 2/2
   gold 0
-  features: Soldier (background), Savage Attacker (origin feat), Defense (fighting style)
-  str              17     Strength
-  dex              13     Dexterity
-  con              15     Constitution
-  int              8      Intelligence
-  wis              12     Wisdom
+  features: Defense (fighting style), Soldier (background), Savage Attacker (origin feat)
   cha              10     Charisma
+  con              15     Constitution
+  dex              13     Dexterity
+  int              8      Intelligence
+  str              17     Strength
+  wis              12     Wisdom
   ac               12     Armor Class
   ac_bonus         1      AC bonus
   armor_base       10     Armor base
@@ -45,19 +45,19 @@ Saved to bram.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/fifth-srd --class rogue --race halfling --name Pip --priority dex,con,wis,int,cha,str --feature criminal,alert --out pip.json
+$ tales character make --module modules/fifth-srd --class rogue --race halfling --name Pip --attributes str=8,dex=15,con=14,int=12,wis=13,cha=10 --feature criminal,alert --out pip.json
 Pip: Halfling Rogue 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
   hit points 10/10
   gold 0
   features: Criminal (background), Alert (origin feat)
-  str              8      Strength
-  dex              17     Dexterity
-  con              15     Constitution
-  int              12     Intelligence
-  wis              13     Wisdom
   cha              10     Charisma
+  con              15     Constitution
+  dex              17     Dexterity
+  int              12     Intelligence
+  str              8      Strength
+  wis              13     Wisdom
   ac               13     Armor Class
   ac_bonus         0      AC bonus
   armor_base       10     Armor base
@@ -91,7 +91,7 @@ Saved to pip.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/fifth-srd --class cleric --race dwarf --name Hild --priority wis,con,str,dex,cha,int --feature acolyte,tough --spells healing_word,cure_wounds,guiding_bolt,sacred_flame --out hild.json
+$ tales character make --module modules/fifth-srd --class cleric --race dwarf --name Hild --attributes str=13,dex=12,con=14,int=8,wis=15,cha=10 --feature acolyte,tough --spells healing_word,cure_wounds,guiding_bolt,sacred_flame --out hild.json
 Hild: Dwarf Cleric 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
@@ -102,12 +102,12 @@ Hild: Dwarf Cleric 1 (0 xp, next level at 300)
   memorised: Healing Word, Cure Wounds (known spells in order; all left)
   features: Acolyte (background), Tough (origin feat)
   spells per day by spell level: 2
-  str              13     Strength
-  dex              12     Dexterity
-  con              14     Constitution
-  int              9      Intelligence
-  wis              17     Wisdom
   cha              10     Charisma
+  con              14     Constitution
+  dex              12     Dexterity
+  int              9      Intelligence
+  str              13     Strength
+  wis              17     Wisdom
   ac               11     Armor Class
   ac_bonus         0      AC bonus
   armor_base       10     Armor base
@@ -141,7 +141,7 @@ Saved to hild.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/fifth-srd --class wizard --race elf --name Ilsa --priority int,dex,con,wis,cha,str --feature sage,alert --spells magic_missile,fire_bolt --out ilsa.json
+$ tales character make --module modules/fifth-srd --class wizard --race elf --name Ilsa --attributes str=8,dex=14,con=13,int=15,wis=12,cha=10 --feature sage,alert --spells magic_missile,fire_bolt --out ilsa.json
 Ilsa: Elf Wizard 1 (0 xp, next level at 300)
   death save failures 0/3
   death save successes 0/3
@@ -152,12 +152,12 @@ Ilsa: Elf Wizard 1 (0 xp, next level at 300)
   memorised: Magic Missile x2 (known spells in order; all left)
   features: Sage (background), Alert (origin feat)
   spells per day by spell level: 2
-  str              8      Strength
-  dex              14     Dexterity
-  con              14     Constitution
-  int              17     Intelligence
-  wis              12     Wisdom
   cha              10     Charisma
+  con              14     Constitution
+  dex              14     Dexterity
+  int              17     Intelligence
+  str              8      Strength
+  wis              12     Wisdom
   ac               12     Armor Class
   ac_bonus         0      AC bonus
   armor_base       10     Armor base
@@ -481,13 +481,13 @@ Bram: Human Fighter 5 (6500 xp, highest level)
   hit points 44/44
   second wind uses 3/3
   gold 0
-  features: Soldier (background), Savage Attacker (origin feat), Defense (fighting style), Champion (fighter subclass), Ability Score Improvement (Strength) (feat)
-  str              19     Strength
-  dex              13     Dexterity
-  con              15     Constitution
-  int              8      Intelligence
-  wis              12     Wisdom
+  features: Defense (fighting style), Champion (fighter subclass), Ability Score Improvement (Strength) (feat), Soldier (background), Savage Attacker (origin feat)
   cha              10     Charisma
+  con              15     Constitution
+  dex              13     Dexterity
+  int              8      Intelligence
+  str              19     Strength
+  wis              12     Wisdom
   ac               19     Armor Class
   ac_bonus         3      AC bonus
   armor_base       16     Armor base
@@ -536,14 +536,14 @@ Ilsa: Elf Wizard 5 (6500 xp, highest level)
   gold 0
   spells: Magic Missile, Fire Bolt
   memorised: Magic Missile x4 (known spells in order; all left)
-  features: Sage (background), Alert (origin feat), Evoker (wizard subclass), Ability Score Improvement (Intelligence) (feat)
+  features: Evoker (wizard subclass), Ability Score Improvement (Intelligence) (feat), Sage (background), Alert (origin feat)
   spells per day by spell level: 4 / 3 / 2
-  str              8      Strength
-  dex              14     Dexterity
-  con              14     Constitution
-  int              19     Intelligence
-  wis              12     Wisdom
   cha              10     Charisma
+  con              14     Constitution
+  dex              14     Dexterity
+  int              19     Intelligence
+  str              8      Strength
+  wis              12     Wisdom
   ac               12     Armor Class
   ac_bonus         0      AC bonus
   armor_base       10     Armor base
@@ -588,14 +588,14 @@ Ilsa: Elf Wizard 5 (6500 xp, highest level)
   gold 0
   spells: Fireball, Scorching Ray, Magic Missile, Fire Bolt
   memorised: Fireball x2, Scorching Ray x3, Magic Missile x4 (known spells in order; all left)
-  features: Sage (background), Alert (origin feat), Evoker (wizard subclass), Ability Score Improvement (Intelligence) (feat)
+  features: Evoker (wizard subclass), Ability Score Improvement (Intelligence) (feat), Sage (background), Alert (origin feat)
   spells per day by spell level: 4 / 3 / 2
-  str              8      Strength
-  dex              14     Dexterity
-  con              14     Constitution
-  int              19     Intelligence
-  wis              12     Wisdom
   cha              10     Charisma
+  con              14     Constitution
+  dex              14     Dexterity
+  int              19     Intelligence
+  str              8      Strength
+  wis              12     Wisdom
   ac               12     Armor Class
   ac_bonus         0      AC bonus
   armor_base       10     Armor base

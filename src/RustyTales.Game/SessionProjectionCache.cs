@@ -80,11 +80,6 @@ internal sealed class SessionProjectionCache
     private JsonObject? _modulesValue;
     private bool _hasModules;
 
-
-    private (Screen Screen, ModuleSet? Set, ulong StableSig, object? ImgTarget, object? ImgMethod) _stableKey;
-    private JsonArray? _stableValue;
-    private bool _hasStable;
-
     private RuleSet? _commandsRules;
     private string? _commandsValue;
 
@@ -193,7 +188,6 @@ internal sealed class SessionProjectionCache
         _hasSkin = false;
         _campaignsValue = null;
         _hasModules = false;
-        _hasStable = false;
         _commandsRules = null;
         _hasGameplayStamp = false;
         _gameplayEpoch++;
@@ -261,19 +255,6 @@ internal sealed class SessionProjectionCache
         }
 
         return clone ? _modulesValue!.DeepClone().AsObject() : _modulesValue!;
-    }
-
-    internal JsonArray GetOrBuildStable(GameSession session, Func<ModuleSet, Definition, string?> imageUrls, Func<JsonArray> build, bool clone = true)
-    {
-        var key = (session.Screen, session.Set, HashStable(session.Stable), imageUrls.Target, (object?)imageUrls.Method);
-        if (!_hasStable || !Equals(_stableKey, key))
-        {
-            _stableKey = key;
-            _stableValue = build();
-            _hasStable = true;
-        }
-
-        return clone ? _stableValue!.DeepClone().AsArray() : _stableValue!;
     }
 
     internal string GetOrBuildCommands(RuleSet rules, Func<string> build)
@@ -1016,13 +997,6 @@ internal sealed class SessionProjectionCache
             foreach (Definition f in c.Features)
             {
                 h = MixStr(h, f.QualifiedId);
-            }
-            h = Mix(h, (ulong)c.SkillAllocations.Count);
-            foreach (KeyValuePair<string, SkillAllocation> alloc in c.SkillAllocations)
-            {
-                h = MixStr(h, alloc.Key);
-                h = MixDec(h, alloc.Value.Profession);
-                h = MixDec(h, alloc.Value.Personal);
             }
 
             h = Mix(h, (ulong)c.Tags.Count);

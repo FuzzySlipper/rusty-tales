@@ -59,7 +59,6 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "avatar", "name": "Avatar", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -76,7 +75,7 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
                 "name": "Stranger",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "cont-rules:std", "levels": [{ "class": "cont-rules:avatar", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "cont-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -167,7 +166,6 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));
@@ -261,7 +259,6 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "bot", "name": "Bot", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "keycard", "name": "Red Keycard", "kind": "key", "cost": 0, "currency": "coin", "weight": 0 }
             ]
@@ -434,7 +431,6 @@ public sealed class ContinuousActorsAndProcgenBlocksTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "knight", "name": "Knight", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """));

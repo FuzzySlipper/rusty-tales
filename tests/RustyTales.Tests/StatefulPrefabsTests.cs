@@ -164,7 +164,6 @@ public sealed class StatefulPrefabsTests
 
             CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
 
             view.Show(session);

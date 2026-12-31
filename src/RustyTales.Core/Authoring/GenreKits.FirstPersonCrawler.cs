@@ -64,19 +64,6 @@ public static partial class GenreKits
                   { "track": "hp", "amount": "self.max_hp" },
                   { "track": "mp", "amount": "self.max_mp" }
                 ]
-              },
-              {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard array",
-                "attributes": ["might", "mind", "grit", "agility"],
-                "method": "array",
-                "array": [15, 13, 12, 10],
-                "default": true,
-                "starting": {
-                  "knight": { "gold": "35" },
-                  "mage": { "gold": "25" }
-                }
               }
             ]
             """);
@@ -374,7 +361,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 0 } } },
                 "stats": { "might": 15, "mind": 10, "grit": 13, "agility": 12 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:knight", "gain": 14 } ],
                   "experience": 0,
                   "class_experience": { "{{rulesId}}:knight": 0 }
@@ -389,7 +375,6 @@ public static partial class GenreKits
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 8 } } },
                 "stats": { "might": 10, "mind": 15, "grit": 12, "agility": 13 },
                 "progression": {
-                  "creation": "{{rulesId}}:standard",
                   "levels": [ { "class": "{{rulesId}}:mage", "gain": 10 } ],
                   "experience": 0,
                   "class_experience": { "{{rulesId}}:mage": 0 }

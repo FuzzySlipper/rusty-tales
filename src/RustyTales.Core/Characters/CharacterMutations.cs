@@ -411,29 +411,6 @@ public static class CharacterMutations
             ageAdded = Math.Max(0, (int)decimal.Truncate(years));
         }
 
-        // Preserve creation-level features on Levels[0] that satisfy CreationGrants, dropping class-specific grants,
-        // and resolve the new class's own level-1 grants/choices so the resulting character passes CharacterFile.Read (R12002-5).
-        List<Definition> keptFeatures = [];
-        if (character.Levels.Count > 0 && character.Levels[0].Features.Count > 0)
-        {
-            List<Grant> creationGrants = CharacterRules.CreationGrants(character.Creation, character.Lifepath is null);
-            List<Definition> pool = [.. character.Levels[0].Features];
-            foreach (Grant grant in creationGrants)
-            {
-                int taken = 0;
-                for (int i = 0; i < pool.Count && taken < grant.Count; i++)
-                {
-                    if (grant.Takes(pool[i]))
-                    {
-                        keptFeatures.Add(pool[i]);
-                        pool.RemoveAt(i);
-                        i--;
-                        taken++;
-                    }
-                }
-            }
-        }
-
         // Check & resolve target class level-1 grants on the probe before mutating character.
         List<Definition> targetLevel1Features = [];
         List<Grant> targetGrants = CharacterRules.LevelGrants(rules, probe, evaluator);
@@ -454,17 +431,13 @@ public static class CharacterMutations
                 }
             }
 
-            probe.Levels[0] = new LevelTaken(newClass, 1, [.. keptFeatures]);
+            probe.Levels[0] = new LevelTaken(newClass, 1, []);
             if (!CharacterRules.ChooseForClassChange(rules, probe, targetGrants, availableChoices, evaluator, problems))
             {
                 return null;
             }
 
             targetLevel1Features.AddRange(probe.Levels[0].Features);
-        }
-        else
-        {
-            targetLevel1Features.AddRange(keptFeatures);
         }
 
         // Compute retained or newly rolled level-1 gain on the level track.

@@ -444,7 +444,6 @@ public sealed class StagedPlaytestAndWorkspaceMountTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "12" }] },
               {
                 "type": "action",
@@ -494,7 +493,6 @@ public sealed class StagedPlaytestAndWorkspaceMountTests
                 "vitals": { "tracks": { "hp": { "current": 12, "max": 12 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "{{prefix}}-rules:standard",
                   "levels": [{ "class": "{{prefix}}-rules:scout", "gain": 12 }],
                   "experience": 0
                 },

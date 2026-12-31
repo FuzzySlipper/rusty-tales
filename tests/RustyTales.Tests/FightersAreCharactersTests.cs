@@ -466,7 +466,6 @@ public sealed class FightersAreCharactersTests
                 "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "10" }],
                 "actions": [{ "action": "slap" }, { "action": "drain" }, { "action": "wreck" }, { "action": "shape" }, { "action": "hex_shape" }, { "action": "sap" }, { "action": "win" }, { "action": "call" }, { "action": "botch" }]
               },
-              { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "condition", "id": "dazed", "name": "Dazed", "modifiers": [] },
               { "type": "item", "id": "arrow", "name": "Arrow", "kind": "tool", "cost": 1, "currency": "gold", "weight": 1, "combat_use": { "action": { "action": "shoot" } } },
               { "type": "item", "id": "bomb", "name": "Bomb", "kind": "tool", "cost": 1, "currency": "gold", "weight": 1, "combat_use": { "action": { "action": "dud" } } },
@@ -509,7 +508,6 @@ public sealed class FightersAreCharactersTests
               "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
               "stats": { "wit": {{wit}} },
               "progression": {
-                "creation": "fc-rules:start",
                 "levels": [{ "class": "fc-rules:hero", "gain": 10 }, { "class": "fc-rules:hero", "gain": 10 }],
                 "experience": 100
               },

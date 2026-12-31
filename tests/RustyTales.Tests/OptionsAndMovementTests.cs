@@ -191,7 +191,6 @@ public sealed class OptionsAndMovementTests
     private static string WriteOptionsFixture(TempModules scratch)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         scratch.Module("opts-art", "assets");
         string camp = scratch.Module("opts-camp", "campaign", "rules", "opts-art");
@@ -249,7 +248,7 @@ public sealed class OptionsAndMovementTests
                 "name": "Hero",
                 "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 10 } }
               },
               {

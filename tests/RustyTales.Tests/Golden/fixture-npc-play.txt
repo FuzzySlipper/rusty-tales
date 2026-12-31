@@ -1,4 +1,4 @@
-$ tales character new --module tale --modules . --class warrior --race folk --name A --seed 1 --out a.json
+$ tales character make --module tale --modules . --class warrior --race folk --name A --seed 1 --out a.json
 A: Folk Warrior 1 (0 xp, highest level)
   hit points 6/6
   gold 5

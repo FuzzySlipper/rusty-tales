@@ -337,7 +337,6 @@ public sealed class UltimaVisualHooksTests
     private static string WriteTwoBuildingCutawayFixture(TempModules scratch, string? roofRefOverride = null)
     {
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string art = scratch.Module("cut-art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "tex.png"));
@@ -355,7 +354,7 @@ public sealed class UltimaVisualHooksTests
             { "type": "character", "id": "hero", "name": "Avatar",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("cut-camp/campaign.json", $$"""
             [
@@ -440,7 +439,6 @@ public sealed class UltimaVisualHooksTests
             """);
 
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/extra_items.json", """
             [
               { "type": "currency", "id": "gp", "name": "Gold" },
@@ -453,7 +451,7 @@ public sealed class UltimaVisualHooksTests
             { "type": "character", "id": "hero", "name": "Avatar",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("tt-camp/campaign.json", """
             [
@@ -541,7 +539,6 @@ public sealed class UltimaVisualHooksTests
     {
         using TempModules scratch = new();
         Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
 
         string art = scratch.Module("tp-art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(art, "actor.png"));
@@ -565,7 +562,7 @@ public sealed class UltimaVisualHooksTests
             { "type": "character", "id": "hero", "name": "Avatar",
               "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
               "stats": { "str": 12 },
-              "progression": { "creation": "rules:c", "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
+              "progression": { "levels": [{ "class": "rules:warrior", "gain": 10 }], "experience": 0 } }
             """);
         scratch.Write("tp-camp/campaign.json", """
             [

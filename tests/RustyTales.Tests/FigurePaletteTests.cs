@@ -175,7 +175,6 @@ public sealed class FigurePaletteTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "30" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0 }] }
             ]
             """);
@@ -203,7 +202,6 @@ public sealed class FigurePaletteTests
             Name = "Hero",
             Modules = [],
             Race = null,
-            Creation = rules.OfType(DefinitionTypes.CharacterCreation).Single(),
         };
         hero.Levels.Add(new LevelTaken(rules.OfType(DefinitionTypes.Class).Single(), 10, []));
         hero.Attributes["str"] = 10;

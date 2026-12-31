@@ -2549,7 +2549,7 @@ public static class UafImporter
             balancesObj[currencyLocal] = gold;
         }
 
-        return ImportedCharacters.Person(npcId, name, raceRef, profile.Creation, classRef, hp, attrs, tracksObj, balancesObj, equipment);
+        return ImportedCharacters.Person(npcId, name, raceRef, classRef, hp, attrs, tracksObj, balancesObj, equipment);
     }
 
     private static string InferVariableType(string rawValue, out string initial, out string exprValue)

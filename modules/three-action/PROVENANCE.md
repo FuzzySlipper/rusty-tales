@@ -43,7 +43,7 @@ None.
 
 | Definitions | Source |
 | --- | --- |
-| `attributes/`, `creation/standard`, `tables/boost_amounts` (four free boosts; ancestry, background and class boosts; a boost at +4 or more is a partial boost) | Player Core: Attribute Boosts |
+| `attributes/`, `tables/boost_amounts` (a boost at +4 or more is a partial boost) | Player Core: Attribute Boosts |
 | `derived/*_rank`, `*_prof`, `ac`, saves, Perception (untrained 0; trained, expert, master, legendary are 2, 4, 6, 8 plus level) | Player Core: Proficiency, Armor Class, Saving Throws |
 | `advancement/standard` (1,000 XP a level; general feat at 3; four boosts at 5) | Player Core: Leveling Up |
 | `checks/` (four degrees of success: 10 over or under the DC, a natural 20 one degree better and a natural 1 one worse; flat recovery checks) | Player Core: Checks, Degrees of Success |

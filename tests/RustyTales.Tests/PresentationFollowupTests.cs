@@ -316,9 +316,8 @@ public sealed class PresentationFollowupTests
             session.Refresh();
             string bundle = Assert.Single(session.Campaigns).Bundle;
 
-            // Open lands on Screen.Party (test-crypt has no fixed starting_party): cursorMode must stay "unlocked".
-            Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "3" }));
-            Assert.Equal(Screen.Party, session.Screen);
+            // Title screen stays "unlocked"; opening a campaign enters Screen.Play directly and switches to "confined".
+            Assert.Equal(Screen.Title, session.Screen);
             Assert.Equal("unlocked", SessionProjection.Build(session)["cursorMode"]!.GetValue<string>());
 
             // Start play: cursorMode switches to the campaign's "confined".

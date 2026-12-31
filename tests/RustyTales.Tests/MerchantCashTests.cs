@@ -127,7 +127,7 @@ public sealed class MerchantCashTests
         Assert.Equal("tale:merchant_cash", set.Rules.Reference(store, "$.buying.balance").QualifiedId);
 
         string library = Path.Combine(Rules.RepositoryRoot, "modules");
-        (int code, string output) = CampaignTests.Run(modules, "character", "new", "--module", campaign,
+        (int code, string output) = CampaignTests.Run(modules, "character", "make", "--module", campaign,
             "--modules", library, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human",
             "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense",
             "--out", "hero.json", "--json");

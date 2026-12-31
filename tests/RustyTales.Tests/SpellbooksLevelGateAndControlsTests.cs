@@ -215,7 +215,6 @@ public sealed class SpellbooksLevelGateAndControlsTests
             session.Choices = new PlayerChoices(engine, session);
             CampaignChoice choice = Assert.Single(session.Campaigns, c => c.Id == "sbc");
             Send(engine, JsonSerializer.Serialize(new { action = "open", campaign = choice.Bundle, seed = "5" }));
-            Send(engine, """{ "action": "begin" }""");
             session.Choices.Follow();
         }
 
@@ -284,7 +283,6 @@ public sealed class SpellbooksLevelGateAndControlsTests
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "10" }, { "xp": 100, "hp": "5" }, { "xp": 300, "hp": "5" }] },
-          { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["intel"], "method": "array", "array": [14] },
           { "type": "action", "id": "bolt_act", "name": "Bolt", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "4" }] },
           { "type": "combat", "id": "battle", "name": "Battle", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "hp", "defeated": "self.hp <= 0", "dead": "never", "initiative_mode": "elective", "actions": [] },
           {
@@ -422,7 +420,7 @@ public sealed class SpellbooksLevelGateAndControlsTests
             "race": "sbr:human",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } } },
             "stats": { "intel": 14 },
-            "progression": { "creation": "sbr:std", "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "character",
@@ -431,7 +429,7 @@ public sealed class SpellbooksLevelGateAndControlsTests
             "race": "sbr:human",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "mp": { "current": 20, "max": 30 } } },
             "stats": { "intel": 14 },
-            "progression": { "creation": "sbr:std", "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "sbr:mage", "gain": 10 }], "experience": 0 }
           },
           {
             "type": "campaign",

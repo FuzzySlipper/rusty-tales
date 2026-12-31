@@ -96,7 +96,6 @@ public sealed class PerformanceSpikeTests
         string? extraScript = null)
     {
         string rulesDir = Rules.WriteSmallRuleset(scratch);
-        scratch.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }""");
         scratch.Write("rules/tactics_defs.json", """
             [
               { "type": "body", "id": "hero_body", "name": "Hero", "faction": "party", "step_ms": 250, "move_speed": 4.0, "radius": 0.35, "height": 1.6 },

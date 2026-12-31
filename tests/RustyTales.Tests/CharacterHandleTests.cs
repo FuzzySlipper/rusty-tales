@@ -493,7 +493,6 @@ public sealed class CharacterHandleTests
               { "type": "track", "id": "hp", "name": "Health", "min": "0", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "wound" }] },
-              { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["wit"], "attribute_roll": "10" },
               { "type": "action", "id": "wound", "name": "Wound", "cost": { "action": 1 }, "target": "self", "always": [{ "op": "damage", "track": "hp", "amount": "4" }] },
               { "type": "character", "id": "rat", "name": "Rat", "vitals": { "tracks": { "hp": "10" } }, "stats": { "wit": 5 }, "combat": { "actions": [{ "action": "wound" }] } },
               { "type": "character", "id": "porter", "name": "Mira", "vitals": { "tracks": { "hp": { "current": 7, "max": 8 } } }, "stats": { "wit": 9 } },
@@ -516,7 +515,7 @@ public sealed class CharacterHandleTests
             { "type": "character", "id": "{{id}}", "name": "Sentry",
               "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
               "stats": { "wit": {{wit}} },
-              "progression": { "creation": "hc-rules:start", "levels": [{ "class": "hc-rules:hero", "gain": 10 }] },
+              "progression": { "levels": [{ "class": "hc-rules:hero", "gain": 10 }] },
               "belongings": { "balances": { "gold": 5 } } }
             """;
         scratch.Write("hc-camp/camp.json", $$"""

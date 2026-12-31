@@ -75,7 +75,7 @@ public sealed class PureCoreTests
             problems.Clear();
             using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(12, $"pure.roll.{attempt}");
             DiceRoller dice = new(DeterministicRandom.Shared, stream);
-            ada = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Ada", "classic:fighter", "classic:human"), dice, problems);
+            ada = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Ada", Race: "classic:human", Classes: ["classic:fighter"]), dice, problems);
         }
 
         Assert.NotNull(ada);

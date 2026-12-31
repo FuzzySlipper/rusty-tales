@@ -55,7 +55,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.campaigns                        List available campaigns",
             "tales.workspace [status|clear|paths]   Show, clear, or hot-mount authoring workspace root(s) and reload modules without restarting the host",
             "tales.reload                           Incrementally repack changed workspace modules and refresh the module library",
-            "tales.start [campaign] [seed]          Open a campaign, auto-roll a valid party and enter play",
+            "tales.start [campaign] [seed]          Open a campaign and enter play",
             "tales.play <command>                   Run an ordinary play command (forward, choose 1, leave, ...)",
             "tales.history <tail> <all|refusals>    Inspect the per-session recorded command history and JSONL log path (#11491)",
             "tales.goto <area> <x> <y> [facing]     Teleport to an area, cell and facing (north|east|south|west)",
@@ -384,9 +384,6 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 break;
             case Screen.CampaignTitle:
                 Copy("campaignName", "titleScreen", "hosting");
-                break;
-            case Screen.Party:
-                Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
                 Copy("position", "ended", "clock", "hud", "map", "terrainMap", "localNav", "busy", "openPlace", "menu", "ask", "actors", "objects", "campaignActions", "party");
@@ -817,7 +814,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return [.. after];
     }
 
-    [DebugCommand("tales.start", Description = "Quickstart a campaign by id/bundle (or default first) with an auto-rolled party.")]
+    [DebugCommand("tales.start", Description = "Quickstart a campaign by id/bundle (or default first) directly into play.")]
     public DebugCommandResult Start(string campaign = "", string seed = "1")
     {
         if (!ulong.TryParse(seed, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong parsedSeed))
@@ -837,54 +834,9 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Campaign '{campaign}' not found. Available: {offered}");
         }
 
-        _session.Open(choice.Bundle, parsedSeed, skipTitleScreen: true);
-        if (_session.Screen != Screen.Party || _session.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
-        {
-            return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
-        }
-
-        if (!_session.HasFixedStartingParty)
-        {
-            (int partyMin, int partyMax) = RustyTales.Core.Domains.PartyDomain.SizeOf(openCampaign);
-            bool canSkipRoll = partyMax == 0 || (partyMin == 0 && !rules.OfType(DefinitionTypes.CharacterCreation).Any());
-            if (!canSkipRoll)
-            {
-                int min = Math.Max(1, partyMin);
-                int max = Math.Max(min, partyMax);
-                int needed = Math.Clamp(4, min, max);
-                List<Definition> races = rules.OfType(DefinitionTypes.Race).ToList();
-                List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();
-                List<Definition> portraits = rules.OfType(DefinitionTypes.Asset)
-                    .Where(asset => asset.Json.TryGetProperty("tags", out JsonElement tags)
-                        && tags.EnumerateArray().Any(tag => string.Equals(tag.GetString(), "portrait", StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
-                string[] names = ["Ada", "Brom", "Cora", "Dain", "Elin", "Finn"];
-
-                for (int member = 0; member < needed; member++)
-                {
-                    string name = member < names.Length ? names[member] : $"Hero {member + 1}";
-                    Definition? pickedClass = classes.Count > 0 ? classes[member % classes.Count] : null;
-                    Definition? pickedRace = PickCompatibleRace(races, pickedClass);
-                    string? portrait = pickedClass is not null
-                        ? portraits.FirstOrDefault(asset => string.Equals(asset.Id, $"{pickedClass.Id}_portrait", StringComparison.OrdinalIgnoreCase))?.QualifiedId
-                            ?? (portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null)
-                        : portraits.Count > 0 ? portraits[member % portraits.Count].QualifiedId : null;
-                    int before = _session.Party.Count;
-                    for (int attempt = 0; attempt < 64 && _session.Party.Count == before; attempt++)
-                    {
-                        _session.Roll(_engine, name, pickedRace?.QualifiedId, pickedClass?.QualifiedId, portrait);
-                    }
-
-                    if (_session.Party.Count == before)
-                    {
-                        return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Could not auto-roll party member {name}: {string.Join(" ", _session.Notes)}");
-                    }
-                }
-            }
-        }
-
-        _session.Begin(_engine);
-        if (_session.Screen is not (Screen.Play or Screen.Combat))
+        if (!_session.Open(_engine, choice.Bundle, parsedSeed, skipTitleScreen: true)
+            || _session.Screen is not (Screen.Play or Screen.Combat)
+            || _session.Campaign is not Definition openCampaign)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
         }
@@ -897,28 +849,6 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return DebugCommandResult.Success(started);
-    }
-
-    private static Definition? PickCompatibleRace(List<Definition> races, Definition? pickedClass)
-    {
-        if (races.Count == 0)
-        {
-            return null;
-        }
-
-        if (pickedClass is null)
-        {
-            return races[0];
-        }
-
-        // Prefer a race without a class allowlist, else one whose allowlist permits the picked class.
-        return races.FirstOrDefault(race => !race.Json.TryGetProperty("classes", out JsonElement allowed) || allowed.ValueKind != JsonValueKind.Array)
-            ?? races.FirstOrDefault(race => race.Json.TryGetProperty("classes", out JsonElement allowed)
-                && allowed.ValueKind == JsonValueKind.Array
-                && allowed.EnumerateArray().Any(entry =>
-                    string.Equals(entry.GetString(), pickedClass.Id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(entry.GetString(), pickedClass.QualifiedId, StringComparison.OrdinalIgnoreCase)))
-            ?? races[0];
     }
 
     [DebugCommand("tales.play", Description = "Execute a play or console command (exploration, combat, inventory, save/load, ...).")]
@@ -1464,9 +1394,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             projection.Remove(devKey);
         }
 
-        IReadOnlyList<Character> party = _session.Screen == Screen.Party
-            ? _session.Party
-            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
+        IReadOnlyList<Character> party = (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         JsonArray ownedNames = new(seat.Characters
             .Where(idx => idx >= 0 && idx < party.Count)
             .Select(idx => (JsonNode)new JsonObject { ["index"] = idx + 1, ["name"] = party[idx].Name })
@@ -1657,9 +1585,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     {
         indices = [];
         error = null;
-        IReadOnlyList<Character> party = _session.Screen == Screen.Party
-            ? _session.Party
-            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
+        IReadOnlyList<Character> party = (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         foreach (string token in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (!CampaignRunner.TryResolveMemberToken(party, token, out int member) || member < 1)
@@ -1677,9 +1603,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private JsonObject BuildSeatTableJson()
     {
         PartyTable? table = _session.Table;
-        IReadOnlyList<Character> party = _session.Screen == Screen.Party
-            ? _session.Party
-            : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
+        IReadOnlyList<Character> party = (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         return new JsonObject
         {
             ["active"] = table is not null,
@@ -1693,7 +1617,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
     private JsonObject SeatJson(Seat seat, IReadOnlyList<Character>? party = null)
     {
-        party ??= _session.Screen == Screen.Party ? _session.Party : (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
+        party ??= (IReadOnlyList<Character>?)_session.Runner?.State.Party ?? [];
         return new JsonObject
         {
             ["member"] = seat.Member,

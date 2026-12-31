@@ -176,7 +176,7 @@ public sealed class FlowsTests
         using TempModules scratch = new();
         string path = Path.Combine(scratch.Root, "hero.json");
         Assert.Equal(TalesCli.Ok, TalesCli.Run(
-            ["character", "new", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", path],
+            ["character", "make", "--module", "modules/classic", "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=16,dex=13,con=15,int=10,wis=9,cha=11", "--seed", "2", "--out", path],
             new StringWriter(),
             Rules.RepositoryRoot));
         return CharacterFile.Read(path, set, [])!;

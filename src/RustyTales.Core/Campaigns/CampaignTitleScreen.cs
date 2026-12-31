@@ -33,7 +33,6 @@ public sealed record TitleQuickStart(
     string Label,
     string? Description,
     bool Primary,
-    string? PartyMode,
     IReadOnlyDictionary<string, Value> Options);
 
 /// <summary>Declarative New Game setup configuration on <c>campaign.title_screen.new_game</c>.</summary>
@@ -49,7 +48,6 @@ public sealed record CampaignTitleScreenConfig(
     string? Tagline,
     string? Credits,
     string Layout,
-    string PartyMode,
     bool HasStartingParty,
     Definition? BackdropAsset,
     Definition? LogoAsset,
@@ -69,8 +67,6 @@ public static class CampaignTitleScreen
 
     public static IReadOnlyList<string> Layouts { get; } = ["center", "left", "bottom"];
 
-    public static IReadOnlyList<string> PartyModes { get; } = ["standard", "skip", "choice"];
-
     public static IReadOnlyList<string> OptionKinds { get; } = ["toggle", "select", "range", "text"];
 
     public static bool HasTitleScreen(Definition? campaign) =>
@@ -88,13 +84,11 @@ public static class CampaignTitleScreen
         }
 
         bool hasStartingParty = Domains.PartyDomain.NamesStarters(campaign);
-        bool isPartyFree = Domains.PartyDomain.SizeOf(campaign).Max == 0;
         string title = OptionalText(ts, "title") ?? campaign.Name;
         string? subtitle = OptionalText(ts, "subtitle");
         string? tagline = OptionalText(ts, "tagline");
         string? credits = OptionalText(ts, "credits");
         string layout = OptionalText(ts, "layout") ?? "center";
-        string partyMode = OptionalText(ts, "party_mode") ?? ((hasStartingParty || isPartyFree) ? "skip" : "standard");
 
         Definition? backdrop = ts.TryGetProperty("backdrop", out _) ? rules.Reference(campaign, "$.title_screen.backdrop") : null;
         Definition? logo = ts.TryGetProperty("logo", out _) ? rules.Reference(campaign, "$.title_screen.logo") : null;
@@ -165,7 +159,6 @@ public static class CampaignTitleScreen
             tagline,
             credits,
             layout,
-            partyMode,
             hasStartingParty,
             backdrop,
             logo,
@@ -214,7 +207,6 @@ public static class CampaignTitleScreen
 
         string? description = OptionalText(item, "description");
         bool primary = item.TryGetProperty("primary", out JsonElement primEl) && primEl.ValueKind == JsonValueKind.True;
-        string? partyMode = OptionalText(item, "party_mode");
         Dictionary<string, Value> opts = new(StringComparer.Ordinal);
         if (item.TryGetProperty("options", out JsonElement optsEl) && optsEl.ValueKind == JsonValueKind.Object)
         {
@@ -239,7 +231,7 @@ public static class CampaignTitleScreen
             }
         }
 
-        return new TitleQuickStart(id, label, description, primary, partyMode, opts);
+        return new TitleQuickStart(id, label, description, primary, opts);
     }
 
     internal static NewGameOption? ParseOption(

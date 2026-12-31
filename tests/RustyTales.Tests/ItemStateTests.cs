@@ -215,10 +215,10 @@ public sealed class ItemStateTests
     private static CampaignState NewCampaign(RuleSet rules, ModuleSet set, out Character keeper)
     {
         List<ModuleDiagnostic> problems = [];
-        keeper = CharacterRules.Create(
+        keeper = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Ilse", "rules:keeper", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
+            new CharacterBuildSpec("Ilse", Classes: ["rules:keeper"], Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "test.keeper"),
             problems)!;
         Assert.Empty(problems);
@@ -255,8 +255,7 @@ public sealed class ItemStateTests
                   { "op": "heal", "track": "hp", "amount": "0" } ] } },
               { "type": "item", "id": "charm", "name": "Charm", "kind": "misc", "cost": 1, "currency": "gold", "weight": 0 },
               { "type": "class", "id": "keeper", "name": "Keeper", "equipment": "item.kind != 'light' or item.state.fuel > 0",
-                "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" }
+                "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """);
         modules.Write("art/module.json", """

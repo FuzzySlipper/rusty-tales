@@ -30,10 +30,10 @@ public sealed class SpellRewardTests
         host.Call(engine =>
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(
+            Character character = CharacterMaker.Build(
                 set.Rules!,
                 Character.StampsOf(set),
-                new CreationRequest("Mira", "magic_user", "human", new Dictionary<string, decimal>
+                new CharacterBuildSpec("Mira", Race: "human", Classes: ["magic_user"], Attributes: new Dictionary<string, decimal>
                 {
                     ["str"] = 10, ["dex"] = 10, ["con"] = 10, ["int"] = 16, ["wis"] = 10, ["cha"] = 10,
                 }),
@@ -87,10 +87,10 @@ public sealed class SpellRewardTests
         host.Call(engine =>
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(
+            Character character = CharacterMaker.Build(
                 set.Rules!,
                 Character.StampsOf(set),
-                new CreationRequest("Mira", "magic_user", "human", new Dictionary<string, decimal>
+                new CharacterBuildSpec("Mira", Race: "human", Classes: ["magic_user"], Attributes: new Dictionary<string, decimal>
                 {
                     ["str"] = 10, ["dex"] = 10, ["con"] = 10, ["int"] = 16, ["wis"] = 10, ["cha"] = 10,
                 }),
@@ -133,15 +133,17 @@ public sealed class SpellRewardTests
         host.Call(engine =>
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(
+            Character character = CharacterMaker.Build(
                 set.Rules!,
                 Character.StampsOf(set),
-                new CreationRequest(
+                new CharacterBuildSpec(
                     "Iris",
-                    "wizard",
-                    "human",
-                    Priority: ["int", "con", "dex", "wis", "cha", "str"],
-                    Creation: "standard_array",
+                    Race: "human",
+                    Classes: ["wizard"],
+                    Attributes: new Dictionary<string, decimal>
+                    {
+                        ["int"] = 15, ["con"] = 14, ["dex"] = 13, ["wis"] = 12, ["cha"] = 10, ["str"] = 8,
+                    },
                     Features: ["sage", "alert"]),
                 new DiceRoller(new EngineRandom(engine.Random), 9, "fifth-spell-reward-create"),
                 problems)!;
@@ -189,10 +191,10 @@ public sealed class SpellRewardTests
             Character MakeDual(string name, string scope)
             {
                 List<ModuleDiagnostic> problems = [];
-                Character character = CharacterRules.Create(
+                Character character = CharacterMaker.Build(
                     set.Rules!,
                     Character.StampsOf(set),
-                    new CreationRequest(name, "magic_user", "human", new Dictionary<string, decimal>
+                    new CharacterBuildSpec(name, Race: "human", Classes: ["magic_user"], Attributes: new Dictionary<string, decimal>
                     {
                         ["str"] = 16, ["dex"] = 12, ["con"] = 13, ["int"] = 17, ["wis"] = 17, ["cha"] = 10,
                     }),
@@ -259,10 +261,10 @@ public sealed class SpellRewardTests
         host.Call(engine =>
         {
             List<ModuleDiagnostic> problems = [];
-            Character character = CharacterRules.Create(
+            Character character = CharacterMaker.Build(
                 set.Rules!,
                 Character.StampsOf(set),
-                new CreationRequest("Ilse", "adept", "folk", Attributes: new Dictionary<string, decimal>
+                new CharacterBuildSpec("Ilse", Race: "folk", Classes: ["adept"], Attributes: new Dictionary<string, decimal>
                 {
                     ["might"] = 9, ["grace"] = 12, ["grit"] = 16, ["wit"] = 16,
                 }, Features: ["lightning_reflexes"]),

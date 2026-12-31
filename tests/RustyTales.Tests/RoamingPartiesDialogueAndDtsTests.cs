@@ -36,7 +36,6 @@ public sealed class RoamingPartiesDialogueAndDtsTests
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "econ", "sell_fraction": 0.5 },
               { "type": "item", "id": "ration", "name": "Field Ration", "kind": "consumable", "cost": 100, "currency": "gold", "weight": 1 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "18" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [{ "action": "slash" }], "levels": [{ "xp": 0, "hp": "60" }] },
               {
                 "type": "action",
@@ -145,7 +144,7 @@ public sealed class RoamingPartiesDialogueAndDtsTests
                 "name": "Bardia",
                 "vitals": { "tracks": { "hp": { "current": 60, "max": 60 } } },
                 "stats": { "str": 18 },
-                "progression": { "creation": "w7-rules:std", "levels": [{ "class": "w7-rules:fighter", "gain": 60 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "w7-rules:fighter", "gain": 60 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 100 } }
               },
               {

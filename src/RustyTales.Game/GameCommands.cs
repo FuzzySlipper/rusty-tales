@@ -431,6 +431,42 @@ internal static class GameCommands
             return table.PassLead((uint)Integer(payload, "to"));
         }
 
+        if (action == "claim-character")
+        {
+            int index = Integer(payload, "member");
+            IReadOnlyList<Character> party = (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
+            if (index < 0 || index >= party.Count)
+            {
+                return party.Count == 0
+                    ? "There are no party members to claim."
+                    : $"Party members are numbered 0 to {party.Count - 1}.";
+            }
+
+            uint targetMember = member;
+            if (payload.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.Number)
+            {
+                if (member != PartyTable.HostMember)
+                {
+                    return "Only the host can assign a character to another player.";
+                }
+
+                targetMember = (uint)Integer(payload, "to");
+                if (table.SeatOf(targetMember) is null)
+                {
+                    return $"There is no seat {targetMember}.";
+                }
+            }
+            else if (table.Seats.FirstOrDefault(seat => seat.Characters.Contains(index)) is Seat currentOwner
+                && currentOwner.Member != member
+                && member != PartyTable.HostMember)
+            {
+                return $"{party[index].Name} already belongs to {currentOwner.Name}.";
+            }
+
+            table.Claim(targetMember, index);
+            return null;
+        }
+
         if (action == "chat")
         {
             string text = Text(payload, "text").Trim();
@@ -482,17 +518,8 @@ internal static class GameCommands
             return null;
         }
 
-        int partyBefore = session.Party.Count;
         scriptLinesOverride = Dispatch(session, engine, payload, action);
-        if ((action is "roll" or "stable-import" or "stable-import-json") && session.Party.Count > partyBefore)
-        {
-            table.Claim(member, session.Party.Count - 1);
-        }
-        else if (action == "drop" && session.Party.Count < partyBefore)
-        {
-            table.Dropped(Integer(payload, "member"));
-        }
-        else if (action == "reorder")
+        if (action == "reorder")
         {
             table.Swapped(Integer(payload, "from"), Integer(payload, "to"));
         }
@@ -561,12 +588,7 @@ internal static class GameCommands
                     ulong seed = payload.TryGetProperty("seed", out _) ? Seed(payload) : (ulong)DateTime.UtcNow.Ticks;
                     IReadOnlyList<string>? extensions = payload.TryGetProperty("extensions", out _) ? Texts(payload, "extensions") : null;
                     bool skipTitle = payload.TryGetProperty("skipTitle", out JsonElement skipTitleEl) && skipTitleEl.ValueKind == JsonValueKind.True;
-                    session.Open(Text(payload, "campaign"), seed, extensions, skipTitle);
-                    // Campaigns with a fixed starting_party or party-free (max: 0) skip party creation in single-player play (unless presenting a module title_screen).
-                    if (session.Screen == Screen.Party && (session.HasFixedStartingParty || session.IsPartyFree) && session.Table is null)
-                    {
-                        session.Begin(engine);
-                    }
+                    session.Open(engine, Text(payload, "campaign"), seed, extensions, skipTitle);
                     break;
                 case "campaign-new-game":
                 {
@@ -580,92 +602,29 @@ internal static class GameCommands
                         }
                     }
 
-                    string? partyChoice = Optional(payload, "partyMode");
                     ulong? customSeed = payload.TryGetProperty("seed", out JsonElement seedEl)
                         && seedEl.ValueKind is JsonValueKind.Number or JsonValueKind.String
                         && !(seedEl.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(seedEl.GetString()))
                         ? Seed(payload)
                         : null;
-                    session.StartNewGame(engine, ngOpts, partyChoice, customSeed);
+                    session.StartNewGame(engine, ngOpts, customSeed);
                     break;
                 }
                 case "campaign-title":
                     session.ReturnToCampaignTitle();
                     break;
-                case "roll-scores":
-                    session.RollDraftScores(Optional(payload, "creation"));
-                    break;
-                case "roll":
-                    string? portrait = payload.TryGetProperty("portrait", out _) ? Text(payload, "portrait") : null;
-                    IReadOnlyList<string>? features = payload.TryGetProperty("features", out _) ? Texts(payload, "features") : null;
-                    IReadOnlyList<string>? boosts = payload.TryGetProperty("boosts", out _) ? Texts(payload, "boosts") : null;
-                    string? lifepath = payload.TryGetProperty("lifepath", out _) ? Text(payload, "lifepath") : null;
-                    IReadOnlyList<string>? careers = payload.TryGetProperty("careers", out _) ? Texts(payload, "careers") : null;
-                    IReadOnlyList<string>? skillTables = payload.TryGetProperty("skillTables", out _) ? Texts(payload, "skillTables") : null;
-                    IReadOnlyList<string>? benefits = payload.TryGetProperty("benefits", out _) ? Texts(payload, "benefits") : null;
-                    IReadOnlyList<SkillAllocation>? skillPoints = payload.TryGetProperty("skills", out _) ? Skills(payload) : null;
-                    IReadOnlyDictionary<string, decimal>? attributes = payload.TryGetProperty("attributes", out _) ? Attributes(payload) : null;
-                    IReadOnlyList<string>? priority = payload.TryGetProperty("priority", out _) ? Texts(payload, "priority") : null;
-                    string? creation = payload.TryGetProperty("creation", out _) ? Text(payload, "creation") : null;
-                    string? race = payload.TryGetProperty("race", out _) ? Text(payload, "race") : null;
-                    string? characterClass = payload.TryGetProperty("class", out _) ? Text(payload, "class") : null;
-                    int terms = payload.TryGetProperty("terms", out _) ? Integer(payload, "terms") : 0;
-                    Dictionary<string, string>? traits = null;
-                    if (payload.TryGetProperty("traits", out JsonElement traitsEl) && traitsEl.ValueKind == JsonValueKind.Object)
-                    {
-                        traits = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (JsonProperty tp in traitsEl.EnumerateObject())
-                        {
-                            if (tp.Value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tp.Value.GetString()))
-                            {
-                                traits[tp.Name] = tp.Value.GetString()!.Trim();
-                            }
-                        }
-                    }
-
-                    session.Roll(engine, Text(payload, "name").Trim(), race, characterClass, portrait, features, boosts, skillPoints, creation, lifepath, careers, skillTables, benefits, terms, attributes, priority, traits);
-                    break;
-                case "drop":
-                    session.Drop(Integer(payload, "member"));
+                case "claim-character":
+                    _ = Integer(payload, "member");
+                    session.Notes.Add("Claiming characters is only for a hosted game.");
                     break;
                 case "reorder":
                     session.Reorder(engine, Integer(payload, "from"), Integer(payload, "to"));
-                    break;
-                case "stable-import":
-                    session.ImportFromStable(Text(payload, "id"));
-                    break;
-                case "stable-load-active":
-                    session.LoadActiveRoster();
-                    break;
-                case "stable-set-active":
-                    session.SetStableActive(engine, Text(payload, "id"), payload.TryGetProperty("active", out JsonElement activeEl) && activeEl.ValueKind == JsonValueKind.True);
-                    break;
-                case "stable-import-json":
-                    session.ImportCharacterJson(engine, Text(payload, "json"));
-                    break;
-                case "stable-save":
-                    session.SaveMemberToStable(engine, Integer(payload, "member"));
-                    break;
-                case "stable-export-party":
-                    session.ExportPartyToStable(engine);
-                    break;
-                case "stable-remove":
-                    session.RemoveFromStable(engine, Text(payload, "id"));
-                    break;
-                case "skills":
-                    session.SpendSkillPoints(engine, Integer(payload, "member"), Skills(payload));
-                    break;
-                case "equip":
-                    session.Equip(Integer(payload, "member"), Text(payload, "item"));
                     break;
                 case "spells":
                     session.SetSpells(Integer(payload, "member"), Texts(payload, "spells"));
                     break;
                 case "memorise":
                     session.SetMemorised(engine, Integer(payload, "member"), Texts(payload, "spells"));
-                    break;
-                case "begin":
-                    session.Begin(engine);
                     break;
                 case "play":
                     return session.Execute(engine, Text(payload, "command"));
@@ -1167,83 +1126,6 @@ internal static class GameCommands
         return value.ValueKind == JsonValueKind.Array && value.EnumerateArray().All(entry => entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
             ? value.EnumerateArray().Select(entry => entry.GetString()!).ToList()
             : throw new PayloadException($"\"{field}\" must be an array of non-empty text");
-    }
-
-    private static Dictionary<string, decimal> Attributes(JsonElement payload)
-    {
-        if (!payload.TryGetProperty("attributes", out JsonElement value) || value.ValueKind != JsonValueKind.Object)
-        {
-            throw new PayloadException("\"attributes\" must be an object of numeric attribute scores");
-        }
-
-        Dictionary<string, decimal> scores = new(StringComparer.Ordinal);
-        foreach (JsonProperty entry in value.EnumerateObject())
-        {
-            if (string.IsNullOrWhiteSpace(entry.Name))
-            {
-                throw new PayloadException("Each \"attributes\" entry must have a non-empty attribute ID");
-            }
-
-            if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal score))
-            {
-                throw new PayloadException("Each \"attributes\" entry must have a numeric score");
-            }
-
-            if (!scores.TryAdd(entry.Name, score))
-            {
-                throw new PayloadException($"\"attributes\" contains the attribute ID '{entry.Name}' more than once");
-            }
-        }
-
-        return scores;
-    }
-
-    private static List<SkillAllocation> Skills(JsonElement payload)
-    {
-        if (!payload.TryGetProperty("skills", out JsonElement value))
-        {
-            throw new PayloadException("\"skills\" must be an array of objects with skill, profession and personal numbers");
-        }
-
-        if (value.ValueKind != JsonValueKind.Array)
-        {
-            throw new PayloadException("\"skills\" must be an array of objects with skill, profession and personal numbers");
-        }
-
-        List<SkillAllocation> allocations = [];
-        foreach (JsonElement entry in value.EnumerateArray())
-        {
-            if (entry.ValueKind != JsonValueKind.Object
-                || !entry.TryGetProperty("skill", out JsonElement skill)
-                || skill.ValueKind != JsonValueKind.String
-                || string.IsNullOrWhiteSpace(skill.GetString()))
-            {
-                throw new PayloadException("Each \"skills\" entry must have a non-empty text \"skill\".");
-            }
-
-            decimal profession = Amount(entry, "profession");
-            decimal personal = Amount(entry, "personal");
-            if (profession < 0 || personal < 0)
-            {
-                throw new PayloadException("Skill point allocations must be nonnegative numbers.");
-            }
-
-            allocations.Add(new SkillAllocation(skill.GetString()!, profession, personal));
-        }
-
-        return allocations;
-    }
-
-    private static decimal Amount(JsonElement value, string field)
-    {
-        if (!value.TryGetProperty(field, out JsonElement amount))
-        {
-            return 0;
-        }
-
-        return amount.ValueKind == JsonValueKind.Number && amount.TryGetDecimal(out decimal number)
-            ? number
-            : throw new PayloadException($"Skill \"{field}\" allocations must be numbers.");
     }
 
     private static int Integer(JsonElement payload, string field)

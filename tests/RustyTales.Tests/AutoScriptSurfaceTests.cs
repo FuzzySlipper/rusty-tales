@@ -36,7 +36,6 @@ public sealed class AutoScriptSurfaceTests
               { "type": "item", "id": "pure_might", "name": "Pure Might", "kind": "consumable", "cost": 50, "currency": "gold", "weight": 1 },
               { "type": "item", "id": "garlic", "name": "Garlic", "kind": "reagent", "cost": 2, "currency": "gold", "weight": 0.1 },
               { "type": "item", "id": "rations", "name": "Rations", "kind": "consumable", "cost": 5, "currency": "gold", "weight": 1 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["might"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "30" }] },
               { "type": "check", "id": "always_pass", "name": "Auto", "roll": "1d20", "target": "1", "succeeds": "at-least" },
               {
@@ -126,7 +125,7 @@ public sealed class AutoScriptSurfaceTests
                 "name": "Ada",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 10 },
-                "progression": { "creation": "auto-rules:std", "levels": [{ "class": "auto-rules:mage", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "auto-rules:mage", "gain": 30 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 50 }, "pack": ["auto-rules:pure_might", "auto-rules:garlic", "auto-rules:garlic"] },
                 "spells": { "known": ["auto-rules:create_food"] }
               },

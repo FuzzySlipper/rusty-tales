@@ -148,7 +148,7 @@ public sealed class RestTests
         modules.Write("tale/camp.json", """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest.", "tracks": ["rules:hit_points"], "resting": "rules:slow", "periods": 1, "next": "farewell" }""");
         modules.Write("rest.script", "choose 1\n");
 
-        (int characterCode, string characterOutput) = CampaignTests.Run(modules, "character", "new", "--module", campaign,
+        (int characterCode, string characterOutput) = CampaignTests.Run(modules, "character", "make", "--module", campaign,
             "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json");
         Assert.Equal(0, characterCode);
         Assert.True(File.Exists(Path.Combine(modules.Root, "a.json")), characterOutput);
@@ -213,7 +213,7 @@ public sealed class RestTests
         string campaign = Fixture(modules, "hours", "", false);
         modules.Write("rest.script", "choose 1\nstatus\n");
         Golden.Verify("fixture-rest-play.txt", CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
             ["play", "--campaign", campaign, "--modules", ".", "--party", "a.json", "--seed", "1", "--script", "rest.script"]));
     }
 
@@ -263,7 +263,7 @@ public sealed class RestTests
         foreach (string name in new[] { "Dead", "Living" })
         {
             string file = name.ToLowerInvariant() + ".json";
-            (int code, string output) = CampaignTests.Run(scratch, "character", "new", "--module", campaign,
+            (int code, string output) = CampaignTests.Run(scratch, "character", "make", "--module", campaign,
                 "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human",
                 "--name", name, "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10",
                 "--feature", "soldier,tough,defense", "--seed", "1", "--out", file);

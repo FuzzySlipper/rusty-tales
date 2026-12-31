@@ -40,7 +40,6 @@ public sealed class WardrobeTests
         Name = name,
         Modules = Character.StampsOf(set),
         Race = null,
-        Creation = set.Rules!.OfType(DefinitionTypes.CharacterCreation).First(),
     };
 
     [Fact]

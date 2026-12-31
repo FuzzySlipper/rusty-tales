@@ -9,14 +9,13 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
-/// <summary><c>tales character new | skills | level | milestone | mark | improve | show</c>.</summary>
+/// <summary><c>tales character make | level | milestone | mark | improve | spells | former | definition | import | roster | show</c>.</summary>
 internal static class CharacterCommand
 {
     private const string RandomScope = "tales.character";
 
     public const string Usage =
-        "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--trait <k>=<v>,...] [--attributes <id>=<n>,...] [--bonus <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--pool <pool>:<skill>=<n>,...] [--spell-pick <id>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--palette <zone>=#rrggbb,...] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
-        + "       tales character skills <file> --module <path> --skill <id>=profession:<n>+personal:<n>,... [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>]\n"
+        "Usage: tales character make --module <path> [--character <template-id>] [--name <name>] [--race <id>] [--class <id>[,<id>...]] [--attributes <id>=<n>,...] [--feature <id>,...] [--trait <k>=<v>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--palette <zone>=#rrggbb,...] [--seed <n>] [--out <file>]\n"
         + "       tales character level <file> --module <path> --xp <n> [--trained] [--class <id>] [--feature <id>,...] [--boosts <id>,...] [--seed <n>]\n"
         + "       tales character spells <file> --module <path> [--set <id>,...] [--memorise <id>,...]\n"
         + "       tales character milestone <file> --module <path> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...]\n"
@@ -25,7 +24,7 @@ internal static class CharacterCommand
         + "       tales character former <file> --module <path> on|off\n"
         + "       tales character definition <file> --module <path> --id <id> --out <character.json>\n"
         + "       tales character import <file> --module <path> [--format <id>] [--seed <n>] [--allow-higher-level] [--max-level <n>] [--out <file>]  (legacy --format defaults --seed to 1)\n"
-        + "       tales character roster list|create|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]  (roster import defaults --seed to 1)\n"
+        + "       tales character roster list|add|inspect|rename|delete|activate|deactivate|import --store <dir> [...]  (roster import defaults --seed to 1)\n"
         + "       tales character show <file> --module <path>\n"
         + "Each also takes [--modules <dir>]... and [--extension <id>,...] (extension modules added to the set).";
 
@@ -38,8 +37,7 @@ internal static class CharacterCommand
 
         return args[0] switch
         {
-            "new" => New(args.Skip(1), output, workingDirectory, domains),
-            "skills" => Skills(args.Skip(1), output, workingDirectory, domains),
+            "make" => Make(args.Skip(1), output, workingDirectory, domains),
             "level" => Level(args.Skip(1), output, workingDirectory, domains),
             "milestone" => Milestone(args.Skip(1), output, workingDirectory, domains),
             "mark" => Mark(args.Skip(1), output, workingDirectory, domains),
@@ -50,7 +48,7 @@ internal static class CharacterCommand
             "import" => Import(args.Skip(1), output, workingDirectory, domains),
             "roster" => Roster(args.Skip(1), output, workingDirectory, domains),
             "former" => Former(args.Skip(1), output, workingDirectory, domains),
-            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, definition, import, roster and show.\n{Usage}"),
+            _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are make, level, milestone, mark, improve, spells, former, definition, import, roster and show.\n{Usage}"),
         };
     }
 
@@ -223,9 +221,9 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int New(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
+    private static int Make(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--trait", "--attributes", "--bonus", "--priority", "--creation", "--feature", "--skill", "--pool", "--spell-pick", "--boosts", "--spells", "--equipment", "--portrait", "--look", "--choices", "--palette", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--character", "--class", "--race", "--name", "--trait", "--attributes", "--feature", "--spells", "--equipment", "--portrait", "--look", "--choices", "--palette", "--seed", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--module") is null))
         {
             error = Usage;
@@ -233,18 +231,10 @@ internal static class CharacterCommand
 
         ulong seed = 1;
         Dictionary<string, decimal>? attributes = null;
-        Dictionary<string, decimal>? bonusAllocations = null;
         Dictionary<string, string>? traits = null;
-        Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations = null;
-        List<SkillAllocation>? skillPoints = null;
-        int terms = 0;
         error ??= ParseSeed(parsed, ref seed)
             ?? ParseAttributes(parsed.Single("--attributes"), out attributes)
-            ?? ParseAttributes(parsed.Single("--bonus"), out bonusAllocations)
-            ?? ParseTraits(parsed, out traits)
-            ?? ParsePoolAllocations(parsed, out poolAllocations)
-            ?? ParseSkillPoints(parsed, out skillPoints)
-            ?? ParseTerms(parsed, ref terms);
+            ?? ParseTraits(parsed, out traits);
         if (error is not null)
         {
             return output.UsageError(error);
@@ -256,45 +246,27 @@ internal static class CharacterCommand
             return output.ModuleErrors(set);
         }
 
-        IReadOnlyList<string>? priority = parsed.Single("--priority")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        // Core asks for a class and race only where the ruleset has them.
         string[] classes = parsed.Single("--class")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
-        List<string> careers = Values(parsed, "--career");
-        List<string> spellPicks = Values(parsed, "--spell-pick");
-        List<string> equipmentPicks = parsed.All("--equipment").Count > 0 ? Values(parsed, "--equipment") : [];
-        CreationRequest request = new(
+        CharacterBuildSpec spec = new(
             parsed.Single("--name") ?? "Unnamed",
-            classes.FirstOrDefault(),
-            parsed.Single("--race"),
-            attributes,
-            priority,
-            parsed.Single("--creation"),
-            Features(parsed),
-            parsed.Single("--boosts")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
-            AlsoClasses: classes.Skip(1).ToList(),
-            SkillPoints: skillPoints,
-            Lifepath: parsed.Single("--lifepath"),
-            Careers: careers.Count == 0 ? null : careers,
-            SkillTables: Values(parsed, "--skill-table"),
-            Benefits: Values(parsed, "--benefit"),
-            Terms: terms,
-            Traits: traits,
-            BonusAllocations: bonusAllocations,
-            PoolAllocations: poolAllocations,
-            SpellPicks: spellPicks.Count == 0 ? null : spellPicks,
-            EquipmentPicks: equipmentPicks.Count == 0 ? null : equipmentPicks);
+            Template: parsed.Single("--character"),
+            Race: parsed.Single("--race"),
+            Classes: classes.Length == 0 ? null : classes,
+            Attributes: attributes,
+            Features: Features(parsed),
+            Traits: traits);
         List<ModuleDiagnostic> problems = [];
-        CreationStageMetadata? creationMeta = null;
         (Character? character, IReadOnlyList<DiceRoll> rolls) = EngineDice.Run(seed, RandomScope, dice =>
-            CharacterRules.CreateWithMetadata(set.Rules, Character.StampsOf(set), request, dice, problems, out creationMeta));
+            CharacterMaker.Build(set.Rules, Character.StampsOf(set), spec, dice, problems));
         if (character is null
             || (parsed.Single("--portrait") is string portrait && !CharacterRules.SetPortrait(set.Rules, character, portrait, problems))
             || ((parsed.Single("--look") is not null || parsed.Single("--choices") is not null)
                 && !CharacterFigure.SetLook(set.Rules, character, parsed.Single("--look"), Choices(parsed.Single("--choices")), problems))
             || (parsed.Single("--palette") is string palette && !CharacterFigure.SetPalette(character, Choices(palette), clear: false, problems))
+            || (parsed.All("--equipment").Count > 0 && !CharacterRules.SetEquipment(set.Rules, character, Values(parsed, "--equipment"), problems))
             || (parsed.Single("--spells") is string spells && !CharacterRules.SetSpells(set.Rules, character, List(spells), problems)))
         {
-            return output.Problems(problems, creationMeta);
+            return output.Problems(problems);
         }
 
         string? outPath = parsed.Single("--out") is string target ? Path.GetFullPath(target, workingDirectory) : null;
@@ -303,45 +275,7 @@ internal static class CharacterCommand
             return failed;
         }
 
-        output.CharacterSheet(set.Rules, character, outPath, seed, rolls, [], creationMeta);
-        return TalesCli.Ok;
-    }
-
-    private static int Skills(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
-    {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--skill", "--seed"], []);
-        if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.All("--skill").Count == 0))
-        {
-            error = Usage;
-        }
-
-        List<SkillAllocation>? allocations = null;
-        ulong seed = 1;
-        error ??= ParseSeed(parsed, ref seed) ?? ParseSkillPoints(parsed, out allocations);
-        if (error is not null)
-        {
-            return output.UsageError(error);
-        }
-
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
-        if (failure is int code)
-        {
-            return code;
-        }
-
-        List<ModuleDiagnostic> problems = [];
-        (bool applied, _) = EngineDice.Run(seed, RandomScope, dice => CharacterRules.ApplySkillPoints(set.Rules!, character!, allocations!, dice, problems));
-        if (!applied || problems.Count > 0)
-        {
-            return output.Problems(problems.Select(problem => problem.File is null ? problem with { File = path } : problem).ToList());
-        }
-
-        if (Save(path, character!, output) is int failed)
-        {
-            return failed;
-        }
-
-        output.CharacterSheet(set.Rules!, character!, path, seed, [], []);
+        output.CharacterSheet(set.Rules, character, outPath, seed, rolls, []);
         return TalesCli.Ok;
     }
 
@@ -401,67 +335,6 @@ internal static class CharacterCommand
         return parsed.All(option)
             .SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             .ToList();
-    }
-
-    /// <summary>
-    /// Parses staged creation spends. A value is
-    /// <c>skill=profession:n+personal:n</c>; a bare amount is personal
-    /// points for the short form <c>skill:n</c>.
-    /// </summary>
-    private static string? ParseSkillPoints(Arguments parsed, out List<SkillAllocation>? allocations)
-    {
-        allocations = null;
-        if (parsed.All("--skill").Count == 0)
-        {
-            return null;
-        }
-
-        List<SkillAllocation> parsedAllocations = [];
-        foreach (string value in parsed.All("--skill").SelectMany(entry => entry.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)))
-        {
-            string[] pair = value.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (pair.Length != 2 || string.IsNullOrWhiteSpace(pair[0]) || string.IsNullOrWhiteSpace(pair[1]))
-            {
-                return $"--skill values must be <id>=profession:<n>+personal:<n>, but '{value}' isn't.\n{Usage}";
-            }
-
-            decimal profession = 0;
-            decimal personal = 0;
-            foreach (string part in pair[1].Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-            {
-                string[] amount = part.Split(':', 2, StringSplitOptions.TrimEntries);
-                string kind = amount.Length == 1 ? "personal" : amount[0].ToLowerInvariant();
-                string number = amount.Length == 1 ? amount[0] : amount[1];
-                if (!decimal.TryParse(number, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal points) || points < 0)
-                {
-                    return $"--skill amount '{number}' must be a nonnegative number in '{value}'.\n{Usage}";
-                }
-
-                try
-                {
-                    switch (kind)
-                    {
-                        case "profession":
-                            profession = checked(profession + points);
-                            break;
-                        case "personal":
-                            personal = checked(personal + points);
-                            break;
-                        default:
-                            return $"--skill allocation '{kind}' must be profession or personal in '{value}'.\n{Usage}";
-                    }
-                }
-                catch (OverflowException)
-                {
-                    return $"--skill allocation in '{value}' is too large to calculate safely.\n{Usage}";
-                }
-            }
-
-            parsedAllocations.Add(new SkillAllocation(pair[0], profession, personal));
-        }
-
-        allocations = parsedAllocations;
-        return null;
     }
 
     private static string[] List(string text) => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
@@ -687,7 +560,7 @@ internal static class CharacterCommand
         IEnumerable<string> rest = list.Skip(1);
         (Arguments parsed, string? error) = Arguments.Parse(
             rest,
-            ["--store", "--module", "--modules", "--extension", "--name", "--class", "--race", "--trait", "--attributes", "--bonus", "--priority", "--creation", "--feature", "--skill", "--pool", "--spell-pick", "--portrait", "--format", "--max-slots", "--max-active", "--seed"],
+            ["--store", "--module", "--modules", "--extension", "--name", "--format", "--max-slots", "--max-active", "--seed"],
             ["--active"]);
         if (error is not null)
         {
@@ -884,80 +757,6 @@ internal static class CharacterCommand
 
                 return TalesCli.Ok;
             }
-            case "create":
-            {
-                if (parsed.Single("--module") is null)
-                {
-                    return output.UsageError("Usage: tales character roster create --module <path> --store <dir> [--name <name>] [...]");
-                }
-
-                ulong seed = 1;
-                Dictionary<string, decimal>? attributes = null;
-                Dictionary<string, decimal>? bonusAllocations = null;
-                Dictionary<string, string>? traits = null;
-                Dictionary<string, IReadOnlyDictionary<string, decimal>>? poolAllocations = null;
-                List<SkillAllocation>? skillPoints = null;
-                string? parseErr = ParseSeed(parsed, ref seed)
-                    ?? ParseAttributes(parsed.Single("--attributes"), out attributes)
-                    ?? ParseAttributes(parsed.Single("--bonus"), out bonusAllocations)
-                    ?? ParseTraits(parsed, out traits)
-                    ?? ParsePoolAllocations(parsed, out poolAllocations)
-                    ?? ParseSkillPoints(parsed, out skillPoints);
-                if (parseErr is not null)
-                {
-                    return output.UsageError(parseErr);
-                }
-
-                ModuleSet set = Load(parsed, workingDirectory, domains);
-                if (set.Rules is null || !set.IsValid)
-                {
-                    return output.ModuleErrors(set);
-                }
-
-                string[] classes = parsed.Single("--class")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [];
-                List<string> spellPicks = Values(parsed, "--spell-pick");
-                CreationRequest req = new(
-                    parsed.Single("--name") ?? "Unnamed",
-                    classes.FirstOrDefault(),
-                    parsed.Single("--race"),
-                    attributes,
-                    parsed.Single("--priority")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
-                    parsed.Single("--creation"),
-                    Features(parsed),
-                    AlsoClasses: classes.Skip(1).ToList(),
-                    SkillPoints: skillPoints,
-                    Traits: traits,
-                    BonusAllocations: bonusAllocations,
-                    PoolAllocations: poolAllocations,
-                    SpellPicks: spellPicks.Count == 0 ? null : spellPicks,
-                    Portrait: parsed.Single("--portrait"));
-
-                List<ModuleDiagnostic> problems = [];
-                (Character? created, _) = EngineDice.Run(seed, RandomScope, dice =>
-                    CharacterRules.Create(set.Rules, Character.StampsOf(set), req, dice, problems));
-                if (created is null || problems.Count > 0)
-                {
-                    return output.Problems(problems);
-                }
-
-                StableEntry entry = CharacterRoster.CreateEntry(set, created, existing: entries) with { Active = parsed.Has("--active") };
-                if (!CharacterRoster.TryAdd(entries, entry, out string? addErr, maxSlots, maxActive))
-                {
-                    return output.UsageError(addErr!);
-                }
-
-                CharacterStableStore.Save(store, entries);
-                if (output.Json)
-                {
-                    output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count });
-                }
-                else
-                {
-                    output.Line($"Created {entry.Name} [{entry.Id}] in roster ({entries.Count}/{maxSlots}).");
-                }
-
-                return TalesCli.Ok;
-            }
             case "import":
             {
                 if (parsed.Positionals.Count != 1 || parsed.Single("--module") is null)
@@ -1006,7 +805,7 @@ internal static class CharacterCommand
                 return TalesCli.Ok;
             }
             default:
-                return output.UsageError($"Unknown roster subcommand '{sub}'. Use list, create, add, inspect, rename, delete, activate, deactivate, or import.");
+                return output.UsageError($"Unknown roster subcommand '{sub}'. Use list, add, inspect, rename, delete, activate, deactivate, or import.");
         }
     }
 
@@ -1056,18 +855,6 @@ internal static class CharacterCommand
         return null;
     }
 
-    private static string? ParseTerms(Arguments parsed, ref int terms)
-    {
-        if (parsed.Single("--terms") is not string value)
-        {
-            return null;
-        }
-
-        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out terms) && terms >= 0
-            ? null
-            : $"--terms must be a nonnegative whole number, but was '{value}'.";
-    }
-
     private static string? ParseAttributes(string? text, out Dictionary<string, decimal>? attributes)
     {
         attributes = null;
@@ -1115,43 +902,6 @@ internal static class CharacterCommand
             traits[parts[0]] = parts[1];
         }
 
-        return null;
-    }
-
-    private static string? ParsePoolAllocations(Arguments parsed, out Dictionary<string, IReadOnlyDictionary<string, decimal>>? allocations)
-    {
-        allocations = null;
-        List<string> raw = Values(parsed, "--pool");
-        if (raw.Count == 0)
-        {
-            return null;
-        }
-
-        Dictionary<string, Dictionary<string, decimal>> mutable = new(StringComparer.Ordinal);
-        foreach (string entry in raw)
-        {
-            string[] eqParts = entry.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (eqParts.Length != 2 || !decimal.TryParse(eqParts[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal amount))
-            {
-                return $"--pool must be <pool>:<skill>=<n> pairs, like weaponry:sword=3; '{entry}' isn't.";
-            }
-
-            string[] target = eqParts[0].Split(':', 2, StringSplitOptions.TrimEntries);
-            if (target.Length != 2 || string.IsNullOrWhiteSpace(target[0]) || string.IsNullOrWhiteSpace(target[1]))
-            {
-                return $"--pool must be <pool>:<skill>=<n> pairs, like weaponry:sword=3; '{entry}' isn't.";
-            }
-
-            if (!mutable.TryGetValue(target[0], out Dictionary<string, decimal>? poolMap))
-            {
-                poolMap = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                mutable[target[0]] = poolMap;
-            }
-
-            poolMap[target[1]] = amount;
-        }
-
-        allocations = mutable.ToDictionary(e => e.Key, e => (IReadOnlyDictionary<string, decimal>)e.Value, StringComparer.Ordinal);
         return null;
     }
 

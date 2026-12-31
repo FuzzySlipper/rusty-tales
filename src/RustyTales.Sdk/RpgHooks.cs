@@ -190,156 +190,6 @@ public static class RpgHooks
         new("event", NullableString),
     ]);
 
-    private static ScriptRecordType CreationItemSummarySchema { get; } = new(
-    [
-        new("item", ScriptPrimitiveType.String),
-        new("name", ScriptPrimitiveType.String),
-        new("custom_name", NullableString),
-        new("unknown_name", NullableString),
-        new("cost", ScriptPrimitiveType.Number),
-        new("weight", ScriptPrimitiveType.Number),
-        new("level", NullableNumber),
-        new("charges", NullableNumber),
-        new("count", ScriptPrimitiveType.Number),
-        new("identified", ScriptPrimitiveType.Boolean),
-        new("cursed", ScriptPrimitiveType.Boolean),
-        new("state", new ScriptMapType(ScriptUnionType.Scalar)),
-        new("props", new ScriptMapType(ScriptUnionType.Scalar)),
-        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
-    ]);
-
-    private static ScriptSchemaType CreationItemGrantSchema { get; } = new ScriptUnionType(
-    [
-        ScriptPrimitiveType.String,
-        new ScriptRecordType(
-        [
-            new("item", ScriptPrimitiveType.String),
-            new("name", NullableString),
-            new("unknown_name", NullableString),
-            new("cost", NullableNumber),
-            new("weight", NullableNumber),
-            new("level", NullableNumber),
-            new("charges", NullableNumber),
-            new("count", NullableNumber),
-            new("identified", NullableBoolean),
-            new("cursed", NullableBoolean),
-            new("state", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
-            new("props", new ScriptMapType(ScriptUnionType.Scalar, Nullable: true)),
-            new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-        ]),
-    ]);
-
-    private static ScriptRecordType CreationDraftSchema { get; } = new(
-    [
-        new("classes", new ScriptListType(ScriptPrimitiveType.String)),
-        new("age", NullableNumber),
-        new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
-        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("bonus_budget", NullableNumber),
-        new("bonus_cap", NullableNumber),
-        new("bonus_allocations", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("pool_budgets", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("pool_allocations", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
-        new("spell_picks", new ScriptListType(ScriptPrimitiveType.String)),
-        new("equipment_picks", new ScriptListType(ScriptPrimitiveType.String)),
-        new("equipment", new ScriptListType(ScriptPrimitiveType.String)),
-        new("pack", new ScriptListType(ScriptPrimitiveType.String)),
-        new("equipment_items", new ScriptListType(CreationItemSummarySchema)),
-        new("pack_items", new ScriptListType(CreationItemSummarySchema)),
-        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
-        new("portrait", NullableString),
-        new("context", new ScriptMapType(ScriptAnyJsonType.Optional)),
-        new("stage_choices", new ScriptMapType(ScriptAnyJsonType.Optional)),
-        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
-        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number))),
-    ]);
-
-    private static ScriptRecordType CreationStepAnswerSchema { get; } = new(
-    [
-        new("error", NullableString),
-        new("age", NullableNumber),
-        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
-        new("bonus_budget", NullableNumber),
-        new("bonus_cap", NullableNumber),
-        new("auto_spend", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("pool_budgets", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("ranked_skills", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("choices", ScriptAnyJsonType.Optional),
-        new("context", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
-        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
-        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
-        new("equipment", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
-        new("pack", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
-        new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-        new("portrait", NullableString),
-    ]);
-
-    private static ScriptRecordType CreationCharacterSchema { get; } = new(
-    [
-        new("name", ScriptPrimitiveType.String),
-        new("race", NullableString),
-        new("class_id", NullableString),
-        new("classes", new ScriptListType(ScriptPrimitiveType.String)),
-        new("age", ScriptPrimitiveType.Number),
-        new("traits", new ScriptMapType(ScriptPrimitiveType.String)),
-        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("ranked_skills", new ScriptMapType(new ScriptRecordType([new("level", ScriptPrimitiveType.Number), new("tier", ScriptPrimitiveType.Number)]))),
-        new("tracks", new ScriptMapType(new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("base_max", NullableNumber)]))),
-        new("pools", new ScriptMapType(new ScriptRecordType([new("current", ScriptPrimitiveType.Number), new("max", ScriptPrimitiveType.Number)]))),
-        new("balances", new ScriptMapType(ScriptPrimitiveType.Number)),
-        new("tags", new ScriptListType(ScriptPrimitiveType.String)),
-        new("spells", new ScriptListType(ScriptPrimitiveType.String)),
-        new("equipment", new ScriptListType(ScriptPrimitiveType.String)),
-        new("pack", new ScriptListType(ScriptPrimitiveType.String)),
-        new("equipment_items", new ScriptListType(CreationItemSummarySchema)),
-        new("pack_items", new ScriptListType(CreationItemSummarySchema)),
-        new("portrait", NullableString),
-        new("context", new ScriptMapType(ScriptAnyJsonType.Any)),
-        new("stage_choices", new ScriptMapType(ScriptAnyJsonType.Any)),
-        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number))),
-        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number))),
-    ]);
-
-    private static ScriptRecordType CreationFinalizeAnswerSchema { get; } = new(
-    [
-        new("error", NullableString),
-        new("age", NullableNumber),
-        new("attributes", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("stat_bonuses", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("traits", new ScriptMapType(ScriptPrimitiveType.String, Nullable: true)),
-        new("tags", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-        new("balances", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
-        new("spells", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
-        new("equipment", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
-        new("pack", new ScriptListType(CreationItemGrantSchema, Nullable: true)),
-        new("portrait", NullableString),
-        new("pools", new ScriptMapType(new ScriptUnionType(
-        [
-            ScriptPrimitiveType.Number,
-            new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("clamp", NullableBoolean)]),
-        ]), Nullable: true)),
-        new("tracks", new ScriptMapType(new ScriptUnionType(
-        [
-            ScriptPrimitiveType.Number,
-            new ScriptRecordType([new("current", NullableNumber), new("max", NullableNumber), new("base_max", NullableNumber)]),
-        ]), Nullable: true)),
-        new("maps", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number), Nullable: true)),
-        new("bitsets", new ScriptMapType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
-    ]);
-
-    private static ScriptRecordType CharacterLifepathRollSchema { get; } = new(
-    [
-        new("kind", ScriptPrimitiveType.String),
-        new("roll", ScriptPrimitiveType.Number),
-        new("modifier", ScriptPrimitiveType.Number),
-        new("total", ScriptPrimitiveType.Number),
-        new("target", ScriptPrimitiveType.Number),
-        new("success", ScriptPrimitiveType.Boolean),
-    ], Nullable: true);
-
     private static ScriptRecordType CharacterModuleStampSchema { get; } = new(
     [
         new("id", ScriptPrimitiveType.String),
@@ -388,29 +238,10 @@ public static class RpgHooks
             new("level", NullableNumber),
         ], Nullable: true)),
         new("id", NullableString),
+        new("stable_id", NullableString),
         new("capabilities", new ScriptMapType(ScriptAnyJsonType.Optional, Nullable: true)),
         new("race", NullableString),
-        new("creation", NullableString),
-        new("lifepath", NullableString),
         new("age", NullableNumber),
-        new("career_terms", new ScriptListType(new ScriptRecordType(
-        [
-            new("career", ScriptPrimitiveType.String),
-            new("number", ScriptPrimitiveType.Number),
-            new("age_before", ScriptPrimitiveType.Number),
-            new("age_after", ScriptPrimitiveType.Number),
-            new("rank_before", ScriptPrimitiveType.Number),
-            new("rank_after", ScriptPrimitiveType.Number),
-            new("qualification", CharacterLifepathRollSchema),
-            new("survival", CharacterLifepathRollSchema),
-            new("commission", CharacterLifepathRollSchema),
-            new("advancement", CharacterLifepathRollSchema),
-            new("aging", CharacterLifepathRollSchema),
-            new("ended", ScriptPrimitiveType.Boolean),
-            new("benefits_lost", ScriptPrimitiveType.Boolean),
-            new("choices", new ScriptListType(ScriptPrimitiveType.String)),
-            new("results", new ScriptListType(ScriptPrimitiveType.String)),
-        ]), Nullable: true)),
         new("levels", new ScriptListType(new ScriptRecordType(
         [
             new("class", NullableString),
@@ -431,24 +262,6 @@ public static class RpgHooks
             new("target", ScriptPrimitiveType.String),
             new("value", ScriptPrimitiveType.Number),
         ]), Nullable: true)),
-        new("skill_allocations", new ScriptMapType(new ScriptRecordType(
-        [
-            new("profession", ScriptPrimitiveType.Number),
-            new("personal", ScriptPrimitiveType.Number),
-        ]), Nullable: true)),
-        new("skill_point_options", new ScriptRecordType(
-        [
-            new("profession", ScriptPrimitiveType.Number),
-            new("personal", ScriptPrimitiveType.Number),
-            new("skills", new ScriptListType(new ScriptRecordType(
-            [
-                new("id", ScriptPrimitiveType.String),
-                new("base", ScriptPrimitiveType.Number),
-                new("current", ScriptPrimitiveType.Number),
-                new("profession", ScriptPrimitiveType.Boolean),
-            ]))),
-        ], Nullable: true)),
-        new("skill_points_committed", NullableBoolean),
         new("skill_marks", new ScriptMapType(ScriptPrimitiveType.Number, Nullable: true)),
         new("skill_points", NullableNumber),
         new("ranked_skills", new ScriptMapType(new ScriptRecordType(
@@ -1537,41 +1350,6 @@ public static class RpgHooks
         ],
         ActionTableOpcodeAnswerSchema,
         answer => new ActionTableOpcodeAnswer(answer),
-        answerMayBeNull: true,
-        nullPasses: true);
-
-    /// <summary>Asked at each stage of character creation to adjust budgets, stat/skill math, auto-spend, validation, age, per-creation context, or UI choice metadata.</summary>
-    public static HookPoint<CreationStepQuery, CreationStepAnswer> CreationStep { get; } = new(
-        "creation.step",
-        "Asked at each stage of character creation (`traits`, `attributes`, `bonus`, `class`, `skills`, `kits`). `q.classes` lists every selected class in order (including multiclass combinations; empty when classless), while `q.class_id` remains the primary class. `q.draft` exposes `classes`, `age`, `traits`, `attributes`, `bonus_budget`, `bonus_cap`, `bonus_allocations`, `pool_budgets`, `pool_allocations`, `spell_picks`, `equipment_picks`, `equipment`, `pack`, `equipment_items`, `pack_items`, `spells`, `portrait`, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`. Return an override object ({ error?, age?, attributes?, traits?, bonus_budget?, bonus_cap?, auto_spend?, pool_budgets?, stat_bonuses?, ranked_skills?, choices?, context?, maps?, bitsets?, equipment?, pack?, spells?, portrait? }) where `age` sets a nonnegative whole-number character age carried into later stages, `self.age` expressions, and `creation.finalize`, `context` shallow-merges across stages (`null` deletes a key) into `draft.context` and `character.context`, `maps` is `Record<string, Record<string, number>>`, `bitsets` is `Record<string, number[]>`, and `equipment`/`pack`/`spells`/`portrait` grants are applied at stage `\"kits\"` (with `equipment`/`pack` entries accepting item IDs or `{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }` objects); or return null/undefined for default creation rules. Examples: `{ when: q => q.stage === \"class\", run: () => ({ age: 18 + roll(4) }) }`; `{ when: q => q.stage === \"kits\", run: () => ({ pack: [{ item: \"elixir\", level: 5 }] }) }`.",
-        [
-            HookField<CreationStepQuery>.Text("stage", "Creation stage: \"traits\", \"attributes\", \"bonus\", \"class\", \"skills\", or \"kits\".", q => q.Stage),
-            HookField<CreationStepQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
-            HookField<CreationStepQuery>.Text("name", "Character name.", q => q.Name),
-            HookField<CreationStepQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
-            HookField<CreationStepQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
-            HookField<CreationStepQuery>.TextList("classes", "All selected classes (module:id) in order, including multiclass combinations (empty when classless).", q => q.Classes, "class"),
-            HookField<CreationStepQuery>.Schema("draft", CreationDraftSchema, "Live character creation draft (classes, age, traits, attributes, bonus budget/cap/allocations, skill pools, spell picks, kits, accumulated `stage_choices`, per-creation `context`, `maps`, and `bitsets`).", q => q.Draft),
-        ],
-        CreationStepAnswerSchema,
-        answer => new CreationStepAnswer(answer),
-        answerMayBeNull: true,
-        nullPasses: true);
-
-    /// <summary>Asked right before character creation completes to finalize age, stats, kits, spells, traits, tags, balances, portraits, pools, tracks, maps, or bitsets.</summary>
-    public static HookPoint<CreationFinalizeQuery, CreationFinalizeAnswer> CreationFinalize { get; } = new(
-        "creation.finalize",
-        "Asked at the end of character creation after stats, skills, tracks, pools, balances, and starting kits have been computed. `q.classes` lists every class on the character in order (including multiclass combinations). `q.character` includes `classes`, `age`, `traits`, `attributes`, `stat_bonuses`, `ranked_skills`, `tracks` (`Record<string, { current, max, base_max }>` where `max` is the effective play maximum including modifiers and `base_max` is the stored pre-modifier maximum), `pools` (`Record<string, { current, max }>`), `balances`, `tags`, `spells`, `equipment`, `pack`, `equipment_items`, `pack_items`, `portrait`, accumulated `stage_choices`, per-creation `context` from earlier `creation.step` hooks, `maps`, and `bitsets`. Return a patch object ({ error?, age?, attributes?, stat_bonuses?, traits?, tags?, balances?, spells?, equipment?, pack?, portrait?, pools?, tracks?, maps?, bitsets? }) where `age` sets a nonnegative whole-number character age persisted on the character, `equipment`/`pack` entries accept item IDs or `{ item, name?, unknown_name?, cost?, weight?, level?, charges?, count?, identified?, cursed?, state?, props?, spells? }` objects, `pools` maps pool ID to `number | { current?, max?, clamp? }`, `tracks` maps declared track ID to `number | { current?, max?, base_max? }` (`max` sets the effective play maximum accounting for modifiers; `base_max` sets the stored base directly; tracks/pools are applied before validating `spells`), `maps` is `Record<string, Record<string, number>>`, and `bitsets` is `Record<string, number[]>`; or return null/undefined to leave the character as built. Example: `(q) => ({ age: 21, pools: { fire: { current: 5, max: 5 } } })`.",
-        [
-            HookField<CreationFinalizeQuery>.Text("creation", "The character-creation definition (module:id).", q => q.Creation, "character-creation"),
-            HookField<CreationFinalizeQuery>.Text("name", "Character name.", q => q.Name),
-            HookField<CreationFinalizeQuery>.Text("race", "Selected race (module:id), or \"\".", q => q.Race),
-            HookField<CreationFinalizeQuery>.Text("class_id", "Selected primary class (module:id), or \"\".", q => q.ClassId),
-            HookField<CreationFinalizeQuery>.TextList("classes", "All classes on the character (module:id) in order, including multiclass combinations (empty when classless).", q => q.Classes, "class"),
-            HookField<CreationFinalizeQuery>.Schema("character", CreationCharacterSchema, "Summary of the completed character, including `classes`, `age`, `tracks`, `pools`, per-creation `context`, `stage_choices`, `maps`, and `bitsets`.", q => q.Character),
-        ],
-        CreationFinalizeAnswerSchema,
-        answer => new CreationFinalizeAnswer(answer),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -2716,31 +2494,6 @@ public sealed record ActionTableOpcodeQuery(
 
 /// <summary>Optional typed control/effect directive returned by <see cref="RpgHooks.ActionTableOpcode"/>.</summary>
 public sealed record ActionTableOpcodeAnswer(JsonElement? Response);
-
-/// <summary>Asked at each stage of character creation.</summary>
-public sealed record CreationStepQuery(
-    string Stage,
-    string Creation,
-    string Name,
-    string Race,
-    string ClassId,
-    IReadOnlyList<string> Classes,
-    JsonElement Draft);
-
-/// <summary>Optional typed overrides/validation returned by <see cref="RpgHooks.CreationStep"/>.</summary>
-public sealed record CreationStepAnswer(JsonElement? Response);
-
-/// <summary>Asked at the end of character creation before returning the finalized character.</summary>
-public sealed record CreationFinalizeQuery(
-    string Creation,
-    string Name,
-    string Race,
-    string ClassId,
-    IReadOnlyList<string> Classes,
-    JsonElement Character);
-
-/// <summary>Optional typed finalization patch returned by <see cref="RpgHooks.CreationFinalize"/>.</summary>
-public sealed record CreationFinalizeAnswer(JsonElement? Response);
 
 /// <summary>Asked when importing a legacy binary or external character record.</summary>
 public sealed record CharacterImportLegacyQuery(

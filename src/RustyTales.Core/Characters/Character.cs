@@ -39,31 +39,6 @@ public sealed record LevelTaken(Definition? Class, decimal Gain, IReadOnlyList<D
     public IReadOnlyDictionary<string, decimal>? Attributes { get; init; }
 }
 
-/// <summary>A recorded 2D6 or existing-check result during a career term.</summary>
-public sealed record LifepathRoll(string Kind, decimal Roll, decimal Modifier, decimal Total, decimal Target, bool Success);
-
-/// <summary>
-/// One immutable entry in a character's prior-history ledger. The choices and
-/// results are kept so a saved character can explain how its current skills,
-/// characteristics, gear and money were gained.
-/// </summary>
-public sealed record LifepathTerm(
-    string Career,
-    int Number,
-    int AgeBefore,
-    int AgeAfter,
-    int RankBefore,
-    int RankAfter,
-    LifepathRoll? Qualification,
-    LifepathRoll? Survival,
-    LifepathRoll? Commission,
-    LifepathRoll? Advancement,
-    LifepathRoll? Aging,
-    bool Ended,
-    bool BenefitsLost,
-    IReadOnlyList<string> Choices,
-    IReadOnlyList<string> Results);
-
 /// <summary>
 /// The module-authored perception mode a character resolved for an
 /// expedition.  Both fields are opaque campaign data: Core stores them so a
@@ -87,26 +62,17 @@ public sealed class Character
     /// <summary>The permanent ID the campaign gave this character (see <see cref="CharacterIds"/>); empty until one does.</summary>
     public string Id { get; set; } = "";
 
+    /// <summary>Optional persistent entry ID linking this character to a cross-module character stable.</summary>
+    public string? StableId { get; set; }
+
     public required string Name { get; set; }
 
     public required IReadOnlyList<ModuleStamp> Modules { get; set; }
 
     public required Definition? Race { get; set; }
 
-    /// <summary>The character-creation definition the character was made with, or null for fixed avatars / creationless rulesets.</summary>
-    public Definition? Creation { get; set; }
-
-    /// <summary>The optional ruleset-owned term-by-term career procedure used to make this character.</summary>
-    public Definition? Lifepath { get; set; }
-
-    /// <summary>Age in years after the recorded career terms; zero means the character has no lifepath.</summary>
+    /// <summary>Age in years; zero when the ruleset or character does not track age.</summary>
     public int Age { get; set; }
-
-    /// <summary>Career terms in order, including a failed term that ended prior history.</summary>
-    public List<LifepathTerm> CareerTerms { get; } = [];
-
-    /// <summary>Whether prior history has ended and no further career terms may be taken.</summary>
-    public bool LifepathEnded { get; set; }
 
     /// <summary>Every level the character has, first to last; a new character has one.</summary>
     public List<LevelTaken> Levels { get; } = [];
@@ -243,18 +209,6 @@ public sealed class Character
     /// <summary>Ordered qualified class IDs the character has promoted through (for irreversible branching promotion ladders).</summary>
     public List<string> PromotionHistory { get; } = [];
 
-    /// <summary>Profession and personal points already committed during staged creation.</summary>
-    public Dictionary<string, SkillAllocation> SkillAllocations { get; } = [];
-
-    /// <summary>The budgets, base values and profession eligibility rolled before staged skill choices.</summary>
-    public SkillPointOptions? SkillPointData { get; set; }
-
-    /// <summary>Whether the staged skill choices have been committed.</summary>
-    public bool SkillPointsCommitted { get; set; }
-
-    /// <summary>Whether this character still needs to commit its staged skill choices.</summary>
-    public bool HasPendingSkillPoints => SkillPointData is not null && !SkillPointsCommitted;
-
     /// <summary>Successful uses waiting for an improvement check, by skill ID.</summary>
     public Dictionary<string, int> SkillMarks { get; } = [];
 
@@ -325,12 +279,10 @@ public sealed class Character
     internal void CopyInto(Character into)
     {
         into.Name = Name;
+        into.StableId = StableId;
         into.Modules = Modules;
         into.Race = Race;
-        into.Creation = Creation;
-        into.Lifepath = Lifepath;
         into.Age = Age;
-        into.LifepathEnded = LifepathEnded;
         into.Experience = Experience;
         into.Portrait = Portrait;
         into.Look = Look;
@@ -344,10 +296,6 @@ public sealed class Character
         into.ForfeitsExperience = ForfeitsExperience;
         into.CombatControlPreference = CombatControlPreference;
         into.SkillPoints = SkillPoints;
-        into.SkillPointsCommitted = SkillPointsCommitted;
-        into.SkillPointData = SkillPointData is SkillPointOptions options
-            ? new SkillPointOptions(options.Profession, options.Personal, options.Skills.ToList())
-            : null;
         into.Prepared = Prepared?.ToList();
         Capabilities.CopyInto(into.Capabilities);
         Durable.CopyInto(into.Durable);
@@ -355,7 +303,6 @@ public sealed class Character
         into.Pack.Replace(Pack);
 
         Replace(into.Levels, Levels);
-        Replace(into.CareerTerms, CareerTerms);
         Replace(into.LeftClasses, LeftClasses);
         Replace(into.Spells, Spells);
         Replace(into.Memorised, Memorised);
@@ -367,7 +314,6 @@ public sealed class Character
         Replace(into.Attributes, Attributes);
         Replace(into.Balances, Balances);
         Replace(into.StatBonuses, StatBonuses);
-        Replace(into.SkillAllocations, SkillAllocations);
         Replace(into.SkillMarks, SkillMarks);
         Replace(into.RankedSkills, RankedSkills);
         Replace(into.Traits, Traits);

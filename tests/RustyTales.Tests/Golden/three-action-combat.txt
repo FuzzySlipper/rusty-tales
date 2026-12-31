@@ -1,16 +1,16 @@
-$ tales character new --module modules/three-action --class fighter --race human --name Bram --feature skilled_human,warrior,sudden_charge --boosts str,con,str,dex,str,str,con,dex,wis --out bram.json
+$ tales character make --module modules/three-action --class fighter --race human --name Bram --feature skilled_human,warrior,sudden_charge --attributes str=18,dex=14,con=14,int=10,wis=12,cha=10 --out bram.json
 Bram: Human Fighter 1 (0 xp, next level at 1000)
   dying 0/4
   hit points 20/20
   wounded 0/4
   gold 15
-  features: Skilled Human (heritage), Warrior (background), Sudden Charge (fighter feat)
-  str               18     Strength
-  dex               14     Dexterity
-  con               14     Constitution
-  int               10     Intelligence
-  wis               12     Wisdom
+  features: Sudden Charge (fighter feat), Skilled Human (heritage), Warrior (background)
   cha               10     Charisma
+  con               14     Constitution
+  dex               14     Dexterity
+  int               10     Intelligence
+  str               18     Strength
+  wis               12     Wisdom
   ac                15     Armor Class
   actions           3      Actions each turn
   ancestry_hp       8      Ancestry Hit Points
@@ -80,19 +80,19 @@ Saved to bram.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/three-action --class rogue --race halfling --name Pip --feature gutsy_halfling,criminal,thief,nimble_dodge --boosts con,dex,wis,dex,con,wis,int --out pip.json
+$ tales character make --module modules/three-action --class rogue --race halfling --name Pip --feature gutsy_halfling,criminal,thief,nimble_dodge --attributes str=8,dex=18,con=14,int=12,wis=16,cha=10 --out pip.json
 Pip: Halfling Rogue 1 (0 xp, next level at 1000)
   dying 0/4
   hit points 16/16
   wounded 0/4
   gold 15
-  features: Gutsy Halfling (heritage), Criminal (background), Nimble Dodge (rogue feat), Thief (racket)
-  str               8      Strength
-  dex               18     Dexterity
-  con               14     Constitution
-  int               12     Intelligence
-  wis               16     Wisdom
+  features: Nimble Dodge (rogue feat), Thief (racket), Gutsy Halfling (heritage), Criminal (background)
   cha               10     Charisma
+  con               14     Constitution
+  dex               18     Dexterity
+  int               12     Intelligence
+  str               8      Strength
+  wis               16     Wisdom
   ac                17     Armor Class
   actions           3      Actions each turn
   ancestry_hp       6      Ancestry Hit Points
@@ -162,7 +162,7 @@ Saved to pip.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/three-action --class cleric --race dwarf --name Hild --feature rock_dwarf,acolyte,warpriest --boosts str,wis,con,wis,con,str,dex --spells heal,heal_wounds,bless,divine_lance,shield --out hild.json
+$ tales character make --module modules/three-action --class cleric --race dwarf --name Hild --feature rock_dwarf,acolyte,warpriest --attributes str=14,dex=12,con=16,int=10,wis=18,cha=8 --spells heal,heal_wounds,bless,divine_lance,shield --out hild.json
 Hild: Dwarf Cleric 1 (0 xp, next level at 1000)
   dying 0/4
   divine font heals 4/4
@@ -172,14 +172,14 @@ Hild: Dwarf Cleric 1 (0 xp, next level at 1000)
   gold 15
   spells: Heal, Heal (wounds), Bless, Divine Lance, Shield
   memorised: Heal x2, Heal (wounds) x2, Bless x2 (known spells in order; all left)
-  features: Rock Dwarf (heritage), Acolyte (background), Warpriest (doctrine)
+  features: Warpriest (doctrine), Rock Dwarf (heritage), Acolyte (background)
   spells per day by spell level: 2
-  str               14     Strength
-  dex               12     Dexterity
-  con               16     Constitution
-  int               10     Intelligence
-  wis               18     Wisdom
   cha               8      Charisma
+  con               16     Constitution
+  dex               12     Dexterity
+  int               10     Intelligence
+  str               14     Strength
+  wis               18     Wisdom
   ac                14     Armor Class
   actions           3      Actions each turn
   ancestry_hp       10     Ancestry Hit Points
@@ -249,7 +249,7 @@ Saved to hild.json.
   seed 1: no dice rolled
 [exit 0]
 
-$ tales character new --module modules/three-action --class wizard --race elf --name Ilsa --feature ancient_elf,scholar --boosts wis,int,dex,int,dex,con,wis --spells force_barrage,ignition,shield --out ilsa.json
+$ tales character make --module modules/three-action --class wizard --race elf --name Ilsa --feature ancient_elf,scholar --attributes str=10,dex=16,con=10,int=18,wis=14,cha=10 --spells force_barrage,ignition,shield --out ilsa.json
 Ilsa: Elf Wizard 1 (0 xp, next level at 1000)
   dying 0/4
   hit points 12/12
@@ -260,12 +260,12 @@ Ilsa: Elf Wizard 1 (0 xp, next level at 1000)
   memorised: Force Barrage x2 (known spells in order; all left)
   features: Ancient Elf (heritage), Scholar (background)
   spells per day by spell level: 2
-  str               10     Strength
-  dex               16     Dexterity
-  con               10     Constitution
-  int               18     Intelligence
-  wis               14     Wisdom
   cha               10     Charisma
+  con               10     Constitution
+  dex               16     Dexterity
+  int               18     Intelligence
+  str               10     Strength
+  wis               14     Wisdom
   ac                16     Armor Class
   actions           3      Actions each turn
   ancestry_hp       6      Ancestry Hit Points
@@ -602,13 +602,13 @@ Bram: Human Fighter 5 (4000 xp, highest level)
   shield hit points 0/20
   wounded 0/4
   gold 15
-  features: Skilled Human (heritage), Warrior (background), Sudden Charge (fighter feat), Vicious Swing (fighter feat), Toughness (general feat), Snagging Strike (fighter feat)
-  str               19     Strength
-  dex               16     Dexterity
-  con               16     Constitution
-  int               10     Intelligence
-  wis               14     Wisdom
+  features: Sudden Charge (fighter feat), Vicious Swing (fighter feat), Toughness (general feat), Snagging Strike (fighter feat), Skilled Human (heritage), Warrior (background)
   cha               10     Charisma
+  con               16     Constitution
+  dex               16     Dexterity
+  int               10     Intelligence
+  str               19     Strength
+  wis               14     Wisdom
   ac                22     Armor Class
   actions           3      Actions each turn
   ancestry_hp       8      Ancestry Hit Points
@@ -693,14 +693,14 @@ Ilsa: Elf Wizard 5 (4000 xp, highest level)
   gold 15
   spells: Force Barrage, Ignition, Shield
   memorised: Force Barrage x3 (known spells in order; all left)
-  features: Ancient Elf (heritage), Scholar (background), Widen Spell (wizard feat), Toughness (general feat), Counterspell (wizard feat)
+  features: Widen Spell (wizard feat), Toughness (general feat), Counterspell (wizard feat), Ancient Elf (heritage), Scholar (background)
   spells per day by spell level: 3 / 3 / 2
-  str               10     Strength
-  dex               18     Dexterity
-  con               12     Constitution
-  int               19     Intelligence
-  wis               16     Wisdom
   cha               10     Charisma
+  con               12     Constitution
+  dex               18     Dexterity
+  int               19     Intelligence
+  str               10     Strength
+  wis               16     Wisdom
   ac                21     Armor Class
   actions           3      Actions each turn
   ancestry_hp       6      Ancestry Hit Points
@@ -781,14 +781,14 @@ Ilsa: Elf Wizard 5 (4000 xp, highest level)
   gold 15
   spells: Fireball, Blazing Bolt, Force Barrage, Ignition, Shield
   memorised: Fireball x2, Blazing Bolt x3, Force Barrage x3 (known spells in order; all left)
-  features: Ancient Elf (heritage), Scholar (background), Widen Spell (wizard feat), Toughness (general feat), Counterspell (wizard feat)
+  features: Widen Spell (wizard feat), Toughness (general feat), Counterspell (wizard feat), Ancient Elf (heritage), Scholar (background)
   spells per day by spell level: 3 / 3 / 2
-  str               10     Strength
-  dex               18     Dexterity
-  con               12     Constitution
-  int               19     Intelligence
-  wis               16     Wisdom
   cha               10     Charisma
+  con               12     Constitution
+  dex               18     Dexterity
+  int               19     Intelligence
+  str               10     Strength
+  wis               16     Wisdom
   ac                21     Armor Class
   actions           3      Actions each turn
   ancestry_hp       6      Ancestry Hit Points

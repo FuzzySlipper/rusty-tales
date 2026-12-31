@@ -321,13 +321,13 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = streamRandom.CreateScoped(9346, $"authored-zones-reaction-{accept}");
             DiceRoller dice = new(streamRandom, stream);
             List<ModuleDiagnostic> problems = [];
-            Character guardCharacter = CharacterRules.Create(
+            Character guardCharacter = CharacterMaker.Build(
                 rules,
                 Character.StampsOf(set),
-                new CreationRequest(
+                new CharacterBuildSpec(
                     "Brace",
-                    "ascend:warrior",
-                    "ascend:folk",
+                    Race: "ascend:folk",
+                    Classes: ["ascend:warrior"],
                     Attributes: new Dictionary<string, decimal>
                     {
                         ["might"] = 12,
@@ -1026,20 +1026,19 @@ public sealed class AuthoredTacticsTests
             using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(9345, $"tactical-party-{index}");
             DiceRoller dice = new(DeterministicRandom.Shared, stream);
             List<ModuleDiagnostic> problems = [];
-            Character? character = CharacterRules.Create(
+            Character? character = CharacterMaker.Build(
                 rules,
                 Character.StampsOf(set),
-                new CreationRequest(
+                new CharacterBuildSpec(
                     name,
-                    fighter ? "three-action:fighter" : "three-action:rogue",
-                    "three-action:human",
-                    Creation: "three-action:standard",
+                    Race: "three-action:human",
+                    Classes: [fighter ? "three-action:fighter" : "three-action:rogue"],
+                    Attributes: fighter
+                        ? new Dictionary<string, decimal> { ["str"] = 18, ["dex"] = 14, ["con"] = 14, ["int"] = 10, ["wis"] = 12, ["cha"] = 10 }
+                        : new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 18, ["con"] = 14, ["int"] = 10, ["wis"] = 14, ["cha"] = 10 },
                     Features: fighter
                         ? ["three-action:versatile_human", "three-action:warrior", "three-action:vicious_swing"]
-                        : ["three-action:versatile_human", "three-action:criminal", "three-action:thief", "three-action:nimble_dodge"],
-                    Boosts: fighter
-                        ? ["str", "con", "str", "dex", "str", "str", "dex", "con", "wis"]
-                        : ["dex", "con", "dex", "wis", "dex", "con", "wis", "str"]),
+                        : ["three-action:versatile_human", "three-action:criminal", "three-action:thief", "three-action:nimble_dodge"]),
                 dice,
                 problems);
             Assert.Empty(problems);

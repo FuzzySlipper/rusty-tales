@@ -26,7 +26,6 @@ public sealed class CombatFormationTests
         modules.Write("rules/core.json", """
             [
               { "type": "attribute", "id": "power", "name": "Power", "min": 3, "max": 18, "default": 12 },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["power"], "method": "roll", "attribute_roll": "3d6" },
               { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": "0" },
               { "type": "track", "id": "mp", "name": "Mana", "max": "6", "min": "0" },
               { "type": "currency", "id": "gold", "name": "Gold" },
@@ -158,7 +157,7 @@ public sealed class CombatFormationTests
         List<ModuleDiagnostic> problems = [];
         Dictionary<string, decimal> attrs = new() { ["power"] = 12 };
         List<Character> party = new[] { "Front1", "Mage1", "Mage2" }
-            .Select((name, index) => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest(name, name.StartsWith("Front", StringComparison.Ordinal) ? "rules:fighter" : "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, (ulong)index + 1, name), problems)!)
+            .Select((name, index) => CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec(name, Classes: [name.StartsWith("Front", StringComparison.Ordinal) ? "rules:fighter" : "rules:mage"], Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, (ulong)index + 1, name), problems)!)
             .ToList();
         Assert.Empty(problems);
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 7)) { DefaultCombatControl = CombatControlMode.Manual };
@@ -187,7 +186,7 @@ public sealed class CombatFormationTests
         string rules = Path.Combine(boards, "board-rules");
         foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
         {
-            CampaignTests.Run(scratch, "character", "new", "--module", rules, "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+            CampaignTests.Run(scratch, "character", "make", "--module", rules, "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
         Golden.Verify("combat-boards.txt", CliTranscript.Run(scratch.Root,
@@ -201,7 +200,7 @@ public sealed class CombatFormationTests
         string boards = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards");
         foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
         {
-            CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(boards, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+            CampaignTests.Run(scratch, "character", "make", "--module", Path.Combine(boards, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
         File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action ada.2 ada.2/use/1/board-rules:brace ada.2", "combat action brom.3 brom.3/use/1/board-rules:brace brom.3", "combat action cleo.4 cleo.4/use/0/board-rules:strike board-rules.raider.6", "combat inspect"]);
@@ -231,7 +230,7 @@ public sealed class CombatFormationTests
         File.WriteAllText(rules, File.ReadAllText(rules).Replace("\"cast\": true,", "\"cast\": true, \"portions\": \"2\",", StringComparison.Ordinal));
         foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
         {
-            CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+            CampaignTests.Run(scratch, "character", "make", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
         File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "combat action ada.2 ada.2/use/0/board-rules:strike board-rules.slinger.9 board-rules.slinger.9"]);
@@ -253,7 +252,7 @@ public sealed class CombatFormationTests
         CampaignTests.Copy(Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards"), scratch.Root);
         string camp = Path.Combine(scratch.Root, "board-camp", "campaign.json");
         File.WriteAllText(camp, File.ReadAllText(camp).Replace("\"count\": \"3\"", "\"count\": \"0\"", StringComparison.Ordinal).Replace("\"count\": \"1\"", "\"count\": \"0\"", StringComparison.Ordinal));
-        CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", "fighter", "--name", "Ada", "--attributes", "power=12", "--seed", "1", "--out", "ada.json");
+        CampaignTests.Run(scratch, "character", "make", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", "fighter", "--name", "Ada", "--attributes", "power=12", "--seed", "1", "--out", "ada.json");
         File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "look"]);
 
         (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", Path.Combine(scratch.Root, "board-camp"), "--modules", scratch.Root, "--party", "ada.json", "--seed", "1", "--combat-control", "manual", "--script", "in.script");
@@ -296,10 +295,10 @@ public sealed class CombatFormationTests
 
         List<ModuleDiagnostic> problems = [];
         Dictionary<string, decimal> attrs = new() { ["power"] = 12 };
-        Character f1 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Front1", "rules:fighter", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 1, "f1"), problems)!;
-        Character f2 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Front2", "rules:fighter", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 2, "f2"), problems)!;
-        Character m1 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Mage1", "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 3, "m1"), problems)!;
-        Character m2 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Mage2", "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 4, "m2"), problems)!;
+        Character f1 = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Front1", Classes: ["rules:fighter"], Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 1, "f1"), problems)!;
+        Character f2 = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Front2", Classes: ["rules:fighter"], Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 2, "f2"), problems)!;
+        Character m1 = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Mage1", Classes: ["rules:mage"], Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 3, "m1"), problems)!;
+        Character m2 = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Mage2", Classes: ["rules:mage"], Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 4, "m2"), problems)!;
         Assert.Empty(problems);
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [f1, f2, m1, m2], 7);
@@ -407,7 +406,7 @@ public sealed class CombatFormationTests
         Assert.Equal(2, enemies.Count(e => e.Group == 1 && e.Creature.Template!.Id == "imp"));
 
         List<ModuleDiagnostic> problems = [];
-        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Lyra", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 5, "lyra"), problems)!;
+        Character mage = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Lyra", Classes: ["rules:mage"], Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 5, "lyra"), problems)!;
         Assert.Empty(problems);
         mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:fire_group", out _)!);
 
@@ -488,10 +487,10 @@ public sealed class CombatFormationTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Alden", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 18, ["dex"] = 14, ["con"] = 16, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
             }),
@@ -618,10 +617,10 @@ public sealed class CombatFormationTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "rules:fighter", null, Attributes: new Dictionary<string, decimal> { ["power"] = 10 }),
+            new CharacterBuildSpec("Alden", Classes: ["rules:fighter"], Attributes: new Dictionary<string, decimal> { ["power"] = 10 }),
             new DiceRoller(DeterministicRandom.Shared, 1, "alden"),
             problems)!;
         Assert.Empty(problems);
@@ -732,7 +731,7 @@ public sealed class CombatFormationTests
         RuleSet rules = set.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Orion", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 7, "orion"), problems)!;
+        Character mage = CharacterMaker.Build(rules, Character.StampsOf(set), new CharacterBuildSpec("Orion", Classes: ["rules:mage"], Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 7, "orion"), problems)!;
         Assert.Empty(problems);
         mage.Tracks["hp"].Current = 50;
         mage.Tracks["hp"].Max = 50;
@@ -817,9 +816,9 @@ public sealed class CombatFormationTests
         RuleSet jrpgRules = jrpgSet.Rules!;
 
         List<ModuleDiagnostic> problems = [];
-        Character p1 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Kira", "jrpg-rules:blade", null), new DiceRoller(DeterministicRandom.Shared, 1, "p1"), problems)!;
-        Character p2 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Taro", "jrpg-rules:blade", null), new DiceRoller(DeterministicRandom.Shared, 2, "p2"), problems)!;
-        Character p3 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Sora", "jrpg-rules:black_mage", null), new DiceRoller(DeterministicRandom.Shared, 3, "p3"), problems)!;
+        Character p1 = CharacterMaker.Build(jrpgRules, Character.StampsOf(jrpgSet), new CharacterBuildSpec("Kira", Classes: ["jrpg-rules:blade"]), new DiceRoller(DeterministicRandom.Shared, 1, "p1"), problems)!;
+        Character p2 = CharacterMaker.Build(jrpgRules, Character.StampsOf(jrpgSet), new CharacterBuildSpec("Taro", Classes: ["jrpg-rules:blade"]), new DiceRoller(DeterministicRandom.Shared, 2, "p2"), problems)!;
+        Character p3 = CharacterMaker.Build(jrpgRules, Character.StampsOf(jrpgSet), new CharacterBuildSpec("Sora", Classes: ["jrpg-rules:black_mage"]), new DiceRoller(DeterministicRandom.Shared, 3, "p3"), problems)!;
         Assert.Empty(problems);
         p1.Equipment.Add(ItemCopy.Default(jrpgRules.Find(DefinitionTypes.Item, "jrpg-rules:crystal_blade", out _)!));
         p2.Equipment.Add(ItemCopy.Default(jrpgRules.Find(DefinitionTypes.Item, "jrpg-rules:crystal_blade", out _)!));

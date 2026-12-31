@@ -8,6 +8,9 @@
   "prime_requisites": [
     "wit"
   ],
+  "starting": {
+    "gold": "roll(3, 4) * 10"
+  },
   "levels": [
     {
       "hp": "if self.level == 1 then 6 else max(1 - self.grit_mod, 1d6)",

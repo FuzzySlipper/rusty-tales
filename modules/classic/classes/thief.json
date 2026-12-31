@@ -73,6 +73,9 @@
     }
   ],
   "equipment": "item.id == 'leather_armour' or item.id == 'dagger' or item.id == 'long_sword'",
+  "starting": {
+    "gold": "2d6 * 10"
+  },
   "reactions": [
     "parting_blow"
   ]

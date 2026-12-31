@@ -98,16 +98,13 @@ public sealed partial class RuleSetBuilder
         builder.CheckExpressions();
         builder.CompileModifiers();
         builder.CheckCharacters();
-        builder.CheckCreationAttributes();
         builder.CheckAdvancement();
-        builder.CheckLifepaths();
         builder.CheckCurrencies();
         builder.CheckEconomy();
         builder.CheckGrants();
         builder.CheckActions();
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
-        builder.CheckCreationStartingKits();
         builder.CheckChoices();
         builder.CheckInteraction();
         builder.CheckVariables();

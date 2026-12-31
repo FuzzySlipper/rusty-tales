@@ -205,13 +205,11 @@ public sealed class EdgeWallRewriteTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
         Character hero = new()
         {
             Name = "Bryn",
             Modules = [],
             Race = null,
-            Creation = creationDef,
         };
         hero.Levels.Add(new LevelTaken(heroClass, 20, []));
         hero.Attributes["str"] = 12;
@@ -229,7 +227,6 @@ public sealed class EdgeWallRewriteTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "20" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "delver", "name": "Delver", "levels": [{ "xp": 0 }] }
             ]
             """);

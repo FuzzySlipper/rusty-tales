@@ -489,7 +489,6 @@ public sealed class UafImporterTests
               { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike", "damage": "1d6" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "3d6", "assignment": "in-order" },
               { "type": "resting", "id": "camp", "unit": "days", "restore": [{ "track": "hit_points", "amount": "1" }, { "track": "spells_1", "amount": "4" }] },
               { "type": "combat", "id": "standard", "name": "Standard", "track": "hit_points", "defeated": "self.hit_points <= 0", "dead": "never", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
               {

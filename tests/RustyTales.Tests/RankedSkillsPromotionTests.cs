@@ -32,7 +32,6 @@ public sealed class RankedSkillsPromotionTests
               { "type": "derived", "id": "sword_bonus", "name": "Sword Bonus", "value": "skill_level('sword') * skill_tier('sword')" },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "std", "sell_fraction": 0.5 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["might"], "method": "array", "array": [16] },
               {
                 "type": "advancement",
                 "id": "mm_adv",
@@ -209,7 +208,6 @@ public sealed class RankedSkillsPromotionTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 16 },
                 "progression": {
-                  "creation": "mm-rules:standard",
                   "levels": [ { "class": "mm-rules:knight", "gain": 20 } ],
                   "experience": 10000,
                   "skill_points": 5,

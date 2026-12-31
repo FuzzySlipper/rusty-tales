@@ -64,15 +64,6 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "modifiers": [{ "stat": "defense", "value": "2" }]
               },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "default": true,
-                "attributes": ["might"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "class",
                 "id": "knight",
                 "name": "Knight",
@@ -155,7 +146,6 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
                   "experience": 0
                 },
@@ -645,7 +635,6 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
                   "experience": 0
                 },
@@ -788,7 +777,6 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
                   "experience": 0
                 },
@@ -1028,7 +1016,6 @@ public sealed class OutdoorSectorsAndRestBuffsTests
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
                 "stats": { "might": 12 },
                 "progression": {
-                  "creation": "sky-rules:standard",
                   "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
                   "experience": 0
                 },

@@ -195,7 +195,7 @@ public sealed class EquipmentTests
         string campaign = modules.Module("tale", "campaign", requires: $"{TempModules.Require("fifth-srd", "*")}, {TempModules.Require("test-art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
         modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
-        (int code, string output) = CampaignTests.Run(modules, "character", "new", "--module", campaign, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Hero", "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "hero.json");
+        (int code, string output) = CampaignTests.Run(modules, "character", "make", "--module", campaign, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Hero", "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "hero.json");
         Assert.True(code == 0, output);
         return campaign;
     }

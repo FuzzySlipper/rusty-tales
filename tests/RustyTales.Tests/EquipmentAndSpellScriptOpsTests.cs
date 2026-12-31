@@ -131,14 +131,6 @@ public sealed class EquipmentAndSpellScriptOpsTests
             ]
           },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -182,7 +174,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
             "race": "eqsp-rules:human",
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "slots": { "current": 2, "max": 2 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "eqsp-rules:standard", "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
             "belongings": {
               "balances": { "gold": 0 },
               "equipment": [
@@ -198,7 +190,7 @@ public sealed class EquipmentAndSpellScriptOpsTests
             "race": "eqsp-rules:human",
             "vitals": { "tracks": { "hp": { "current": 3, "max": 10 }, "slots": { "current": 2, "max": 2 } } },
             "stats": { "str": 10 },
-            "progression": { "creation": "eqsp-rules:standard", "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "eqsp-rules:cleric", "gain": 10 }], "experience": 0 },
             "belongings": { "balances": { "gold": 0 } }
           },
           {
@@ -408,14 +400,6 @@ public sealed class EquipmentAndSpellScriptOpsTests
           { "type": "item", "id": "ring_a", "name": "Silver Ring", "kind": "ring", "size": [1, 1], "weight": 0.1, "cost": 10, "currency": "gold" },
           { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [10]
-          },
-          {
             "type": "action",
             "id": "slash",
             "name": "Slash",
@@ -494,7 +478,6 @@ public sealed class EquipmentAndSpellScriptOpsTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "eqedge-rules:standard",
               "levels": [{ "class": "eqedge-rules:fighter", "gain": 10 }],
               "experience": 0
             },

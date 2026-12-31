@@ -33,10 +33,10 @@ public sealed class TerrainAreaTests
         foreach (string name in new[] { "Ada", "Brom" })
         {
             List<ModuleDiagnostic> problems = [];
-            Character? hero = CharacterRules.Create(
+            Character? hero = CharacterMaker.Build(
                 rules,
                 Character.StampsOf(set),
-                new CreationRequest(name, "classic:fighter", "classic:human"),
+                new CharacterBuildSpec(name, Race: "classic:human", Classes: ["classic:fighter"]),
                 new DiceRoller(DeterministicRandom.Shared, DeterministicRandom.Shared.CreateScoped(11, "test.hero")),
                 problems);
             Assert.True(hero is not null, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));

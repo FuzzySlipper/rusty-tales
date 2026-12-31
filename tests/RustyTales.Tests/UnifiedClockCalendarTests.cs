@@ -52,7 +52,6 @@ public sealed class UnifiedClockCalendarTests
               },
               { "type": "condition", "id": "haste", "name": "Haste", "modifiers": [] },
               { "type": "condition", "id": "blessed", "name": "Blessed", "modifiers": [] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [14] },
               {
                 "type": "item",
                 "id": "potion",
@@ -106,7 +105,6 @@ public sealed class UnifiedClockCalendarTests
                 "vitals": { "tracks": { "hp": { "current": 24, "max": 24 } } },
                 "stats": { "str": 14 },
                 "progression": {
-                  "creation": "enroth-rules:standard",
                   "levels": [ { "class": "enroth-rules:knight", "gain": 10 } ],
                   "experience": 0
                 },

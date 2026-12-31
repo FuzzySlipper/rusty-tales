@@ -121,8 +121,6 @@ internal static class ConsoleCommands
                     ["command"] = words.Length == 1 ? "memorise" : $"memorise {string.Join(' ', words[1..])}",
                 };
                 return true;
-            case "stable":
-                return TryStable(session, words, out payload, out localNotice);
             case "combatmode" or "combat-mode":
                 return TryCombatMode(session, words, out payload, out localNotice);
             case "helpers":
@@ -300,9 +298,7 @@ internal static class ConsoleCommands
         payload = null;
         error = null;
         string verb = memorise ? "memorise" : "spells";
-        IReadOnlyList<Character> party = session.Screen == Screen.Party
-            ? session.Party
-            : (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
+        IReadOnlyList<Character> party = (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
         if (party.Count == 0 || session.Rules is not RuleSet rules)
         {
             error = $"Open a campaign with a party before using `{verb}`.";
@@ -358,36 +354,6 @@ internal static class ConsoleCommands
             ["spells"] = new JsonArray(result.Select(id => (JsonNode)id).ToArray()),
         };
         return true;
-    }
-
-    private static bool TryStable(GameSession session, string[] words, out JsonObject? payload, out string? error)
-    {
-        payload = null;
-        error = null;
-        if (words.Length == 2 && string.Equals(words[1], "export", StringComparison.OrdinalIgnoreCase))
-        {
-            payload = new JsonObject { ["action"] = "stable-export-party" };
-            return true;
-        }
-
-        if (words.Length == 3 && string.Equals(words[1], "save", StringComparison.OrdinalIgnoreCase))
-        {
-            IReadOnlyList<Character> party = session.Screen == Screen.Party
-                ? session.Party
-                : (IReadOnlyList<Character>?)session.Runner?.State.Party ?? [];
-            if (CampaignRunner.TryResolveMemberToken(party, words[2], out int member) && member >= 1 && member <= party.Count)
-            {
-                payload = new JsonObject
-                {
-                    ["action"] = "stable-save",
-                    ["member"] = member - 1,
-                };
-                return true;
-            }
-        }
-
-        error = "Usage: stable export | stable save <member>";
-        return false;
     }
 
     private static bool TryChat(string trimmed, out JsonObject? payload, out string? error)
@@ -1679,11 +1645,6 @@ internal static class ConsoleCommands
                 parts.Add("spells/memorise");
             }
 
-            if (hasParty)
-            {
-                parts.Add("stable save/export");
-            }
-
             if (session.Table is not null)
             {
                 parts.Add("pass-lead <seat>");
@@ -1718,14 +1679,14 @@ internal static class ConsoleCommands
         return session.Screen switch
         {
             Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack tale.goblin.4'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, take-back [actor] and ready (orders of simultaneous turns, where act takes --else <action> [target]), continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
-            _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
+            _ => "Console: save [slot], load [slot], spells/memorise, quit.",
         };
     }
 
     private static string HelpAllFor(GameSession session, CampaignRunner runner)
     {
         List<string> lines = [$"All commands: {CampaignRunner.CommandListFor(runner.Rules.Domains)}."];
-        lines.Add("Console commands: inv [member|close], combatmode <auto|manual> [member], spells/memorise, stable save/export, pass-lead <seat>, helpers [status|enable|disable], save [slot], load [slot], say <msg>, quit.");
+        lines.Add("Console commands: inv [member|close], combatmode <auto|manual> [member], spells/memorise, pass-lead <seat>, helpers [status|enable|disable], save [slot], load [slot], say <msg>, quit.");
         IReadOnlyList<string> scriptSummaries = CampaignRunner.FormatScriptCommands(runner.Rules.Scripts);
         if (scriptSummaries.Count > 0)
         {
@@ -1751,7 +1712,6 @@ internal static class ConsoleCommands
             "load" => "Usage: load [slot]\nLoads a campaign from a named save slot (default slot when omitted).",
             "inv" or "inventory" => "Usage: inv [member|close]\nOpens or closes the inventory panel for a party member.",
             "combatmode" or "combat-mode" => "Usage: combatmode <auto|manual> [member]\nSwitches combat control between manual and automatic for the party or one member.",
-            "stable" => "Usage: stable save|export\nSaves or exports party characters to the ruleset character stable.",
             "helpers" => "Usage: helpers [status | enable [bundled|remote] [url] | disable | sir|osiris|porter <on|off>]\nInspects or configures opt-in local inference helpers.",
             "say" => "Usage: say <message>\nPosts a chat message to the game log (and hosted table players).",
             "quit" => "Usage: quit\nReturns from the current play session.",

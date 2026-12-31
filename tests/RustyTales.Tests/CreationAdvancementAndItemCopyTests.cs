@@ -15,196 +15,12 @@ namespace RustyTales.Tests;
 
 /// <summary>
 /// Focused tests for:
-/// - #12242: Full selected class combination exposed to creation.step and creation.finalize.
-/// - #12243: Creation hooks setting and propagating character age through creation, files, CLI sheet, and saves.
 /// - #12244: Dynamic race/class/ability level limits in class.max_level and advancement.max_level (with imported high-level tolerance).
 /// - #12249: Runtime-created item copies with per-copy generated attributes (name, unknown_name, cost, weight, props, spells).
 /// </summary>
 public sealed class CreationAdvancementAndItemCopyTests
 {
     private static readonly ITalesRandom Random = DeterministicRandom.Shared;
-
-    [Fact]
-    public void CreationHooks_ExposeFullClassCombination_InOrder_AndBeforeClassChecks()
-    {
-        using TempModules scratch = new();
-        string rulesDir = WriteCreationHooksRuleset(scratch);
-        LoadCompiled(scratch, rulesDir);
-
-        // Multiclass request: vanguard,scoundrel — raw attributes are too low for combined minima,
-        // and the creation.step("attributes") hook reads q.classes (both IDs in order) to clamp them
-        // before CheckClass runs, plus records the exact observed class lists into maps.
-        string charPath = Path.Combine(scratch.Root, "probe.json");
-        (int code, string output) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "vanguard,scoundrel",
-            "--race", "stonekin",
-            "--name", "Probe",
-            "--attributes", "might=7,agility=7",
-            "--trait", "creed=order",
-            "--seed", "1",
-            "--out", charPath,
-            "--json");
-        Assert.True(code == 0, output);
-
-        using JsonDocument doc = JsonDocument.Parse(output);
-        JsonElement ch = doc.RootElement.GetProperty("character");
-        Assert.Equal(11, ch.GetProperty("attributes").GetProperty("might").GetInt32());
-        Assert.Equal(10, ch.GetProperty("attributes").GetProperty("agility").GetInt32());
-        Assert.Equal(2, ch.GetProperty("maps").GetProperty("seen").GetProperty("attr_class_count").GetInt32());
-        Assert.Equal(1, ch.GetProperty("maps").GetProperty("seen").GetProperty("attr_order_vs").GetInt32());
-        Assert.Equal(2, ch.GetProperty("maps").GetProperty("seen").GetProperty("class_stage_count").GetInt32());
-        Assert.Equal(2, ch.GetProperty("maps").GetProperty("seen").GetProperty("finalize_count").GetInt32());
-        Assert.Equal(1, ch.GetProperty("maps").GetProperty("seen").GetProperty("finalize_order_vs").GetInt32());
-
-        // Reversing order (--class scoundrel,vanguard) preserves reversed order in q.classes and class_id.
-        string revPath = Path.Combine(scratch.Root, "rev.json");
-        (int revCode, string revOutput) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "scoundrel,vanguard",
-            "--race", "stonekin",
-            "--name", "Rev",
-            "--attributes", "might=12,agility=12",
-            "--trait", "creed=order",
-            "--seed", "1",
-            "--out", revPath,
-            "--json");
-        Assert.True(revCode == 0, revOutput);
-
-        using JsonDocument revDoc = JsonDocument.Parse(revOutput);
-        JsonElement revCh = revDoc.RootElement.GetProperty("character");
-        Assert.Equal(0, revCh.GetProperty("maps").GetProperty("seen").GetProperty("attr_order_vs").GetInt32());
-        Assert.Equal(1, revCh.GetProperty("maps").GetProperty("seen").GetProperty("attr_order_sv").GetInt32());
-        Assert.Equal(1, revCh.GetProperty("maps").GetProperty("seen").GetProperty("finalize_order_sv").GetInt32());
-
-        // Combined alignment check in creation.step("attributes") refuses invalid multiclass trait.
-        (int refusedCode, string refusedOutput) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "vanguard,scoundrel",
-            "--race", "stonekin",
-            "--name", "BadCreed",
-            "--attributes", "might=12,agility=12",
-            "--trait", "creed=chaos",
-            "--seed", "1");
-        Assert.NotEqual(0, refusedCode);
-        Assert.Contains("vanguard/scoundrel cannot take creed chaos", refusedOutput, StringComparison.Ordinal);
-
-        // Single-class request keeps existing class_id and exposes 1-element q.classes.
-        (int singleCode, string singleOutput) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "vanguard",
-            "--race", "human",
-            "--name", "Solo",
-            "--attributes", "might=12,agility=10",
-            "--trait", "creed=chaos",
-            "--seed", "1",
-            "--json");
-        Assert.True(singleCode == 0, singleOutput);
-        using JsonDocument singleDoc = JsonDocument.Parse(singleOutput);
-        Assert.Equal(1, singleDoc.RootElement.GetProperty("character").GetProperty("maps").GetProperty("seen").GetProperty("attr_class_count").GetInt32());
-        Assert.Equal(1, singleDoc.RootElement.GetProperty("character").GetProperty("maps").GetProperty("seen").GetProperty("finalize_count").GetInt32());
-    }
-
-    [Fact]
-    public void CreationHooks_ClasslessRequest_ReceivesEmptyClassesArray()
-    {
-        using TempModules scratch = new();
-        string rulesDir = WriteClasslessCreationRuleset(scratch);
-        ModuleSet set = LoadCompiled(scratch, rulesDir);
-
-        List<ModuleDiagnostic> problems = [];
-        Character? hero = CharacterRules.Create(
-            set.Rules!,
-            Character.StampsOf(set),
-            new CreationRequest("Nomad", null, null, new Dictionary<string, decimal> { ["might"] = 10 }),
-            new DiceRoller(Random, 1, "test.nomad"),
-            problems);
-        Assert.Empty(problems);
-        Assert.NotNull(hero);
-        Assert.Equal(0m, hero!.Maps["seen"]["step_classes"]);
-        Assert.Equal(0m, hero.Maps["seen"]["finalize_classes"]);
-        Assert.Equal(1m, hero.Maps["seen"]["class_id_empty"]);
-    }
-
-    [Fact]
-    public void CreationHooks_Age_PropagatesThroughCreation_File_CliSheet_AndCampaignSave()
-    {
-        using TempModules scratch = new();
-        (string campDir, string rulesDir) = WriteAgeAndCampaignFixture(scratch);
-        ModuleSet set = LoadCompiled(scratch, campDir, rulesDir);
-
-        // Create via CLI: step("attributes") sets age = 42, bonus_points.roll reads self.age (>= 40 => +3 bonus points),
-        // finalize sees character.age == 42 and finalizes age = 45.
-        string charPath = Path.Combine(scratch.Root, "elder.json");
-        (int code, string textOut) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "vanguard",
-            "--race", "stonekin",
-            "--name", "Elder",
-            "--attributes", "might=12,agility=10",
-            "--bonus", "might=3",
-            "--seed", "1",
-            "--out", charPath);
-        Assert.True(code == 0, textOut);
-        Assert.Contains("age 45", textOut, StringComparison.Ordinal);
-
-        // CLI show (JSON) retains age = 45 and age-driven bonus points (might = 12 + 3 = 15).
-        (int showCode, string showJson) = CampaignTests.Run(
-            scratch,
-            "character", "show", charPath,
-            "--module", rulesDir,
-            "--json");
-        Assert.True(showCode == 0, showJson);
-        using JsonDocument showDoc = JsonDocument.Parse(showJson);
-        JsonElement chJson = showDoc.RootElement.GetProperty("character");
-        Assert.Equal(45, chJson.GetProperty("age").GetInt32());
-        Assert.Equal(15, chJson.GetProperty("attributes").GetProperty("might").GetInt32());
-        Assert.Equal(42, chJson.GetProperty("maps").GetProperty("age_trace").GetProperty("bonus_draft_age").GetInt32());
-        Assert.Equal(42, chJson.GetProperty("maps").GetProperty("age_trace").GetProperty("finalize_seen_age").GetInt32());
-
-        // Load character file, start campaign with them, save campaign, reload campaign -> age still 45.
-        List<ModuleDiagnostic> problems = [];
-        Character? loadedChar = CharacterFile.Read(charPath, set, problems);
-        Assert.Empty(problems);
-        Assert.NotNull(loadedChar);
-        Assert.Equal(45, loadedChar!.Age);
-
-        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
-        CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, [loadedChar], 1);
-        CampaignRunner runner = new(set.Rules!, state);
-        runner.Begin(Random);
-        Assert.Equal(45, runner.State.Party[0].Age);
-
-        string saveJson = SaveFile.ToJson(runner.State, set);
-        CampaignState? reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "age.save.json", set, problems);
-        Assert.Empty(problems);
-        Assert.NotNull(reloaded);
-        Assert.Equal(45, reloaded!.Party[0].Age);
-        Assert.Equal(45m, new Evaluator(set.Rules!, null).Stat(reloaded.Party[0].ToCreature(), "age_stat").Number);
-
-        // Invalid negative age from creation.finalize is cleanly refused.
-        (int badCode, string badOut) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--class", "vanguard",
-            "--race", "stonekin",
-            "--name", "BadAge",
-            "--attributes", "might=12,agility=10",
-            "--seed", "1");
-        Assert.NotEqual(0, badCode);
-        Assert.Contains("age must be a nonnegative whole number", badOut, StringComparison.Ordinal);
-    }
 
     [Fact]
     public void DynamicMaxLevel_StopsAtRaceClassAbilityThreshold_AndImportedAboveLimitRemainsValid()
@@ -216,10 +32,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         List<ModuleDiagnostic> problems = [];
 
         // Stonekin Vanguard with might 16 caps at level 3.
-        Character dwarf16 = CharacterRules.Create(
+        Character dwarf16 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Bram", "vanguard", "stonekin", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
+            new CharacterBuildSpec("Bram", Race: "stonekin", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
             new DiceRoller(Random, 1, "test.bram"),
             problems)!;
         Assert.Empty(problems);
@@ -229,10 +45,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Null(dwarf16.ClassProgress(rules)[0].Next);
 
         // Stonekin Vanguard with might 17 caps at level 4.
-        Character dwarf17 = CharacterRules.Create(
+        Character dwarf17 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Torn", "vanguard", "stonekin", new Dictionary<string, decimal> { ["might"] = 17, ["agility"] = 10 }),
+            new CharacterBuildSpec("Torn", Race: "stonekin", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 17, ["agility"] = 10 }),
             new DiceRoller(Random, 1, "test.torn"),
             problems)!;
         Assert.Empty(problems);
@@ -241,10 +57,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Equal(4, dwarf17.Level);
 
         // Control: Human Vanguard with might 16 advances all the way to level 6 (full table).
-        Character human16 = CharacterRules.Create(
+        Character human16 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
+            new CharacterBuildSpec("Alden", Race: "human", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
             new DiceRoller(Random, 1, "test.alden"),
             problems)!;
         Assert.Empty(problems);
@@ -253,10 +69,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Equal(6, human16.Level);
 
         // Multiclass Stonekin Vanguard/Scoundrel (might 16): Vanguard stops at 3, Scoundrel continues to 6.
-        Character multi = CharacterRules.Create(
+        Character multi = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Keld", "vanguard", "stonekin", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 12 }, AlsoClasses: ["scoundrel"]),
+            new CharacterBuildSpec("Keld", Race: "stonekin", Classes: ["vanguard", "scoundrel"], Attributes: new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 12 }),
             new DiceRoller(Random, 1, "test.keld"),
             problems)!;
         Assert.Empty(problems);
@@ -289,10 +105,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
 
-        Character dwarf = CharacterRules.Create(
+        Character dwarf = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Dori", "vanguard", "stonekin", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 12 }, AlsoClasses: ["scoundrel"]),
+            new CharacterBuildSpec("Dori", Race: "stonekin", Classes: ["vanguard", "scoundrel"], Attributes: new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 12 }),
             new DiceRoller(Random, 1, "test.dori"),
             problems)!;
         Assert.Empty(problems);
@@ -435,70 +251,6 @@ public sealed class CreationAdvancementAndItemCopyTests
     }
 
     [Fact]
-    public void Lifepath_CreationFinalizeAgeOverride_RoundTripsInCharacterNewAndShow()
-    {
-        // R12243-1: A one-term lifepath character whose creation.finalize returns { age: q.character.age + 1 }
-        // must remain readable through ReadMode.Made (tales character show & CharacterFile.Read) while preserving career_terms.
-        using TempModules scratch = new();
-        string fixtureDir = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "lifepath");
-        string rulesDir = Path.Combine(scratch.Root, "lifepath-hooked");
-        Directory.CreateDirectory(rulesDir);
-        foreach (string file in Directory.EnumerateFiles(fixtureDir, "*", SearchOption.AllDirectories))
-        {
-            string rel = Path.GetRelativePath(fixtureDir, file);
-            string dest = Path.Combine(rulesDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest);
-        }
-
-        string manifestPath = Path.Combine(rulesDir, "module.json");
-        string manifestText = File.ReadAllText(manifestPath);
-        int lastBrace = manifestText.LastIndexOf('}');
-        File.WriteAllText(manifestPath, manifestText[..lastBrace].TrimEnd() + ",\n  \"scripts\": { \"files\": [\"scripts/age_after_service.ts\"] }\n}\n");
-        Directory.CreateDirectory(Path.Combine(rulesDir, "scripts"));
-        File.WriteAllText(Path.Combine(rulesDir, "scripts", "age_after_service.ts"), """
-            hook("creation.finalize", (q) => ({ age: q.character.age + 1 }));
-            """);
-
-        ModuleSet set = LoadCompiled(scratch, rulesDir);
-        string charPath = Path.Combine(scratch.Root, "vet.json");
-        (int newCode, string newOut) = CampaignTests.Run(
-            scratch,
-            "character", "new",
-            "--module", rulesDir,
-            "--name", "Vet",
-            "--lifepath", "careers",
-            "--career", "maker",
-            "--terms", "1",
-            "--skill-table", "professional,professional",
-            "--benefit", "cash",
-            "--seed", "2",
-            "--out", charPath,
-            "--json");
-        Assert.True(newCode == 0, newOut);
-
-        (int showCode, string showOut) = CampaignTests.Run(
-            scratch,
-            "character", "show", charPath,
-            "--module", rulesDir,
-            "--json");
-        Assert.True(showCode == 0, showOut);
-
-        using JsonDocument doc = JsonDocument.Parse(showOut);
-        JsonElement ch = doc.RootElement.GetProperty("character");
-        int lastTermAge = ch.GetProperty("career_terms")[0].GetProperty("age_after").GetInt32();
-        Assert.Equal(lastTermAge + 1, ch.GetProperty("age").GetInt32());
-
-        List<ModuleDiagnostic> problems = [];
-        Character? loaded = CharacterFile.Read(charPath, set, problems);
-        Assert.Empty(problems);
-        Assert.NotNull(loaded);
-        Assert.Equal(lastTermAge + 1, loaded!.Age);
-        Assert.Single(loaded.CareerTerms);
-        Assert.Equal(lastTermAge, loaded.CareerTerms[0].AgeAfter);
-    }
-
-    [Fact]
     public void MaxLevelSchemaExamples_UseParseableIfThenElseSyntax()
     {
         // R12244-1: Both class.max_level and advancement.max_level schema examples must parse under Tales expression grammar.
@@ -557,8 +309,7 @@ public sealed class CreationAdvancementAndItemCopyTests
               {
                 "type": "class", "id": "mage", "name": "Mage",
                 "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }]
-              },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+              }
             ]
             """));
 
@@ -567,10 +318,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         List<ModuleDiagnostic> problems = [];
 
         // Direction 1: Latest class is mage at total level 3 -> choosing vanguard must stop at level 3 (no bypass to 4).
-        Character mage3 = CharacterRules.Create(
+        Character mage3 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Lyra", "mage", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new CharacterBuildSpec("Lyra", Race: "human", Classes: ["mage"], Attributes: new Dictionary<string, decimal> { ["might"] = 12 }),
             new DiceRoller(Random, 1, "test.lyra"),
             problems)!;
         Assert.Empty(problems);
@@ -584,10 +335,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         Assert.Equal(3, mage3.Level);
 
         // Direction 2: Latest class is vanguard at total level 3 -> choosing mage MUST reach level 4!
-        Character van3 = CharacterRules.Create(
+        Character van3 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Garr", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new CharacterBuildSpec("Garr", Race: "human", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 12 }),
             new DiceRoller(Random, 1, "test.garr"),
             problems)!;
         Assert.Empty(problems);
@@ -647,8 +398,7 @@ public sealed class CreationAdvancementAndItemCopyTests
               {
                 "type": "class", "id": "mage", "name": "Mage",
                 "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }, { "hp": "4" }]
-              },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+              }
             ]
             """));
 
@@ -819,8 +569,7 @@ public sealed class CreationAdvancementAndItemCopyTests
               {
                 "type": "class", "id": "mage", "name": "Mage",
                 "levels": [{ "hp": "6" }, { "hp": "4" }, { "hp": "4" }]
-              },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
+              }
             ]
             """));
 
@@ -828,10 +577,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
 
-        Character van3 = CharacterRules.Create(
+        Character van3 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Corin", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 12 }),
+            new CharacterBuildSpec("Corin", Race: "human", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 12 }),
             new DiceRoller(Random, 1, "test.corin"),
             problems)!;
         Assert.Empty(problems);
@@ -862,10 +611,10 @@ public sealed class CreationAdvancementAndItemCopyTests
         RuleSet rules = set.Rules!;
         List<ModuleDiagnostic> problems = [];
 
-        Character human6 = CharacterRules.Create(
+        Character human6 = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Alden", "vanguard", "human", new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
+            new CharacterBuildSpec("Alden", Race: "human", Classes: ["vanguard"], Attributes: new Dictionary<string, decimal> { ["might"] = 16, ["agility"] = 10 }),
             new DiceRoller(Random, 1, "test.alden"),
             problems)!;
         Assert.Empty(problems);
@@ -1074,7 +823,6 @@ public sealed class CreationAdvancementAndItemCopyTests
             [
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" },
               {
                 "type": "spell", "id": "spark", "name": "Spark", "school": "arcane",
                 "lists": { "vanguard": 1 }, "range": "touch", "duration": "instant", "area": "1 creature", "casting_time": "1 action",
@@ -1229,235 +977,6 @@ public sealed class CreationAdvancementAndItemCopyTests
         }
         """);
 
-    private static string WriteCreationHooksRuleset(TempModules scratch)
-    {
-        return WriteModule(
-            scratch,
-            "rules",
-            """
-            {
-              "format": 1,
-              "id": "rules",
-              "title": "Creation Hooks Rules",
-              "version": "1.0.0",
-              "kind": "ruleset",
-              "requires": [],
-              "provenance": "Test fixture.",
-              "scripts": { "files": ["scripts/creation.ts"] }
-            }
-            """,
-            ("stats.json", """
-            [
-              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
-              { "type": "attribute", "id": "agility", "name": "Agility", "min": 3, "max": 18 },
-              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
-              { "type": "currency", "id": "gold", "name": "Gold" }
-            ]
-            """),
-            ("rules.json", """
-            [
-              { "type": "advancement", "id": "adv", "name": "Split", "experience": "split" },
-              {
-                "type": "race", "id": "stonekin", "name": "Stonekin",
-                "multiclasses": [["vanguard", "scoundrel"]]
-              },
-              { "type": "race", "id": "human", "name": "Human" },
-              {
-                "type": "class", "id": "vanguard", "name": "Vanguard",
-                "requirements": { "might": 9 },
-                "levels": [{ "xp": 0, "hp": "10" }, { "xp": 1000, "hp": "5" }]
-              },
-              {
-                "type": "class", "id": "scoundrel", "name": "Scoundrel",
-                "requirements": { "agility": 9 },
-                "levels": [{ "xp": 0, "hp": "6" }, { "xp": 1000, "hp": "4" }]
-              },
-              {
-                "type": "character-creation", "id": "std", "name": "Standard",
-                "method": "roll", "attributes": ["might", "agility"], "attribute_roll": "3d6",
-                "traits": [
-                  {
-                    "id": "creed", "name": "Creed", "default": "order",
-                    "options": [
-                      { "id": "order", "name": "Order" },
-                      { "id": "chaos", "name": "Chaos" }
-                    ]
-                  }
-                ]
-              }
-            ]
-            """),
-            ("scripts/creation.ts", """
-            hook("creation.step", (q) => {
-              if (q.stage === "attributes") {
-                const isVS = q.classes.length === 2 && q.classes[0] === "rules:vanguard" && q.classes[1] === "rules:scoundrel";
-                const isSV = q.classes.length === 2 && q.classes[0] === "rules:scoundrel" && q.classes[1] === "rules:vanguard";
-                if (isVS && q.draft.traits["creed"] === "chaos") {
-                  return { error: "vanguard/scoundrel cannot take creed chaos" };
-                }
-                const attrs = isVS
-                  ? { might: Math.max(q.draft.attributes["might"] ?? 0, 11), agility: Math.max(q.draft.attributes["agility"] ?? 0, 10) }
-                  : undefined;
-                return {
-                  attributes: attrs,
-                  maps: {
-                    seen: {
-                      attr_class_count: q.classes.length,
-                      attr_order_vs: isVS ? 1 : 0,
-                      attr_order_sv: isSV ? 1 : 0,
-                    },
-                  },
-                };
-              }
-              if (q.stage === "class") {
-                return { maps: { seen: { class_stage_count: q.draft.classes.length } } };
-              }
-              return null;
-            });
-
-            hook("creation.finalize", (q) => {
-              const isVS = q.classes.length === 2 && q.classes[0] === "rules:vanguard" && q.classes[1] === "rules:scoundrel";
-              const isSV = q.classes.length === 2 && q.classes[0] === "rules:scoundrel" && q.classes[1] === "rules:vanguard";
-              return {
-                maps: {
-                  seen: {
-                    finalize_count: q.character.classes.length,
-                    finalize_order_vs: isVS ? 1 : 0,
-                    finalize_order_sv: isSV ? 1 : 0,
-                  },
-                },
-              };
-            });
-            """));
-    }
-
-    private static string WriteClasslessCreationRuleset(TempModules scratch)
-    {
-        return WriteModule(
-            scratch,
-            "rules",
-            """
-            {
-              "format": 1,
-              "id": "rules",
-              "title": "Classless Rules",
-              "version": "1.0.0",
-              "kind": "ruleset",
-              "requires": [],
-              "provenance": "Test fixture.",
-              "scripts": { "files": ["scripts/creation.ts"] }
-            }
-            """,
-            ("stats.json", """
-            [
-              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
-              { "type": "track", "id": "hp", "name": "HP", "start": "self.max_hp", "max": "10", "min": 0 },
-              { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" }
-            ]
-            """),
-            ("scripts/creation.ts", """
-            hook("creation.step", (q) => {
-              if (q.stage === "attributes") {
-                return { maps: { seen: { step_classes: q.classes.length, class_id_empty: q.class_id === "" ? 1 : 0 } } };
-              }
-              return null;
-            });
-            hook("creation.finalize", (q) => ({ maps: { seen: { finalize_classes: q.classes.length } } }));
-            """));
-    }
-
-    private static (string CampDir, string RulesDir) WriteAgeAndCampaignFixture(TempModules scratch)
-    {
-        WriteArtModule(scratch);
-        string rulesDir = WriteModule(
-            scratch,
-            "rules",
-            """
-            {
-              "format": 1,
-              "id": "rules",
-              "title": "Age Rules",
-              "version": "1.0.0",
-              "kind": "ruleset",
-              "requires": [],
-              "provenance": "Test fixture.",
-              "scripts": { "files": ["scripts/age.ts"] }
-            }
-            """,
-            ("stats.json", """
-            [
-              { "type": "attribute", "id": "might", "name": "Might", "min": 3, "max": 18 },
-              { "type": "attribute", "id": "agility", "name": "Agility", "min": 3, "max": 18 },
-              { "type": "derived", "id": "age_stat", "name": "Age Stat", "value": "self.age" },
-              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "start": "self.max_hp", "min": 0 },
-              { "type": "currency", "id": "gold", "name": "Gold" }
-            ]
-            """),
-            ("rules.json", """
-            [
-              { "type": "race", "id": "stonekin", "name": "Stonekin" },
-              { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "10" }] },
-              {
-                "type": "character-creation", "id": "std", "name": "Standard",
-                "method": "roll", "attributes": ["might", "agility"], "attribute_roll": "3d6",
-                "bonus_points": { "roll": "if self.age >= 40 then 3 else 0", "cap": 18 }
-              }
-            ]
-            """),
-            ("scripts/age.ts", """
-            hook("creation.step", (q) => {
-              if (q.stage === "attributes") {
-                return { age: 42 };
-              }
-              if (q.stage === "bonus") {
-                return { maps: { age_trace: { bonus_draft_age: q.draft.age ?? -1 } } };
-              }
-              return null;
-            });
-
-            hook("creation.finalize", (q) => {
-              if (q.name === "BadAge") {
-                return { age: -5 };
-              }
-              return {
-                age: 45,
-                maps: { age_trace: { finalize_seen_age: q.character.age } },
-              };
-            });
-            """));
-
-        string campDir = WriteModule(
-            scratch,
-            "camp",
-            """
-            {
-              "format": 1,
-              "id": "camp",
-              "title": "Age Camp",
-              "version": "1.0.0",
-              "kind": "campaign",
-              "requires": [{ "id": "rules", "version": "^1.0.0" }, { "id": "art", "version": "^1.0.0" }],
-              "provenance": "Test fixture."
-            }
-            """,
-            ("camp.json", """
-            [
-              {
-                "type": "area", "id": "hall", "name": "Hall",
-                "map": ["+--+", "|  |", "+--+"],
-                "entries": { "start": { "at": [0, 0], "facing": "north" } }
-              },
-              {
-                "type": "campaign", "id": "main", "name": "Age Campaign",
-                "start": { "area": "hall", "entry": "start" },
-                "party": { "min": 1, "max": 4 }
-              }
-            ]
-            """));
-        return (campDir, rulesDir);
-    }
-
     private static string WriteDynamicLevelLimitRuleset(TempModules scratch, bool putOnAdvancement, bool badDiceCap = false)
     {
         string advCap = putOnAdvancement
@@ -1518,10 +1037,6 @@ public sealed class CreationAdvancementAndItemCopyTests
                   { "xp": 400, "hp": "4" },
                   { "xp": 500, "hp": "4" }
                 ]
-              },
-              {
-                "type": "character-creation", "id": "std", "name": "Standard",
-                "method": "roll", "attributes": ["might", "agility"], "attribute_roll": "3d6"
               }
             ]
             """));
@@ -1560,7 +1075,6 @@ public sealed class CreationAdvancementAndItemCopyTests
             [
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "vanguard", "name": "Vanguard", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attributes": ["might"], "attribute_roll": "3d6" },
               {
                 "type": "spell", "id": "spark", "name": "Spark", "school": "arcane",
                 "lists": { "vanguard": 1 }, "range": "touch", "duration": "instant", "area": "1 creature", "casting_time": "1 action",

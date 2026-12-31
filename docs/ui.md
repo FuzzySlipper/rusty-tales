@@ -105,27 +105,15 @@ module has Remove. A finished install refreshes the campaign list.
 Each campaign on the title screen lists the extensions the player may add
 (`extensions`: installed extension modules built on its ruleset that it
 doesn't require), each with a checkbox; Open sends the checked IDs with the
-`open` action. The party screen names the extensions loaded, and a save
-records them, so loading it adds them again.
-
-The party screen asks for what a roll needs from the projection's `creation`
-(the default creation's method, attributes, grants and boosts), each class's
-first-level `grants`, and every feature's kind and boosts: a select for each
-feature a grant takes and, under creation by boosts, for each boost that
-offers a choice, in the order Core takes them (race, creation features, class,
-creation). Core checks the roll; its notes say what to fix.
-
-When `creation.lifepath` is present, the party projection also carries
-`lifepath` with its careers and available skill tables. The party controls
-send `lifepath`, `careers`, `terms`, `skillTables` and `benefits` in the same
-`roll` command; one selected skill or benefit table can repeat for all rolls
-that policy produces, while explicit sequences remain available. Core performs the actual throws and returns each member's
-`age`, `lifepath` and `careerTerms`, including roll objects, selected tables,
-benefit choices, results and `benefitsLost` for a failed term. The DOM displays
-that ledger after the character is rolled and owns none of the career state.
+`open` action and enters either the campaign's own `title_screen` or straight
+into play (there is no out-of-the-box engine Party Forge or launcher stable
+drawer). A save records the loaded extensions so loading it adds them again.
+Modules that want bespoke character creation or cross-module stable browsing
+draw their own `panel` UIs (including `"placement": "fullscreen"`) from
+TypeScript using `create_character` and the opt-in stable operations.
 
 Portraits and icons are media objects the projection carries
-(`portraitPicture`, the portrait chooser's `picture`, `iconPicture`: an Engine
+(`portraitPicture`, `iconPicture`: an Engine
 UI image `url`, the image's `width` and `height`, and a sheet's `frame` size),
 all drawn by one `picture` function in `dom.js`: an image as an `<img>`, a
 sheet's frame cropped from it, pixel-sharp, playing the `animation` the
@@ -133,21 +121,19 @@ projection names (its frames, fps and loop) on one page-wide ticker that keeps
 each picture's clock across re-renders. A picture sized `'fill'` takes its
 container's width, so portrait cards scale with the panel. A missing picture
 draws nothing; a card without a portrait shows the member's initial. Fight
-members on the party's side carry the member's `portraitPicture`. The portrait
-chooser offers assets tagged `portrait`.
+members on the party's side carry the member's `portraitPicture`.
 
 A member's `tracks` are values (`id`, `name`, `current`, `max`, and `vital`
 for a track some combat is fought on); a portrait card's bar shows the vital
 track, else the first with a maximum.
 
-Each member in the party and play projections carries the spells it knows and
+Each member in the play projection carries the spells it knows and
 the ones it could (`spells`, `castable`); the panel shows a checkbox per
-castable spell on the party screen and in a member's sheet in play, and sends the whole
+castable spell in a member's sheet in play, and sends the whole
 checked list as a `spells` action, which Core checks. A member whose class prepares spells also shows
 what it memorises and has left today (`memorisable`, `memorised`,
 `memorisedChosen`, `prepared`), with + and − per spell that send the whole
-list as a `memorise` action: prepared at once while making the party, at the
-next rest that prepares spells in play. In play a member's sheet shows its experience; a
+list as a `memorise` action (prepared at the next rest that prepares spells). In play a member's sheet shows its experience; a
 card marks a level waiting (`levelReady`) and the sheet has a Level up button that sends the play
 command `level <n>`, and a level that needs choices is taken by typing them in
 the command box (`level 2 --feature weapon_focus`), the refusal listing what

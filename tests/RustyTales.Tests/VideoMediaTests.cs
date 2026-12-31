@@ -91,7 +91,6 @@ public sealed class VideoMediaTests
         string rulesDir = modules.Module("rules", "ruleset");
         modules.Write("rules/attr.json", """{ "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20 }""");
         modules.Write("rules/hp.json", """{ "type": "track", "id": "hp", "name": "HP", "max": "10" }""");
-        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "array", "array": [12], "default": true }""");
 
         string artDir = modules.Module("art", "assets");
         File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(artDir, "still.png"));
@@ -101,7 +100,12 @@ public sealed class VideoMediaTests
         modules.Write("art/bare.json", """{ "type": "asset", "id": "bare", "media": "video", "file": "intro.webm" }""");
 
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
-        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Video Tale", "intro": "opening", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } }""");
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Video Tale", "intro": "opening", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 }, "starting_party": ["ada"] },
+              { "type": "character", "id": "ada", "name": "Ada", "portrait": "art:intro", "stats": { "str": 12 }, "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } } }
+            ]
+            """);
         modules.Write("tale/hall.json", """
             {
               "type": "area",
@@ -145,15 +149,6 @@ public sealed class VideoMediaTests
 
             string campaignBundle = Assert.Single(session.Campaigns).Bundle;
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = campaignBundle, seed = "1" }));
-            Assert.Equal(Screen.Party, session.Screen);
-            // Video asset tagged as portrait resolves its still fallback in the portrait chooser without crashing.
-            JsonObject partyProjection = SessionProjection.Build(session, (set, asset) => images.Url(set, asset));
-            JsonNode? portraitEntry = partyProjection["portraits"]!.AsArray().Single();
-            Assert.NotNull(portraitEntry!["picture"]!["url"]);
-
-            Run(session, engine, """{ "action": "roll", "name": "Ada", "portrait": "art:intro" }""");
-            Assert.Single(session.Party);
-            Run(session, engine, """{ "action": "begin" }""");
             Assert.Equal(Screen.Play, session.Screen);
 
             // Event picture is art:intro (video with fallback still): GameVideo plays it, SceneView and projection show the still fallback.

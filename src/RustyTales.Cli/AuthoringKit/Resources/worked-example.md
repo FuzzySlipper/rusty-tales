@@ -123,24 +123,6 @@ All definitions are original to this worked example. No published rules text, ta
 }
 ```
 
-### `$WORKSPACE/modules/lantern-rules/creation/standard.json`
-
-```json
-{
-  "type": "character-creation",
-  "id": "standard",
-  "name": "Two-score standard",
-  "default": true,
-  "attributes": [
-    "body",
-    "mind"
-  ],
-  "method": "roll",
-  "attribute_roll": "10",
-  "assignment": "in-order"
-}
-```
-
 ### `$WORKSPACE/modules/lantern-art/module.json`
 
 ```json
@@ -347,7 +329,6 @@ tales schema campaign --json > "$WORKSPACE/receipts/schema-campaign.json"
 tales schema area --json > "$WORKSPACE/receipts/schema-area.json"
 tales schema event --json > "$WORKSPACE/receipts/schema-event.json"
 tales schema variable --json > "$WORKSPACE/receipts/schema-variable.json"
-tales schema character-creation --json > "$WORKSPACE/receipts/schema-character-creation.json"
 tales schema attribute --json > "$WORKSPACE/receipts/schema-attribute.json"
 tales schema derived --json > "$WORKSPACE/receipts/schema-derived.json"
 tales schema currency --json > "$WORKSPACE/receipts/schema-currency.json"
@@ -369,19 +350,19 @@ tales module deps "$WORKSPACE/modules/tidehouse" --modules "$WORKSPACE/modules" 
 tales module inspect "$WORKSPACE/modules/tidehouse" --modules "$WORKSPACE/modules" --json > "$WORKSPACE/receipts/inspect-tidehouse.json"
 tales map render tidehouse:quay --module "$WORKSPACE/modules/tidehouse" --modules "$WORKSPACE/modules" --json > "$WORKSPACE/receipts/map-quay.json"
 
-tales character new \
+tales character make \
   --module "$WORKSPACE/modules/lantern-rules" \
   --name Neri \
   --attributes body=12,mind=9 \
   --seed 7 \
   --out "$WORKSPACE/party/neri.json" \
-  --json > "$WORKSPACE/receipts/character-new.json"
+  --json > "$WORKSPACE/receipts/character-make.json"
 tales character show "$WORKSPACE/party/neri.json" \
   --module "$WORKSPACE/modules/lantern-rules" \
   --json > "$WORKSPACE/receipts/character-show.json"
 ```
 
-The expected generated party file is included here so a reader can see the handoff format. Normally it is produced by `character new`; do not hand-edit it before play.
+The expected generated party file is included here so a reader can see the handoff format. Normally it is produced by `character make`; do not hand-edit it before play.
 
 ### `$WORKSPACE/party/neri.json (generated)`
 
@@ -393,12 +374,6 @@ The expected generated party file is included here so a reader can see the hando
     {
       "id": "lantern-rules",
       "version": "0.1.0"
-    }
-  ],
-  "creation": "lantern-rules:standard",
-  "levels": [
-    {
-      "gain": 0
     }
   ],
   "experience": 0,
@@ -500,10 +475,10 @@ This checks that the exported containers, rather than the source directories, ar
 mkdir -p "$WORKSPACE/export-run"
 tales module validate "$WORKSPACE/exports/tidehouse-0.1.0.rpak" \
   --modules "$WORKSPACE/exports" --json > "$WORKSPACE/receipts/export-validate.json"
-tales character new \
+tales character make \
   --module "$WORKSPACE/exports/lantern-rules-0.1.0.rpak" \
   --name NeriExport --attributes body=12,mind=9 --seed 7 \
-  --out "$WORKSPACE/export-run/neri.json" --json > "$WORKSPACE/receipts/export-character-new.json"
+  --out "$WORKSPACE/export-run/neri.json" --json > "$WORKSPACE/receipts/export-character-make.json"
 tales character show "$WORKSPACE/export-run/neri.json" \
   --module "$WORKSPACE/exports/lantern-rules-0.1.0.rpak" \
   --json > "$WORKSPACE/receipts/export-character-show.json"

@@ -122,7 +122,7 @@ public sealed class NpcTests
         string campaign = Fixture(modules);
         modules.Write("guide.script", "choose 1\nstatus\nchoose 1\nchoose 2\nchoose 1\nstatus\n");
         Golden.Verify("fixture-npc-play.txt", CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--class", "warrior", "--race", "folk", "--name", "A", "--seed", "1", "--out", "a.json"],
             ["character", "definition", "a.json", "--module", campaign, "--modules", ".", "--id", "exported", "--out", "exported.json", "--json"],
             ["play", "--campaign", campaign, "--modules", ".", "--party", "a.json", "--seed", "1", "--script", "guide.script"]));
     }

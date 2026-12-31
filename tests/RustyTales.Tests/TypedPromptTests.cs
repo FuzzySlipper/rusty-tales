@@ -220,13 +220,11 @@ public sealed class TypedPromptTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
         Character hero = new()
         {
             Name = "Alden",
             Modules = [],
             Race = null,
-            Creation = creationDef,
         };
         hero.Levels.Add(new LevelTaken(heroClass, 20, []));
         hero.Attributes["str"] = 12;
@@ -244,7 +242,6 @@ public sealed class TypedPromptTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "20" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "explorer", "name": "Explorer", "levels": [{ "xp": 0 }] }
             ]
             """);

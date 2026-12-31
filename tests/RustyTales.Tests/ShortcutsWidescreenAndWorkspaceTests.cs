@@ -82,7 +82,6 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "item", "id": "brass_key", "name": "Brass Key", "kind": "key", "cost": 0, "currency": "gold", "weight": 0 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "action",
@@ -117,7 +116,7 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
                 "name": "Rifleman",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ow-rules:standard", "levels": [{ "class": "ow-rules:scout", "gain": 20 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "ow-rules:scout", "gain": 20 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               },
               {
@@ -376,7 +375,6 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
               { "type": "attribute", "id": "int", "name": "Intellect", "min": 1, "max": 20, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["int"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "mage", "name": "Mage", "levels": [{ "xp": 0, "hp": "30" }] },
               {
                 "type": "action",
@@ -467,7 +465,7 @@ public sealed class ShortcutsWidescreenAndWorkspaceTests
                 "name": "Sorcerer",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "int": 12 },
-                "progression": { "creation": "ws-rules:standard", "levels": [{ "class": "ws-rules:mage", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "ws-rules:mage", "gain": 30 }], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               },
               {

@@ -641,7 +641,6 @@ public sealed class ClockJumpDeathTests
               { "type": "track", "id": "hp", "name": "Health", "min": "0", "from_levels": true },
               { "type": "race", "id": "human", "name": "Human" },
               { "type": "class", "id": "hero", "name": "Hero", "levels": [{ "xp": 0, "hp": "20" }], "actions": [] },
-              { "type": "character-creation", "id": "start", "name": "Start", "default": true, "attributes": ["might"], "attribute_roll": "10" },
               { "type": "stimulus", "id": "heat", "name": "Heat", "default_track": "hp" },
               { "type": "condition", "id": "hot", "name": "Hot", EVERY, "emit": [{ "stimulus": "heat", "amount": 2, "to": "adjacent" }] },
               { "type": "action", "id": "poke", "name": "Poke", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "1" }] },
@@ -663,7 +662,7 @@ public sealed class ClockJumpDeathTests
                 "name": "Hero", "race": "jr-rules:human",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "might": 10 },
-                "progression": { "creation": "jr-rules:start", "levels": [{ "class": "jr-rules:hero", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "jr-rules:hero", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "campaign", "id": "camp", "name": "Jump", "clock": { "mode": "stepped", "step_ms": 500 },

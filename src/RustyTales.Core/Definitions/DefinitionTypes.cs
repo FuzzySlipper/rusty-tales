@@ -18,7 +18,7 @@ public static partial class DefinitionTypes
         [
             Attribute, Track, Currency, Derived, Table, Data, Race, Class, Advancement, Character, CombatBehavior,
             Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Action, Encounter, Combat, Party,
-            CharacterCreation, Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
+            Variable, Asset, ParahumanBundle, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, TopicTable, Transport, Area, Event, Scene, Campaign, Figure, Skin,
             Generator, Fragment,
         ];
         Patch = new DefinitionType(
@@ -95,21 +95,14 @@ public static partial class DefinitionTypes
 
         public static readonly Field Boosts = new("boosts", new ListKind(new ObjectKind(
             [
-                new("from", new ListKind(new StatKind(true)), false, "The attributes this boost may raise; one is fixed, several are the player's choice, and without it any attribute."),
-            ])), false, "Under character creation with method \"boosts\": each entry raises one attribute by the creation's boost, and one source never boosts the same attribute twice.");
+                new("from", new ListKind(new StatKind(true)), false, "The attributes this boost may raise; one is fixed, several are a player choice, and without it any attribute."),
+            ])), false, "Optional ruleset attribute-boost declarations on races, classes, or features readable by module scripts.");
 
         public static readonly Field GrantKind = new("kind", new TextKind(), false, "The kind of feature chosen, as features name it, for example \"feat\" or \"background\". Give kind or kinds.");
         public static readonly Field GrantKinds = new("kinds", new ListKind(new TextKind()), false, "Kinds any of which may be chosen, for example [\"feat\", \"combat feat\"] for a general slot that also takes combat feats.");
         public static readonly Field GrantCount = new("count", new IntegerKind(), false, "How many to choose; without it, 1.");
 
         public static readonly Field Tags = new("tags", new ListKind(new TextKind()), false, $"Declarative tags on this definition ({DefinitionIds.FormatDescription}), such as \"undead\", \"dragon\" or \"evil\". Expressions test them with self.tag.<tag>, target.tag.<tag> or item.tag.<tag>.");
-
-        public static readonly ObjectKind SkillPoints = new(
-        [
-            new("profession", SelfNumber, true, "Points available for skills allowed by the chosen profession, evaluated after attributes and features are chosen."),
-            new("personal", SelfNumber, true, "Points available for any listed skill, evaluated after attributes and features are chosen."),
-            new("skills", new MapKind(new StatKind(false), SelfNumber), true, "Base chance for each skill that may receive points, evaluated after attributes and features are chosen."),
-        ]);
 
         public static readonly ObjectKind Viewmodel = new(
         [

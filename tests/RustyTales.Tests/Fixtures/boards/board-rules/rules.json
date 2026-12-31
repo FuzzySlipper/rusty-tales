@@ -1,6 +1,5 @@
 [
   { "type": "attribute", "id": "power", "name": "Power", "min": 3, "max": 18, "default": 12 },
-  { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["power"], "method": "roll", "attribute_roll": "3d6" },
   { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": "0" },
   { "type": "check", "id": "hit", "name": "Hit", "roll": "1d20", "bonus": "20", "target": "10", "succeeds": "at-least" },
   {

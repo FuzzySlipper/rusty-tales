@@ -51,7 +51,6 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "blue_card", "name": "UAC Blue Security Keycard", "kind": "key", "cost": 0, "currency": "coin", "weight": 0 },
               { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
@@ -82,7 +81,7 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "name": "Vance",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "door-rules:std", "levels": [{ "class": "door-rules:marine", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "door-rules:marine", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Door Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "hall", "entry": "start" }, "starting_party": ["vance"] },
               {
@@ -170,7 +169,6 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "puzzler", "name": "Puzzler", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -198,7 +196,6 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
                 "progression": {
-                  "creation": "board-rules:std",
                   "levels": [{ "class": "board-rules:puzzler", "gain": 10 }],
                   "experience": 0
                 }
@@ -291,7 +288,6 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "puzzler", "name": "Puzzler", "actions": [], "levels": [{ "xp": 0, "hp": "10" }] }
             ]
             """));
@@ -318,7 +314,7 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "name": "Lin",
                 "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "ux2-rules:std", "levels": [{ "class": "ux2-rules:puzzler", "gain": 10 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ux2-rules:puzzler", "gain": 10 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "UX2 Test", "party": { "min": 1, "max": 1 }, "start": { "area": "plaza", "entry": "start" }, "starting_party": ["lin"] },
               {
@@ -422,7 +418,6 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
               { "type": "attribute", "id": "str", "name": "Str", "min": 1, "max": 20, "default": 10 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "character", "id": "ally_npc", "name": "Squadmate", "vitals": { "tracks": { "hp": "20" } } },
               { "type": "character", "id": "imp", "name": "Imp", "vitals": { "tracks": { "hp": "20" } }, "combat": { "xp": 10 } },
@@ -454,7 +449,7 @@ public sealed class ConsoleDoorsAndProjectileFoesTests
                 "name": "Vance",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "proj-rules:std", "levels": [{ "class": "proj-rules:marine", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "proj-rules:marine", "gain": 20 }], "experience": 0 }
               },
               { "type": "campaign", "id": "main", "name": "Proj Test", "party": { "min": 1, "max": 1 }, "clock": { "step_ms": 50, "mode": "real_time" }, "start": { "area": "corridor", "entry": "start" }, "starting_party": ["vance"] },
               {

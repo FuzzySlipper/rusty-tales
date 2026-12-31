@@ -165,7 +165,7 @@ public sealed class PerceptionTests
         modules.Write("view.script", "forward\nlook\nview 1\nlook\n");
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         string transcript = CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Ada", "--priority", "int,con,dex,wis,cha,str", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "ada.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "int=15,con=14,dex=13,wis=12,cha=10,str=8", "--feature", "soldier,savage_attacker,defense", "--seed", "1", "--out", "ada.json"],
             ["play", "--campaign", campaign, "--modules", ".", "--modules", repositoryModules, "--modules", Rules.FixturesRoot, "--party", "ada.json", "--seed", "7", "--script", "view.script", "--save", "after.json"]);
 
         Golden.Verify("fixture-perception-view.txt", transcript);
@@ -202,9 +202,7 @@ public sealed class PerceptionTests
                 .Select(path => ProductContentBundle.OpenContainer(engine.Content, path))
                 .ToList()));
             session.Refresh();
-            session.Open(Assert.Single(session.Campaigns).Bundle, 7);
-            session.Roll(engine, "Ada", "human", "fighter", features: ["soldier", "savage_attacker", "defense"]);
-            session.Begin(engine);
+            session.Open(engine, Assert.Single(session.Campaigns).Bundle, 7);
             session.Execute(engine, "forward");
 
             JsonObject projection = SessionProjection.Build(session, (_, asset) => $"url:{asset.QualifiedId}");
@@ -276,18 +274,17 @@ public sealed class PerceptionTests
         using ITalesRandomStream stream = streamRandom.CreateScoped(991, $"perception.character.{name}");
         List<ModuleDiagnostic> problems = [];
         IReadOnlyList<string> choices = features ?? ["soldier", "savage_attacker", "defense"];
-        Character? character = CharacterRules.Create(
+        Character? character = CharacterMaker.Build(
             set.Rules!,
             Character.StampsOf(set),
-            new CreationRequest(
+            new CharacterBuildSpec(
                 name,
-                characterClass,
-                race,
+                Race: race,
+                Classes: [characterClass],
                 Attributes: characterClass == "fighter"
                     ? new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 12, ["con"] = constitution, ["int"] = intelligence, ["wis"] = 10, ["cha"] = 10 }
-                    : new Dictionary<string, decimal> { ["brawn"] = 12, ["finesse"] = 12, ["stamina"] = 12, ["intellect"] = constitution, ["insight"] = 12, ["presence"] = 12 },
-                Features: choices,
-                Boosts: characterClass == "fighter" ? null : ["insight", "intellect", "finesse", "stamina", "brawn", "presence", "insight", "finesse"]),
+                    : new Dictionary<string, decimal> { ["brawn"] = 14, ["finesse"] = 16, ["stamina"] = 14, ["intellect"] = constitution, ["insight"] = 16, ["presence"] = 12 },
+                Features: choices),
             new DiceRoller(streamRandom, stream),
             problems);
         Assert.True(character is not null, string.Join("; ", problems.Select(problem => problem.Message)));
@@ -306,9 +303,26 @@ public sealed class PerceptionTests
               "cells": [ { "at": [1, 0], "event": "sense" } ]
             }
             """);
-        modules.Write("tale/campaign.json", """
-            { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
-            """);
+        if (ruleset == "fifth-srd")
+        {
+            modules.Write("tale/campaign.json", """
+                [
+                  { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_party": ["ada"] },
+                  {
+                    "type": "character", "id": "ada", "name": "Ada", "race": "fifth-srd:human",
+                    "stats": { "str": 12, "dex": 12, "con": 14, "int": 14, "wis": 10, "cha": 10 },
+                    "vitals": { "tracks": { "hit_points": { "current": 12, "max": 12 } } },
+                    "progression": { "levels": [{ "class": "fifth-srd:fighter", "gain": 10, "features": ["fifth-srd:defense"] }], "milestone_features": ["fifth-srd:soldier", "fifth-srd:savage_attacker"], "experience": 0 }
+                  }
+                ]
+                """);
+        }
+        else
+        {
+            modules.Write("tale/campaign.json", """
+                { "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
+                """);
+        }
         string resetField = reset ? ", \"reset\": true" : string.Empty;
         modules.Write("tale/sense.json", $$"""
             { "type": "event", "id": "sense", "kind": "perception", "scope": "entry-1", "check": "{{check}}"{{resetField}}, "modifier": "-1", "success_mode": "truth", "failure_mode": "glamour", "next": "mirror" }

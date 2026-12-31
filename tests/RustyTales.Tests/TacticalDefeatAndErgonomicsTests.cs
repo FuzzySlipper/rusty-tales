@@ -34,7 +34,6 @@ public sealed class TacticalDefeatAndErgonomicsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "slot", "id": "hand", "name": "Hand", "count": 1, "kinds": ["weapon"] },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "16" },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [{ "action": "slash" }], "levels": [{ "xp": 0, "hp": "40" }] },
               {
                 "type": "item",
@@ -196,7 +195,7 @@ public sealed class TacticalDefeatAndErgonomicsTests
                 "name": "Roderick",
                 "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
                 "stats": { "str": 16 },
-                "progression": { "creation": "tac-rules:std", "levels": [{ "class": "tac-rules:fighter", "gain": 40 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "tac-rules:fighter", "gain": 40 }], "experience": 0 },
                 "belongings": { "pack": [{ "item": "tac-rules:iron_longsword" }] }
               },
               {

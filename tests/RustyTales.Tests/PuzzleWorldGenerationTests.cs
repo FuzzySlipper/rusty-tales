@@ -35,7 +35,6 @@ public sealed class PuzzleWorldGenerationTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "currency", "id": "coin", "name": "Coin" },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "ranger", "name": "Ranger", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] }
             ]
             """);
@@ -77,7 +76,7 @@ public sealed class PuzzleWorldGenerationTests
                 "name": "Rowan",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "pgen-rules:std", "levels": [{ "class": "pgen-rules:ranger", "gain": 30 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "pgen-rules:ranger", "gain": 30 }], "experience": 0 }
               },
               {
                 "type": "tileset",

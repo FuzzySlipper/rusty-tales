@@ -364,7 +364,7 @@ public sealed class DefinitionTests
                 "race": "rules:missing_race",
                 "vitals": { "tracks": { "hit_points": { "current": 4, "max": 4 } } },
                 "stats": { "str": 10 },
-                "progression": { "creation": "rules:standard", "levels": [ { "class": "rules:warrior", "gain": 4 } ], "experience": 0 },
+                "progression": { "levels": [ { "class": "rules:warrior", "gain": 4 } ], "experience": 0 },
                 "belongings": { "balances": { "gold": 0 } }
               }
             ]

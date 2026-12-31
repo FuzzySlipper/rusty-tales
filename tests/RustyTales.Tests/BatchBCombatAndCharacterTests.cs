@@ -62,14 +62,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str", "ac"],
-            "array": [10, 10]
-          },
-          {
             "type": "check",
             "id": "attack",
             "name": "Attack",
@@ -236,7 +228,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-combat-rules:human",
             "stats": { "str": 25, "ac": 25 },
             "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "stamina": { "current": 20, "max": 20 } } },
-            "progression": { "creation": "bb-combat-rules:standard", "levels": [{ "class": "bb-combat-rules:fighter", "gain": 30 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "bb-combat-rules:fighter", "gain": 30 }], "experience": 0 },
             "combat": { "control": "manual" },
             "belongings": {
               "equipment": ["bb-combat-rules:broadsword"],
@@ -578,14 +570,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "race", "id": "elf", "name": "Elf" },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["int"],
-            "array": [12]
-          },
-          {
             "type": "class",
             "id": "mage",
             "name": "Mage",
@@ -661,7 +645,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-spell-rules:elf",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 8, "max": 8 }, "mp": { "current": 10, "max": 10 } } },
-            "progression": { "creation": "bb-spell-rules:standard", "levels": [{ "class": "bb-spell-rules:mage", "gain": 8 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "bb-spell-rules:mage", "gain": 8 }], "experience": 0 },
             "spells": { "known": ["bb-spell-rules:real_heal", "bb-spell-rules:inert_lore_rune"] }
           },
           {
@@ -687,7 +671,6 @@ public sealed class BatchBCombatAndCharacterTests
           "format": 1,
           "modules": [ { "id": "bb-spell-rules", "version": "1.0.0" } ],
           "name": "BadMage",
-          "creation": "bb-spell-rules:standard",
           "race": "bb-spell-rules:elf",
           "levels": [ { "class": "bb-spell-rules:mage", "gain": 8 } ],
           "attributes": { "int": 12 },
@@ -706,7 +689,6 @@ public sealed class BatchBCombatAndCharacterTests
           "format": 1,
           "modules": [ { "id": "bb-spell-rules", "version": "1.0.0" } ],
           "name": "RuneMage",
-          "creation": "bb-spell-rules:standard",
           "race": "bb-spell-rules:elf",
           "levels": [ { "class": "bb-spell-rules:mage", "gain": 8 } ],
           "attributes": { "int": 12 },
@@ -727,7 +709,6 @@ public sealed class BatchBCombatAndCharacterTests
           "format": 1,
           "modules": [ { "id": "bb-spell-rules", "version": "1.0.0" } ],
           "name": "W7Mage",
-          "creation": "bb-spell-rules:standard",
           "race": "bb-spell-rules:elf",
           "levels": [ { "class": "bb-spell-rules:mage", "gain": 8 } ],
           "retained_spells": true,
@@ -818,14 +799,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "track", "id": "mp", "name": "Mana", "max": "10", "min": 0 },
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "race", "id": "human", "name": "Human" },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["int"],
-            "array": [12]
-          },
           {
             "type": "advancement",
             "id": "standard",
@@ -943,7 +916,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-adv-rules:human",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 10, "max": 10 } } },
-            "progression": { "creation": "bb-adv-rules:standard", "levels": [{ "class": "bb-adv-rules:mage", "gain": 6 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "bb-adv-rules:mage", "gain": 6 }], "experience": 0 }
           },
           {
             "type": "character",
@@ -952,7 +925,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-adv-rules:human",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 6, "max": 6 }, "mp": { "current": 10, "max": 10 } } },
-            "progression": { "creation": "bb-adv-rules:standard", "levels": [{ "class": "bb-adv-rules:mage", "gain": 6 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "bb-adv-rules:mage", "gain": 6 }], "experience": 0 }
           },
           {
             "type": "campaign",
@@ -1079,14 +1052,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "race", "id": "human", "name": "Human" },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["int"],
-            "array": [12]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard Advancement",
@@ -1207,7 +1172,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-adv-reg-rules:human",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
-            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
           },
           {
             "type": "character",
@@ -1216,7 +1181,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-adv-reg-rules:human",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
-            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
           },
           {
             "type": "character",
@@ -1225,7 +1190,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-adv-reg-rules:human",
             "stats": { "int": 12 },
             "vitals": { "tracks": { "hp": { "current": 6, "max": 6 } } },
-            "progression": { "creation": "bb-adv-reg-rules:standard", "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
+            "progression": { "levels": [{ "class": "bb-adv-reg-rules:mage", "gain": 6 }], "experience": 0 }
           },
           {
             "type": "campaign",
@@ -1337,14 +1302,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"], "count": 2 },
           { "type": "slot", "id": "ring", "name": "Ring", "kinds": ["ring"], "count": 1 },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["atk", "ac"],
-            "array": [20, 5]
-          },
           {
             "type": "check",
             "id": "hit",
@@ -1496,7 +1453,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-slayer-rules:human",
             "stats": { "atk": 30, "ac": 30 },
             "vitals": { "tracks": { "hp": { "current": 200, "max": 200 } } },
-            "progression": { "creation": "bb-slayer-rules:standard", "levels": [{ "class": "bb-slayer-rules:knight", "gain": 200 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "bb-slayer-rules:knight", "gain": 200 }], "experience": 0 },
             "combat": { "control": "manual" },
             "belongings": {
               "equipment": ["bb-slayer-rules:dragon_slayer", "bb-slayer-rules:iron_bow", "bb-slayer-rules:slayer_ring"]
@@ -1607,14 +1564,6 @@ public sealed class BatchBCombatAndCharacterTests
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "slot", "id": "head", "name": "Head", "kinds": ["helm"], "count": 1 },
           { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["weapon"], "count": 1 },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [12]
-          },
           { "type": "item_state", "id": "broken", "value_type": "boolean", "initial": "false", "description": "Whether the item is broken." },
           {
             "type": "item",
@@ -1737,7 +1686,7 @@ public sealed class BatchBCombatAndCharacterTests
             "race": "bb-shop-rules:human",
             "stats": { "str": 12 },
             "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
-            "progression": { "creation": "bb-shop-rules:standard", "levels": [{ "class": "bb-shop-rules:guard", "gain": 20 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "bb-shop-rules:guard", "gain": 20 }], "experience": 0 },
             "belongings": {
               "balances": { "gold": 500 },
               "equipment": ["bb-shop-rules:cursed_helm", "bb-shop-rules:steel_sword"],

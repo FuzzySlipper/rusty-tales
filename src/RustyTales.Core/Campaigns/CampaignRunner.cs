@@ -166,6 +166,13 @@ public sealed partial class CampaignRunner
     public IAreaFlows? Flows { get; set; }
 
     /// <summary>
+    /// Optional persistence store for the opt-in cross-module character stable
+    /// (<c>stable_characters</c>, <c>export_to_stable</c>, <c>import_from_stable</c>, <c>remove_from_stable</c>).
+    /// Wired by the Game and CLI hosts; null when no cross-module stable is attached.
+    /// </summary>
+    public Kernel.Persistence.IStateStore? StableStore { get; set; }
+
+    /// <summary>
     /// The default controller for party combatants created by this runner.
     /// Automatic preserves the CLI's historical all-AI behaviour; Game sets
     /// this to Manual before entering a campaign for player-controlled fights.
@@ -348,15 +355,6 @@ public sealed partial class CampaignRunner
         Domains.Tactics.PartyFormation.Settle(rules, state);
         foreach (Character character in state.Party)
         {
-            if (character.HasPendingSkillPoints)
-            {
-                throw new RuleFailure(new ModuleDiagnostic(
-                    "play.skill-points",
-                    $"{character.Name} still has staged skill choices; commit them before starting the campaign with character skills.",
-                    character.Creation?.Module ?? campaign.Module,
-                    character.Creation?.File ?? campaign.File));
-            }
-
             // A new adventure: only a character already calling on a former class forfeits its experience.
             character.ForfeitsExperience = character.UsesFormerClasses;
         }
@@ -1820,7 +1818,6 @@ public sealed partial class CampaignRunner
         bool hasParty = campaign is null
             ? (rules.OfType(DefinitionTypes.Class).Any()
                 || rules.OfType(DefinitionTypes.Race).Any()
-                || rules.OfType(DefinitionTypes.CharacterCreation).Any()
                 || rules.OfType(DefinitionTypes.Character).Any())
             : PartyDomain.SizeOf(campaign).Max > 0;
         bool multiMemberParty = campaign is null ? hasParty : PartyDomain.SizeOf(campaign).Max > 1;

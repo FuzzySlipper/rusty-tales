@@ -157,7 +157,7 @@ public sealed partial class RuleSetBuilder
                 bool hasParty = RustyTales.Core.Domains.PartyDomain.IsIn(_rules.Domains);
                 if (definition.Json.TryGetProperty("party", out JsonElement party))
                 {
-                    int min = party.GetProperty("min").GetInt32();
+                    int min = party.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : 0;
                     int max = party.GetProperty("max").GetInt32();
                     if (!hasParty)
                     {
@@ -3684,24 +3684,6 @@ public sealed partial class RuleSetBuilder
         if (!campaign.Json.TryGetProperty("title_screen", out JsonElement ts) || ts.ValueKind != JsonValueKind.Object)
         {
             return;
-        }
-
-        bool hasStartingParty = campaign.Json.TryGetProperty("starting_party", out _);
-        if (ts.TryGetProperty("party_mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String)
-        {
-            string mode = modeEl.GetString()!;
-            if (mode == "choice" && !hasStartingParty)
-            {
-                Error(campaign, "campaign.title_screen", "$.title_screen.party_mode", "party_mode \"choice\" requires campaign.starting_party so players can choose between the default party and a custom party.");
-            }
-            else if (mode == "skip" && !Domains.PartyDomain.NamesStarters(campaign))
-            {
-                (int min, _) = Domains.PartyDomain.SizeOf(campaign);
-                if (min > 0)
-                {
-                    Error(campaign, "campaign.title_screen", "$.title_screen.party_mode", $"party_mode \"skip\" without campaign.starting_party requires party.min == 0 (currently {min}).");
-                }
-            }
         }
 
         if (ts.TryGetProperty("hide", out JsonElement hideEl) && hideEl.ValueKind == JsonValueKind.Array)

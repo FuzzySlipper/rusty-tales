@@ -442,7 +442,7 @@ public sealed class LargePartyTests
     {
         for (int index = 1; index <= count; index++)
         {
-            (int code, string output) = CampaignTests.Run(scratch, ["character", "new", "--module", Rules.ClassicPath,
+            (int code, string output) = CampaignTests.Run(scratch, ["character", "make", "--module", Rules.ClassicPath,
                 "--class", "fighter", "--race", "human", "--name", $"Member {index:00}",
                 "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10", "--seed", index.ToString(),
                 "--out", $"member{index:00}.json"]);

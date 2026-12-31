@@ -89,13 +89,14 @@ public sealed class CharacterImportTests
         // Create a level-3 fighter in Campaign A with both a shared item, a campaign-specific relic, and a tweaked-disallowed longsword.
         string charFile = Path.Combine(scratch.Root, "veteran.json");
         (int newCode, string newOut) = CampaignTests.Run(scratch,
-            "character", "new",
+            "character", "make",
             "--module", campaignA,
             "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--modules", scratch.Root,
             "--name", "Valen",
             "--race", "human",
             "--class", "fighter",
+            "--attributes", "str=16,dex=12,con=14,int=10,wis=10,cha=10",
             "--equipment", "long_sword,dagger,campaign-a:crypt_relic",
             "--portrait", "test-art:fighter_portrait",
             "--seed", "2",
@@ -164,12 +165,13 @@ public sealed class CharacterImportTests
         using TempModules scratch = new();
         string classicChar = Path.Combine(scratch.Root, "classic.json");
         (int code, string output) = CampaignTests.Run(scratch,
-            "character", "new",
+            "character", "make",
             "--module", Path.Combine(Rules.FixturesRoot, "test-crypt"),
             "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot,
             "--name", "Roland",
             "--race", "human",
             "--class", "fighter",
+            "--attributes", "str=15,dex=12,con=14,int=10,wis=10,cha=10",
             "--seed", "2",
             "--out", classicChar);
         Assert.True(code == 0, output);
@@ -185,44 +187,114 @@ public sealed class CharacterImportTests
     }
 
     [Fact]
-    public void GameStableSharesRolledAndExportedCharactersAcrossCampaignsOfSameRuleset()
+    public void GameStableSharesScriptExportedCharactersAcrossCampaignsOfSameRuleset()
     {
         using TempModules scratch = new();
         string persistence = Path.Combine(scratch.Root, "persist");
         Directory.CreateDirectory(persistence);
+        string rules = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "classic"), scratch);
+        string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
+
+        string originDir = scratch.Manifest("stable-origin", """
+            {
+              "format": 1,
+              "id": "stable-origin",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Origin Camp",
+              "provenance": "Test fixture.",
+              "requires": [
+                { "id": "classic", "version": "^0.1.0" },
+                { "id": "test-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/stable.ts"] }
+            }
+            """);
+        scratch.Write("stable-origin/areas/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "gate": { "at": [0, 0], "facing": "north" } } }""");
+        scratch.Write("stable-origin/campaign.json", """{ "type": "campaign", "id": "origin", "name": "Origin Camp", "start": { "area": "hall", "entry": "gate" }, "party": { "min": 0, "max": 6 } }""");
+        scratch.Write("stable-origin/scripts/stable.ts", """
+            command("forge-dara", () => {
+                op({
+                    op: "create_character",
+                    name: "Dara",
+                    race: "classic:human",
+                    class: "classic:fighter",
+                    attributes: { str: 16, dex: 12, con: 14, int: 10, wis: 10, cha: 10 },
+                    portrait: "test-art:fighter_portrait",
+                    join_party: true
+                });
+                op({ op: "apply", do: { op: "give_item", item: "classic:long_sword", count: "1" } });
+            });
+            command("equip-and-export-dara", () => {
+                const members = party().members;
+                const dara = members[members.length - 1]!;
+                op({ op: "equip_item", member: dara.id, place: slice("pack").items[0]!.place });
+                op({ op: "export_to_stable", character: dara.id });
+            });
+            """);
+
+        string vaultDir = scratch.Manifest("veteran-vault", """
+            {
+              "format": 1,
+              "id": "veteran-vault",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "The Veteran Vault",
+              "provenance": "Test fixture.",
+              "requires": [
+                { "id": "classic", "version": "^0.1.0" },
+                { "id": "test-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/vault.ts"] }
+            }
+            """);
+        scratch.Write("veteran-vault/areas/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "gate": { "at": [0, 0], "facing": "north" } } }""");
+        scratch.Write("veteran-vault/campaign.json", """{ "type": "campaign", "id": "veteran_vault", "name": "The Veteran Vault", "start": { "area": "hall", "entry": "gate" }, "party": { "min": 0, "max": 6 }, "import": { "allow_higher_level": true } }""");
+        scratch.Write("veteran-vault/scripts/vault.ts", """
+            command("recruit-stable", () => {
+                const entries = stable_characters();
+                if (entries.length === 0) {
+                    say("No stable entries.");
+                    return;
+                }
+                op({ op: "import_from_stable", stable_id: entries[0]!.id, join_party: true });
+            });
+            command("export-all", () => {
+                for (const m of party().members) {
+                    op({ op: "export_to_stable", character: m.id });
+                }
+            });
+            """);
+
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "validate", originDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot).Code);
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "validate", vaultDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot).Code);
+
+        string originPack = Path.Combine(scratch.Root, "stable-origin.rpak");
+        string vaultPack = Path.Combine(scratch.Root, "veteran-vault.rpak");
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", originDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", originPack).Code);
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", vaultDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", vaultPack).Code);
+
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = persistence });
         host.Call(engine =>
         {
-            string rules = EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", "classic"), scratch);
-            string art = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
-            string crypt = Path.Combine(scratch.Root, "test-crypt.rpak");
-            string vaultDir = scratch.Module("veteran-vault", "campaign", requires:
-                $"{TempModules.Require("classic", "^0.1.0")}, {TempModules.Require("test-art", "^0.1.0")}");
-            scratch.Write("veteran-vault/areas/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "gate": { "at": [0, 0], "facing": "north" } } }""");
-            scratch.Write("veteran-vault/campaign.json", """{ "type": "campaign", "id": "veteran_vault", "name": "The Veteran Vault", "start": { "area": "hall", "entry": "gate" }, "party": { "min": 1, "max": 6 }, "import": { "allow_higher_level": true } }""");
-            string vault = Path.Combine(scratch.Root, "veteran-vault.rpak");
-            Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", Path.Combine(Rules.FixturesRoot, "test-crypt"), "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", crypt).Code);
-            (int vaultCode, string vaultOut) = CampaignTests.Run(scratch, "module", "pack", vaultDir, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--modules", Rules.FixturesRoot, "--output", vault);
-            Assert.True(vaultCode == 0, vaultOut);
-
-            string[] bundles = [rules, art, crypt, vault];
+            string[] bundles = [rules, art, originPack, vaultPack];
             ModuleLibrary Library() => new(_ => bundles.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
 
-            // Session 1: open Sample Crypt, roll a hero (auto-saved to stable), equip a weapon, save back to stable.
+            // Session 1: open Origin Camp (enters Play directly with empty party), run script to forge & export Dara.
             GameSession session1 = new(Library());
             session1.Refresh();
             CharacterStable.Load(engine, session1);
-            string cryptBundle = session1.Campaigns.Single(c => c.Id == "test-crypt").Bundle;
-            Run(session1, engine, JsonSerializer.Serialize(new { action = "open", campaign = cryptBundle, seed = "7" }));
-            Run(session1, engine, """{ "action": "roll", "name": "Dara", "race": "classic:human", "class": "classic:fighter", "portrait": "test-art:fighter_portrait" }""");
-            Assert.Single(session1.Party);
+            string originBundle = session1.Campaigns.Single(c => c.Id == "stable-origin").Bundle;
+            Run(session1, engine, JsonSerializer.Serialize(new { action = "open", campaign = originBundle, seed = "7" }));
+            Assert.Equal(Screen.Play, session1.Screen);
+            Assert.Empty(session1.Runner!.State.Party);
+
+            Run(session1, engine, """{ "action": "play", "command": "forge-dara" }""");
+            Run(session1, engine, """{ "action": "play", "command": "equip-and-export-dara" }""");
+            Assert.Single(session1.Runner.State.Party);
             Assert.Single(session1.Stable);
 
-            Run(session1, engine, """{ "action": "equip", "member": 0, "item": "classic:long_sword" }""");
-            Run(session1, engine, """{ "action": "stable-save", "member": 0 }""");
-            Assert.Single(session1.Stable);
-
-            // Session 2 (fresh restart loading from Engine persistence!): open Veteran Vault and import Dara from stable!
+            // Session 2 (fresh restart loading from Engine persistence!): open Veteran Vault and import Dara via TS!
             GameSession session2 = new(Library());
             session2.Refresh();
             CharacterStable.Load(engine, session2);
@@ -232,20 +304,17 @@ public sealed class CharacterImportTests
 
             string vaultBundle = session2.Campaigns.Single(c => c.Id == "veteran-vault").Bundle;
             Run(session2, engine, JsonSerializer.Serialize(new { action = "open", campaign = vaultBundle, seed = "11" }));
-            JsonObject partyProj = SessionProjection.Build(session2);
-            Assert.True(partyProj["importPolicy"]!["allowHigherLevel"]!.GetValue<bool>());
-            Assert.Single(partyProj["stable"]!.AsArray());
+            Assert.Equal(Screen.Play, session2.Screen);
 
-            Run(session2, engine, JsonSerializer.Serialize(new { action = "stable-import", id = persisted.Id }));
-            Character imported = Assert.Single(session2.Party);
+            Run(session2, engine, """{ "action": "play", "command": "recruit-stable" }""");
+            Character imported = Assert.Single(session2.Runner!.State.Party);
             Assert.Equal("Dara", imported.Name);
+            Assert.Equal(persisted.Id, imported.StableId);
             Assert.Contains(imported.Equipment, item => item.Id == "long_sword");
             Assert.Equal("test-art:fighter_portrait", imported.Portrait?.QualifiedId);
 
-            // Begin play and export party back to stable cleanly.
-            Run(session2, engine, """{ "action": "begin" }""");
-            Assert.Equal(Screen.Play, session2.Screen);
-            Run(session2, engine, """{ "action": "stable-export-party" }""");
+            // Re-export back to stable in place (updates OriginCampaign without duplicating).
+            Run(session2, engine, """{ "action": "play", "command": "export-all" }""");
             Assert.Single(session2.Stable);
             Assert.Equal("The Veteran Vault", session2.Stable[0].OriginCampaign);
         });
@@ -261,8 +330,7 @@ public sealed class CharacterImportTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 25, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
-              { "type": "race", "id": "human", "name": "Human" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "method": "roll", "attribute_roll": "10", "attributes": ["str"] }
+              { "type": "race", "id": "human", "name": "Human" }
             ]
             """);
 
@@ -285,7 +353,7 @@ public sealed class CharacterImportTests
         scratch.Write("imp-camp/campaign.json", """
             [
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
-              { "type": "character", "id": "lead", "name": "Lead", "race": "imp-rules:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "imp-rules:std", "levels": [{ "class": "imp-rules:fighter", "gain": 10 }] } },
+              { "type": "character", "id": "lead", "name": "Lead", "race": "imp-rules:human", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "imp-rules:fighter", "gain": 10 }] } },
               { "type": "campaign", "id": "main", "name": "Import Camp", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 }, "starting_party": ["lead"] }
             ]
             """);
@@ -302,7 +370,6 @@ public sealed class CharacterImportTests
                             ruleset: { id: q.ruleset, version: "0.1.0" },
                             name: "BaneHero",
                             race: "imp-rules:human",
-                            creation: "imp-rules:std",
                             levels: [{ class: "imp-rules:fighter", gain: 10 }],
                             attributes: { str: 6 + r1 + r2 + r3 },
                             tracks: { hp: { current: 10, max: 10 } },

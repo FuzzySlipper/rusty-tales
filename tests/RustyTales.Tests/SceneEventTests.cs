@@ -198,7 +198,7 @@ public sealed class SceneEventTests
         string repositoryModules = Path.Combine(Rules.RepositoryRoot, "modules");
         modules.Write("scene.script", "choose 1\n");
         string transcript = CliTranscript.Run(modules.Root,
-            ["character", "new", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--class", "fighter", "--race", "human", "--name", "Ada", "--priority", "int,con,dex,wis,cha,str", "--feature", "soldier,savage_attacker,defense", "--seed", "3", "--out", "ada.json"],
+            ["character", "make", "--module", campaign, "--modules", ".", "--modules", repositoryModules, "--class", "fighter", "--race", "human", "--name", "Ada", "--attributes", "str=8,dex=13,con=14,int=15,wis=12,cha=10", "--feature", "soldier,savage_attacker,defense", "--seed", "3", "--out", "ada.json"],
             ["play", "--campaign", campaign, "--modules", ".", "--modules", repositoryModules, "--party", "ada.json", "--seed", "19", "--script", "scene.script"]);
         Assert.Contains("rolls Safe landing", transcript, StringComparison.Ordinal);
         Assert.Contains("loses 3 hit points", transcript, StringComparison.Ordinal);
@@ -258,13 +258,13 @@ public sealed class SceneEventTests
         ITalesRandom streamRandom = random;
         using ITalesRandomStream stream = streamRandom.CreateScoped(401, $"scene.fifth.{name}");
         List<ModuleDiagnostic> problems = [];
-        Character? character = CharacterRules.Create(
+        Character? character = CharacterMaker.Build(
             set.Rules!,
             Character.StampsOf(set),
-            new CreationRequest(
+            new CharacterBuildSpec(
                 name,
-                "fighter",
-                "human",
+                Race: "human",
+                Classes: ["fighter"],
                 Attributes: new Dictionary<string, decimal> { ["str"] = 12, ["dex"] = 12, ["con"] = constitution, ["int"] = 10, ["wis"] = 10, ["cha"] = 10 },
                 Features: ["soldier", "savage_attacker", "defense"]),
             new DiceRoller(streamRandom, stream),
@@ -278,16 +278,15 @@ public sealed class SceneEventTests
         ITalesRandom streamRandom = random;
         using ITalesRandomStream stream = streamRandom.CreateScoped(402, $"scene.original.{name}");
         List<ModuleDiagnostic> problems = [];
-        Character? character = CharacterRules.Create(
+        Character? character = CharacterMaker.Build(
             set.Rules!,
             Character.StampsOf(set),
-            new CreationRequest(
+            new CharacterBuildSpec(
                 name,
-                "vanguard",
-                "hillfolk",
-                Attributes: new Dictionary<string, decimal> { ["brawn"] = 12, ["finesse"] = 12, ["stamina"] = 12, ["intellect"] = 12, ["insight"] = 12, ["presence"] = 12 },
-                Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"],
-                Boosts: ["insight", "intellect", "finesse", "stamina", "brawn", "presence", "insight", "finesse"]),
+                Race: "hillfolk",
+                Classes: ["vanguard"],
+                Attributes: new Dictionary<string, decimal> { ["brawn"] = 14, ["finesse"] = 14, ["stamina"] = 14, ["intellect"] = 12, ["insight"] = 14, ["presence"] = 10 },
+                Features: ["stonehide", "sentry", "hill_toughness", "shield_ward"]),
             new DiceRoller(streamRandom, stream),
             problems);
         Assert.True(character is not null, string.Join("; ", problems.Select(problem => problem.Message)));

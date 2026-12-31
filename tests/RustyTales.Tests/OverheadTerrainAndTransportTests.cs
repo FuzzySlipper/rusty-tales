@@ -81,14 +81,6 @@ public sealed class OverheadTerrainAndTransportTests
                 "tags": ["pass_token"]
               },
               {
-                "type": "character-creation",
-                "id": "standard",
-                "name": "Standard",
-                "attributes": ["grit"],
-                "attribute_roll": "3d6",
-                "assignment": "in-order"
-              },
-              {
                 "type": "combat",
                 "id": "skirmish",
                 "name": "Skirmish",
@@ -111,7 +103,6 @@ public sealed class OverheadTerrainAndTransportTests
                 "vitals": { "tracks": { "vigor": { "current": 20, "max": 20 } } },
                 "stats": { "grit": 10 },
                 "progression": {
-                  "creation": "voyage-rules:standard",
                   "levels": [{ "class": "voyage-rules:scout", "gain": 20 }],
                   "experience": 0
                 }
@@ -124,7 +115,6 @@ public sealed class OverheadTerrainAndTransportTests
                 "vitals": { "tracks": { "vigor": { "current": 20, "max": 20 } } },
                 "stats": { "grit": 10 },
                 "progression": {
-                  "creation": "voyage-rules:standard",
                   "levels": [{ "class": "voyage-rules:scout", "gain": 20 }],
                   "experience": 0
                 },
@@ -806,7 +796,6 @@ public sealed class OverheadTerrainAndTransportTests
                 },
                 "stats": { "str": 16, "dex": 12, "con": 14, "int": 10, "wis": 12, "cha": 14 },
                 "progression": {
-                  "creation": "classic:standard",
                   "levels": [
                     { "class": "classic:fighter", "gain": 10 },
                     { "class": "classic:fighter", "gain": 9 },

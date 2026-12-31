@@ -247,8 +247,7 @@ public sealed class CombatFieldsTests
         RuleSet rules = set.Rules!;
         Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creationDef = rules.OfType(DefinitionTypes.CharacterCreation).Single();
-        Character heroChar = MakeHeroCharacter(heroClass, creationDef, "Mage", hp: 40);
+        Character heroChar = MakeHeroCharacter(heroClass, "Mage", hp: 40);
         CampaignState state = CampaignRunner.NewState(rules, campaignDef, [heroChar], seed: 55);
         CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
         runner.Begin(DeterministicRandom.Shared);
@@ -299,14 +298,13 @@ public sealed class CombatFieldsTests
         Assert.Contains("dispel_field", text, StringComparison.Ordinal);
     }
 
-    private static Character MakeHeroCharacter(Definition cls, Definition? creation, string name, decimal hp)
+    private static Character MakeHeroCharacter(Definition cls, string name, decimal hp)
     {
         Character ch = new()
         {
             Name = name,
             Modules = [],
             Race = null,
-            Creation = creation ?? cls,
         };
         ch.Levels.Add(new LevelTaken(cls, hp, []));
         ch.Attributes["dex"] = 18;
@@ -315,7 +313,7 @@ public sealed class CombatFieldsTests
 
     private static Combatant MakeHero(RuleSet rules, Definition cls, string name, string id, decimal hp)
     {
-        Character ch = MakeHeroCharacter(cls, null, name, hp);
+        Character ch = MakeHeroCharacter(cls, name, hp);
         return TestFighters.Of(rules, ch, id, side: 0);
     }
 
@@ -330,8 +328,7 @@ public sealed class CombatFieldsTests
         scratch.Write("field-rules/stats.json", """
             [
               { "type": "attribute", "id": "dex", "name": "Dexterity", "min": 3, "max": 20, "default": 10 },
-              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "40" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": [ "dex" ], "method": "roll", "attribute_roll": "10" }
+              { "type": "track", "id": "hit_points", "name": "Hit Points", "min": 0, "max": "40" }
             ]
             """);
         scratch.Write("field-rules/classes.json", """

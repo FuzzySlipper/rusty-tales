@@ -30,7 +30,6 @@ public sealed class AskMovementAndHudExtensionsTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "avatar", "name": "Avatar", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] }
             ]
             """);
@@ -52,7 +51,7 @@ public sealed class AskMovementAndHudExtensionsTests
                 "name": "Avatar",
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
                 "stats": { "str": 12 },
-                "progression": { "creation": "ask-rules:std", "levels": [{ "class": "ask-rules:avatar", "gain": 20 }], "experience": 0 }
+                "progression": { "levels": [{ "class": "ask-rules:avatar", "gain": 20 }], "experience": 0 }
               },
               {
                 "type": "event",
@@ -126,7 +125,6 @@ public sealed class AskMovementAndHudExtensionsTests
               { "type": "attribute", "id": "int", "name": "Intelligence", "min": 1, "max": 30, "default": 16 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "track", "id": "mp", "name": "MP", "max": "50" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["int"], "method": "roll", "attribute_roll": "16" },
               { "type": "class", "id": "mage", "name": "Mage", "actions": [], "levels": [{ "xp": 0, "hp": "30" }] },
               {
                 "type": "spell",
@@ -278,7 +276,7 @@ public sealed class AskMovementAndHudExtensionsTests
                 "name": "Iolo",
                 "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 50, "max": 50 } } },
                 "stats": { "int": 16 },
-                "progression": { "creation": "u4-rules:std", "levels": [{ "class": "u4-rules:mage", "gain": 30 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "u4-rules:mage", "gain": 30 }], "experience": 0 },
                 "spells": {
                   "known": [
                     "u4-rules:blink",
@@ -431,7 +429,6 @@ public sealed class AskMovementAndHudExtensionsTests
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "track", "id": "stamina", "name": "Stamina", "max": "10" },
               { "type": "condition", "id": "bleeding", "name": "Bleeding" },
-              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "12" },
               { "type": "class", "id": "rifleman", "name": "Rifleman", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               {
                 "type": "formation",
@@ -464,7 +461,6 @@ public sealed class AskMovementAndHudExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "rifles-rules:std",
                   "levels": [{ "class": "rifles-rules:rifleman", "gain": 20 }],
                   "experience": 0
                 }
@@ -476,7 +472,6 @@ public sealed class AskMovementAndHudExtensionsTests
                 "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "stamina": { "current": 10, "max": 10 } } },
                 "stats": { "str": 12 },
                 "progression": {
-                  "creation": "rifles-rules:std",
                   "levels": [{ "class": "rifles-rules:rifleman", "gain": 20 }],
                   "experience": 0
                 }

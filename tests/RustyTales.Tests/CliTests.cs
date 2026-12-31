@@ -175,7 +175,7 @@ public sealed class CliTests
     {
         using TempModules scratch = new();
         string transcript = CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", Rules.ClassicPath, "--class", "fighter", "--race", "dwarf", "--name", "Brom", "--attributes", "str=17,dex=10,con=14,int=9,wis=15,cha=10", "--out", "brom.json"],
+            ["character", "make", "--module", Rules.ClassicPath, "--class", "fighter", "--race", "dwarf", "--name", "Brom", "--attributes", "str=17,dex=10,con=14,int=9,wis=15,cha=10", "--out", "brom.json"],
             ["eval", "self.thac0 + self.str_to_hit", "--module", Rules.ClassicPath, "--context", """{"self": "@brom.json"}"""],
             ["eval", "--check", "save_spell", "--module", Rules.ClassicPath, "--context", """{"self": "@brom.json", "target": {"character": "skeleton"}}""", "--seed", "2"],
             ["eval", "self.level", "--module", Rules.ClassicPath, "--context", """{"self": "@missing.json"}"""]);

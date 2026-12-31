@@ -41,8 +41,7 @@ public sealed class ProcgenMeshKitAndDoorChecksTests
         Definition bakedArea = rules.Find(DefinitionTypes.Area, "proc-camp:baked_floor", out _)!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
         Definition heroClass = rules.OfType(DefinitionTypes.Class).Single();
-        Definition creation = rules.OfType(DefinitionTypes.CharacterCreation).Single();
-        Character hero = new() { Name = "Scout", Modules = [], Race = null, Creation = creation };
+        Character hero = new() { Name = "Scout", Modules = [], Race = null };
         hero.Levels.Add(new LevelTaken(heroClass, 20, []));
         CampaignState state = CampaignRunner.NewState(rules, campaign, [hero], seed: 7);
         CampaignRunner runner = new(rules, state);
@@ -100,7 +99,6 @@ public sealed class ProcgenMeshKitAndDoorChecksTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "20" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0 }] }
             ]
             """);
@@ -189,7 +187,6 @@ public sealed class ProcgenMeshKitAndDoorChecksTests
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "20" },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "item", "id": "brass_key", "name": "Brass Key", "kind": "key", "cost": 0, "currency": "gold", "weight": 0 },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0 }] }
             ]
             """);

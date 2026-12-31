@@ -17,13 +17,7 @@ public sealed class CharacterImportFieldsTests
     /// <summary>One value for every field of <see cref="CharacterFile.DataFields"/>. A new field must be added here.</summary>
     private const string EveryField = """
         {
-          "id": "mira", "name": "Mira", "race": "classic:human", "creation": "classic:standard",
-          "lifepath": "all-fields:careers", "age": 22,
-          "career_terms": [
-            { "career": "maker", "number": 1, "age_before": 18, "age_after": 22, "rank_before": 0, "rank_after": 1,
-              "qualification": { "kind": "qualification", "roll": 5, "modifier": 1, "total": 6, "target": 4, "success": true },
-              "ended": true, "benefits_lost": false, "choices": ["personal"], "results": ["Craft 1"] }
-          ],
+          "id": "mira", "name": "Mira", "stable_id": "mira-stable", "race": "classic:human", "age": 22,
           "levels": [
             { "class": "classic:fighter", "gain": 8 },
             { "class": "classic:magic_user", "gain": 3, "attributes": { "str": 15, "dex": 14, "con": 12, "int": 17, "wis": 10, "cha": 10 } }
@@ -33,9 +27,7 @@ public sealed class CharacterImportFieldsTests
           "attributes": { "str": 15, "dex": 14, "con": 12, "int": 17, "wis": 10, "cha": 10 },
           "stat_bonuses": { "craft": 2 },
           "keyed_modifiers": [ { "source": "blessing", "scope": "stat", "target": "craft", "value": 1 } ],
-          "skill_allocations": { "craft": { "profession": 2, "personal": 1 } },
-          "skill_point_options": { "profession": 4, "personal": 3, "skills": [ { "id": "craft", "base": 1, "current": 4, "profession": true } ] },
-          "skill_points_committed": true, "skill_marks": { "craft": 1 }, "skill_points": 5,
+          "skill_marks": { "craft": 1 }, "skill_points": 5,
           "ranked_skills": { "sword": { "level": 3, "tier": 2 } }, "promotions": ["classic:magic_user"],
           "milestone_features": ["all-fields:renowned"],
           "tracks": { "hit_points": { "current": 6, "max": 11 }, "spells_1": { "current": 0 }, "spells_2": { "current": 0 }, "spells_3": { "current": 0 }, "spells_4": { "current": 0 }, "spells_5": { "current": 0 } }, "balances": { "gold": 25 },
@@ -174,7 +166,7 @@ public sealed class CharacterImportFieldsTests
 
         // A dwarf is made with a constitution of at least 12, and can lose it in play.
         JsonObject dwarf = JsonNode.Parse("""
-            { "name": "Dagna", "race": "classic:dwarf", "creation": "classic:standard", "levels": [{ "class": "classic:fighter", "gain": 8 }],
+            { "name": "Dagna", "race": "classic:dwarf", "levels": [{ "class": "classic:fighter", "gain": 8 }],
               "attributes": { "str": 15, "dex": 14, "con": 12, "int": 10, "wis": 10, "cha": 10 }, "tracks": { "hit_points": { "current": 8, "max": 8 } } }
             """)!.AsObject();
         dwarf["format"] = CharacterFile.CurrentFormat;
@@ -322,21 +314,7 @@ public sealed class CharacterImportFieldsTests
               { "type": "condition", "id": "lit", "name": "Lit" },
               { "type": "condition", "id": "dazed", "name": "Dazed" },
               { "type": "condition", "id": "warm", "name": "Warm" },
-              { "type": "condition", "id": "wet", "name": "Wet" },
-              {
-                "type": "lifepath", "id": "careers", "name": "Careers", "start_age": 18, "term_years": 4, "max_terms": 1, "qualification_previous_career_modifier": 0,
-                "dice": { "career": { "count": 1, "sides": 1 }, "skill": { "count": 1, "sides": 1 }, "aging": { "count": 1, "sides": 6 }, "benefit": { "count": 1, "sides": 1 } },
-                "aging": { "start_age": 18, "start_term": 1, "term_modifier": 0, "zero_ends": false, "effects": [ { "min": -6, "max": 12, "changes": [] } ] },
-                "careers": [
-                  {
-                    "id": "maker", "name": "Maker",
-                    "qualification": { "stat": "str", "target": 1 }, "survival": { "stat": "str", "target": 1 }, "reenlistment": { "target": 1 },
-                    "skill_rolls": { "base": 1, "no_commission": 1, "commission": 1, "advancement": 1 },
-                    "skills": [ { "id": "personal", "name": "Personal", "entries": [ { "roll": 1, "kind": "skill", "stat": "craft" } ] } ],
-                    "benefits": { "per_term": 1, "rank_benefits": [], "cash": [ { "roll": 1, "currency": "classic:gold", "amount": 10 } ], "material": [ { "roll": 1, "kind": "item", "item": "classic:dagger" } ] }
-                  }
-                ]
-              }
+              { "type": "condition", "id": "wet", "name": "Wet" }
             ]
             """);
         ModuleSet set = ModuleLoader.Load(campaign, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")], domains: TalesDomains.Build([new TemperatureDomain()]));

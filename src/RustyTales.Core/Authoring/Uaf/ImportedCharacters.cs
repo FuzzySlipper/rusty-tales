@@ -27,7 +27,7 @@ internal static class ImportedCharacters
 
     /// <summary>A character record: someone who can join the party, made at first level with <paramref name="hitPoints"/>.</summary>
     public static JsonObject Person(
-        string id, string name, string? race, string? creation, string? classRef, int hitPoints, JsonObject attributes, JsonObject tracks, JsonObject balances, JsonArray equipment)
+        string id, string name, string? race, string? classRef, int hitPoints, JsonObject attributes, JsonObject tracks, JsonObject balances, JsonArray equipment)
     {
         JsonObject belongings = new() { ["balances"] = balances };
         if (equipment.Count > 0)
@@ -45,7 +45,6 @@ internal static class ImportedCharacters
             ["stats"] = attributes,
             ["progression"] = new JsonObject
             {
-                ["creation"] = creation,
                 ["levels"] = new JsonArray((JsonNode)new JsonObject { ["class"] = classRef, ["gain"] = hitPoints }),
                 ["experience"] = 0,
             },

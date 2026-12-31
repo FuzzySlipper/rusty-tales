@@ -35,7 +35,6 @@
     "cha": 10
   },
   "progression": {
-    "creation": "classic:standard",
     "levels": [
       {
         "class": "classic:fighter",
@@ -48,7 +47,9 @@
     }
   },
   "belongings": {
-    "balances": { "gold": 0 },
+    "balances": {
+      "gold": 0
+    },
     "equipment": [
       "classic:dagger"
     ]

@@ -329,14 +329,6 @@ public sealed class VariableSpellPowerAndPoolsTests
             "initiative_each": "combat",
             "round_seconds": 6,
             "budget": [ { "id": "action", "per_turn": 1 } ]
-          },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["int"],
-            "attribute_roll": "12",
-            "starting": { "mage": { "gold": "50" } }
           }
         ]
         """);
@@ -385,7 +377,6 @@ public sealed class VariableSpellPowerAndPoolsTests
             },
             "stats": { "int": 16 },
             "progression": {
-              "creation": "mag-rules:standard",
               "levels": [
                 { "class": "mag-rules:mage", "gain": 10 },
                 { "class": "mag-rules:mage", "gain": 10 },
@@ -629,14 +620,6 @@ public sealed class VariableSpellPowerAndPoolsTests
             "initiative_each": "combat",
             "round_seconds": 6,
             "budget": [ { "id": "action", "per_turn": 1 } ]
-          },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["int"],
-            "attribute_roll": "14",
-            "starting": { "mage": { "gold": "10" } }
           }
         ]
         """);
@@ -682,7 +665,6 @@ public sealed class VariableSpellPowerAndPoolsTests
             },
             "stats": { "int": 16 },
             "progression": {
-              "creation": "mag2-rules:standard",
               "levels": [ { "class": "mag2-rules:mage", "gain": 20 }, { "class": "mag2-rules:mage", "gain": 10 } ],
               "experience": 100
             },
@@ -744,10 +726,10 @@ public sealed class VariableSpellPowerAndPoolsTests
 
         // R12003-2: Character creation initializes pools and starting_maps declared on race & class:
         List<ModuleDiagnostic> createDiag = [];
-        Character? created = CharacterRules.Create(
+        Character? created = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Novice", "mag2-rules:mage", "mag2-rules:elf", Creation: "mag2-rules:standard"),
+            new CharacterBuildSpec("Novice", Race: "mag2-rules:elf", Classes: ["mag2-rules:mage"], Attributes: new Dictionary<string, decimal> { ["int"] = 14 }),
             new DiceRoller(DeterministicRandom.Shared, 7, "create-pools", 0),
             createDiag);
         Assert.True(created is not null, string.Join(Environment.NewLine, createDiag));
@@ -1037,14 +1019,6 @@ public sealed class VariableSpellPowerAndPoolsTests
             "initiative_each": "combat",
             "round_seconds": 6,
             "budget": [ { "id": "move", "per_turn": 1 }, { "id": "act_b", "per_turn": 1 } ]
-          },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["int"],
-            "attribute_roll": "12",
-            "starting": { "mage": { "gold": "10" } }
           }
         ]
         """);
@@ -1086,7 +1060,7 @@ public sealed class VariableSpellPowerAndPoolsTests
             "race": "mag3-rules:elf",
             "vitals": { "tracks": { "hp": { "current": 20, "max": 30 } }, "pools": { "fire": { "current": 10, "max": 20 } } },
             "stats": { "int": 18 },
-            "progression": { "creation": "mag3-rules:standard", "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
+            "progression": {"levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
             "belongings": { "balances": { "gold": 10 } },
             "spells": {
               "known": ["mag3-rules:low_power_field", "mag3-rules:rebate_hex", "mag3-rules:dice_price_bolt", "mag3-rules:blink_spell"]
@@ -1100,7 +1074,7 @@ public sealed class VariableSpellPowerAndPoolsTests
             "race": "mag3-rules:elf",
             "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } }, "pools": { "fire": { "current": 10, "max": 20 } } },
             "stats": { "int": 14 },
-            "progression": { "creation": "mag3-rules:standard", "levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
+            "progression": {"levels": [ { "class": "mag3-rules:mage", "gain": 30 } ], "experience": 0 },
             "belongings": { "balances": { "gold": 10 } },
             "spells": { "known": ["mag3-rules:rebate_hex"] },
             "combat": { "control": "manual" }

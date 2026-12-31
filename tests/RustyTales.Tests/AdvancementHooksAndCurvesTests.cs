@@ -711,14 +711,6 @@ public sealed class AdvancementHooksAndCurvesTests
               "keep_hp": true,
               "keep_spells": true
             }
-          },
-          {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "attributes": ["str", "int"],
-            "attribute_roll": "10",
-            "starting": { "warrior": { "gold": "50" }, "mage": { "gold": "50" } }
           }
         ]
         """);
@@ -765,7 +757,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } } },
             "stats": { "str": 12, "int": 12 },
             "progression": {
-              "creation": "adv-rules:standard",
               "levels": [{ "class": "adv-rules:warrior", "gain": 10 }],
               "experience": 0,
               "ranked_skills": { "sword": { "level": 1, "tier": 1 } }
@@ -780,7 +771,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 24, "max": 24 } } },
             "stats": { "str": 12, "int": 10 },
             "progression": {
-              "creation": "adv-rules:standard",
               "levels": [{ "class": "adv-rules:warrior", "gain": 10 }],
               "experience": 0,
               "ranked_skills": { "sword": { "level": 1, "tier": 1 } }
@@ -794,7 +784,7 @@ public sealed class AdvancementHooksAndCurvesTests
             "race": "adv-rules:human",
             "vitals": { "tracks": { "hp": { "current": 0, "max": 10 }, "stamina": { "current": 20, "max": 20 } } },
             "stats": { "str": 10, "int": 14 },
-            "progression": { "creation": "adv-rules:standard", "levels": [{ "class": "adv-rules:warrior", "gain": 10 }], "experience": 0 },
+            "progression": { "levels": [{ "class": "adv-rules:warrior", "gain": 10 }], "experience": 0 },
             "belongings": { "balances": { "gold": 50 } }
           },
           {
@@ -913,14 +903,6 @@ public sealed class AdvancementHooksAndCurvesTests
           { "type": "currency", "id": "gold", "name": "Gold" },
           { "type": "race", "id": "human", "name": "Human" },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["vit"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -990,7 +972,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "prelvl-rules:standard",
               "levels": [{ "class": "prelvl-rules:fighter", "gain": 10 }],
               "experience": 150
             },
@@ -1062,7 +1043,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 }, "stamina": { "current": 20 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "prelvl-rules:standard",
               "levels": [{ "class": "prelvl-rules:warden", "gain": 10 }],
               "experience": 150
             },
@@ -1217,14 +1197,6 @@ public sealed class AdvancementHooksAndCurvesTests
           { "type": "race", "id": "human", "name": "Human" },
           { "type": "feature", "id": "grit", "name": "Grit", "kind": "feat" },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["vit"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -1283,7 +1255,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
             "stats": { "vit": 12 },
             "progression": {
-              "creation": "edge-rules:standard",
               "levels": [{ "class": "edge-rules:knight", "gain": 10 }],
               "experience": 150
             },
@@ -1421,14 +1392,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "levels": [{ "xp": 0, "hp": "6" }, { "xp": 100, "hp": "4" }]
           },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["str"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -1481,7 +1444,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "uanc-rules:standard",
               "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
               "experience": 50
             },
@@ -1501,7 +1463,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "str": 12 },
             "progression": {
-              "creation": "uanc-rules:standard",
               "levels": [{ "class": "uanc-rules:warrior", "gain": 10 }],
               "experience": 50
             },
@@ -1674,14 +1635,6 @@ public sealed class AdvancementHooksAndCurvesTests
           { "type": "feature", "id": "grit", "name": "Grit", "kind": "feat", "requirements": "self.max_hp >= 14 and self.vit >= 12" },
           { "type": "feature", "id": "robust", "name": "Robust", "kind": "feat", "requirements": "self.max_hp >= 14" },
           {
-            "type": "character-creation",
-            "id": "standard",
-            "name": "Standard",
-            "method": "array",
-            "attributes": ["vit"],
-            "array": [10]
-          },
-          {
             "type": "advancement",
             "id": "standard",
             "name": "Standard",
@@ -1751,7 +1704,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
               "experience": 150
             },
@@ -1765,7 +1717,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 5, "max": 10 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
               "experience": 150
             },
@@ -1779,7 +1730,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 4, "max": 10 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:paladin", "gain": 10 }],
               "experience": 0
             },
@@ -1846,7 +1796,6 @@ public sealed class AdvancementHooksAndCurvesTests
             "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } },
             "stats": { "vit": 10 },
             "progression": {
-              "creation": "r9169-rules:standard",
               "levels": [{ "class": "r9169-rules:brute", "gain": 10 }],
               "experience": 150
             },

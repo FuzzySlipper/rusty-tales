@@ -227,7 +227,6 @@ public sealed class AnimatedDirectionalAndViewmodelTests
                   "clips": { "effect": "fire" }
                 }
               },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -262,7 +261,7 @@ public sealed class AnimatedDirectionalAndViewmodelTests
                 "name": "Doomguy",
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 } } },
                 "stats": { "aim": 10 },
-                "progression": { "creation": "vm-rules:standard", "levels": [{ "class": "vm-rules:marine", "gain": 100 }], "experience": 0 },
+                "progression": { "levels": [{ "class": "vm-rules:marine", "gain": 100 }], "experience": 0 },
                 "belongings": { "balances": { "credits": 0 }, "equipment": ["vm-rules:shotgun"], "pack": ["vm-rules:pistol"] }
               },
               {

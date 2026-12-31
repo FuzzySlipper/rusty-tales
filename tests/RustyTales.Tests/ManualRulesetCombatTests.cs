@@ -20,7 +20,7 @@ public sealed class ManualRulesetCombatTests
     {
         List<CombatObservation> decisions = PlayManualFight(
             "three-action",
-            ["--class", "fighter", "--race", "human", "--feature", "skilled_human,warrior,sudden_charge", "--boosts", "str,con,str,dex,str,str,con,dex,wis"],
+            ["--class", "fighter", "--race", "human", "--feature", "skilled_human,warrior,sudden_charge", "--attributes", "str=18,dex=14,con=14,int=10,wis=12,cha=10"],
             ["longsword", "chain_mail", "steel_shield"],
             "wolf_pack");
         List<CombatObservation> turn = decisions.Where(observation => observation.PendingDecision!.Round == decisions[0].PendingDecision!.Round).ToList();
@@ -38,7 +38,7 @@ public sealed class ManualRulesetCombatTests
     {
         List<CombatObservation> decisions = PlayManualFight(
             "fifth-srd",
-            ["--class", "fighter", "--race", "human", "--priority", "str,con,dex,wis,cha,int", "--feature", "soldier,savage_attacker,defense"],
+            ["--class", "fighter", "--race", "human", "--attributes", "str=15,dex=13,con=14,int=8,wis=12,cha=10", "--feature", "soldier,savage_attacker,defense"],
             ["longsword", "chain_mail", "shield"],
             "goblin_ambush");
 
@@ -64,7 +64,7 @@ public sealed class ManualRulesetCombatTests
         using TempModules scratch = new();
         string path = Path.Combine(Rules.RepositoryRoot, "modules", module);
         string transcript = CliTranscript.Run(scratch.Root,
-            ["character", "new", "--module", path, "--name", "Bram", .. creation, "--out", "bram.json"]);
+            ["character", "make", "--module", path, "--name", "Bram", .. creation, "--out", "bram.json"]);
         Assert.Contains("[exit 0]", transcript, StringComparison.Ordinal);
         string file = Path.Combine(scratch.Root, "bram.json");
         JsonNode node = JsonNode.Parse(File.ReadAllText(file))!;

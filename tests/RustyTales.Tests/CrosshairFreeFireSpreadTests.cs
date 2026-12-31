@@ -207,7 +207,6 @@ public sealed class CrosshairFreeFireSpreadTests
               { "type": "track", "id": "hp", "name": "Hit Points", "min": 0, "max": "100", "from_levels": true },
               { "type": "track", "id": "ammo", "name": "Ammo", "min": 0, "max": "50", "start": "20" },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["aim"], "method": "roll", "attribute_roll": "10" },
               { "type": "class", "id": "marine", "name": "Marine", "levels": [{ "xp": 0, "hp": "100" }] },
               {
                 "type": "action",
@@ -253,7 +252,6 @@ public sealed class CrosshairFreeFireSpreadTests
                 "vitals": { "tracks": { "hp": { "current": 100, "max": 100 }, "ammo": { "current": 20, "max": 50 } } },
                 "stats": { "aim": 10 },
                 "progression": {
-                  "creation": "fps-rules:standard",
                   "levels": [{ "class": "fps-rules:marine", "gain": 100 }],
                   "experience": 0
                 },

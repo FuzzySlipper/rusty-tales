@@ -150,7 +150,6 @@ public sealed class FxPhase2CombatChoreographyTests
 
             CampaignChoice delve = Assert.Single(session.Campaigns, c => c.Id == "test-delve");
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "7" }));
-            Run(session, engine, """{ "action": "begin" }""");
 
             // Start first_person combat with Catacomb Patrol.
             Definition patrol = session.Set!.Rules!.OfType(DefinitionTypes.Event).Single(e => e.Id == "patrol_fight");
@@ -279,7 +278,6 @@ public sealed class FxPhase2CombatChoreographyTests
             foreach (string eventId in new[] { "gargoyle_fight", "patrol_fight" })
             {
                 Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = delve.Bundle, seed = "1" }));
-                Run(session, engine, """{ "action": "begin" }""");
                 Definition fight = session.Set!.Rules!.OfType(DefinitionTypes.Event).Single(e => e.Id == eventId);
                 Assert.True(session.TriggerEvent(engine, fight));
                 Assert.Equal(Screen.Combat, session.Screen);
@@ -313,7 +311,6 @@ public sealed class FxPhase2CombatChoreographyTests
               { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 10 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
               { "type": "currency", "id": "gold", "name": "Gold" },
-              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["str"], "method": "array", "array": [10], "default": true },
               { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }] },
               { "type": "action", "id": "hit", "name": "Hit", "cost": { "action": 1 }, "target": "enemy", "always": [{ "op": "damage", "track": "hp", "amount": "2" }] },
               { "type": "combat", "id": "fight", "name": "Fight", "track": "hp", "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "self.str", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0", "dead": "never" },
@@ -323,7 +320,7 @@ public sealed class FxPhase2CombatChoreographyTests
         string campDir = scratch.Module("diag-camp", "campaign", requires: $"{TempModules.Require("diag-rules", "*")}, {TempModules.Require("diag-art", "*")}");
         scratch.Write("diag-camp/camp.json", """
             [
-              { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "creation": "diag-rules:std", "levels": [{ "class": "diag-rules:fighter", "gain": 10 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
+              { "type": "character", "id": "hero", "name": "Hero", "vitals": { "tracks": { "hp": { "current": 10, "max": 10 } } }, "stats": { "str": 10 }, "progression": { "levels": [{ "class": "diag-rules:fighter", "gain": 10 }], "experience": 0 }, "belongings": { "balances": { "gold": 0 } } },
               { "type": "encounter", "id": "enc", "name": "Blob Fight", "members": [{ "character": "diag-rules:blob", "count": 1 }] },
               { "type": "event", "id": "blob_fight", "kind": "combat", "encounter": "enc" },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
@@ -348,7 +345,6 @@ public sealed class FxPhase2CombatChoreographyTests
             CampaignChoice camp = Assert.Single(session.Campaigns);
             Run(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = camp.Bundle, seed = "1" }));
             Assert.True(session.Set is not null, string.Join("; ", session.Notes));
-            Run(session, engine, """{ "action": "begin" }""");
             Definition fight = session.Set!.Rules!.OfType(DefinitionTypes.Event).Single(e => e.Id == "blob_fight");
             Assert.True(session.TriggerEvent(engine, fight));
             view.Show(session);

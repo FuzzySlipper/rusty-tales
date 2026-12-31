@@ -40,7 +40,6 @@ public sealed class TimeWorldAndCellConditionTests
               { "type": "resting", "id": "camp", "unit": "days", "restore": [{ "track": "life", "amount": "2" }] },
               { "type": "item", "id": "moon_key", "name": "Moon Key", "kind": "token", "cost": 0, "currency": "silver", "weight": 0, "tags": ["moon_key"] },
               { "type": "class", "id": "wanderer", "name": "Wanderer", "levels": [{ "xp": 0, "hp": "16" }] },
-              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["will"], "attribute_roll": "3d6", "assignment": "in-order" },
               {
                 "type": "combat",
                 "id": "skirmish",
@@ -63,7 +62,6 @@ public sealed class TimeWorldAndCellConditionTests
                 "vitals": { "tracks": { "life": { "current": 16, "max": 16 } } },
                 "stats": { "will": 10 },
                 "progression": {
-                  "creation": "moon-rules:standard",
                   "levels": [{ "class": "moon-rules:wanderer", "gain": 16 }],
                   "experience": 0
                 }
@@ -541,10 +539,10 @@ public sealed class TimeWorldAndCellConditionTests
         Definition hall = rules.Find(DefinitionTypes.Area, "classic-clock:hall", out _)!;
 
         List<ModuleDiagnostic> problems = [];
-        Character hero = CharacterRules.Create(
+        Character hero = CharacterMaker.Build(
             rules,
             Character.StampsOf(set),
-            new CreationRequest("Vesper", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            new CharacterBuildSpec("Vesper", Race: "classic:human", Classes: ["classic:fighter"], Attributes: new Dictionary<string, decimal>
             {
                 ["str"] = 14,
                 ["dex"] = 12,
