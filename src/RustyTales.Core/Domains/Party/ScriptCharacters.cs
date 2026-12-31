@@ -635,26 +635,8 @@ internal sealed class ScriptCharacters : ICharacterDirectory
 
             if (overrideClasses.Count > 0)
             {
-                character.Levels.Clear();
-                character.ActsAs = null;
                 Evaluator classEval = new(campaign.Rules, new DiceRoller(DeterministicRandom.Shared, campaign.Campaign.Seed, $"character.made:{character.Id}"));
-                List<(decimal Kept, decimal Bonus)>? taken = CharacterRules.TakeLevels(campaign.Rules, character, overrideClasses, classEval);
-                if (taken is not null && campaign.Rules.LevelTrack is Definition levelTrack)
-                {
-                    decimal totalGain = 0;
-                    for (int i = 0; i < overrideClasses.Count; i++)
-                    {
-                        decimal kept = overrideClasses.Count > 1 ? Math.Max(1, decimal.Floor(taken[i].Kept / overrideClasses.Count)) : taken[i].Kept;
-                        character.Levels[i] = character.Levels[i] with { Gain = kept };
-                        totalGain += kept;
-                        if (campaign.Rules.ExperienceSplit)
-                        {
-                            character.ClassExperience[overrideClasses[i]] = 0;
-                        }
-                    }
-
-                    character.Tracks[levelTrack.Id] = new TrackValue { Max = totalGain, Current = null };
-                }
+                CharacterMaker.ApplyStartingLevels(campaign.Rules, character, overrideClasses, classEval);
             }
 
             CharacterMaker.Finish(campaign.Rules, character, campaign.Campaign);

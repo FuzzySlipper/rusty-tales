@@ -117,7 +117,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
           "type": "campaign",
           "id": "run",
           "name": "Run",
-          "party": { "min": 1, "max": 4 },
+          "party": { "min": 0, "max": 4 },
           "start": { "area": "sector", "entry": "start" }
         }
         """));
@@ -269,7 +269,7 @@ public sealed class VoxelDoorSurfaceAndAnimatedLightTests
           "type": "campaign",
           "id": "run",
           "name": "Run",
-          "party": { "min": 1, "max": 4 },
+          "party": { "min": 0, "max": 4 },
           "start": { "area": "sector_area", "entry": "start" }
         }
         """));

@@ -587,7 +587,7 @@ internal static class CharacterCommand
         string storeDir = Path.GetFullPath(storeArg, workingDirectory);
         using FileStateStore store = new(storeDir, CharacterStableStore.Scope);
         List<string> warnings = [];
-        List<StableEntry> entries = CharacterStableStore.Load(store, warnings);
+        List<StableEntry> entries = CharacterStableStore.Load(store, warnings, out int nextSequence);
 
         switch (sub)
         {
@@ -739,13 +739,13 @@ internal static class CharacterCommand
                     return code;
                 }
 
-                StableEntry entry = CharacterRoster.CreateEntry(set, character!, existing: entries) with { Active = parsed.Has("--active") };
+                StableEntry entry = CharacterRoster.CreateEntry(set, character!, ref nextSequence, existing: entries) with { Active = parsed.Has("--active") };
                 if (!CharacterRoster.TryAdd(entries, entry, out string? err, maxSlots, maxActive))
                 {
                     return output.UsageError(err!);
                 }
 
-                CharacterStableStore.Save(store, entries);
+                CharacterStableStore.Save(store, entries, nextSequence);
                 if (output.Json)
                 {
                     output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count });
@@ -786,13 +786,13 @@ internal static class CharacterCommand
                     return output.Problems(legacy.Problems.ToList());
                 }
 
-                StableEntry entry = CharacterRoster.CreateEntry(set, legacy.Character!, existing: entries) with { Active = parsed.Has("--active") };
+                StableEntry entry = CharacterRoster.CreateEntry(set, legacy.Character!, ref nextSequence, existing: entries) with { Active = parsed.Has("--active") };
                 if (!CharacterRoster.TryAdd(entries, entry, out string? addErr, maxSlots, maxActive))
                 {
                     return output.UsageError(addErr!);
                 }
 
-                CharacterStableStore.Save(store, entries);
+                CharacterStableStore.Save(store, entries, nextSequence);
                 if (output.Json)
                 {
                     output.WriteJson(new { ok = true, id = entry.Id, name = entry.Name, active = entry.Active, count = entries.Count, import_log = legacy.Log });

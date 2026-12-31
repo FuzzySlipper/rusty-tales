@@ -177,35 +177,9 @@ public static class CharacterMaker
         {
             if (classes.Count > 0)
             {
-                character.Levels.Clear();
-                character.ActsAs = null;
-                List<(decimal Kept, decimal Bonus)>? taken = CharacterRules.TakeLevels(rules, character, classes, evaluator);
-                if (taken is null)
+                if (!ApplyStartingLevels(rules, character, classes, evaluator))
                 {
                     return null;
-                }
-
-                decimal totalGain = 0;
-                for (int i = 0; i < classes.Count; i++)
-                {
-                    Definition cls = classes[i];
-                    decimal kept = taken[i].Kept;
-                    if (classes.Count > 1 && rules.LevelTrack is not null)
-                    {
-                        kept = Math.Max(1, decimal.Floor(kept / classes.Count));
-                        character.Levels[i] = character.Levels[i] with { Gain = kept };
-                    }
-
-                    totalGain += kept;
-                    if (rules.ExperienceSplit)
-                    {
-                        character.ClassExperience[cls] = 0;
-                    }
-                }
-
-                if (rules.LevelTrack is Definition levelTrack)
-                {
-                    character.Tracks[levelTrack.Id] = new TrackValue { Max = totalGain, Current = null };
                 }
 
                 List<Grant> grants = CharacterRules.LevelGrants(rules, character, evaluator);
@@ -266,6 +240,44 @@ public static class CharacterMaker
         }
 
         return problems.Count == 0 ? character : null;
+    }
+
+    /// <summary>
+    /// Applies level-1 starting classes via <see cref="CharacterRules.TakeLevels"/>, preserving each
+    /// class definition's evaluated HP gain directly (rulesets such as <c>classic</c> already divide
+    /// by <c>self.classes</c> in their level HP expression) and initializing split class XP and the
+    /// level track maximum.
+    /// </summary>
+    internal static bool ApplyStartingLevels(
+        RuleSet rules,
+        Character character,
+        List<Definition> classes,
+        Evaluator evaluator)
+    {
+        character.Levels.Clear();
+        character.ActsAs = null;
+        List<(decimal Kept, decimal Bonus)>? taken = CharacterRules.TakeLevels(rules, character, classes, evaluator);
+        if (taken is null)
+        {
+            return false;
+        }
+
+        decimal totalGain = 0;
+        for (int i = 0; i < classes.Count; i++)
+        {
+            totalGain += taken[i].Kept;
+            if (rules.ExperienceSplit)
+            {
+                character.ClassExperience[classes[i]] = 0;
+            }
+        }
+
+        if (rules.LevelTrack is Definition levelTrack)
+        {
+            character.Tracks[levelTrack.Id] = new TrackValue { Max = totalGain, Current = null };
+        }
+
+        return true;
     }
 
     /// <summary>

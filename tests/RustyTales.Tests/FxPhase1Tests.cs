@@ -138,7 +138,7 @@ public sealed class FxPhase1Tests
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/campaign.json", """
             [
-              { "type": "campaign", "id": "tale", "name": "FX Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "campaign", "id": "tale", "name": "FX Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 0, "max": 1 } },
               { "type": "variable", "id": "lit", "value_type": "boolean", "initial": "true" }
             ]
             """);
@@ -234,7 +234,7 @@ public sealed class FxPhase1Tests
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/campaign.json", """
             [
-              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 0, "max": 1 } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
               { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "art:scorch" }] },
               { "type": "fx", "id": "sigil", "name": "Sigil", "decals": [{ "asset": "art:sigil" }] }
@@ -307,7 +307,7 @@ public sealed class FxPhase1Tests
         const string flames = """ "particles": [{ "sprite": "art:scorch", "rate": 10, "max_particles": 24, "lifetime": [0.4, 1.0] }], "lights": [{ "color": "#ffaa44", "range": 4 }] """;
         modules.Write("tale/campaign.json", $$"""
             [
-              { "type": "campaign", "id": "tale", "name": "Lamp Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "campaign", "id": "tale", "name": "Lamp Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 0, "max": 1 } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|  D  |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } },
                 "cells": [{ "at": [0, 0], "fx": [{ "fx": "lamp" }] }] },
               { "type": "fx", "id": "lamp", "name": "Lamp", {{flames}}, "decals": [{ "asset": "art:scorch" }] },
@@ -413,7 +413,7 @@ public sealed class FxPhase1Tests
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/campaign.json", """
             [
-              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "campaign", "id": "tale", "name": "Decal Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 0, "max": 1 } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
               { "type": "fx", "id": "scorch", "name": "Scorch", "decals": [{ "asset": "art:scorch" }] }
             ]
@@ -471,7 +471,7 @@ public sealed class FxPhase1Tests
         string taleDir = modules.Module("tale", "campaign", requires: $"{TempModules.Require("rules", "*")}, {TempModules.Require("art", "*")}");
         modules.Write("tale/campaign.json", """
             [
-              { "type": "campaign", "id": "tale", "name": "Clear Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "campaign", "id": "tale", "name": "Clear Tale", "start": { "area": "yard", "entry": "in" }, "party": { "min": 0, "max": 1 } },
               { "type": "area", "id": "yard", "name": "Yard", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } },
               { "type": "area", "id": "court", "name": "Court", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]

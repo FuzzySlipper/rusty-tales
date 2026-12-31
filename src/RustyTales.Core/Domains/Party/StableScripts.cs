@@ -193,8 +193,23 @@ internal static class StableScripts
         bool silent = json.OptionalBoolean("silent") == true;
 
         List<string> warnings = [];
-        List<StableEntry> entries = CharacterStableStore.Load(store, warnings);
-        string? targetId = !string.IsNullOrWhiteSpace(requestedId) ? requestedId.Trim() : character.StableId;
+        List<StableEntry> entries = CharacterStableStore.Load(store, warnings, out int nextSequence);
+        string? targetId;
+        if (!string.IsNullOrWhiteSpace(requestedId))
+        {
+            targetId = requestedId.Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(character.StableId)
+            && entries.Any(item => string.Equals(item.Id, character.StableId, StringComparison.OrdinalIgnoreCase)))
+        {
+            // Intentional in-place update of a surviving stable entry linked to this character.
+            targetId = character.StableId;
+        }
+        else
+        {
+            // New export, or the character's former stable entry was deleted: allocate a fresh monotonic ID.
+            targetId = null;
+        }
 
         if (character.Modules.Count == 0)
         {
@@ -204,6 +219,7 @@ internal static class StableScripts
         StableEntry created = CharacterRoster.CreateEntry(
             campaign.Rules,
             character,
+            ref nextSequence,
             existingId: targetId,
             originCampaign: campaign.Campaign.Campaign.Name,
             existing: entries);
@@ -221,7 +237,7 @@ internal static class StableScripts
             entries.Insert(0, created);
         }
 
-        CharacterStableStore.Save(store, entries);
+        CharacterStableStore.Save(store, entries, nextSequence);
         character.StableId = created.Id;
         context.Emit(new StableExportedFact(character.Id, created.Id, character.Name, Silent: silent));
     }
@@ -351,13 +367,13 @@ internal static class StableScripts
 
         string selector = json.GetProperty("stable_id").GetString()!;
         List<string> warnings = [];
-        List<StableEntry> entries = CharacterStableStore.Load(store, warnings);
+        List<StableEntry> entries = CharacterStableStore.Load(store, warnings, out int nextSequence);
         if (!CharacterRoster.TryDelete(entries, selector, out StableEntry? removed, out string? error))
         {
             throw new ScriptRefusedException($"remove_from_stable: {error}");
         }
 
-        CharacterStableStore.Save(store, entries);
+        CharacterStableStore.Save(store, entries, nextSequence);
         bool silent = json.OptionalBoolean("silent") == true;
         context.Emit(new StableRemovedFact(removed!.Id, removed.Name, Silent: silent));
     }

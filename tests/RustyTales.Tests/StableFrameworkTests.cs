@@ -299,29 +299,375 @@ public sealed class StableFrameworkTests
             Assert.Equal(Screen.Play, session.Screen);
             Assert.Equal(3, session.Runner!.State.Party.Count);
 
-            // Co-op seat assignment via claim-character: guest claims unclaimed member, refused on owned, host assigns via `to`.
+            // Co-op seat assignment via hosted console command `claim-character`:
+            // guest claims unclaimed member, conflict is refused, guest cannot assign via `to`, host assigns via `to`.
             PartyTable table = new();
             session.Table = table;
             table.Join(PartyTable.HostMember, "host-key", "Hana");
             table.Join(2, "ann-key", "Ann");
             table.Join(3, "bo-key", "Bo");
 
-            static ActionReply RunAs(GameSession s, IEngineContext e, uint seat, object cmd)
+            static ActionReply ConsoleAs(GameSession s, IEngineContext e, uint seat, string command)
             {
-                using JsonDocument d = JsonDocument.Parse(JsonSerializer.Serialize(cmd));
+                using JsonDocument d = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "console", command }));
                 return GameCommands.RunFor(s, e, seat, d.RootElement, ulong.MaxValue);
             }
 
-            Assert.True(RunAs(session, engine, 2, new { action = "claim-character", member = 1 }).Accepted);
+            ActionReply guestClaim = ConsoleAs(session, engine, 2, "claim-character Ann");
+            Assert.True(guestClaim.Accepted, guestClaim.Message);
             Assert.Equal(2u, table.OwnerOf(1));
 
-            ActionReply conflict = RunAs(session, engine, 3, new { action = "claim-character", member = 1 });
+            ActionReply conflict = ConsoleAs(session, engine, 3, "claim-character 2");
             Assert.False(conflict.Accepted);
             Assert.Contains("already belongs to Ann", conflict.Message, StringComparison.Ordinal);
 
-            // Host can assign a character to any seated player via `to`.
-            Assert.True(RunAs(session, engine, PartyTable.HostMember, new { action = "claim-character", member = 2, to = 3u }).Accepted);
+            ActionReply guestAssign = ConsoleAs(session, engine, 3, "claim-character 3 to Bo");
+            Assert.False(guestAssign.Accepted);
+            Assert.Contains("Only the host", guestAssign.Message, StringComparison.Ordinal);
+
+            // Host can assign a character to any seated player via `to` (both `to <seat>` and bare `<seat>` forms).
+            ActionReply hostAssign = ConsoleAs(session, engine, PartyTable.HostMember, "claim-character 3 to Bo");
+            Assert.True(hostAssign.Accepted, hostAssign.Message);
             Assert.Equal(3u, table.OwnerOf(2));
+
+            // Connected guest receives the host view, translates `claim-character` via console, and queues it to Outbox.
+            GameSession guest = new(new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
+            guest.Refresh();
+            using (JsonDocument hostView = JsonDocument.Parse(GameView.Of(session).ToJsonString()))
+            {
+                guest.ShowView(engine, hostView.RootElement);
+            }
+
+            Assert.True(guest.Guest);
+            using (JsonDocument guestConsole = JsonDocument.Parse("""{ "action": "console", "command": "claim-character 1" }"""))
+            {
+                GameCommands.Run(guest, engine, guestConsole.RootElement);
+            }
+
+            JsonElement queued = Assert.Single(guest.Outbox);
+            Assert.Equal("claim-character", queued.GetProperty("action").GetString());
+            Assert.Equal(0, queued.GetProperty("member").GetInt32());
         });
+    }
+
+    [Fact]
+    public void DirectLaunchEnforcesCampaignPartyMinimumAndAllowsMinZero()
+    {
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        string rulesPak = EngineContentTests.Pack(Path.Combine(repoModules, "classic"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(Rules.FixturesRoot, "test-art"), scratch);
+
+        string minOneDir = scratch.Manifest("need-party", """
+            {
+              "format": 1, "id": "need-party", "kind": "campaign", "version": "0.1.0",
+              "title": "Needs Party", "provenance": "Test fixture.",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }]
+            }
+            """);
+        scratch.Write("need-party/campaign.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              { "type": "campaign", "id": "need_party", "name": "Needs Party", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }
+            ]
+            """);
+
+        string minZeroDir = scratch.Manifest("empty-ok", """
+            {
+              "format": 1, "id": "empty-ok", "kind": "campaign", "version": "0.1.0",
+              "title": "Empty Ok", "provenance": "Test fixture.",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }]
+            }
+            """);
+        scratch.Write("empty-ok/campaign.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              { "type": "campaign", "id": "empty_ok", "name": "Empty Ok", "start": { "area": "hall", "entry": "in" }, "party": { "min": 0, "max": 4 } }
+            ]
+            """);
+
+        string minOnePak = Path.Combine(scratch.Root, "need-party.rpak");
+        string minZeroPak = Path.Combine(scratch.Root, "empty-ok.rpak");
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", minOneDir, "--modules", repoModules, "--modules", Rules.FixturesRoot, "--output", minOnePak).Code);
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "pack", minZeroDir, "--modules", repoModules, "--modules", Rules.FixturesRoot, "--output", minZeroPak).Code);
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "store") });
+        host.Call(engine =>
+        {
+            string[] paks = [rulesPak, artPak, minOnePak, minZeroPak];
+            GameSession session = new(new ModuleLibrary(_ => paks.Select(p => ProductContentBundle.OpenContainer(engine.Content, p)).ToList()));
+            session.Refresh();
+
+            // min=1 with no starting_party and no startup recruits is refused with a clear diagnostic (does not enter Play).
+            string needBundle = session.Campaigns.Single(c => c.Id == "need-party").Bundle;
+            Assert.False(session.Open(engine, needBundle, seed: 1));
+            Assert.Equal(Screen.Title, session.Screen);
+            Assert.Null(session.Runner);
+            Assert.Contains(session.Notes, n => n.Contains("requires at least 1 party member", StringComparison.Ordinal));
+
+            // min=0 with no starting_party enters Play cleanly with an empty party and round-trips through Save/Load.
+            string zeroBundle = session.Campaigns.Single(c => c.Id == "empty-ok").Bundle;
+            Assert.True(session.Open(engine, zeroBundle, seed: 1));
+            Assert.Equal(Screen.Play, session.Screen);
+            Assert.Empty(session.Runner!.State.Party);
+
+            using (JsonDocument save = JsonDocument.Parse("""{ "action": "save", "slot": "empty-slot" }"""))
+            {
+                GameCommands.Run(session, engine, save.RootElement);
+            }
+
+            session.Quit();
+            Assert.Equal(Screen.Title, session.Screen);
+            using (JsonDocument load = JsonDocument.Parse("""{ "action": "load", "slot": "empty-slot" }"""))
+            {
+                GameCommands.Run(session, engine, load.RootElement);
+            }
+
+            Assert.Equal(Screen.Play, session.Screen);
+            Assert.Empty(session.Notes);
+            Assert.Empty(session.Runner!.State.Party);
+        });
+    }
+
+    [Fact]
+    public void MulticlassCreationPreservesClassEvaluatedHpWithoutDoubleDivision()
+    {
+        using TempModules scratch = new();
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        ModuleSet classicSet = ModuleLoader.Load(Path.Combine(repoModules, "classic"), [repoModules], domains: TalesDomains.Default);
+        Assert.True(classicSet.IsValid);
+        RuleSet classicRules = classicSet.Rules!;
+
+        // Fixed dice stream: 1d10 rolls 8 (floor(8/2) = 4), 1d4 rolls 4 (floor(4/2) = 2), followed by starting gold rolls.
+        FixedRollRandom fixedRng = new([8, 4, 3, 3, 3, 2, 2]);
+        DiceRoller fixedDice = new(fixedRng, 1, "mc.fixed");
+        List<ModuleDiagnostic> problems = [];
+        Character? fresh = CharacterMaker.Build(
+            classicRules,
+            Character.StampsOf(classicSet),
+            new CharacterBuildSpec(
+                "Lyra",
+                Race: "classic:elf",
+                Classes: ["classic:fighter", "classic:magic_user"],
+                Attributes: new Dictionary<string, decimal>
+                {
+                    ["str"] = 14,
+                    ["dex"] = 14,
+                    ["con"] = 12,
+                    ["int"] = 16,
+                    ["wis"] = 10,
+                    ["cha"] = 12,
+                }),
+            fixedDice,
+            problems);
+
+        Assert.True(fresh is not null, string.Join("; ", problems));
+        Assert.Equal(2, fresh!.Levels.Count);
+        Assert.Equal(4m, fresh.Levels[0].Gain);
+        Assert.Equal(2m, fresh.Levels[1].Gain);
+        Assert.Equal(6m, fresh.Tracks["hit_points"].Max);
+        Assert.Equal(6m, fresh.Tracks["hit_points"].Current);
+
+        // Template-based create_character with `classes` override uses the same shared ApplyStartingLevels path (no second division).
+        string campDir = scratch.Manifest("mc-camp", """
+            {
+              "format": 1, "id": "mc-camp", "kind": "campaign", "version": "0.1.0",
+              "title": "MC Camp", "provenance": "Test fixture.",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
+              "scripts": { "files": ["scripts/mc.ts"] }
+            }
+            """);
+        scratch.Write("mc-camp/campaign.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              {
+                "type": "character", "id": "base_elf", "name": "Base Elf", "race": "classic:elf",
+                "vitals": { "tracks": { "hit_points": { "current": 4, "max": 4 } } },
+                "stats": { "str": 14, "dex": 14, "con": 12, "int": 16, "wis": 10, "cha": 12 },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 4 }] }
+              },
+              { "type": "campaign", "id": "mc", "name": "MC Camp", "start": { "area": "hall", "entry": "in" }, "party": { "max": 4 } }
+            ]
+            """);
+        scratch.Write("mc-camp/scripts/mc.ts", """
+            command("make-from-template", () => {
+                op({
+                    op: "create_character",
+                    definition: "mc-camp:base_elf",
+                    key: "lyra",
+                    name: "Lyra",
+                    classes: ["classic:fighter", "classic:magic_user"],
+                    join_party: true
+                });
+            });
+            """);
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot).Code);
+
+        ModuleSet campSet = ModuleLoader.Load(campDir, [repoModules, Rules.FixturesRoot, scratch.Root], domains: TalesDomains.Default);
+        Assert.True(campSet.IsValid);
+        Definition campDef = campSet.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        // Pick a seed whose Fighter 1d10 roll is >= 8 so single division yields >= 4 (double division would wrongly yield 2).
+        ulong chosenSeed = 1;
+        decimal expectedFighterGain = 0;
+        decimal expectedMageGain = 0;
+        for (ulong candidate = 1; candidate < 200; candidate++)
+        {
+            DiceRoller probe = new(DeterministicRandom.Shared, candidate, "character.made:mc-camp.base_elf.lyra");
+            long fRoll = probe.Roll(1, 10);
+            long mRoll = probe.Roll(1, 4);
+            if (fRoll >= 8 && mRoll >= 4)
+            {
+                chosenSeed = candidate;
+                expectedFighterGain = Math.Max(1m, decimal.Floor(fRoll / 2m));
+                expectedMageGain = Math.Max(1m, decimal.Floor(mRoll / 2m));
+                break;
+            }
+        }
+
+        Assert.True(expectedFighterGain >= 4m && expectedMageGain >= 2m);
+        CampaignRunner runner = new(campSet.Rules!, CampaignRunner.NewState(campSet.Rules!, campDef, [], seed: chosenSeed));
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("make-from-template", DeterministicRandom.Shared);
+        Character fromTemplate = Assert.Single(runner.State.Party);
+
+        Assert.Equal("mc-camp.base_elf.lyra", fromTemplate.Id);
+        Assert.Equal(expectedFighterGain, fromTemplate.Levels[0].Gain);
+        Assert.Equal(expectedMageGain, fromTemplate.Levels[1].Gain);
+        Assert.Equal(expectedFighterGain + expectedMageGain, fromTemplate.Tracks["hit_points"].Max);
+        Assert.Equal(expectedFighterGain + expectedMageGain, fromTemplate.Tracks["hit_points"].Current);
+    }
+
+    [Fact]
+    public void StableReExportAfterDeletionAndNewCharacterNeverOverwritesSecondCharacter()
+    {
+        using TempModules scratch = new();
+        string stableDir = Path.Combine(scratch.Root, "stable");
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+
+        string campDir = scratch.Manifest("reexport-camp", """
+            {
+              "format": 1, "id": "reexport-camp", "kind": "campaign", "version": "0.1.0",
+              "title": "Reexport Camp", "provenance": "Test fixture.",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "test-art", "version": "^0.1.0" }],
+              "scripts": { "files": ["scripts/reexport.ts"] }
+            }
+            """);
+        scratch.Write("reexport-camp/campaign.json", """
+            [
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "north" } } },
+              { "type": "campaign", "id": "main", "name": "Reexport Camp", "start": { "area": "hall", "entry": "in" }, "party": { "max": 4 } }
+            ]
+            """);
+        scratch.Write("reexport-camp/scripts/reexport.ts", """
+            command("make-aria", (words) => {
+                const str = Number(words[1] ?? "16");
+                op({
+                    op: "create_character",
+                    name: "Aria",
+                    race: "classic:human",
+                    class: "classic:fighter",
+                    attributes: { str, dex: 12, con: 14, int: 10, wis: 10, cha: 10 },
+                    join_party: true
+                });
+            });
+            command("export-first", () => {
+                const h = party().members[0]!;
+                op({ op: "export_to_stable", character: h.id });
+            });
+            command("delete-stable", (words) => {
+                op({ op: "remove_from_stable", stable_id: words[1] ?? "" });
+            });
+            """);
+        Assert.Equal(0, CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", repoModules, "--modules", Rules.FixturesRoot).Code);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [repoModules, Rules.FixturesRoot, scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid);
+        RuleSet rules = set.Rules!;
+        Definition campDef = rules.OfType(DefinitionTypes.Campaign).Single();
+
+        using FileStateStore store = new(stableDir, CharacterStableStore.Scope);
+
+        // 1. Campaign 1 creates & exports Aria #1 (str=17) -> aria-1, then saves.
+        CampaignRunner run1 = new(rules, CampaignRunner.NewState(rules, campDef, [], seed: 1)) { StableStore = store };
+        run1.Begin(DeterministicRandom.Shared);
+        run1.Execute("make-aria 17", DeterministicRandom.Shared);
+        run1.Execute("export-first", DeterministicRandom.Shared);
+        string firstId = run1.State.Party[0].StableId!;
+        Assert.Equal("aria-1", firstId);
+        string savedRun1 = SaveFile.ToJson(run1.State, set);
+
+        // 2. Delete aria-1 from the stable.
+        run1.Execute($"delete-stable {firstId}", DeterministicRandom.Shared);
+        List<string> warnings = [];
+        Assert.Empty(CharacterStableStore.Load(store, warnings));
+
+        // 3. Campaign 2 creates & exports a DIFFERENT Aria #2 (str=11) -> gets a fresh non-reused ID (aria-2).
+        CampaignRunner run2 = new(rules, CampaignRunner.NewState(rules, campDef, [], seed: 2)) { StableStore = store };
+        run2.Begin(DeterministicRandom.Shared);
+        run2.Execute("make-aria 11", DeterministicRandom.Shared);
+        run2.Execute("export-first", DeterministicRandom.Shared);
+        string secondId = run2.State.Party[0].StableId!;
+        Assert.NotEqual(firstId, secondId);
+        Assert.Equal("aria-2", secondId);
+
+        // 4. Reload Campaign 1 (whose saved Aria #1 still holds StableId="aria-1") and re-export without an explicit ID.
+        List<ModuleDiagnostic> loadProblems = [];
+        CampaignState restored1 = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(savedRun1), "run1.json", set, loadProblems)!;
+        Assert.Empty(loadProblems);
+        Assert.Equal(firstId, restored1.Party[0].StableId);
+
+        CampaignRunner resumed1 = new(rules, restored1) { StableStore = store };
+        resumed1.Execute("export-first", DeterministicRandom.Shared);
+
+        // Both Aria #2 (str=11) and Aria #1 (str=17) MUST survive as distinct stable entries!
+        List<StableEntry> entriesAfter = CharacterStableStore.Load(store, warnings);
+        Assert.Equal(2, entriesAfter.Count);
+        StableEntry secondEntry = entriesAfter.Single(e => e.Id == secondId);
+        StableEntry firstReexported = entriesAfter.Single(e => e.Id == restored1.Party[0].StableId);
+        Assert.NotEqual(secondEntry.Id, firstReexported.Id);
+        Assert.Equal(11m, secondEntry.Data["attributes"]!["str"]!.GetValue<decimal>());
+        Assert.Equal(17m, firstReexported.Data["attributes"]!["str"]!.GetValue<decimal>());
+
+        // 5. Intentional in-place update on the surviving linked entry still updates without duplicating.
+        restored1.Party[0].Attributes["str"] = 18m;
+        resumed1.Execute("export-first", DeterministicRandom.Shared);
+        List<StableEntry> entriesUpdated = CharacterStableStore.Load(store, warnings);
+        Assert.Equal(2, entriesUpdated.Count);
+        Assert.Equal(18m, entriesUpdated.Single(e => e.Id == firstReexported.Id).Data["attributes"]!["str"]!.GetValue<decimal>());
+        Assert.Equal(11m, entriesUpdated.Single(e => e.Id == secondId).Data["attributes"]!["str"]!.GetValue<decimal>());
+    }
+
+    private sealed class FixedRollRandom(IReadOnlyList<int> rolls) : ITalesRandom
+    {
+        private int _index;
+
+        public ITalesRandomStream CreateScoped(ulong seed, string scope) => new Stream(this);
+
+        public uint DrawKeyed(ulong seed, string scope, string key, uint exclusiveMaximum) => NextZeroBased(exclusiveMaximum);
+
+        private uint NextZeroBased(uint exclusiveMaximum)
+        {
+            if (exclusiveMaximum == 0)
+            {
+                return 0;
+            }
+
+            if (_index < rolls.Count)
+            {
+                int oneBased = Math.Clamp(rolls[_index++], 1, (int)exclusiveMaximum);
+                return (uint)(oneBased - 1);
+            }
+
+            return 0;
+        }
+
+        private sealed class Stream(FixedRollRandom owner) : ITalesRandomStream
+        {
+            public uint NextBounded(uint exclusiveMaximum) => owner.NextZeroBased(exclusiveMaximum);
+
+            public void Dispose()
+            {
+            }
+        }
     }
 }

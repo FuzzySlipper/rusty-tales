@@ -127,6 +127,8 @@ internal static class ConsoleCommands
                 return TryHelpers(session, words, out payload, out localNotice);
             case "pass-lead":
                 return TryPassLead(session, words, out payload, out localNotice);
+            case "claim-character":
+                return TryClaimCharacter(session, words, out payload, out localNotice);
             case "quit" when words.Length == 1:
                 payload = new JsonObject { ["action"] = "quit" };
                 return true;
@@ -452,6 +454,67 @@ internal static class ConsoleCommands
             ["action"] = "pass-lead",
             ["to"] = target.Member,
         };
+        return true;
+    }
+
+    private static bool TryClaimCharacter(GameSession session, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        if (session.Table is not PartyTable table)
+        {
+            error = "claim-character is only used in a hosted multiplayer game.";
+            return false;
+        }
+
+        if (session.Runner is not CampaignRunner runner || runner.State.Party.Count == 0)
+        {
+            error = "There are no party members to claim.";
+            return false;
+        }
+
+        string? seatToken = words.Length switch
+        {
+            2 => null,
+            3 => words[2],
+            4 when words[2].Equals("to", StringComparison.OrdinalIgnoreCase) => words[3],
+            _ => "?",
+        };
+        if (seatToken == "?")
+        {
+            error = "Usage: claim-character <member> [to <seat-number|player-name>]";
+            return false;
+        }
+
+        if (!CampaignRunner.TryResolveMemberToken(runner.State.Party, words[1], out int oneBased)
+            || oneBased < 1
+            || oneBased > runner.State.Party.Count)
+        {
+            error = $"'{words[1]}' is not a party member (use 1..{runner.State.Party.Count}, party1, or character name).";
+            return false;
+        }
+
+        JsonObject result = new()
+        {
+            ["action"] = "claim-character",
+            ["member"] = oneBased - 1,
+        };
+        if (seatToken is not null)
+        {
+            Seat? target = uint.TryParse(seatToken, NumberStyles.None, CultureInfo.InvariantCulture, out uint seatNumber)
+                ? table.SeatOf(seatNumber)
+                : table.Seats.FirstOrDefault(seat => string.Equals(seat.Name, seatToken, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+            {
+                string seats = string.Join(", ", table.Seats.Where(seat => seat.Connected).Select(seat => $"{seat.Member}={seat.Name}"));
+                error = $"No seated player matches '{seatToken}'. Connected seats: {seats}";
+                return false;
+            }
+
+            result["to"] = target.Member;
+        }
+
+        payload = result;
         return true;
     }
 
@@ -1647,6 +1710,7 @@ internal static class ConsoleCommands
 
             if (session.Table is not null)
             {
+                parts.Add("claim-character <member> [to <seat>]");
                 parts.Add("pass-lead <seat>");
             }
 
@@ -1686,7 +1750,7 @@ internal static class ConsoleCommands
     private static string HelpAllFor(GameSession session, CampaignRunner runner)
     {
         List<string> lines = [$"All commands: {CampaignRunner.CommandListFor(runner.Rules.Domains)}."];
-        lines.Add("Console commands: inv [member|close], combatmode <auto|manual> [member], spells/memorise, pass-lead <seat>, helpers [status|enable|disable], save [slot], load [slot], say <msg>, quit.");
+        lines.Add("Console commands: inv [member|close], combatmode <auto|manual> [member], spells/memorise, claim-character <member> [to <seat>], pass-lead <seat>, helpers [status|enable|disable], save [slot], load [slot], say <msg>, quit.");
         IReadOnlyList<string> scriptSummaries = CampaignRunner.FormatScriptCommands(runner.Rules.Scripts);
         if (scriptSummaries.Count > 0)
         {
@@ -1707,6 +1771,7 @@ internal static class ConsoleCommands
     {
         text = verb switch
         {
+            "claim-character" => "Usage: claim-character <member> [to <seat-number|player-name>]\nClaims a party member for your seat in a hosted multiplayer game, or (for the host) assigns one to another connected seat.",
             "pass-lead" => "Usage: pass-lead <seat-number|player-name>\nPasses the party lead to another connected player seat in a hosted multiplayer game.",
             "save" => "Usage: save [slot]\nSaves the current campaign into a named save slot (default slot when omitted).",
             "load" => "Usage: load [slot]\nLoads a campaign from a named save slot (default slot when omitted).",

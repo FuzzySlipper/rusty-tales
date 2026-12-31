@@ -22,7 +22,7 @@ internal static class CharacterStable
         try
         {
             using EngineStateStore store = new(engine, Scope);
-            CharacterStableStore.Save(store, session.Stable);
+            CharacterStableStore.Save(store, session.Stable, session.StableNextSequence);
         }
         catch (EngineCallException)
         {
@@ -39,6 +39,7 @@ internal static class CharacterStable
     {
         List<string> warnings = [];
         List<StableEntry> entries;
+        int nextSequence;
         try
         {
             using EngineStateStore store = new(engine, Scope);
@@ -47,7 +48,7 @@ internal static class CharacterStable
                 return;
             }
 
-            entries = CharacterStableStore.Load(store, warnings);
+            entries = CharacterStableStore.Load(store, warnings, out nextSequence);
         }
         catch (EngineCallException)
         {
@@ -61,6 +62,7 @@ internal static class CharacterStable
 
         session.Stable.Clear();
         session.Stable.AddRange(entries);
+        session.StableNextSequence = Math.Max(session.StableNextSequence, nextSequence);
         session.Notes.AddRange(warnings);
     }
 }

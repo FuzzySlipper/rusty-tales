@@ -192,11 +192,14 @@ internal sealed class GameSession(ModuleLibrary library)
         CharacterStable.Save(engine, this);
     }
 
+    /// <summary>Monotonic sequence high-water mark for automatically allocated stable entry IDs.</summary>
+    internal int StableNextSequence { get; set; } = 1;
+
     private sealed class SessionStableStore(GameSession session) : RustyTales.Kernel.Persistence.IStateStore
     {
         public byte[]? Load(string key) =>
             string.Equals(key, CharacterStableStore.Key, StringComparison.Ordinal)
-                ? CharacterRoster.Write(session.Stable)
+                ? CharacterRoster.Write(session.Stable, session.StableNextSequence)
                 : null;
 
         public void Save(string key, byte[] payload)
@@ -207,9 +210,10 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             List<string> warnings = [];
-            List<StableEntry> entries = CharacterRoster.Read(payload, warnings);
+            List<StableEntry> entries = CharacterRoster.Read(payload, warnings, out int nextSequence);
             session.Stable.Clear();
             session.Stable.AddRange(entries);
+            session.StableNextSequence = Math.Max(session.StableNextSequence, nextSequence);
             session._stableDirty = true;
         }
 
@@ -1702,7 +1706,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return true;
         }
 
-        StartCampaign(engine);
+        StartCampaign(engine, fallbackScreen: Screen.Title);
         return Screen is Screen.Play or Screen.Combat;
     }
 
@@ -1735,7 +1739,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Seed = customSeed;
         }
 
-        StartCampaign(engine);
+        StartCampaign(engine, fallbackScreen: Screen.CampaignTitle);
     }
 
     /// <summary>Returns to the active campaign's <see cref="Screen.CampaignTitle"/> when declared, else quits to <see cref="Screen.Title"/>.</summary>
@@ -1834,7 +1838,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    private void StartCampaign(IEngineContext engine)
+    private void StartCampaign(IEngineContext engine, Screen fallbackScreen = Screen.Title)
     {
         Notes.Clear();
         if (WorkspaceProblems.Count > 0)
@@ -1892,12 +1896,33 @@ internal sealed class GameSession(ModuleLibrary library)
                 Record(null, newGameFacts);
             }
 
+            if (PartyDomain.IsIn(rules.Domains))
+            {
+                (int minParty, int maxParty) = PartyDomain.SizeOf(campaign);
+                bool inTavern = Runner.State.Domains.Find(TavernDomain.Section)?.Open is not null;
+                int partyCount = Runner.State.Party.Count;
+                if ((!inTavern && partyCount < minParty) || partyCount > maxParty)
+                {
+                    Runner.DisposeSpatial();
+                    Runner = null;
+                    Log.Clear();
+                    Screen = fallbackScreen;
+                    Notes.Add(partyCount < minParty
+                        ? $"{campaign.Name} requires at least {minParty} party member(s) to start (found {partyCount}). Declare starting_party on the campaign, recruit members on startup, or set party.min to 0."
+                        : $"{campaign.Name} allows at most {maxParty} party member(s) (found {partyCount}).");
+                    return;
+                }
+            }
+
             SyncCombat(engine);
             FlushStable(engine);
             Recorder.StartSession(this, initialPartyJson);
         }
         catch (RuleFailure failure)
         {
+            Runner?.DisposeSpatial();
+            Runner = null;
+            Screen = fallbackScreen;
             Notes.Add(Describe(failure.Diagnostic));
         }
     }

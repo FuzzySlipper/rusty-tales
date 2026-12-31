@@ -51,24 +51,38 @@ public static class CharacterRoster
     /// <summary>Builds a stable entry for <paramref name="character"/> bound to <paramref name="set"/>'s baseline ruleset.</summary>
     public static StableEntry CreateEntry(ModuleSet set, Character character, string? existingId = null, string? originCampaign = null, IReadOnlyList<StableEntry>? existing = null)
     {
+        int nextSequence = NextSequenceFloor(existing ?? [], 1);
+        return CreateEntry(set, character, ref nextSequence, existingId, originCampaign, existing);
+    }
+
+    /// <summary>Builds a stable entry for <paramref name="character"/> bound to <paramref name="set"/>'s baseline ruleset, advancing <paramref name="nextSequence"/> when allocating a new ID.</summary>
+    public static StableEntry CreateEntry(ModuleSet set, Character character, ref int nextSequence, string? existingId = null, string? originCampaign = null, IReadOnlyList<StableEntry>? existing = null)
+    {
         LoadedModule ruleset = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset)
             ?? throw new InvalidOperationException("Cannot store a character in the stable without a loaded ruleset module.");
 
-        return CreateEntryCore(ruleset, character, existingId, originCampaign, existing);
+        return CreateEntryCore(ruleset, character, ref nextSequence, existingId, originCampaign, existing);
     }
 
     /// <summary>Builds a stable entry for <paramref name="character"/> bound to <paramref name="rules"/>'s baseline ruleset.</summary>
     public static StableEntry CreateEntry(RuleSet rules, Character character, string? existingId = null, string? originCampaign = null, IReadOnlyList<StableEntry>? existing = null)
     {
+        int nextSequence = NextSequenceFloor(existing ?? [], 1);
+        return CreateEntry(rules, character, ref nextSequence, existingId, originCampaign, existing);
+    }
+
+    /// <summary>Builds a stable entry for <paramref name="character"/> bound to <paramref name="rules"/>'s baseline ruleset, advancing <paramref name="nextSequence"/> when allocating a new ID.</summary>
+    public static StableEntry CreateEntry(RuleSet rules, Character character, ref int nextSequence, string? existingId = null, string? originCampaign = null, IReadOnlyList<StableEntry>? existing = null)
+    {
         LoadedModule ruleset = rules.ModuleRules.Modules.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset)
             ?? throw new InvalidOperationException("Cannot store a character in the stable without a loaded ruleset module.");
 
-        return CreateEntryCore(ruleset, character, existingId, originCampaign, existing);
+        return CreateEntryCore(ruleset, character, ref nextSequence, existingId, originCampaign, existing);
     }
 
-    private static StableEntry CreateEntryCore(LoadedModule ruleset, Character character, string? existingId, string? originCampaign, IReadOnlyList<StableEntry>? existing)
+    private static StableEntry CreateEntryCore(LoadedModule ruleset, Character character, ref int nextSequence, string? existingId, string? originCampaign, IReadOnlyList<StableEntry>? existing)
     {
-        string id = string.IsNullOrWhiteSpace(existingId) ? NewId(character.Name, existing ?? []) : existingId;
+        string id = string.IsNullOrWhiteSpace(existingId) ? NewId(character.Name, existing ?? [], ref nextSequence) : existingId;
         JsonObject data = JsonNode.Parse(CharacterFile.ToJson(character))!.AsObject();
         string classText = character.ClassLevels().Count > 1
             ? character.ClassText
@@ -104,7 +118,7 @@ public static class CharacterRoster
         return VersionRange.TryParse($"^{targetRuleset.Version}", out VersionRange? backward) && backward!.Contains(entry.RulesetVersion);
     }
 
-    public static byte[] Write(IReadOnlyList<StableEntry> entries)
+    public static byte[] Write(IReadOnlyList<StableEntry> entries, int nextSequence = 1)
     {
         JsonArray list = new(entries.Select(entry =>
         {
@@ -133,15 +147,21 @@ public static class CharacterRoster
         JsonObject root = new()
         {
             ["format"] = CurrentFormat,
+            ["nextSequence"] = NextSequenceFloor(entries, nextSequence),
             ["characters"] = list,
         };
         return Encoding.UTF8.GetBytes(root.ToJsonString(WriteOptions));
     }
 
     /// <summary>Reads a stable payload fail-open: malformed individual entries become warnings rather than wiping the roster.</summary>
-    public static List<StableEntry> Read(ReadOnlySpan<byte> utf8, List<string> warnings)
+    public static List<StableEntry> Read(ReadOnlySpan<byte> utf8, List<string> warnings) =>
+        Read(utf8, warnings, out _);
+
+    /// <summary>Reads a stable payload fail-open along with its persisted monotonic ID sequence counter.</summary>
+    public static List<StableEntry> Read(ReadOnlySpan<byte> utf8, List<string> warnings, out int nextSequence)
     {
         List<StableEntry> entries = [];
+        nextSequence = 1;
         if (utf8.IsEmpty)
         {
             return entries;
@@ -155,6 +175,10 @@ public static class CharacterRoster
                 warnings.Add("Character stable payload is missing its characters list.");
                 return entries;
             }
+
+            int persistedSeq = root["nextSequence"]?.GetValueKind() == JsonValueKind.Number
+                ? root["nextSequence"]!.GetValue<int>()
+                : 1;
 
             foreach (JsonNode? item in characters)
             {
@@ -182,6 +206,8 @@ public static class CharacterRoster
                 bool active = obj["active"]?.GetValueKind() == JsonValueKind.True;
                 entries.Add(new StableEntry(id, rulesetId, version, rulesetTitle, name, race, classText, level, portraitId, originCampaign, updated, data.DeepClone().AsObject(), active));
             }
+
+            nextSequence = NextSequenceFloor(entries, persistedSeq);
         }
         catch (JsonException exception)
         {
@@ -392,7 +418,25 @@ public static class CharacterRoster
         return (party, reserves);
     }
 
-    private static string NewId(string name, IReadOnlyList<StableEntry> existing)
+    internal static int NextSequenceFloor(IReadOnlyList<StableEntry> entries, int current)
+    {
+        int floor = Math.Max(1, current);
+        foreach (StableEntry entry in entries)
+        {
+            int dash = entry.Id.LastIndexOf('-');
+            if (dash >= 0
+                && dash + 1 < entry.Id.Length
+                && int.TryParse(entry.Id.AsSpan(dash + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int suffix)
+                && suffix >= floor)
+            {
+                floor = suffix + 1;
+            }
+        }
+
+        return floor;
+    }
+
+    private static string NewId(string name, IReadOnlyList<StableEntry> existing, ref int nextSequence)
     {
         string slug = new string(name.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : '-').ToArray()).Trim('-');
         if (string.IsNullOrEmpty(slug))
@@ -401,12 +445,13 @@ public static class CharacterRoster
         }
 
         HashSet<string> used = existing.Select(entry => entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        int suffix = 1;
+        int suffix = NextSequenceFloor(existing, nextSequence);
         while (used.Contains($"{slug}-{suffix}"))
         {
             suffix++;
         }
 
+        nextSequence = suffix + 1;
         return $"{slug}-{suffix}";
     }
 }
