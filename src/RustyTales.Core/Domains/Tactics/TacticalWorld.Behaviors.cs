@@ -57,7 +57,11 @@ internal sealed partial class TacticalWorld
 
             if (BehaviorOf(body) is not TacticalBehavior behavior)
             {
-                if (IsContinuous && PlacementOf(body).CompanionId is not null)
+                if (IsContinuous && body.ScriptGoal is not null)
+                {
+                    ThinkScriptGoalOnly(body);
+                }
+                else if (IsContinuous && PlacementOf(body).CompanionId is not null)
                 {
                     ThinkDefaultCompanion(body);
                 }
@@ -117,7 +121,9 @@ internal sealed partial class TacticalWorld
         foreach (TacticalBody body in _bodies.Values)
         {
             int? every = BehaviorOf(body)?.ThinkMs
-                ?? (PlacementOf(body).CompanionId is not null ? CompanionThinkMs : body.IsPerson ? RoundThinkMs : null);
+                ?? (body.ScriptGoal is not null || PlacementOf(body).CompanionId is not null
+                    ? CompanionThinkMs
+                    : body.IsPerson ? RoundThinkMs : null);
             if (every is not int ms)
             {
                 continue;
@@ -144,7 +150,11 @@ internal sealed partial class TacticalWorld
 
         if (BehaviorOf(body) is not TacticalBehavior behavior)
         {
-            if (IsContinuous && PlacementOf(body).CompanionId is not null)
+            if (IsContinuous && body.ScriptGoal is not null)
+            {
+                ThinkScriptGoalOnly(body);
+            }
+            else if (IsContinuous && PlacementOf(body).CompanionId is not null)
             {
                 ThinkDefaultCompanion(body);
             }
@@ -541,6 +551,13 @@ internal sealed partial class TacticalWorld
         }
 
         _context.Emit(new BehaviorStateFact(Area.QualifiedId, bodyId, name, behaviorId, from, to, target, targetName, NowMs));
+        SpatialVec3 bodyPos = Body(bodyId) is TacticalBody movedBody
+            ? WorldPosOf(movedBody)
+            : new SpatialVec3(0, 0, 0);
+        _context.Rules.Domains.Raise(
+            TacticsHooks.BehaviorStateChanged,
+            _context,
+            new BehaviorStateChangedRaised(Area.QualifiedId, bodyId, behaviorId, from, to, target, bodyPos.X, bodyPos.Y, bodyPos.Z, NowMs));
     }
 
     /// <summary>What <paramref name="body"/> knows as it thinks: the values its guards and scores read as behavior.&lt;name&gt;.</summary>

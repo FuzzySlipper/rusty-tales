@@ -447,7 +447,7 @@ internal static class InteractCommand
             using EngineTestHost host = EngineTestHost.Create();
             return host.Call(engine =>
             {
-                runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+                runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial, engine.Crowd);
                 if (string.IsNullOrWhiteSpace(loadPath))
                 {
                     // Ensure continuous pose & initial area conditions are active without mutating any save file.

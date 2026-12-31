@@ -206,6 +206,39 @@ public sealed class TacticalBody(string id)
     /// <summary>Transient stop/resume hysteresis flag so settled follow_party companions stay rock-steady (#11878).</summary>
     internal bool FollowSettled { get; set; }
 
+    /// <summary>Optional script-assigned continuous movement goal (<c>set_body_goal</c>), persisted across save/load.</summary>
+    public ScriptBodyGoal? ScriptGoal { get; set; }
+
+    /// <summary>Marks that external code moved/teleported/carried this body and the Engine crowd needs <c>Place</c> before stepping (not saved).</summary>
+    internal bool CrowdNeedsPlace { get; set; }
+
+    /// <summary>Guards against firing duplicate <c>tactics.body_goal_arrived</c> events for the same goal (not saved).</summary>
+    internal bool CrowdArrivedEmitted { get; set; }
+
+    /// <summary>Last locomotion state reported by Engine crowd readback (not saved).</summary>
+    public SpatialCrowdState? LastCrowdState { get; internal set; }
+
+    /// <summary>Seconds others have held/blocked this body in Engine crowd readback (not saved).</summary>
+    public float LastCrowdHeldSeconds { get; internal set; }
+
+    /// <summary>Remaining path distance in metres reported by Engine crowd readback (not saved).</summary>
+    public float LastCrowdDistanceLeft { get; internal set; }
+
+    /// <summary>Shoulder-turn squeeze factor (0..1) in narrow presses reported by Engine crowd readback (not saved).</summary>
+    public float LastCrowdSideways { get; internal set; }
+
+    /// <summary>Whether this body's active goal avoids fluid/hazard continuous surfaces (not saved).</summary>
+    internal bool LastAvoidHazards { get; set; }
+
+    /// <summary>Pending crowd movement goal computed during Think/Sync for the next crowd step (not saved).</summary>
+    internal SpatialCrowdGoal? DesiredCrowdGoal { get; set; }
+
+    /// <summary>Effective speed multiplier for this body's current crowd goal (not saved).</summary>
+    internal double DesiredSpeedScale { get; set; } = 1.0;
+
+    /// <summary>Optional hostile target body ID this body should keep facing while moving/shooting in the crowd (not saved).</summary>
+    internal string? CrowdFaceTargetId { get; set; }
+
     /// <summary>Sets continuous 3D world coordinates and keeps integer cell/facing synced.</summary>
     public void SetWorldPose(double x, double y, double z, double yaw)
     {
@@ -216,6 +249,7 @@ public sealed class TacticalBody(string id)
         X = (int)Math.Floor(x);
         Y = (int)Math.Floor(y);
         Facing = ContinuousAreaConfig.NearestFacing(Yaw.Value);
+        CrowdNeedsPlace = true;
     }
 
     /// <summary>The slots of its cell the body takes, from the area's slot layout.</summary>

@@ -186,6 +186,54 @@ public static class TacticsHooks
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
+    /// <summary>Raised when a behaving tactical body transitions from one behavior state to another.</summary>
+    public static EventPoint<BehaviorStateChangedRaised> BehaviorStateChanged { get; } = new(
+        "tactics.behavior_state_changed",
+        "A tactical body running a tactical_behavior transitioned from one state to another.",
+        [
+            new("area", ExprType.Text, "The tactical area.", "area"),
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("behavior", ExprType.Text, "The tactical_behavior definition (module:id)."),
+            new("from", ExprType.Text, "The previous state name."),
+            new("to", ExprType.Text, "The new state name."),
+            new("target", ExprType.Text, "The target body ID the body is focused on, or null.", Nullable: true),
+            ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } of the body (cell center in grid areas)."),
+            new("now_ms", ExprType.Number, "Game clock time in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("behavior", ScriptArg.Of(raised.Behavior)),
+            ("from", ScriptArg.Of(raised.From)),
+            ("to", ScriptArg.Of(raised.To)),
+            ("target", raised.Target is string target ? ScriptArg.Of(target) : ScriptArg.Null),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    /// <summary>Raised when a tactical body reaches its scripted continuous movement goal (go, go_and_face, nearest, or flee).</summary>
+    public static EventPoint<BodyGoalArrivedRaised> BodyGoalArrived { get; } = new(
+        "tactics.body_goal_arrived",
+        "A tactical body carrying an explicit set_body_goal reached its destination (or fled to safe distance).",
+        [
+            new("area", ExprType.Text, "The tactical area.", "area"),
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("goal", ExprType.Text, "The goal kind that arrived (go, go_and_face, nearest, or flee)."),
+            new("point_set", ExprType.Text, "Named navigation point set ID for nearest goals, or null.", Nullable: true),
+            ScriptField.RecordOf("pos", Point3D, "3D world position { x, y, z } where the body arrived."),
+            new("now_ms", ExprType.Number, "Game clock time in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("goal", ScriptArg.Of(raised.Goal)),
+            ("point_set", raised.PointSet is string ps ? ScriptArg.Of(ps) : ScriptArg.Null),
+            ("pos", Point3DArg(raised.X, raised.Y, raised.Z)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Whether a body may start a step, dodge or turn now (movement lock while re-forming, charging or immobilized).</summary>
     /// <remarks>Read-only: asked whenever a body tries to start a step, dodge or turn.</remarks>
     public static HookPoint<MayMoveQuery, MayMoveAnswer> MayMove { get; } = new(
@@ -463,4 +511,28 @@ public sealed record WorldHitRaised(
     int CellX,
     int CellY,
     string Reason,
+    long NowMs);
+
+/// <summary>Body <paramref name="Body"/> transitioned its <c>tactical_behavior</c> from <paramref name="From"/> to <paramref name="To"/> at <paramref name="NowMs"/>.</summary>
+public sealed record BehaviorStateChangedRaised(
+    string Area,
+    string Body,
+    string Behavior,
+    string From,
+    string To,
+    string? Target,
+    double X,
+    double Y,
+    double Z,
+    long NowMs);
+
+/// <summary>Body <paramref name="Body"/> reached its explicit <c>set_body_goal</c> destination at <paramref name="NowMs"/>.</summary>
+public sealed record BodyGoalArrivedRaised(
+    string Area,
+    string Body,
+    string Goal,
+    string? PointSet,
+    double X,
+    double Y,
+    double Z,
     long NowMs);

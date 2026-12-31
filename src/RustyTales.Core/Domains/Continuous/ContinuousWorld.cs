@@ -35,6 +35,9 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
     private (Definition? Area, (ISpatialSession? Session, int Rebuilds, int Doors, long Place, int Voxels) Collision, long NowMs, WorldPoint Eye) _partySightKey;
     private readonly Dictionary<string, (WorldPoint Center, bool Seen)> _partySights = new(StringComparer.Ordinal);
 
+    /// <summary>Per-session transient Engine crowd sync cache (cleared automatically on area switch/close).</summary>
+    internal Tactics.ContinuousCrowdCache CrowdCache { get; } = new();
+
     /// <summary>Diagnostics counter: number of full-area <c>ReplaceCollision</c> uploads for the current session.</summary>
     public int FullCollisionRebuildCount { get; private set; }
 
@@ -703,6 +706,7 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
         _session = null;
         _sessionArea = null;
         _partySights.Clear();
+        CrowdCache.Clear();
     }
 
     private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;

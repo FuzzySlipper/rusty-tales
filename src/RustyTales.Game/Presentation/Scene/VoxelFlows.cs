@@ -166,6 +166,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
         _steaming = _flows.Fire?.SteamSound is FlowSound hiss ? new FlowNoise("steam", hiss, LoudSteam) : null;
         _fire = _flows.Fire is null ? null : new VoxelFire(engine, runner, Area, session, _place, resolution);
         _fire?.RestoreCovers(kept, _flows.FireCovers);
+        RustyTales.Presentation.Spatial.EngineSpatialBackend.SetCrowdDangers(runner.VoxelSession(area), _place, _fire?.Burning);
         _state.Keep = Keep;
         runner.Flows = this;
         Step(0);
@@ -487,6 +488,7 @@ internal sealed class VoxelFlows : IAreaFlows, IDisposable
             _engine.RendererSettings.Set(_engine.RendererSettings.Read().Requested with { VolumetricFog = before.VolumetricFog });
         }
 
+        RustyTales.Presentation.Spatial.EngineSpatialBackend.ClearCrowdDangers(_runner.VoxelSession(_definition));
         _drift?.Dispose();
         _spray?.Dispose();
         _blasts?.Dispose();

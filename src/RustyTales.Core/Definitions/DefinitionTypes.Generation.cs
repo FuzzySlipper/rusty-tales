@@ -110,6 +110,7 @@ public static partial class DefinitionTypes
         [
             new("party", emittedTacticsParty, false, "The party body placed in the generated tactical area."),
             new("bodies", new MapKind(new TextKind(), emittedTacticsBody), false, "Feature names to the tactics body placed at every feature of that kind on the canvas."),
+            new("nav_points", new MapKind(new TextKind(), new TextKind()), false, "Named navigation point set IDs to generator feature kinds (e.g. { \"cover\": \"cover_spot\" }), emitting world-space [x, y, z] points into tactics.nav_points for crowd nearest-point routing."),
         ]);
         ObjectKind areaObject = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "objects").Kind).Item;
         ObjectKind emittedObject = new(areaObject.Fields

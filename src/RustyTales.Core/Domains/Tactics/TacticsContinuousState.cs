@@ -115,6 +115,29 @@ public sealed record DynamicBodyRecord(
     int? CorpseTtlMs = null,
     bool Corpse = true);
 
+/// <summary>Script-assigned continuous movement goal (<c>set_body_goal</c>) persisted on a <see cref="TacticalBody"/>.</summary>
+public sealed record ScriptBodyGoal(
+    string Kind,
+    SpatialVec3? Pos = null,
+    double? Yaw = null,
+    string? TargetBody = null,
+    string? PointSet = null,
+    double Distance = 0.45,
+    double Right = 0.0,
+    double SpeedScale = 1.0,
+    bool AtFullSpeed = false,
+    bool Engage = true,
+    bool ClearOnArrive = false,
+    IReadOnlyList<string>? IgnoreNavAreas = null);
+
+/// <summary>Dynamic navigation area (<c>set_nav_area</c>) persisted per area in <see cref="TacticsState"/>.</summary>
+public sealed record SavedNavArea(
+    string Kind,
+    SpatialVec3 Min,
+    SpatialVec3 Max,
+    uint Cost = 8,
+    double Yaw = 0.0);
+
 /// <summary>Per-area respawn generation and deterministic spawner state.</summary>
 public sealed class AreaRespawnState
 {
@@ -175,6 +198,21 @@ public sealed partial class TacticsState
 
     /// <summary>Transient anchor (X, Y) where <see cref="FormationYaw"/> was last updated.</summary>
     internal (double X, double Y)? FormationAnchor { get; set; }
+
+    /// <summary>Per-area dynamic navigation areas (<c>set_nav_area</c>) persisted across save/load.</summary>
+    public SortedDictionary<string, SortedDictionary<string, SavedNavArea>> NavAreas { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Per-area runtime named navigation point sets (<c>set_nav_points</c>) persisted across save/load.</summary>
+    public SortedDictionary<string, SortedDictionary<string, List<SpatialVec3>>> NavPoints { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Game-clock ms of the last continuous Engine crowd step for the active area (transient, not saved).</summary>
+    internal long LastCrowdStepMs { get; set; } = -1;
+
+    /// <summary>Active area ID for transient crowd stepping state (not saved).</summary>
+    internal string? LastCrowdAreaId { get; set; }
+
+    /// <summary>Monotonic revision bumped whenever <see cref="NavAreas"/> or <see cref="NavPoints"/> change (transient).</summary>
+    internal long NavOverlaysRevision { get; set; }
 }
 
 public sealed partial class TacticsSection
@@ -209,6 +247,42 @@ public sealed partial class TacticsSection
         {
             writer.WriteString("spawner", spawnerId);
         }
+
+        if (body.ScriptGoal is ScriptBodyGoal goal)
+        {
+            writer.WriteStartObject("script_goal");
+            writer.WriteString("kind", goal.Kind);
+            if (goal.Pos is SpatialVec3 gp)
+            {
+                writer.WriteStartArray("pos");
+                writer.WriteNumberValue(gp.X);
+                writer.WriteNumberValue(gp.Y);
+                writer.WriteNumberValue(gp.Z);
+                writer.WriteEndArray();
+            }
+
+            if (goal.Yaw is double gy) writer.WriteNumber("yaw", gy);
+            if (goal.TargetBody is string tb) writer.WriteString("target_body", tb);
+            if (goal.PointSet is string ps) writer.WriteString("point_set", ps);
+            writer.WriteNumber("distance", goal.Distance);
+            if (goal.Right != 0.0) writer.WriteNumber("right", goal.Right);
+            if (goal.SpeedScale != 1.0) writer.WriteNumber("speed_scale", goal.SpeedScale);
+            if (goal.AtFullSpeed) writer.WriteBoolean("at_full_speed", true);
+            if (!goal.Engage) writer.WriteBoolean("engage", false);
+            if (goal.ClearOnArrive) writer.WriteBoolean("clear_on_arrive", true);
+            if (goal.IgnoreNavAreas is { Count: > 0 } ignored)
+            {
+                writer.WriteStartArray("ignore_nav_areas");
+                foreach (string areaName in ignored)
+                {
+                    writer.WriteStringValue(areaName);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     private static void ReadBodyContinuous(TacticalBody body, JsonElement json)
@@ -240,6 +314,39 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("spawner", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String)
         {
             body.SpawnerId = spEl.GetString();
+        }
+
+        if (json.TryGetProperty("script_goal", out JsonElement sgEl) && sgEl.ValueKind == JsonValueKind.Object
+            && sgEl.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String)
+        {
+            SpatialVec3? gp = sgEl.TryGetProperty("pos", out JsonElement gpEl) && gpEl.ValueKind == JsonValueKind.Array && gpEl.GetArrayLength() == 3
+                ? new SpatialVec3(gpEl[0].GetDouble(), gpEl[1].GetDouble(), gpEl[2].GetDouble())
+                : null;
+            double? gy = sgEl.TryGetProperty("yaw", out JsonElement gyEl) && gyEl.ValueKind == JsonValueKind.Number
+                ? ContinuousAreaConfig.NormalizeYaw(gyEl.GetDouble())
+                : null;
+            string? tb = sgEl.TryGetProperty("target_body", out JsonElement tbEl) && tbEl.ValueKind == JsonValueKind.String ? tbEl.GetString() : null;
+            string? ps = sgEl.TryGetProperty("point_set", out JsonElement psEl) && psEl.ValueKind == JsonValueKind.String ? psEl.GetString() : null;
+            double dist = sgEl.TryGetProperty("distance", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Number ? dEl.GetDouble() : 0.45;
+            double right = sgEl.TryGetProperty("right", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number ? rEl.GetDouble() : 0.0;
+            double spd = sgEl.TryGetProperty("speed_scale", out JsonElement spdEl) && spdEl.ValueKind == JsonValueKind.Number ? Math.Max(0.05, spdEl.GetDouble()) : 1.0;
+            bool full = sgEl.TryGetProperty("at_full_speed", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.True;
+            bool engage = !sgEl.TryGetProperty("engage", out JsonElement eEl) || eEl.ValueKind != JsonValueKind.False;
+            bool clear = sgEl.TryGetProperty("clear_on_arrive", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.True;
+            List<string>? ignored = null;
+            if (sgEl.TryGetProperty("ignore_nav_areas", out JsonElement igEl) && igEl.ValueKind == JsonValueKind.Array)
+            {
+                ignored = [];
+                foreach (JsonElement item in igEl.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                    {
+                        ignored.Add(item.GetString()!);
+                    }
+                }
+            }
+
+            body.ScriptGoal = new ScriptBodyGoal(kindEl.GetString()!, gp, gy, tb, ps, dist, right, spd, full, engage, clear, ignored);
         }
     }
 
@@ -390,6 +497,66 @@ public sealed partial class TacticsSection
         {
             writer.WriteNumber("formation_yaw", fYaw);
         }
+
+        if (state.NavAreas.Count > 0)
+        {
+            writer.WriteStartObject("nav_areas");
+            foreach ((string areaId, SortedDictionary<string, SavedNavArea> areas) in state.NavAreas)
+            {
+                if (areas.Count == 0) continue;
+                writer.WriteStartObject(areaId);
+                foreach ((string navId, SavedNavArea nav) in areas)
+                {
+                    writer.WriteStartObject(navId);
+                    writer.WriteString("kind", nav.Kind);
+                    writer.WriteStartArray("min");
+                    writer.WriteNumberValue(nav.Min.X);
+                    writer.WriteNumberValue(nav.Min.Y);
+                    writer.WriteNumberValue(nav.Min.Z);
+                    writer.WriteEndArray();
+                    writer.WriteStartArray("max");
+                    writer.WriteNumberValue(nav.Max.X);
+                    writer.WriteNumberValue(nav.Max.Y);
+                    writer.WriteNumberValue(nav.Max.Z);
+                    writer.WriteEndArray();
+                    if (nav.Kind == "dear") writer.WriteNumber("cost", nav.Cost);
+                    if (nav.Kind == "solid" && nav.Yaw != 0.0) writer.WriteNumber("yaw", nav.Yaw);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
+
+        if (state.NavPoints.Count > 0)
+        {
+            writer.WriteStartObject("nav_points");
+            foreach ((string areaId, SortedDictionary<string, List<SpatialVec3>> sets) in state.NavPoints)
+            {
+                if (sets.Count == 0) continue;
+                writer.WriteStartObject(areaId);
+                foreach ((string setId, List<SpatialVec3> pts) in sets)
+                {
+                    writer.WriteStartArray(setId);
+                    foreach (SpatialVec3 pt in pts)
+                    {
+                        writer.WriteStartArray();
+                        writer.WriteNumberValue(pt.X);
+                        writer.WriteNumberValue(pt.Y);
+                        writer.WriteNumberValue(pt.Z);
+                        writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndArray();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     private static void ReadRespawnBeforeAreas(JsonElement json, TacticsState state)
@@ -503,6 +670,71 @@ public sealed partial class TacticsSection
         if (json.TryGetProperty("formation_yaw", out JsonElement fyEl) && fyEl.ValueKind == JsonValueKind.Number)
         {
             state.FormationYaw = ContinuousAreaConfig.NormalizeYaw(fyEl.GetDouble());
+        }
+
+        if (json.TryGetProperty("nav_areas", out JsonElement naEl) && naEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty ap in naEl.EnumerateObject())
+            {
+                if (ap.Value.ValueKind != JsonValueKind.Object) continue;
+                SortedDictionary<string, SavedNavArea> areaNavs = new(StringComparer.Ordinal);
+                foreach (JsonProperty np in ap.Value.EnumerateObject())
+                {
+                    JsonElement entry = np.Value;
+                    if (entry.ValueKind != JsonValueKind.Object
+                        || !entry.TryGetProperty("kind", out JsonElement kEl) || kEl.ValueKind != JsonValueKind.String
+                        || !entry.TryGetProperty("min", out JsonElement minEl) || minEl.ValueKind != JsonValueKind.Array || minEl.GetArrayLength() != 3
+                        || !entry.TryGetProperty("max", out JsonElement maxEl) || maxEl.ValueKind != JsonValueKind.Array || maxEl.GetArrayLength() != 3)
+                    {
+                        continue;
+                    }
+
+                    uint cost = entry.TryGetProperty("cost", out JsonElement cEl) && cEl.TryGetUInt32(out uint c) ? Math.Max(1u, c) : 8u;
+                    double yaw = entry.TryGetProperty("yaw", out JsonElement yEl) && yEl.ValueKind == JsonValueKind.Number ? yEl.GetDouble() : 0.0;
+                    areaNavs[np.Name] = new SavedNavArea(
+                        kEl.GetString()!,
+                        new SpatialVec3(minEl[0].GetDouble(), minEl[1].GetDouble(), minEl[2].GetDouble()),
+                        new SpatialVec3(maxEl[0].GetDouble(), maxEl[1].GetDouble(), maxEl[2].GetDouble()),
+                        cost,
+                        yaw);
+                }
+
+                if (areaNavs.Count > 0)
+                {
+                    state.NavAreas[ap.Name] = areaNavs;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("nav_points", out JsonElement npEl) && npEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty ap in npEl.EnumerateObject())
+            {
+                if (ap.Value.ValueKind != JsonValueKind.Object) continue;
+                SortedDictionary<string, List<SpatialVec3>> areaSets = new(StringComparer.Ordinal);
+                foreach (JsonProperty sp in ap.Value.EnumerateObject())
+                {
+                    if (sp.Value.ValueKind != JsonValueKind.Array) continue;
+                    List<SpatialVec3> pts = [];
+                    foreach (JsonElement pt in sp.Value.EnumerateArray())
+                    {
+                        if (pt.ValueKind == JsonValueKind.Array && pt.GetArrayLength() >= 2)
+                        {
+                            pts.Add(new SpatialVec3(
+                                pt[0].GetDouble(),
+                                pt[1].GetDouble(),
+                                pt.GetArrayLength() >= 3 ? pt[2].GetDouble() : 0.0));
+                        }
+                    }
+
+                    areaSets[sp.Name] = pts;
+                }
+
+                if (areaSets.Count > 0)
+                {
+                    state.NavPoints[ap.Name] = areaSets;
+                }
+            }
         }
 
         if (json.TryGetProperty("dynamic_bodies", out JsonElement dbEl) && dbEl.ValueKind == JsonValueKind.Object)

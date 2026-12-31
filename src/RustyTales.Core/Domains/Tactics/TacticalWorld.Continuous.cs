@@ -1247,7 +1247,7 @@ internal sealed partial class TacticalWorld
             _context.FactSink);
     }
 
-    private void SetBodyWorldPose(TacticalBody body, double x, double y, double z, double yaw)
+    private void SetBodyWorldPose(TacticalBody body, double x, double y, double z, double yaw, bool fromCrowd = false)
     {
         double normYaw = ContinuousAreaConfig.NormalizeYaw(yaw);
         bool changed = !body.HasWorldPose
@@ -1256,6 +1256,11 @@ internal sealed partial class TacticalWorld
             || Math.Abs(body.WorldZ!.Value - z) > 1e-5
             || Math.Abs(ContinuousAreaConfig.NormalizeYaw(normYaw - (body.Yaw ?? 0.0))) > 0.05;
         body.SetWorldPose(x, y, z, normYaw);
+        if (fromCrowd)
+        {
+            body.CrowdNeedsPlace = false;
+        }
+
         if (changed)
         {
             KeepPlace(body);
@@ -1320,6 +1325,18 @@ internal sealed partial class TacticalWorld
                 ? new WorldPoint(Area.QualifiedId, gx + 0.5, gy + 0.5, WorldPosOf(body).Z)
                 : null;
 
+        double stepSeconds = Math.Max(0.05, behavior.ThinkMs / 1000.0);
+        BodyPlacement placement = PlacementOf(body);
+
+        if (body.ScriptGoal is not null)
+        {
+            DoScriptGoal(body, placement, target, stepSeconds);
+            return;
+        }
+
+        bool useCrowd = IsCrowdReadyFor(body);
+        ulong cid = useCrowd ? CrowdBodyId(body.Id) : 0UL;
+
         if (Acting(body))
         {
             if (state.Do is "chase" or "retreat" or "hold_range" or "follow_party")
@@ -1327,11 +1344,14 @@ internal sealed partial class TacticalWorld
                 TryAct(body, state, target);
             }
 
+            if (useCrowd)
+            {
+                SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target?.Id);
+            }
+
             return;
         }
 
-        double stepSeconds = Math.Max(0.05, behavior.ThinkMs / 1000.0);
-        BodyPlacement placement = PlacementOf(body);
         double meleeStop = Math.Max(1.4, placement.Radius + (target is not null ? PlacementOf(target).Radius : 0.5) + 0.4);
 
         switch (state.Do)
@@ -1344,14 +1364,41 @@ internal sealed partial class TacticalWorld
                 break;
             case "alert":
                 if (goalPoint is WorldPoint ap) FaceContinuous(body, ap);
+                if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target?.Id);
                 break;
             case "chase":
-                if (goalPoint is not WorldPoint cp) break;
+                if (goalPoint is not WorldPoint cp)
+                {
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
+                    break;
+                }
+
                 FaceContinuous(body, cp);
-                if (TryAct(body, state, target)) break;
+                if (TryAct(body, state, target))
+                {
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target?.Id);
+                    break;
+                }
+
                 if (DistanceTo(body, target, cp) > meleeStop)
                 {
-                    StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    if (useCrowd)
+                    {
+                        ulong targetCid = target is not null && !PlacementOf(target).Flying ? CrowdBodyId(target.Id) : 0UL;
+                        SetDesiredCrowdGoal(
+                            body,
+                            new SpatialCrowdGoal(cid, SpatialCrowdAim.Go, ToEngineVec(cp.X, cp.Y, cp.Z), targetCid, (float)meleeStop, AtFullSpeed: true),
+                            state.SpeedScale,
+                            faceTargetId: target?.Id);
+                    }
+                    else
+                    {
+                        StepContinuousBody(body, cp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    }
+                }
+                else if (useCrowd)
+                {
+                    SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target?.Id);
                 }
 
                 break;
@@ -1361,41 +1408,101 @@ internal sealed partial class TacticalWorld
                     double searchDist = Math.Sqrt(Math.Pow(sp.X - WorldPosOf(body).X, 2) + Math.Pow(sp.Y - WorldPosOf(body).Y, 2));
                     if (searchDist > 1.0)
                     {
-                        StepContinuousBody(body, sp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                        if (useCrowd)
+                        {
+                            SetDesiredCrowdGoal(
+                                body,
+                                new SpatialCrowdGoal(cid, SpatialCrowdAim.Go, ToEngineVec(sp.X, sp.Y, sp.Z), 0UL, 0.9f),
+                                state.SpeedScale);
+                        }
+                        else
+                        {
+                            StepContinuousBody(body, sp, toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                        }
                     }
                     else
                     {
                         mind.Searched = true;
+                        if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
                     }
+                }
+                else if (useCrowd)
+                {
+                    SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
                 }
 
                 break;
             case "retreat":
-                if (goalPoint is not WorldPoint rp) break;
+                if (goalPoint is not WorldPoint rp)
+                {
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
+                    break;
+                }
+
                 if (DistanceTo(body, target, rp) < state.Distance)
                 {
-                    StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    if (useCrowd)
+                    {
+                        ulong threatCid = target is not null && !PlacementOf(target).Flying ? CrowdBodyId(target.Id) : 0UL;
+                        SpatialCrowdGoal fleeGoal = threatCid != 0UL
+                            ? new SpatialCrowdGoal(cid, SpatialCrowdAim.Flee, Whom: threatCid, Distance: (float)Math.Max(1.0, state.Distance))
+                            : new SpatialCrowdGoal(cid, SpatialCrowdAim.Flee, Point: ToEngineVec(rp.X, rp.Y, rp.Z), Distance: (float)Math.Max(1.0, state.Distance));
+                        SetDesiredCrowdGoal(body, fleeGoal, state.SpeedScale);
+                    }
+                    else
+                    {
+                        StepContinuousBody(body, rp, toward: false, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    }
                 }
                 else
                 {
                     FaceContinuous(body, rp);
                     TryAct(body, state, target);
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target?.Id);
                 }
 
                 break;
             case "hold_range":
-                if (goalPoint is not WorldPoint hp) break;
+                if (goalPoint is not WorldPoint hp)
+                {
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
+                    break;
+                }
+
                 FaceContinuous(body, hp);
                 // It keeps its range to a foe it sees. With none in sight it stays, and watches where it last saw or heard one.
-                if (target is null) break;
+                if (target is null)
+                {
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand));
+                    break;
+                }
+
                 double holdDist = Distance3D(body, target);
                 if (holdDist >= state.Min && holdDist <= state.Max)
                 {
                     TryAct(body, state, target);
+                    if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target.Id);
                 }
                 else if (KeepsRangeTo(body, behavior, target))
                 {
-                    StepContinuousBody(body, hp, toward: holdDist > state.Max, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    if (useCrowd)
+                    {
+                        ulong targetCid = !PlacementOf(target).Flying ? CrowdBodyId(target.Id) : 0UL;
+                        SpatialCrowdGoal rangeGoal = holdDist > state.Max
+                            ? new SpatialCrowdGoal(cid, SpatialCrowdAim.Go, ToEngineVec(hp.X, hp.Y, hp.Z), targetCid, (float)Math.Max(0.5, state.Max))
+                            : targetCid != 0UL
+                                ? new SpatialCrowdGoal(cid, SpatialCrowdAim.Flee, Whom: targetCid, Distance: (float)Math.Max(1.0, state.Min))
+                                : new SpatialCrowdGoal(cid, SpatialCrowdAim.Flee, Point: ToEngineVec(hp.X, hp.Y, hp.Z), Distance: (float)Math.Max(1.0, state.Min));
+                        SetDesiredCrowdGoal(body, rangeGoal, state.SpeedScale, faceTargetId: target.Id);
+                    }
+                    else
+                    {
+                        StepContinuousBody(body, hp, toward: holdDist > state.Max, stepSeconds: stepSeconds, speedScale: state.SpeedScale);
+                    }
+                }
+                else if (useCrowd)
+                {
+                    SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), faceTargetId: target.Id);
                 }
 
                 break;
@@ -1537,9 +1644,15 @@ internal sealed partial class TacticalWorld
         }
 
         // 2. Hold stance: stay put and cover sightlines (never relocate or leash-warp).
+        bool useCrowd = IsCrowdReadyFor(body);
+        ulong cid = useCrowd ? CrowdBodyId(body.Id) : 0UL;
         if (string.Equals(stance, "hold", StringComparison.Ordinal))
         {
-            if (target is null)
+            if (useCrowd)
+            {
+                SetDesiredCrowdGoal(body, new SpatialCrowdGoal(cid, SpatialCrowdAim.Stand), avoidHazards: true, faceTargetId: target?.Id);
+            }
+            else if (target is null)
             {
                 SetBodyWorldPose(body, selfPos.X, selfPos.Y, selfPos.Z, formYaw);
             }
@@ -1572,6 +1685,16 @@ internal sealed partial class TacticalWorld
             SetBodyWorldPose(body, regroup.X, regroup.Y, regroup.Z, formYaw);
             body.NavContinuation = default;
             CommitContinuousBodyMovement(body, selfPos, regroup.X, regroup.Y, regroup.Z);
+            if (useCrowd)
+            {
+                SetDesiredCrowdGoal(
+                    body,
+                    new SpatialCrowdGoal(cid, SpatialCrowdAim.Follow, Whom: CrowdBodyId(leader.Id), Distance: (float)Math.Max(0.5, back), Right: (float)lateral),
+                    state.SpeedScale,
+                    avoidHazards: true,
+                    faceTargetId: target?.Id);
+            }
+
             return;
         }
 
@@ -1587,10 +1710,41 @@ internal sealed partial class TacticalWorld
             double combatStop = Math.Max(2.2, placement.Radius + PlacementOf(target).Radius + 1.0);
             if (distToTarget > combatStop)
             {
-                StepContinuousBody(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
-                FaceContinuous(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z));
+                if (useCrowd)
+                {
+                    ulong targetCid = !PlacementOf(target).Flying ? CrowdBodyId(target.Id) : 0UL;
+                    SetDesiredCrowdGoal(
+                        body,
+                        new SpatialCrowdGoal(cid, SpatialCrowdAim.Go, ToEngineVec(tPos), targetCid, (float)combatStop, AtFullSpeed: true),
+                        state.SpeedScale,
+                        avoidHazards: true,
+                        faceTargetId: target.Id);
+                }
+                else
+                {
+                    StepContinuousBody(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
+                    FaceContinuous(body, new WorldPoint(Area.QualifiedId, tPos.X, tPos.Y, tPos.Z));
+                }
+
                 return;
             }
+        }
+
+        if (useCrowd)
+        {
+            double crowdSpeed = state.SpeedScale;
+            if (state.CatchupDist > 0 && distToLeader >= state.CatchupDist)
+            {
+                crowdSpeed = Math.Max(crowdSpeed, 1.0) * 1.45;
+            }
+
+            SetDesiredCrowdGoal(
+                body,
+                new SpatialCrowdGoal(cid, SpatialCrowdAim.Follow, Whom: CrowdBodyId(leader.Id), Distance: (float)Math.Max(0.5, back), Right: (float)lateral),
+                crowdSpeed,
+                avoidHazards: true,
+                faceTargetId: target?.Id);
+            return;
         }
 
         // 5. Personal-space separation from other allies and extra doorway clearance from the leader.
@@ -1795,6 +1949,20 @@ internal sealed partial class TacticalWorld
             mind.Seen = null;
             mind.Searched = false;
             mind.ReturningHome = false;
+            if (IsCrowdReadyFor(body))
+            {
+                SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand));
+            }
+
+            return;
+        }
+
+        if (IsCrowdReadyFor(body))
+        {
+            SetDesiredCrowdGoal(
+                body,
+                new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Go, ToEngineVec(hx, hy, hz), 0UL, (float)arrivalRadius),
+                state.SpeedScale);
             return;
         }
 
@@ -1804,10 +1972,12 @@ internal sealed partial class TacticalWorld
 
     private void DoContinuousWander(TacticalBody body, BodyPlacement placement, BehaviorState state, BehaviorMind mind, double stepSeconds)
     {
+        bool useCrowd = IsCrowdReadyFor(body);
         if (mind.WanderPaused)
         {
             if (NowMs < mind.WanderUntilMs)
             {
+                if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
                 return;
             }
 
@@ -1823,7 +1993,9 @@ internal sealed partial class TacticalWorld
         double tether = state.Radius > 0 ? state.Radius : 8.0;
         double margin = Math.Max(0.5, placement.Radius + 0.25);
 
-        if (mind.WanderGoal is null || (mind.WanderUntilMs > 0 && NowMs >= mind.WanderUntilMs))
+        if (mind.WanderGoal is null
+            || (mind.WanderUntilMs > 0 && NowMs >= mind.WanderUntilMs)
+            || (useCrowd && (body.LastCrowdState == SpatialCrowdState.NoWay || body.LastCrowdHeldSeconds >= 1.5f)))
         {
             DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.wander:{Area.QualifiedId}:{body.Id}:{NowMs}");
             (double X, double Y)? picked = null;
@@ -1845,6 +2017,7 @@ internal sealed partial class TacticalWorld
             if (picked is not (double tx, double ty))
             {
                 EnterWanderPause(body, state, mind);
+                if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
                 return;
             }
 
@@ -1860,10 +2033,21 @@ internal sealed partial class TacticalWorld
         if (rem <= arrive)
         {
             EnterWanderPause(body, state, mind);
+            if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
             return;
         }
 
         double goalZ = _context.Runner.Grid.GroundAt(Area, goalX, goalY);
+        if (useCrowd)
+        {
+            SetDesiredCrowdGoal(
+                body,
+                new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Go, ToEngineVec(goalX, goalY, goalZ), 0UL, (float)arrive),
+                state.SpeedScale,
+                avoidHazards: true);
+            return;
+        }
+
         bool moved = StepContinuousBody(body, new WorldPoint(Area.QualifiedId, goalX, goalY, goalZ), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
         if (!moved)
         {
@@ -1882,6 +2066,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
+        bool useCrowd = IsCrowdReadyFor(body);
         IReadOnlyList<SpatialVec3> waypoints = placement.Waypoints;
         if (waypoints.Count < 2 && placement.Route.Count >= 2)
         {
@@ -1892,6 +2077,7 @@ internal sealed partial class TacticalWorld
 
         if (waypoints.Count < 2)
         {
+            if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
             return;
         }
 
@@ -1899,6 +2085,7 @@ internal sealed partial class TacticalWorld
         {
             if (NowMs < mind.WanderUntilMs)
             {
+                if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
                 return;
             }
 
@@ -1910,12 +2097,13 @@ internal sealed partial class TacticalWorld
         SpatialVec3 current = WorldPosOf(body);
         double rem = Math.Sqrt(((wp.X - current.X) * (wp.X - current.X)) + ((wp.Y - current.Y) * (wp.Y - current.Y)));
         double arrive = Math.Max(0.75, placement.Radius + 0.3);
-        if (rem <= arrive)
+        if (rem <= arrive || (useCrowd && (body.LastCrowdState == SpatialCrowdState.NoWay || body.LastCrowdHeldSeconds >= 1.5f)))
         {
             mind.WaypointIndex = (idx + 1) % waypoints.Count;
-            if (state.PauseMaxMs > 0)
+            if (rem <= arrive && state.PauseMaxMs > 0)
             {
                 EnterWanderPause(body, state, mind);
+                if (useCrowd) SetDesiredCrowdGoal(body, new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Stand), avoidHazards: true);
                 return;
             }
 
@@ -1923,6 +2111,16 @@ internal sealed partial class TacticalWorld
         }
 
         double wpZ = wp.Z != 0.0 ? wp.Z : _context.Runner.Grid.GroundAt(Area, wp.X, wp.Y);
+        if (useCrowd)
+        {
+            SetDesiredCrowdGoal(
+                body,
+                new SpatialCrowdGoal(CrowdBodyId(body.Id), SpatialCrowdAim.Go, ToEngineVec(wp.X, wp.Y, wpZ), 0UL, (float)arrive),
+                state.SpeedScale,
+                avoidHazards: true);
+            return;
+        }
+
         bool moved = StepContinuousBody(body, new WorldPoint(Area.QualifiedId, wp.X, wp.Y, wpZ), toward: true, stepSeconds: stepSeconds, speedScale: state.SpeedScale, avoidHazards: true);
         if (!moved)
         {

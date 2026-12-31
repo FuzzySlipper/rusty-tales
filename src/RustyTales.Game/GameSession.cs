@@ -1889,7 +1889,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Runner?.DisposeSpatial();
             Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, starters, Seed))
             {
-                SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+                SpatialBackend = new EngineSpatialBackend(engine.Spatial, engine.Crowd),
                 StableStore = new SessionStableStore(this),
                 HostFillsVoxels = true,
                 DeferNavigation = true,
@@ -2653,7 +2653,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner?.DisposeSpatial();
         Runner = new CampaignRunner(set.Rules!, state)
         {
-            SpatialBackend = new EngineSpatialBackend(engine.Spatial),
+            SpatialBackend = new EngineSpatialBackend(engine.Spatial, engine.Crowd),
             StableStore = new SessionStableStore(this),
             HostFillsVoxels = true,
             DeferNavigation = true,

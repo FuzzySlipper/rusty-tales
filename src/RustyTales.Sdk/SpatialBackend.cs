@@ -142,6 +142,105 @@ public readonly record struct SpatialNavStep(
     SpatialVec3 NextWaypoint,
     string Outcome);
 
+/// <summary>How a dynamic navigation area affects routes over a planar grid.</summary>
+public enum SpatialNavAreaKind
+{
+    Closed,
+    Dear,
+    Solid,
+}
+
+/// <summary>
+/// A box in Engine world coordinates (X east, Y up, Z south) that marks cells on a navigation grid as
+/// closed, solid (rotated collision-like blocker), or dear (multiplied traversal cost).
+/// </summary>
+public readonly record struct SpatialNavArea(
+    ulong Id,
+    SpatialVec3 Min,
+    SpatialVec3 Max,
+    SpatialNavAreaKind Kind,
+    uint TraversalCost = 1,
+    double TurnRadians = 0);
+
+/// <summary>Who drives a body registered in an Engine crowd.</summary>
+public enum SpatialCrowdMover
+{
+    Crowd,
+    Steered,
+    Product,
+}
+
+/// <summary>High-level movement intent for a crowd walker.</summary>
+public enum SpatialCrowdAim
+{
+    Stand,
+    Go,
+    Follow,
+    Flee,
+    Nearest,
+}
+
+/// <summary>Current locomotion state reported by the Engine crowd after stepping.</summary>
+public enum SpatialCrowdState
+{
+    Stands,
+    Walks,
+    Waits,
+    NoWay,
+    Leaps,
+    Afloat,
+}
+
+/// <summary>A walker registered in the session's local-avoidance crowd (Engine Y-up coordinates).</summary>
+public readonly record struct SpatialCrowdBody(
+    ulong Id,
+    SpatialVec3 Position,
+    double YawRadians,
+    float Radius,
+    float Length,
+    float Height,
+    float Speed,
+    float Weight = 1f,
+    float Room = 0.25f,
+    float Narrows = 0.6f,
+    float Acceleration = 20f,
+    ulong GridId = 0,
+    bool Leaps = false,
+    SpatialCrowdMover Mover = SpatialCrowdMover.Crowd);
+
+/// <summary>Movement goal assigned to a crowd body (Engine Y-up coordinates).</summary>
+public readonly record struct SpatialCrowdGoal(
+    ulong Id,
+    SpatialCrowdAim Aim,
+    SpatialVec3 Point = default,
+    ulong Whom = 0,
+    float Distance = 0.45f,
+    float Right = 0f,
+    bool Faces = false,
+    double YawRadians = 0,
+    bool AtFullSpeed = false);
+
+/// <summary>Authoritative placement/velocity update for a product-moved or teleported crowd body (Engine Y-up coordinates).</summary>
+public readonly record struct SpatialCrowdPlace(
+    ulong Id,
+    SpatialVec3 Position,
+    SpatialVec3 Velocity,
+    double YawRadians);
+
+/// <summary>Post-step walker state read back from the Engine crowd (Engine Y-up coordinates).</summary>
+public readonly record struct SpatialCrowdWalker(
+    ulong Id,
+    SpatialVec3 Position,
+    SpatialVec3 Velocity,
+    double YawRadians,
+    SpatialCrowdState State,
+    float HeldSeconds,
+    float DistanceLeft,
+    float Sideways,
+    float Smoke,
+    float Glare,
+    float WaterDepth);
+
 /// <summary>One live collision scene opened for a continuous 3D area (backed by Engine <c>ISpatialService</c> in Game and CLI).</summary>
 public interface ISpatialSession : IDisposable
 {
@@ -178,6 +277,39 @@ public interface ISpatialSession : IDisposable
 
     /// <summary>Evaluates one ground navigation steering waypoint from <paramref name="fromGround"/> toward <paramref name="toGround"/>.</summary>
     SpatialNavStep EvaluateNavigationStep(SpatialVec3 fromGround, SpatialVec3 toGround, double steeringStep = 1.0, uint steeringBudget = 256);
+
+    /// <summary>Upserts and/or removes dynamic navigation areas (closed cordons, solid blockers, dear cost zones) on the navigation grid.</summary>
+    void SetNavigationAreas(IReadOnlyList<SpatialNavArea> areas, IReadOnlyList<ulong> removedIds, ulong gridId = 0) { }
+
+    /// <summary>Whether this session's host supports the Engine local-avoidance crowd service.</summary>
+    bool HasCrowd => false;
+
+    /// <summary>Lazily creates the deterministic product-stepped crowd over this session's walked navigation grid.</summary>
+    bool EnsureCrowd() => false;
+
+    /// <summary>Upserts and/or removes bodies in the crowd.</summary>
+    void SetCrowdBodies(IReadOnlyList<SpatialCrowdBody> bodies, IReadOnlyList<ulong> removedIds) { }
+
+    /// <summary>Updates movement goals for crowd bodies.</summary>
+    void SetCrowdGoals(IReadOnlyList<SpatialCrowdGoal> goals) { }
+
+    /// <summary>Reports authoritative positions/velocities for product-moved or teleported crowd bodies.</summary>
+    void PlaceCrowdBodies(IReadOnlyList<SpatialCrowdPlace> places) { }
+
+    /// <summary>Registers or clears a named set of destination points (e.g. cover spots, exits) used by <see cref="SpatialCrowdAim.Nearest"/>.</summary>
+    void SetCrowdPoints(ulong pointSetId, IReadOnlyList<SpatialVec3> points) { }
+
+    /// <summary>Specifies which dynamic navigation area IDs a crowd body ignores (empty = respect all areas).</summary>
+    void SetCrowdIgnoredAreas(ulong bodyId, IReadOnlyList<ulong> areaIds) { }
+
+    /// <summary>Sets the focus point (typically the player) controlling full-rate local avoidance LOD distances.</summary>
+    void SetCrowdFocus(SpatialVec3 point, float near = 24f, float far = 48f) { }
+
+    /// <summary>Steps the product-stepped crowd forward by <paramref name="seconds"/> (&gt; 0).</summary>
+    void StepCrowd(float seconds) { }
+
+    /// <summary>Reads back every walker's post-step pose, velocity, state, and telemetry from the crowd.</summary>
+    IReadOnlyList<SpatialCrowdWalker> ReadCrowdWalkers() => [];
 }
 
 /// <summary>Host adapter opening Engine-backed <see cref="ISpatialSession"/> instances for continuous 3D areas.</summary>

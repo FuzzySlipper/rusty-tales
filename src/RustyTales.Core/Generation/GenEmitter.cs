@@ -1317,13 +1317,50 @@ public static partial class GenEmitter
             }
         }
 
-        return new JsonObject
+        JsonObject result = new()
         {
             ["type"] = "tactics",
             ["id"] = id,
             ["area"] = id,
             ["bodies"] = bodies,
         };
+
+        if (tactics.TryGetProperty("nav_points", out JsonElement navPointMap) && navPointMap.ValueKind == JsonValueKind.Object)
+        {
+            JsonObject navPoints = new();
+            foreach (JsonProperty mapping in navPointMap.EnumerateObject())
+            {
+                string? featureKind = mapping.Value.GetString();
+                if (string.IsNullOrWhiteSpace(featureKind))
+                {
+                    continue;
+                }
+
+                JsonArray pts = [];
+                foreach (GenFeature feature in canvas.Features)
+                {
+                    if (!string.Equals(feature.Kind, featureKind, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    double floorZ = isContinuous ? Math.Round(CellFloorZ(heightArea, feature.X, feature.Y), 4) : 0.0;
+                    pts.Add(new JsonArray(feature.X + 0.5, feature.Y + 0.5, floorZ));
+                }
+
+                if (pts.Count > 0)
+                {
+                    navPoints[mapping.Name] = pts;
+                }
+            }
+
+            if (navPoints.Count > 0)
+            {
+                result["nav_points"] = navPoints;
+            }
+        }
+
+        return result;
     }
 
     /// <summary>An emitted definition (or array of definitions) as file text: indented, with coordinate pairs kept on one line.</summary>

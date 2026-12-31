@@ -86,6 +86,11 @@ public static class TacticsTypes
             new("flying", new BooleanKind(), false, "If true, uses 3D flying steering in continuous areas instead of ground navigation."),
             new("radius", new NumberKind(), false, "Body collision/hit radius in world units (default 0.5)."),
             new("height", new NumberKind(), false, "Body height in world units (default 1.8)."),
+            new("weight", new NumberKind(), false, "Crowd local-avoidance yield weight (> 0; default 1.0). Higher values make lighter walkers yield more readily (e.g. heavy unit 3, light unit 0.5)."),
+            new("room", new NumberKind(), false, "Preferred personal-space buffer in metres from other walkers where space permits (>= 0; default 0.25)."),
+            new("narrows", new NumberKind(), false, "Fraction of radius kept when turning shoulders sideways in narrow presses (0..1; default 0.6 for humanoids, 1.0 for wide creatures that cannot turn sideways)."),
+            new("acceleration", new NumberKind(), false, "Crowd movement acceleration/braking in world units per second squared (> 0; default 20.0)."),
+            new("leaps", new BooleanKind(), false, "Whether this body takes grid-derived drops/jumps in crowd navigation (default false)."),
             new("corpse_ttl_ms", new IntegerKind(), false, "Optional corpse lifetime in ms when defeated (0 = instant spoils; overrides area default)."),
             new("corpse", new BooleanKind(), false, "Whether a defeated body lingers on its final death frame as a corpse (default true). Set false for destructible props/hazards that disappear once their death animation finishes."),
             new("ragdoll_on_death", new BooleanKind(), false, "When true on a rigged_glb or parahuman body, defeating it automatically transitions the figure into a physics ragdoll carrying the killing hit's impulse."),
@@ -151,6 +156,7 @@ public static class TacticsTypes
                 new("behavior", new ReferenceKind("tactical_behavior"), false, "The tactical_behavior someone runs whose own behavior.tactics names none."),
             ]), false, "The body of anyone who stands in the area by themselves (a character with a position here). Without it, only those whose behavior.body names one have a body: they walk, can be fought and fight back. Anyone else just stands there."),
             new("companions", CompanionsFieldKind, false, "Optional party-member-backed 3D companion bodies configuration for continuous areas."),
+            new("nav_points", new MapKind(new TextKind(), new ListKind(Vec3Kind)), false, "Optional named sets of 3D navigation destination points ([x, y, z] in Tales coordinates, e.g. cover spots, exits, flank anchors) queryable via nav_points(id) and routable via set_body_goal { goal: \"nearest\", point_set }."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
 
@@ -295,6 +301,36 @@ public sealed record TacticsCompanionsConfig(
     }
 }
 
+/// <summary>Optional Engine crowd-locomotion tuning read from a <c>body</c> definition.</summary>
+public readonly record struct BodyCrowdParams(
+    float Weight,
+    float Room,
+    float Narrows,
+    float Acceleration,
+    bool Leaps)
+{
+    public static BodyCrowdParams Default { get; } = new(1.0f, 0.25f, 0.6f, 20.0f, false);
+
+    public static BodyCrowdParams Read(IDefinition body)
+    {
+        JsonElement json = body.Json;
+        float weight = json.TryGetProperty("weight", out JsonElement wEl) && wEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.1f, (float)wEl.GetDouble())
+            : 1.0f;
+        float room = json.TryGetProperty("room", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0f, (float)rEl.GetDouble())
+            : 0.25f;
+        float narrows = json.TryGetProperty("narrows", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.Number
+            ? Math.Clamp((float)nEl.GetDouble(), 0f, 1f)
+            : 0.6f;
+        float accel = json.TryGetProperty("acceleration", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.5f, (float)aEl.GetDouble())
+            : 20.0f;
+        bool leaps = json.TryGetProperty("leaps", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.True;
+        return new BodyCrowdParams(weight, room, narrows, accel, leaps);
+    }
+}
+
 /// <summary>One body the tactics of an area place, with its body definition read.</summary>
 public sealed record BodyPlacement(
     string Id,
@@ -340,6 +376,9 @@ public sealed record BodyPlacement(
     /// <summary>Optional continuous world patrol waypoints in Tales coordinates.</summary>
     public IReadOnlyList<SpatialVec3> Waypoints { get; } = Waypoints ?? [];
 
+    /// <summary>Crowd locomotion parameters parsed from <see cref="Body"/>.</summary>
+    public BodyCrowdParams Crowd { get; } = BodyCrowdParams.Read(Body);
+
     public double EffectiveMoveSpeed => MoveSpeed > 0 ? MoveSpeed : 1000.0 / Math.Max(1, StepMs);
 }
 
@@ -365,7 +404,8 @@ public sealed partial class TacticsArea
         bool ragdollOnDeath,
         bool dropUnlooted,
         IDefinition? peopleBody,
-        IDefinition? peopleBehavior)
+        IDefinition? peopleBehavior,
+        IReadOnlyDictionary<string, IReadOnlyList<SpatialVec3>> navPoints)
     {
         _definitions = definitions;
         Definition = definition;
@@ -387,7 +427,11 @@ public sealed partial class TacticsArea
         DropUnlooted = dropUnlooted;
         PeopleBody = peopleBody;
         PeopleBehavior = peopleBehavior;
+        NavPoints = navPoints;
     }
+
+    /// <summary>Authored or generated named navigation point sets in Tales 3D coordinates.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<SpatialVec3>> NavPoints { get; }
 
     /// <summary>Whether what an expired body still carries lands on the ground.</summary>
     public bool DropUnlooted { get; }
@@ -885,7 +929,33 @@ public sealed partial class TacticsArea
                 ? ReadCompanions(definitions, area, "$.continuous.companions", contEl)
                 : null);
 
-        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath, dropUnlooted, Person("body"), Person("behavior"));
+        Dictionary<string, IReadOnlyList<SpatialVec3>> navPoints = new(StringComparer.Ordinal);
+        if (tactics.Json.TryGetProperty("nav_points", out JsonElement navPtsEl) && navPtsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in navPtsEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                List<SpatialVec3> pts = [];
+                foreach (JsonElement pt in prop.Value.EnumerateArray())
+                {
+                    if (pt.ValueKind == JsonValueKind.Array && pt.GetArrayLength() >= 2)
+                    {
+                        pts.Add(new SpatialVec3(
+                            pt[0].GetDouble(),
+                            pt[1].GetDouble(),
+                            pt.GetArrayLength() >= 3 ? pt[2].GetDouble() : 0.0));
+                    }
+                }
+
+                navPoints[prop.Name] = pts;
+            }
+        }
+
+        return new TacticsArea(definitions, tactics, area, placements, factions, provocationRadius, corpseTtlMs, respawnDays, turnMovementMs, spawners, companions, areaRagdollOnDeath, dropUnlooted, Person("body"), Person("behavior"), navPoints);
 
         IDefinition? Person(string field) =>
             tactics.Json.TryGetProperty("people", out JsonElement people) && people.TryGetProperty(field, out _) ? definitions.Reference(tactics, $"$.people.{field}") : null;

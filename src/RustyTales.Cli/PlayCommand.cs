@@ -532,7 +532,7 @@ internal static class PlayCommand
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
-            runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial);
+            runner.SpatialBackend = new EngineSpatialBackend(engine.Spatial, engine.Crowd);
             try
             {
                 play();

@@ -73,6 +73,13 @@ internal static class TacticsScriptQueries
             new("total", ExprType.Number, "Total member count in this body."),
             new("moving", ExprType.Boolean, "True while the body is mid-step, dodge or turn."),
             new("members", ExprType.Text, "Character IDs of those in this body, in order. character(id) has their tracks, conditions and current action.", List: true),
+            new("behavior_state", ExprType.Text, "Current tactical_behavior state name, or null when not running one.", Nullable: true),
+            new("target", ExprType.Text, "Current target body ID tracked by this body's behavior, or null.", Nullable: true),
+            new("goal", ExprType.Text, "Active scripted movement goal (stand, go, go_and_face, follow, flee, nearest), or null when automatic.", Nullable: true),
+            new("crowd_state", ExprType.Text, "Engine crowd locomotion state (stands, walks, waits, no_way, leaps, afloat), or null outside crowd navigation.", Nullable: true),
+            new("held_seconds", ExprType.Number, "Seconds other walkers have held up this body in the Engine crowd (0 outside crowd)."),
+            new("distance_left", ExprType.Number, "Remaining path distance in metres reported by the Engine crowd (0 outside crowd)."),
+            new("sideways", ExprType.Number, "Shoulder-turn squeeze fraction (0..1) in narrow crowd presses (0 outside crowd)."),
         ]);
 
     public static ScriptRecord TacticalAreaInfo { get; } = new(
@@ -129,6 +136,15 @@ internal static class TacticsScriptQueries
             ScriptField.RecordOf("cells", OpenCell, "Matching open cells, sorted deterministically.", list: true),
             (context, args) => QueryOpenCells(CampaignContext.Of(context), args),
             OptionalCount: 2));
+
+        domain.ScriptQuery(new ScriptQuery(
+            "nav_points",
+            "Returns the 3D world points [x, y, z] registered under a named navigation point set in the current area (combining runtime set_nav_points overrides and authored/generated tactics.nav_points), or an empty list when absent.",
+            [
+                ("id", ExprType.Text),
+            ],
+            ScriptField.RecordOf("points", TacticsHooks.Point3D, "Named navigation points in Tales 3D coordinates.", list: true),
+            (context, args) => QueryNavPoints(CampaignContext.Of(context), args[0].Text)));
     }
 
     private static ScriptArg QueryFormation(CampaignContext campaign)
@@ -279,6 +295,17 @@ internal static class TacticsScriptQueries
                 }
             }
 
+            string? crowdStateName = body.LastCrowdState switch
+            {
+                SpatialCrowdState.Stands => "stands",
+                SpatialCrowdState.Walks => "walks",
+                SpatialCrowdState.Waits => "waits",
+                SpatialCrowdState.NoWay => "no_way",
+                SpatialCrowdState.Leaps => "leaps",
+                SpatialCrowdState.Afloat => "afloat",
+                _ => null,
+            };
+
             bodies.Add(
             [
                 ("id", ScriptArg.Of(body.Id)),
@@ -294,8 +321,15 @@ internal static class TacticsScriptQueries
                 ("light_level", ScriptArg.Of((decimal)Math.Round(lightLevel, 4))),
                 ("standing", ScriptArg.Of(standingCount)),
                 ("total", ScriptArg.Of(totalCount)),
-                ("moving", ScriptArg.Of(body.Motion is not null)),
+                ("moving", ScriptArg.Of(body.Motion is not null || body.LastCrowdState == SpatialCrowdState.Walks)),
                 ("members", ScriptArg.List(memberIds)),
+                ("behavior_state", body.Mind?.State is string bState ? ScriptArg.Of(bState) : ScriptArg.Null),
+                ("target", body.Mind?.Target is string bTarget ? ScriptArg.Of(bTarget) : ScriptArg.Null),
+                ("goal", body.ScriptGoal?.Kind is string gKind ? ScriptArg.Of(gKind) : ScriptArg.Null),
+                ("crowd_state", crowdStateName is not null ? ScriptArg.Of(crowdStateName) : ScriptArg.Null),
+                ("held_seconds", ScriptArg.Of((decimal)Math.Round(body.LastCrowdHeldSeconds, 3))),
+                ("distance_left", ScriptArg.Of((decimal)Math.Round(body.LastCrowdDistanceLeft, 3))),
+                ("sideways", ScriptArg.Of((decimal)Math.Round(body.LastCrowdSideways, 3))),
             ]);
         }
 
@@ -311,6 +345,46 @@ internal static class TacticsScriptQueries
     }
 
     private static ScriptArg Point3DArg(SpatialVec3 p) => TacticsHooks.Point3DArg(p.X, p.Y, p.Z);
+
+    private static ScriptArg QueryNavPoints(CampaignContext campaign, string setId)
+    {
+        if (string.IsNullOrWhiteSpace(setId))
+        {
+            return ScriptArg.Records([]);
+        }
+
+        string areaId = campaign.Campaign.Area.QualifiedId;
+        IReadOnlyList<SpatialVec3>? pts = null;
+        if (TacticsDomain.Find(campaign.State) is TacticsState tactics
+            && tactics.NavPoints.TryGetValue(areaId, out SortedDictionary<string, List<SpatialVec3>>? runtimeSets)
+            && runtimeSets.TryGetValue(setId, out List<SpatialVec3>? runtimePts))
+        {
+            pts = runtimePts;
+        }
+        else if (TacticsArea.Find(campaign.Definitions, areaId) is TacticsArea setup
+            && setup.NavPoints.TryGetValue(setId, out IReadOnlyList<SpatialVec3>? authoredPts))
+        {
+            pts = authoredPts;
+        }
+
+        if (pts is null || pts.Count == 0)
+        {
+            return ScriptArg.Records([]);
+        }
+
+        List<IReadOnlyList<(string Name, ScriptArg Value)>> records = new(pts.Count);
+        foreach (SpatialVec3 pt in pts)
+        {
+            records.Add(
+            [
+                ("x", ScriptArg.Of((decimal)Math.Round(pt.X, 4))),
+                ("y", ScriptArg.Of((decimal)Math.Round(pt.Y, 4))),
+                ("z", ScriptArg.Of((decimal)Math.Round(pt.Z, 4))),
+            ]);
+        }
+
+        return ScriptArg.Records(records);
+    }
 
     private static ScriptArg QueryOpenCells(CampaignContext campaign, IReadOnlyList<Value> args)
     {

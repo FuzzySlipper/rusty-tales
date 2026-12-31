@@ -62,6 +62,51 @@ public sealed class TacticsDomain : ITalesDomain
         ],
         """{ "op": "set_tactics_pacing", "mode": "turn" }""");
 
+    /// <summary><c>{ "op": "set_body_goal", "body": "party_member_chen", "goal": "nearest", "point_set": "cover" }</c>.</summary>
+    public static DefinitionType SetBodyGoalOp { get; } = new(
+        "set_body_goal",
+        "Assigns or clears a continuous local-avoidance crowd movement goal on a non-party tactical body (persisted across save/load). Use goal \"auto\" to return control to the body's tactical_behavior.",
+        [
+            new("body", new TextKind(), true, "The tactical body ID (not the party body)."),
+            new("goal", new EnumKind(["auto", "stand", "go", "go_and_face", "follow", "flee", "nearest"]), true, "Movement goal: auto (clear override), stand (hold position while stepping aside for passers-by), go (walk to pos), go_and_face (walk to pos and turn to yaw), follow (trail target_body along its path), flee (move away from target_body or pos), or nearest (route to cheapest reachable point in point_set)."),
+            new("pos", new ListKind(new NumberKind(), 3), false, "World destination [x, y, z] in Tales coordinates (required for go and go_and_face; optional origin for flee)."),
+            new("yaw", new NumberKind(), false, "Target clockwise facing yaw in degrees (0 north, 90 east) upon arrival for go_and_face."),
+            new("target_body", new TextKind(), false, "Body ID to follow (defaults to party body for follow), flee from, or approach directly without braking around."),
+            new("point_set", new TextKind(), false, "Named navigation point set ID (from tactics.nav_points or set_nav_points) for goal \"nearest\"."),
+            new("distance", new NumberKind(), false, "Arrival radius in metres (default 0.45 for go/go_and_face/nearest; back distance default 1.5 for follow; safe distance default 6.0 for flee)."),
+            new("right", new NumberKind(), false, "Lateral offset in metres to the right of target_body's path for goal \"follow\" (default 0)."),
+            new("speed_scale", new NumberKind(), false, "Optional movement speed multiplier (> 0; default 1.0)."),
+            new("at_full_speed", new BooleanKind(), false, "When true on go / go_and_face, brakes as late as acceleration allows instead of slowing smoothly near the point."),
+            new("engage", new BooleanKind(), false, "Whether the body may still opportunistically act/shoot at visible hostile targets while carrying out this goal (default true)."),
+            new("clear_on_arrive", new BooleanKind(), false, "When true, automatically clears the goal back to \"auto\" once arrived (after raising tactics.body_goal_arrived)."),
+            new("ignore_nav_areas", new ListKind(new TextKind()), false, "Optional dynamic nav area IDs (from set_nav_area) that this body ignores while routing."),
+        ],
+        """{ "op": "set_body_goal", "body": "guard_1", "goal": "go_and_face", "pos": [8.5, 4.5, 0], "yaw": 180, "clear_on_arrive": true }""");
+
+    /// <summary><c>{ "op": "set_nav_points", "id": "cover", "points": [[4.5, 6.5, 0], [8.5, 6.5, 0]] }</c>.</summary>
+    public static DefinitionType SetNavPointsOp { get; } = new(
+        "set_nav_points",
+        "Registers, replaces, or clears a named set of 3D navigation destination points in the current tactical area for crowd nearest-point routing (persisted across save/load). Pass an empty points list to remove.",
+        [
+            new("id", new TextKind(), true, "Logical point set name in this area (e.g. \"cover\", \"flanks\", \"exits\")."),
+            new("points", new ListKind(new ListKind(new NumberKind(), 3)), true, "List of [x, y, z] points in Tales world coordinates (empty list removes the set)."),
+        ],
+        """{ "op": "set_nav_points", "id": "cover", "points": [[4.5, 6.5, 0], [8.5, 6.5, 0]] }""");
+
+    /// <summary><c>{ "op": "set_nav_area", "id": "firelane", "kind": "dear", "min": [4, 2, -1], "max": [10, 4, 2], "cost": 16 }</c>.</summary>
+    public static DefinitionType SetNavAreaOp { get; } = new(
+        "set_nav_area",
+        "Creates, updates, or removes a named dynamic navigation cost or exclusion box in the current tactical area (persisted across save/load). Dear boxes raise path cost so walkers route around firelanes or hazards; closed and solid boxes block routes.",
+        [
+            new("id", new TextKind(), true, "Logical navigation area name in this area."),
+            new("kind", new EnumKind(["dear", "closed", "solid", "remove"]), true, "Area kind: dear (multiplies traversal cost by cost), closed (impassable box), solid (rotated collision-like blocker), or remove (deletes this area)."),
+            new("min", new ListKind(new NumberKind(), 3), false, "Minimum box corner [x, y, z] in Tales coordinates (required unless kind is \"remove\")."),
+            new("max", new ListKind(new NumberKind(), 3), false, "Maximum box corner [x, y, z] in Tales coordinates (required unless kind is \"remove\")."),
+            new("cost", new IntegerKind(), false, "Traversal cost multiplier for kind \"dear\" (>= 1; default 8)."),
+            new("yaw", new NumberKind(), false, "Clockwise rotation in degrees around vertical center for kind \"solid\" (default 0)."),
+        ],
+        """{ "op": "set_nav_area", "id": "firelane", "kind": "dear", "min": [4, 2, -1], "max": [10, 4, 2], "cost": 16 }""");
+
     /// <summary><c>{ "op": "spawn_body", "body": "rules:skeleton_body", "character": "rules:skeleton", "pos": [12, 8, 0] }</c>.</summary>
     public static DefinitionType SpawnBodyOp { get; } = new(
         "spawn_body",
@@ -440,10 +485,15 @@ public sealed class TacticsDomain : ITalesDomain
         domain.EventPoint(TacticsHooks.ActionCompleted);
         domain.EventPoint(TacticsHooks.WorldHit);
         domain.EventPoint(TacticsHooks.MemberDamaged);
+        domain.EventPoint(TacticsHooks.BehaviorStateChanged);
+        domain.EventPoint(TacticsHooks.BodyGoalArrived);
         domain.ScriptOperation(new ScriptOperation(StepBodyOp, ApplyStepBody));
         domain.ScriptOperation(new ScriptOperation(InterruptActionOp, ApplyInterruptAction));
         domain.ScriptOperation(new ScriptOperation(SetPacingOp, ApplySetPacing));
         domain.ScriptOperation(new ScriptOperation(SpawnBodyOp, ApplySpawnBody));
+        domain.ScriptOperation(new ScriptOperation(SetBodyGoalOp, ApplySetBodyGoal));
+        domain.ScriptOperation(new ScriptOperation(SetNavPointsOp, ApplySetNavPoints));
+        domain.ScriptOperation(new ScriptOperation(SetNavAreaOp, ApplySetNavArea));
         domain.Hook(TacticsHooks.MayMove, "tactics.may_move.data", "Default movement rule: bodies may move unless a module script or domain hook locks movement.", (_, _) => new MayMoveAnswer(null));
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
@@ -507,6 +557,226 @@ public sealed class TacticsDomain : ITalesDomain
         {
             throw new ScriptRefusedException(problem);
         }
+    }
+
+    private static void ApplySetBodyGoal(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        TacticsState tactics = StateOf(context.State);
+        if (TacticalWorld.Open(campaign, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world)
+        {
+            throw new ScriptRefusedException("set_body_goal requires an active tactical area.");
+        }
+
+        string bodyId = json.GetProperty("body").GetString()!;
+        string goalKind = json.GetProperty("goal").GetString()!;
+        if (world.Body(bodyId) is not TacticalBody body)
+        {
+            throw new ScriptRefusedException($"set_body_goal: no tactical body '{bodyId}' in area '{campaign.Campaign.Area.QualifiedId}'.");
+        }
+
+        if (world.PlacementOf(body).Party)
+        {
+            throw new ScriptRefusedException("set_body_goal cannot be applied to the party body.");
+        }
+
+        if (goalKind == "auto")
+        {
+            body.ScriptGoal = null;
+            body.CrowdArrivedEmitted = false;
+            body.DesiredCrowdGoal = null;
+            body.DesiredSpeedScale = 1.0;
+            return;
+        }
+
+        SpatialVec3? pos = null;
+        if (json.TryGetProperty("pos", out JsonElement posEl) && posEl.ValueKind == JsonValueKind.Array && posEl.GetArrayLength() == 3)
+        {
+            pos = new SpatialVec3(posEl[0].GetDouble(), posEl[1].GetDouble(), posEl[2].GetDouble());
+        }
+
+        double? yaw = json.TryGetProperty("yaw", out JsonElement yawEl) && yawEl.ValueKind == JsonValueKind.Number
+            ? ContinuousAreaConfig.NormalizeYaw(yawEl.GetDouble())
+            : null;
+        string? targetBody = json.TryGetProperty("target_body", out JsonElement tbEl) && tbEl.ValueKind == JsonValueKind.String
+            ? tbEl.GetString()
+            : null;
+        string? pointSet = json.TryGetProperty("point_set", out JsonElement psEl) && psEl.ValueKind == JsonValueKind.String
+            ? psEl.GetString()
+            : null;
+
+        if (goalKind is "go" or "go_and_face" && pos is null)
+        {
+            throw new ScriptRefusedException($"set_body_goal: goal '{goalKind}' requires pos [x, y, z].");
+        }
+
+        if (goalKind == "go_and_face" && yaw is null)
+        {
+            throw new ScriptRefusedException("set_body_goal: goal 'go_and_face' requires yaw (degrees).");
+        }
+
+        if (goalKind == "nearest" && string.IsNullOrWhiteSpace(pointSet))
+        {
+            throw new ScriptRefusedException("set_body_goal: goal 'nearest' requires point_set.");
+        }
+
+        if (goalKind == "flee" && pos is null && string.IsNullOrWhiteSpace(targetBody))
+        {
+            throw new ScriptRefusedException("set_body_goal: goal 'flee' requires target_body or pos.");
+        }
+
+        if (goalKind == "follow" && string.IsNullOrWhiteSpace(targetBody))
+        {
+            targetBody = world.Setup.Party?.Id;
+            if (string.IsNullOrWhiteSpace(targetBody))
+            {
+                throw new ScriptRefusedException("set_body_goal: goal 'follow' requires target_body when the area has no party body.");
+            }
+        }
+
+        double defaultDist = goalKind switch
+        {
+            "follow" => 1.5,
+            "flee" => 6.0,
+            _ => 0.45,
+        };
+        double distance = json.TryGetProperty("distance", out JsonElement distEl) && distEl.ValueKind == JsonValueKind.Number
+            ? Math.Max(0.0, distEl.GetDouble())
+            : defaultDist;
+        double right = json.TryGetProperty("right", out JsonElement rightEl) && rightEl.ValueKind == JsonValueKind.Number
+            ? rightEl.GetDouble()
+            : 0.0;
+        double speedScale = json.TryGetProperty("speed_scale", out JsonElement spdEl) && spdEl.ValueKind == JsonValueKind.Number
+            ? spdEl.GetDouble()
+            : 1.0;
+        if (speedScale <= 0.0)
+        {
+            throw new ScriptRefusedException("set_body_goal: speed_scale must be > 0.");
+        }
+
+        bool atFullSpeed = json.TryGetProperty("at_full_speed", out JsonElement fullEl) && fullEl.ValueKind == JsonValueKind.True;
+        bool engage = !json.TryGetProperty("engage", out JsonElement engEl) || engEl.ValueKind != JsonValueKind.False;
+        bool clearOnArrive = json.TryGetProperty("clear_on_arrive", out JsonElement clrEl) && clrEl.ValueKind == JsonValueKind.True;
+        List<string>? ignoreAreas = null;
+        if (json.TryGetProperty("ignore_nav_areas", out JsonElement igEl) && igEl.ValueKind == JsonValueKind.Array)
+        {
+            ignoreAreas = [];
+            foreach (JsonElement item in igEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    ignoreAreas.Add(item.GetString()!);
+                }
+            }
+        }
+
+        body.ScriptGoal = new ScriptBodyGoal(
+            goalKind,
+            pos,
+            yaw,
+            targetBody,
+            pointSet,
+            distance,
+            right,
+            speedScale,
+            atFullSpeed,
+            engage,
+            clearOnArrive,
+            ignoreAreas);
+        body.CrowdArrivedEmitted = false;
+        body.FollowSettled = false;
+        world.RefreshCrowdGoalFor(body);
+    }
+
+    private static void ApplySetNavPoints(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        TacticsState tactics = StateOf(context.State);
+        string id = json.GetProperty("id").GetString()!;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ScriptRefusedException("set_nav_points: id must be non-empty.");
+        }
+
+        string areaId = campaign.Campaign.Area.QualifiedId;
+        List<SpatialVec3> points = [];
+        foreach (JsonElement pt in json.GetProperty("points").EnumerateArray())
+        {
+            points.Add(new SpatialVec3(pt[0].GetDouble(), pt[1].GetDouble(), pt[2].GetDouble()));
+        }
+
+        if (!tactics.NavPoints.TryGetValue(areaId, out SortedDictionary<string, List<SpatialVec3>>? areaSets))
+        {
+            areaSets = new SortedDictionary<string, List<SpatialVec3>>(StringComparer.Ordinal);
+            tactics.NavPoints[areaId] = areaSets;
+        }
+
+        // Store even an empty list so scripts can clear an authored tactics.nav_points set.
+        areaSets[id] = points;
+        tactics.NavOverlaysRevision++;
+    }
+
+    private static void ApplySetNavArea(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        TacticsState tactics = StateOf(context.State);
+        string id = json.GetProperty("id").GetString()!;
+        string kind = json.GetProperty("kind").GetString()!;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new ScriptRefusedException("set_nav_area: id must be non-empty.");
+        }
+
+        string areaId = campaign.Campaign.Area.QualifiedId;
+        if (kind == "remove")
+        {
+            if (tactics.NavAreas.TryGetValue(areaId, out SortedDictionary<string, SavedNavArea>? existing))
+            {
+                existing.Remove(id);
+                if (existing.Count == 0)
+                {
+                    tactics.NavAreas.Remove(areaId);
+                }
+            }
+
+            tactics.NavOverlaysRevision++;
+            return;
+        }
+
+        if (!json.TryGetProperty("min", out JsonElement minEl) || minEl.ValueKind != JsonValueKind.Array || minEl.GetArrayLength() != 3
+            || !json.TryGetProperty("max", out JsonElement maxEl) || maxEl.ValueKind != JsonValueKind.Array || maxEl.GetArrayLength() != 3)
+        {
+            throw new ScriptRefusedException($"set_nav_area: kind '{kind}' requires min and max [x, y, z].");
+        }
+
+        SpatialVec3 rawMin = new(minEl[0].GetDouble(), minEl[1].GetDouble(), minEl[2].GetDouble());
+        SpatialVec3 rawMax = new(maxEl[0].GetDouble(), maxEl[1].GetDouble(), maxEl[2].GetDouble());
+        SpatialVec3 normMin = new(Math.Min(rawMin.X, rawMax.X), Math.Min(rawMin.Y, rawMax.Y), Math.Min(rawMin.Z, rawMax.Z));
+        SpatialVec3 normMax = new(Math.Max(rawMin.X, rawMax.X), Math.Max(rawMin.Y, rawMax.Y), Math.Max(rawMin.Z, rawMax.Z));
+        uint cost = 8;
+        if (json.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Number)
+        {
+            int rawCost = costEl.GetInt32();
+            if (rawCost < 1)
+            {
+                throw new ScriptRefusedException("set_nav_area: cost must be >= 1.");
+            }
+
+            cost = (uint)rawCost;
+        }
+
+        double yaw = json.TryGetProperty("yaw", out JsonElement yawEl) && yawEl.ValueKind == JsonValueKind.Number
+            ? yawEl.GetDouble()
+            : 0.0;
+
+        if (!tactics.NavAreas.TryGetValue(areaId, out SortedDictionary<string, SavedNavArea>? areaNavs))
+        {
+            areaNavs = new SortedDictionary<string, SavedNavArea>(StringComparer.Ordinal);
+            tactics.NavAreas[areaId] = areaNavs;
+        }
+
+        areaNavs[id] = new SavedNavArea(kind, normMin, normMax, cost, yaw);
+        tactics.NavOverlaysRevision++;
     }
 
     private static IDefinition? RunSpawnBodyEvent(DomainContext context, IDefinition evt)
@@ -1422,12 +1692,22 @@ public sealed class TacticsDomain : ITalesDomain
             }
         }
 
-        foreach (string field in new[] { "move_speed", "radius", "height" })
+        foreach (string field in new[] { "move_speed", "radius", "height", "weight", "acceleration" })
         {
             if (body.Json.TryGetProperty(field, out JsonElement value) && value.GetDouble() <= 0)
             {
                 report($"$.{field}", $"{field} must be > 0.");
             }
+        }
+
+        if (body.Json.TryGetProperty("room", out JsonElement roomEl) && roomEl.GetDouble() < 0)
+        {
+            report("$.room", "room must be >= 0.");
+        }
+
+        if (body.Json.TryGetProperty("narrows", out JsonElement narrowsEl) && (narrowsEl.GetDouble() < 0 || narrowsEl.GetDouble() > 1))
+        {
+            report("$.narrows", "narrows must be between 0 and 1.");
         }
     }
 

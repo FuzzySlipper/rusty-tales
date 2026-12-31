@@ -447,6 +447,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     public void Move(long endMs)
     {
+        long startMs = NowMs;
         foreach (TacticalBody body in _bodies.Values.Where(body => body.Motion is not null).OrderBy(body => body.Motion!.EndMs).ThenBy(body => body.Id, StringComparer.Ordinal).ToList())
         {
             if (SimulationHalted)
@@ -471,6 +472,11 @@ internal sealed partial class TacticalWorld
                 _state.NowMs = endMs;
                 Cancel(body, "blocked");
             }
+        }
+
+        if (!SimulationHalted && IsContinuous)
+        {
+            StepContinuousCrowd(startMs, endMs);
         }
 
         ExpireFallen(endMs);
