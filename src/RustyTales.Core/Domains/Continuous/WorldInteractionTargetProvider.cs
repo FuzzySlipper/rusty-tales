@@ -312,12 +312,30 @@ internal sealed class WorldInteractionTargetProvider : IWorldTargetProvider
             : null;
 
         List<string> aliases = [];
-        if (!string.IsNullOrWhiteSpace(doorId) && !string.Equals(doorId, id, StringComparison.OrdinalIgnoreCase))
+        if (item.TryGetProperty("aliases", out JsonElement aliasEl) && aliasEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement a in aliasEl.EnumerateArray())
+            {
+                if (a.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(a.GetString())
+                    && !string.Equals(a.GetString()!.Trim(), id, StringComparison.OrdinalIgnoreCase)
+                    && !aliases.Contains(a.GetString()!.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    aliases.Add(a.GetString()!.Trim());
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(doorId)
+            && !string.Equals(doorId, id, StringComparison.OrdinalIgnoreCase)
+            && !aliases.Contains(doorId, StringComparer.OrdinalIgnoreCase))
         {
             aliases.Add(doorId);
         }
 
-        if (!string.IsNullOrWhiteSpace(switchId) && !string.Equals(switchId, id, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(switchId)
+            && !string.Equals(switchId, id, StringComparison.OrdinalIgnoreCase)
+            && !aliases.Contains(switchId, StringComparer.OrdinalIgnoreCase))
         {
             aliases.Add(switchId);
         }

@@ -61,6 +61,7 @@ public sealed class WorldInteractionDomain : ITalesDomain
     [
         new("id", new TextKind(), true, "Unique local interactable ID within this area."),
         new("name", new TextKind(), true, "Player-facing name."),
+        new("aliases", new ListKind(new TextKind()), false, "Optional noun aliases matched by 3D target commands (for example `inspect`, `focus`, `use`, `open`)."),
         DefinitionTypes.Shared.Tags,
         new("conditions", new ListKind(new ReferenceKind("condition")), false, "Optional initial active conditions on this 3D interactable."),
         new("kind", new EnumKind(Kinds), false, "Interactable kind: fixture (default), surface, door, chest, container, secret, character, shrine, lever, well, fountain, or sign."),

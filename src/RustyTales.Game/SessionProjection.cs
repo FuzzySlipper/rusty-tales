@@ -596,6 +596,7 @@ internal static partial class SessionProjection
                                 ["id"] = obj.Id,
                                 ["name"] = obj.Name,
                                 ["kind"] = boardMeta?.Kind ?? obj.Id,
+                                ["source"] = "object",
                                 ["x"] = obj.X,
                                 ["y"] = obj.Y,
                                 ["width"] = boardMeta?.Width ?? 1,
@@ -618,6 +619,11 @@ internal static partial class SessionProjection
                             if (objConditions.Count > 0)
                             {
                                 objNode["conditions"] = objConditions;
+                            }
+
+                            if (BuildObjectStateJson(os) is JsonObject stateObj)
+                            {
+                                objNode["state"] = stateObj;
                             }
 
                             return (JsonNode)objNode;
@@ -865,7 +871,16 @@ internal static partial class SessionProjection
             Set("continuousMap", continuousMapJson);
             Set("sky", skyJson);
             Set("interactions", worldUi.Interactions);
-            Set("objects", worldUi.Objects);
+            JsonArray objectsJson = activeContPose is not null
+                ? cache.GetOrBuildContinuousObjects(
+                    gameplayEpoch,
+                    state.Area,
+                    contPoseHash,
+                    isDark,
+                    () => BuildContinuousObjects(runner, playRules, state, activeContPose, isDark, GetLighting, GetMapVisibility),
+                    clone)
+                : worldUi.Objects;
+            Set("objects", objectsJson);
             Set("recipes", worldUi.Recipes);
             Set("hud", worldUi.Hud);
             Set("campaignActions", worldUi.CampaignActions);
@@ -3658,6 +3673,230 @@ internal static partial class SessionProjection
             ["pendingConfidence"] = session.PendingSirConfidence,
             ["error"] = session.Helpers.LastError,
         };
+    }
+
+    private static JsonArray BuildContinuousObjects(
+        CampaignRunner runner,
+        RuleSet playRules,
+        CampaignState state,
+        ContinuousPoseState activeContPose,
+        bool isDark,
+        Func<AreaLighting> getLighting,
+        Func<AreaMapVisibility> getMapVisibility)
+    {
+        if (isDark)
+        {
+            return [];
+        }
+
+        JsonArray combined = [];
+        var rawObjects = runner.AreaObjects.VisibleObjects();
+        if (rawObjects.Count > 0)
+        {
+            bool hasGridMap = state.Area.Json.TryGetProperty("map", out _) || playRules.AreaTilemaps.ContainsKey(state.Area);
+            AreaLighting? worldLighting = null;
+            AreaMapVisibility? worldVis = null;
+            foreach (ActiveAreaObject obj in rawObjects)
+            {
+                if (hasGridMap)
+                {
+                    worldLighting ??= getLighting();
+                    worldVis ??= getMapVisibility();
+                    if (!runner.Lighting.IsCellVisible(obj.X, obj.Y, worldLighting) || !worldVis.IsVisible(obj.X, obj.Y))
+                    {
+                        continue;
+                    }
+                }
+
+                string objKey = StimulusEngine.ObjectKey(state.Area.QualifiedId, obj.Id);
+                state.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os);
+                BoardObject? boardMeta = runner.Board.Find(state.Area, obj.Id);
+                ContinuousObjectMeasurement? measured = WorldInteraction.MeasureContinuousObject(runner, obj.Id);
+                double distance = measured is not null
+                    ? Math.Round(measured.Distance, 3)
+                    : Math.Round(Math.Sqrt(Math.Pow((obj.X + 0.5) - activeContPose.X, 2) + Math.Pow((obj.Y + 0.5) - activeContPose.Y, 2)), 3);
+                string? bearing = measured?.Bearing ?? (Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y) > 0
+                    ? Facings.Name(runner.Grid.PrimaryDirectionTo(obj.X, obj.Y))
+                    : null);
+                JsonObject objNode = new()
+                {
+                    ["id"] = obj.Id,
+                    ["name"] = obj.Name,
+                    ["kind"] = boardMeta?.Kind ?? obj.Id,
+                    ["source"] = "object",
+                    ["x"] = obj.X,
+                    ["y"] = obj.Y,
+                    ["width"] = boardMeta?.Width ?? 1,
+                    ["height"] = boardMeta?.Height ?? 1,
+                    ["dynamic"] = boardMeta?.Dynamic ?? false,
+                    ["attached"] = boardMeta?.Attached ?? false,
+                    ["distance"] = distance,
+                    ["adjacent"] = measured is not null ? (measured.InReach && measured.InSight) : obj.InReach,
+                    ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
+                    ["bearing"] = bearing,
+                    ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
+                    {
+                        ["verb"] = v.Verb,
+                        ["label"] = v.Label,
+                        ["command"] = v.Command,
+                        ["available"] = v.Available,
+                        ["hint"] = v.Hint,
+                    }).ToArray()),
+                };
+                if (measured is not null)
+                {
+                    objNode["place"] = measured.Place;
+                    objNode["pos"] = new JsonArray(Math.Round(measured.X, 3), Math.Round(measured.Y, 3), Math.Round(measured.Z, 3));
+                    objNode["reach"] = measured.Reach;
+                    objNode["in_reach"] = measured.InReach;
+                    objNode["in_sight"] = measured.InSight;
+                    objNode["tags"] = Strings(measured.Tags);
+                }
+
+                JsonArray objConditions = BuildConditionsArray(os?.ActiveConditions.Entries);
+                if (objConditions.Count > 0)
+                {
+                    objNode["conditions"] = objConditions;
+                }
+
+                if (BuildObjectStateJson(os) is JsonObject stateObj)
+                {
+                    objNode["state"] = stateObj;
+                }
+
+                combined.Add((JsonNode)objNode);
+            }
+        }
+
+        foreach (ActiveInteractableInfo item in WorldInteraction.ActiveInteractables(runner))
+        {
+            JsonObject node = new()
+            {
+                ["id"] = item.Id,
+                ["name"] = item.Name,
+                ["kind"] = item.Kind,
+                ["source"] = "interactable",
+                ["place"] = item.Place,
+                ["pos"] = new JsonArray(Math.Round(item.X, 3), Math.Round(item.Y, 3), Math.Round(item.Z, 3)),
+                ["x"] = (int)Math.Floor(item.X),
+                ["y"] = (int)Math.Floor(item.Y),
+                ["label"] = item.Label,
+                ["distance"] = Math.Round(item.Distance, 3),
+                ["reach"] = item.Reach,
+                ["in_reach"] = item.InReach,
+                ["in_sight"] = item.InSight,
+                ["adjacent"] = item.InReach && item.InSight,
+                ["bearing"] = item.Bearing,
+                ["locked"] = item.Locked,
+                ["trapped"] = item.Trapped,
+                ["opened"] = item.Opened,
+                ["tags"] = Strings(item.Tags),
+                ["conditions"] = BuildConditionsArray(item.Conditions),
+            };
+            if (!string.IsNullOrWhiteSpace(item.Description))
+            {
+                node["description"] = item.Description;
+            }
+
+            if (BuildObjectStateJson(item.StateValues, item.Lit, item.TransformedTo) is JsonObject stObj)
+            {
+                node["state"] = stObj;
+            }
+
+            if (!string.IsNullOrWhiteSpace(item.Material))
+            {
+                node["material"] = item.Material;
+            }
+
+            if (item.Sealed is bool sealedFlag)
+            {
+                node["sealed"] = sealedFlag;
+            }
+
+            if (item.Contents.Count > 0 && item.Sealed != true)
+            {
+                node["contents"] = Strings(item.Contents);
+            }
+
+            if (!item.Prompt)
+            {
+                node["prompt"] = false;
+            }
+
+            if (item.AutoCollect)
+            {
+                node["auto_collect"] = true;
+            }
+
+            combined.Add((JsonNode)node);
+        }
+
+        return combined;
+    }
+
+    private static JsonArray BuildConditionsArray(IEnumerable<RustyTales.Core.Conditions.ActiveCondition>? entries)
+    {
+        JsonArray arr = [];
+        if (entries is null)
+        {
+            return arr;
+        }
+
+        foreach (RustyTales.Core.Conditions.ActiveCondition ac in entries)
+        {
+            JsonObject condObj = new()
+            {
+                ["id"] = ac.Condition.QualifiedId,
+                ["name"] = ac.Condition.Name,
+                ["slot"] = ac.Slot,
+            };
+            if (ac.Values.Count > 0)
+            {
+                JsonObject vals = new();
+                foreach ((string k, decimal v) in ac.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                {
+                    vals[k] = v;
+                }
+
+                condObj["values"] = vals;
+            }
+
+            arr.Add((JsonNode)condObj);
+        }
+
+        return arr;
+    }
+
+    private static JsonObject? BuildObjectStateJson(WorldObjectState? os) =>
+        os is null ? null : BuildObjectStateJson(os.Values, os.Lit, os.TransformedTo);
+
+    private static JsonObject? BuildObjectStateJson(
+        IReadOnlyDictionary<string, string> values,
+        bool? lit,
+        string? transformedTo)
+    {
+        if (values.Count == 0 && !lit.HasValue && string.IsNullOrWhiteSpace(transformedTo))
+        {
+            return null;
+        }
+
+        JsonObject st = new();
+        if (lit is bool litFlag)
+        {
+            st["lit"] = litFlag;
+        }
+
+        if (!string.IsNullOrWhiteSpace(transformedTo))
+        {
+            st["transformed_to"] = transformedTo;
+        }
+
+        foreach ((string k, string v) in values.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            st[k] = v;
+        }
+
+        return st;
     }
 
     private static string Number(decimal? value) => value?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "-";

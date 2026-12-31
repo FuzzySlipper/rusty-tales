@@ -49,7 +49,7 @@ internal static class LiveCommand
 
         Play commands (`tales live play`):
           Works in both exploration and combat, printing the new log/menu/refusal inline:
-          forward, north/east/south/west, look, map, journal [category], codex [category], inspect [dir|x y], search, talk [name|dir],
+          forward, north/east/south/west, look, map, journal [category], codex [category], inspect [dir|here|x y [z]|id], search, talk [name|dir],
           ask <topic>, ask <name> about <topic>, bye, choose <n>, recipes, mix <recipe>, buy <n> [qty], sell <n>, leave,
           objects (move adjacent; check `objects` in observe): look at <obj>, <verb> <obj>, throw <item> at <obj>,
           use <item> on <obj>, give <item> to <obj>, cast <spell> at <obj>,

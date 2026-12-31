@@ -169,16 +169,16 @@ public sealed class GridWorldDomain : ITalesDomain
         }
     }
 
-    /// <summary><c>inspect</c>: a cell's walls, features and contents.</summary>
+    /// <summary><c>inspect</c>: a cell, continuous 3D point, or object/interactable by ID or alias.</summary>
     private sealed class InspectCommand : Command<IReadOnlyList<string>>
     {
         public override string Verb => "inspect";
 
         public override bool CostsTime(IReadOnlyList<string> words) => false;
 
-        public override IReadOnlyList<string> Syntax => ["inspect", "inspect <direction>", "inspect here", "inspect <x> <y>"];
+        public override IReadOnlyList<string> Syntax => ["inspect", "inspect <direction>", "inspect here", "inspect <x> <y>", "inspect <x> <y> <z>", "inspect <id>"];
 
-        public override string Description => "Inspects the cell ahead, in a direction, the party's own cell or the cell at x y.";
+        public override string Description => "Inspects the focused target or cell ahead, a direction, here, grid or continuous 3D coordinates (x y [z]), or an object/interactable by ID or alias.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
         {

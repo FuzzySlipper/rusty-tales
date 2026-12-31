@@ -1031,9 +1031,15 @@ public sealed class GridExploration(CampaignRunner runner)
         }
     }
 
-    /// <summary><c>inspect</c> the cell ahead, in a direction, here, or at <c>x y</c>.</summary>
+    /// <summary><c>inspect</c> the cell ahead, in a direction, here, at <c>x y [z]</c>, or an object/interactable by ID.</summary>
     internal void Inspect(IReadOnlyList<string> words, List<PlayFact> facts)
     {
+        if (ContinuousWorldDomain.IsActive(State))
+        {
+            WorldInteraction.Inspect(runner, words, facts);
+            return;
+        }
+
         if (words.Count == 1)
         {
             (int aheadX, int aheadY) = Map(State.Area).StepFrom(State.X, State.Y, State.Facing);
@@ -1055,10 +1061,98 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             InspectCell(cellX, cellY, facts);
         }
+        else if (TryInspectGridObject(words, facts))
+        {
+            return;
+        }
         else
         {
             facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
         }
+    }
+
+    private bool TryInspectGridObject(IReadOnlyList<string> words, List<PlayFact> facts)
+    {
+        if (words.Count < 2 || IsDarkAtParty())
+        {
+            return false;
+        }
+
+        string raw = string.Join(" ", words);
+        if (runner.AreaObjects.ParseVerbCommand(raw) is not AreaObjects.ParsedVerbCommand parsed)
+        {
+            return false;
+        }
+
+        List<AreaObjects.AreaObjectEntry> active = runner.AreaObjects.ActiveObjectsInArea(State.Area, reachableOnly: false);
+        AreaObjects.AreaObjectEntry? match = runner.AreaObjects.FindMatchingObject(active, parsed);
+        if (match is null)
+        {
+            return false;
+        }
+
+        AreaLighting lighting = runner.Lighting.EvaluateLighting();
+        AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(State.Area, lighting);
+        if (!mapVisibility.IsExplored(match.X, match.Y))
+        {
+            return false;
+        }
+
+        if (!mapVisibility.IsVisible(match.X, match.Y) || !runner.Lighting.IsCellVisible(match.X, match.Y, lighting))
+        {
+            int hiddenDist = AreaActors.Distance(State.X, State.Y, match.X, match.Y);
+            string hiddenBearing = Facings.Name(runner.Grid.PrimaryDirectionTo(match.X, match.Y));
+            facts.Add(new TextFact($"{match.Name} [{match.Id}] at [{match.X}, {match.Y}] ({hiddenDist} tiles {hiddenBearing}): not currently in sight."));
+            return true;
+        }
+
+        int distance = AreaActors.Distance(State.X, State.Y, match.X, match.Y);
+        string distText = distance == 0
+            ? "here"
+            : $"{distance} {(distance == 1 ? "tile" : "tiles")} {Facings.Name(runner.Grid.PrimaryDirectionTo(match.X, match.Y))}";
+        List<string> details = [];
+        if (match.Json.ValueKind == JsonValueKind.Object
+            && match.Json.TryGetProperty("description", out JsonElement descEl)
+            && descEl.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(descEl.GetString()))
+        {
+            details.Add(descEl.GetString()!.Trim());
+        }
+
+        HashSet<string> tags = match.Json.ValueKind == JsonValueKind.Object
+            ? Domains.Systemic.SystemicDefinitions.ReadTags(match.Json)
+            : [];
+        if (tags.Count > 0)
+        {
+            details.Add($"tags: {string.Join(", ", tags.OrderBy(t => t, StringComparer.Ordinal))}");
+        }
+
+        string objKey = Domains.Systemic.StimulusEngine.ObjectKey(State.Area.QualifiedId, match.Id);
+        if (State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os))
+        {
+            if (os.ActiveConditions.Count > 0)
+            {
+                details.Add($"conditions: {WorldInteraction.FormatConditions(os.ActiveConditions.Entries)}");
+            }
+
+            List<string> stateParts = [];
+            if (os.Lit is bool lit) stateParts.Add(lit ? "lit=true" : "lit=false");
+            if (!string.IsNullOrWhiteSpace(os.TransformedTo)) stateParts.Add($"transformed_to={os.TransformedTo}");
+            foreach ((string k, string v) in os.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                stateParts.Add($"{k}={v}");
+            }
+
+            if (stateParts.Count > 0)
+            {
+                details.Add($"state: {string.Join(", ", stateParts)}");
+            }
+        }
+
+        facts.Add(new TextFact(details.Count > 0
+            ? $"{match.Name} [{match.Id}] at [{match.X}, {match.Y}] ({distText}, {(match.InReach ? "in reach" : "in sight")}): {string.Join("; ", details)}."
+            : $"{match.Name} [{match.Id}] at [{match.X}, {match.Y}] ({distText}, {(match.InReach ? "in reach" : "in sight")})."));
+        return true;
     }
 
     internal LookFact Look()

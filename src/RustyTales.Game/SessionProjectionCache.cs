@@ -149,6 +149,10 @@ internal sealed class SessionProjectionCache
     private JsonObject? _continuousMapValue;
     private bool _hasActors;
 
+    private (long GameplayEpoch, Definition Area, long ContPoseHash, bool Dark) _continuousObjectsKey;
+    private JsonArray? _continuousObjectsValue;
+    private bool _hasContinuousObjects;
+
     private (long GameplayEpoch, Definition Area, long ContPoseHash, long TacticsVisualVersion, ulong HeldSig, double Fov, long ActiveActionMs, object? ImgTarget, object? ImgMethod) _cameraViewmodelKey;
     private JsonObject? _cameraValue;
     private JsonObject? _viewmodelValue;
@@ -209,6 +213,8 @@ internal sealed class SessionProjectionCache
         _hasContinuousSlice = false;
         _hasAutomapSlice = false;
         _hasActors = false;
+        _hasContinuousObjects = false;
+        _continuousObjectsValue = null;
         _hasCameraViewmodel = false;
     }
 
@@ -639,6 +645,25 @@ internal sealed class SessionProjectionCache
         return clone
             ? (_actorsValue!.DeepClone().AsArray(), _continuousMapValue?.DeepClone().AsObject())
             : (_actorsValue!, _continuousMapValue);
+    }
+
+    internal JsonArray GetOrBuildContinuousObjects(
+        long gameplayEpoch,
+        Definition area,
+        long contPoseHash,
+        bool isDark,
+        Func<JsonArray> build,
+        bool clone = true)
+    {
+        var key = (gameplayEpoch, area, contPoseHash, isDark);
+        if (!_hasContinuousObjects || !Equals(_continuousObjectsKey, key))
+        {
+            _continuousObjectsKey = key;
+            _continuousObjectsValue = build();
+            _hasContinuousObjects = true;
+        }
+
+        return clone ? _continuousObjectsValue!.DeepClone().AsArray() : _continuousObjectsValue!;
     }
 
     internal (JsonObject Camera, JsonObject? Viewmodel) GetOrBuildCameraAndViewmodel(
@@ -1192,6 +1217,65 @@ internal sealed class SessionProjectionCache
         h = Mix(h, (ulong)state.ClosedCells.Count);
         h = Mix(h, (ulong)state.TileOverrides.Count);
         h = Mix(h, (ulong)state.Features.ObjectStates.Count);
+        foreach (KeyValuePair<string, WorldObjectState> objEntry in state.Features.ObjectStates)
+        {
+            h = MixStr(h, objEntry.Key);
+            WorldObjectState os = objEntry.Value;
+            h = Mix(h, (os.Removed ? 1UL : 0UL) | (os.Hidden == true ? 2UL : os.Hidden == false ? 4UL : 0UL) | (os.Lit == true ? 8UL : os.Lit == false ? 16UL : 0UL) | (os.Locked == true ? 32UL : os.Locked == false ? 64UL : 0UL));
+            h = Mix(h, (ulong)(os.X ?? int.MinValue));
+            h = Mix(h, (ulong)(os.Y ?? int.MinValue));
+            h = MixStr(h, os.TransformedTo);
+            h = Mix(h, (ulong)os.Values.Count);
+            foreach (KeyValuePair<string, string> kv in os.Values)
+            {
+                h = MixStr(h, kv.Key);
+                h = MixStr(h, kv.Value);
+            }
+
+            h = Mix(h, (ulong)os.ActiveConditions.Count);
+            foreach (RustyTales.Core.Conditions.ActiveCondition ac in os.ActiveConditions.Entries)
+            {
+                h = MixStr(h, ac.Condition.QualifiedId);
+                h = Mix(h, (ulong)ac.Values.Count);
+                foreach (KeyValuePair<string, decimal> cv in ac.Values)
+                {
+                    h = MixStr(h, cv.Key);
+                    h = MixDec(h, cv.Value);
+                }
+            }
+        }
+
+        if (WorldInteractionDomain.Find(state.Domains) is WorldInteractionState wi)
+        {
+            h = Mix(h, (ulong)wi.Opened.Count);
+            h = Mix(h, (ulong)wi.Unlocked.Count);
+            h = Mix(h, (ulong)wi.DisarmedTraps.Count);
+            h = Mix(h, (ulong)wi.DiscoveredSecrets.Count);
+            h = Mix(h, (ulong)wi.DroppedPickups.Count);
+            h = Mix(h, (ulong)wi.Conditions.Count);
+            foreach (KeyValuePair<string, RustyTales.Core.Conditions.ConditionSet> condEntry in wi.Conditions)
+            {
+                h = MixStr(h, condEntry.Key);
+                h = Mix(h, (ulong)condEntry.Value.Count);
+                foreach (RustyTales.Core.Conditions.ActiveCondition ac in condEntry.Value.Entries)
+                {
+                    h = MixStr(h, ac.Condition.QualifiedId);
+                    h = Mix(h, (ulong)ac.Values.Count);
+                    foreach (KeyValuePair<string, decimal> cv in ac.Values)
+                    {
+                        h = MixStr(h, cv.Key);
+                        h = MixDec(h, cv.Value);
+                    }
+                }
+            }
+        }
+
+        if (PlaceMeshDomain.Find(state.Domains)?.FindArea(state.Area.QualifiedId) is PlaceMeshAreaState pmArea)
+        {
+            h = Mix(h, (ulong)pmArea.CollisionRevision);
+            h = Mix(h, (ulong)pmArea.VisualRevision);
+        }
+
         h = Mix(h, state.Features.PresentationRevision);
         h = Mix(h, (ulong)state.Values.CampaignMaps.Count);
         h = Mix(h, (ulong)state.Values.CampaignBitsets.Count);

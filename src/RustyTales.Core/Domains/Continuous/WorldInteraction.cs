@@ -20,7 +20,7 @@ namespace RustyTales.Core.Domains;
 /// world interaction resolution over surfaces/fixtures, 3D doors, locked/trapped
 /// containers/chests, corpses, and 3D characters.
 /// </summary>
-public static class WorldInteraction
+public static partial class WorldInteraction
 {
     /// <summary>Something the party can look at and use here: a world target with what using it needs.</summary>
     internal sealed record Candidate(
