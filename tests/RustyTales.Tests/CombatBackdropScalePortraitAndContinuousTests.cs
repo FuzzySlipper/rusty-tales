@@ -10,6 +10,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
@@ -300,6 +301,18 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
             [
               { "type": "variable", "id": "frozen", "value_type": "boolean", "initial": false },
               { "type": "variable", "id": "can_fly", "value_type": "boolean", "initial": false },
+              { "type": "variable", "id": "flooded", "value_type": "boolean", "initial": false },
+              { "type": "body", "id": "scout_body", "name": "Scout", "step_ms": 250, "move_speed": 4.0, "faction": "neutral" },
+              {
+                "type": "tactical_behavior",
+                "id": "patrol_avoid",
+                "name": "Patrol Avoid",
+                "think_ms": 100,
+                "start": "patrol",
+                "states": {
+                  "patrol": { "do": "patrol", "speed_scale": 1.0, "to": [] }
+                }
+              },
               { "type": "transport", "id": "horse", "name": "Horse", "speed": 2, "terrain": "land", "allow_indoor": true },
               { "type": "transport", "id": "ship", "name": "Ship", "speed": 1, "continuous_speed_scale": 2.5, "terrain": "land", "allow_indoor": true },
               { "type": "event", "id": "board_horse", "kind": "transport", "transport": "horse" },
@@ -328,10 +341,17 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                   "geometry": { "floor_z": 0.0 },
                   "surfaces": [
                     {
+                      "id": "bridge",
+                      "kind": "ground",
+                      "min": [11, 8, -0.5],
+                      "max": [26, 10, 0.5],
+                      "speed_scale": 1.0
+                    },
+                    {
                       "id": "deep_ocean",
                       "kind": "fluid",
                       "min": [12, 0, -2],
-                      "max": [26, 20, 0.5],
+                      "max": [26, 11.5, 0.5],
                       "passable_when": "campaign.transport == 'ocean-test:ship'",
                       "speed_scale": 0.3,
                       "speed_scale_when": [
@@ -340,16 +360,46 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                       "refusal": "Deep water blocks your path without a ship."
                     },
                     {
+                      "id": "thin_trench",
+                      "kind": "fluid",
+                      "min": [10.0, 12.0, -2.0],
+                      "max": [10.12, 14.0, 0.5],
+                      "passable_when": "campaign.transport == 'ocean-test:ship'",
+                      "refusal": "A deep trench blocks your path."
+                    },
+                    {
+                      "id": "flood_channel",
+                      "kind": "fluid",
+                      "when": "campaign.var.flooded",
+                      "min": [20, 12, -2],
+                      "max": [24, 18, 0.5]
+                    },
+                    {
                       "id": "icy_patch",
                       "kind": "slippery",
                       "when": "campaign.var.frozen",
                       "min": [2, 12, -1],
-                      "max": [10, 18, 1],
+                      "max": [8, 18, 1],
                       "speed_scale": 0.5,
                       "on_enter": "entered_ice"
                     }
                   ]
                 }
+              },
+              {
+                "type": "tactics",
+                "id": "coast_tactics",
+                "area": "coast",
+                "bodies": [
+                  {
+                    "id": "scout",
+                    "body": "scout_body",
+                    "name": "Scout",
+                    "pos": [18.5, 15.0, 0.0],
+                    "behavior": "patrol_avoid",
+                    "waypoints": [ [25.5, 15.0], [18.5, 15.0] ]
+                  }
+                ]
               }
             ]
             """);
@@ -427,7 +477,7 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                 Assert.Contains(dismountWater.OfType<RefusedFact>(), r => r.Reason.Contains("Deep water", StringComparison.Ordinal));
                 Assert.NotNull(state.Transport);
 
-                // 7. Flying clears deep_ocean overhead on foot!
+                // 7. Flying clears deep_ocean overhead on foot, and ending flight over deep_ocean lands cleanly instead of freezing in midair (R13294-3)!
                 pose.Place(coast, new WorldPose(new WorldPoint(coast.QualifiedId, 10.5, 5.0, 0.0), Yaw: 90.0));
                 runner.RunEvent(rules.Find(DefinitionTypes.Event, "ocean-test:dismount_evt", out _)!, DeterministicRandom.Shared);
                 Assert.Null(state.Transport);
@@ -438,6 +488,55 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                 Assert.True(pose.Flying && pose.Z > 1.0, $"Expected party airborne above ocean slab, Z={pose.Z:F2}");
                 runner.Execute("move forward 1.4s", DeterministicRandom.Shared);
                 Assert.True(pose.X > 13.5, $"Flying should pass freely over deep_ocean; got X={pose.X:F2}");
+
+                // End flight directly above deep_ocean -> gravity lands cleanly at Z~0 without midair freeze, and party can walk back to shore!
+                state.Variables["can_fly"] = RustyTales.Kernel.Expressions.Value.Of(false);
+                runner.Execute("wait 1.5s", DeterministicRandom.Shared);
+                Assert.False(pose.Flying);
+                Assert.True(pose.Grounded, $"Expected party grounded after ending flight over water, Z={pose.Z:F2}");
+                Assert.True(pose.Z < 0.2, $"Expected party landed on floor after ending flight, Z={pose.Z:F2}");
+                Assert.Equal("deep_ocean", pose.SurfaceId);
+
+                // Walk west back onto dry shore (wading at speed_scale 0.3), then confirm ground re-entry from shore remains blocked.
+                runner.Execute("turn west", DeterministicRandom.Shared);
+                runner.Execute("move forward 4s", DeterministicRandom.Shared);
+                Assert.True(pose.X < 12.0, $"Expected party to escape back to dry shore; got X={pose.X:F2}");
+                runner.Execute("turn east", DeterministicRandom.Shared);
+                pose.Place(coast, new WorldPose(new WorldPoint(coast.QualifiedId, 11.4, 5.0, 0.0), Yaw: 90.0));
+                runner.Execute("move forward 600ms", DeterministicRandom.Shared);
+                Assert.True(pose.X < 12.0, $"Ground re-entry from shore must remain blocked; got X={pose.X:F2}");
+
+                // 7b. Ordered swept classification (R13294-2): higher-priority passable bridge over deep_ocean allows crossing,
+                // stepping off bridge into water is blocked, and crossing a thin uncovered water trench is blocked!
+                pose.Place(coast, new WorldPose(new WorldPoint(coast.QualifiedId, 11.4, 9.0, 0.0), Yaw: 90.0));
+                runner.Execute("move forward 800ms", DeterministicRandom.Shared);
+                Assert.True(pose.X > 13.0, $"Walking along passable bridge over deep_ocean must succeed; got X={pose.X:F2}");
+                Assert.Equal("bridge", pose.SurfaceId);
+
+                // Stepping north off the bridge (Y=9 -> Y<8) into deep_ocean must be blocked.
+                pose.Place(coast, new WorldPose(new WorldPoint(coast.QualifiedId, 14.0, 8.2, 0.0), Yaw: 0.0));
+                runner.Execute("move forward 500ms", DeterministicRandom.Shared);
+                Assert.True(pose.Y >= 8.0, $"Stepping off bridge into deep_ocean must be blocked; got Y={pose.Y:F2}");
+
+                // Crossing a thin uncovered water trench [10.0..10.12] in a single step must be blocked.
+                pose.Place(coast, new WorldPose(new WorldPoint(coast.QualifiedId, 9.8, 13.0, 0.0), Yaw: 90.0));
+                List<PlayFact> trenchBlocked = runner.Execute("move forward 500ms", DeterministicRandom.Shared);
+                Assert.True(pose.X < 10.0, $"Crossing thin uncovered water trench must be blocked; got X={pose.X:F2}");
+                Assert.Contains(trenchBlocked.OfType<RefusedFact>(), r => r.Reason == "A deep trench blocks your path.");
+
+                // 7c. Tactical hazard avoidance honors conditional `when` guards (R13294-1):
+                // While flooded == false, the patrolling scout crosses X=[20..24]; while flooded == true, it avoids entering.
+                TacticsState tacticsState = TacticsDomain.StateOf(state.Domains);
+                TacticalBody scout = tacticsState.Areas[coast.QualifiedId]["scout"];
+                state.Variables["flooded"] = RustyTales.Kernel.Expressions.Value.Of(false);
+                scout.SetWorldPose(19.2, 15.0, 0.0, 90.0);
+                runner.Execute("wait 1s", DeterministicRandom.Shared);
+                Assert.True(scout.WorldX > 20.5, $"Scout should patrol across dry conditional flood_channel; got X={scout.WorldX:F2}");
+
+                state.Variables["flooded"] = RustyTales.Kernel.Expressions.Value.Of(true);
+                scout.SetWorldPose(19.2, 15.0, 0.0, 90.0);
+                runner.Execute("wait 1s", DeterministicRandom.Shared);
+                Assert.True(scout.WorldX < 20.0, $"Scout with avoid_hazards must not enter active flood_channel; got X={scout.WorldX:F2}");
 
                 // 8. Surface `when` guard: icy_patch is inactive while frozen==false, active when frozen==true.
                 state.Variables["can_fly"] = RustyTales.Kernel.Expressions.Value.Of(false);
@@ -577,6 +676,15 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
               },
               {
                 "type": "character",
+                "id": "squire",
+                "name": "Squire",
+                "race": "human",
+                "stats": { "str": 10 },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [ { "class": "fighter", "gain": 20 } ] }
+              },
+              {
+                "type": "character",
                 "id": "goblin",
                 "name": "Goblin",
                 "race": "human",
@@ -634,7 +742,8 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
             """);
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
             [
-              { "type": "figure", "id": "fig_hero", "class": "sc-rules:fighter", "sprite": "sc-art:tall_model" },
+              { "type": "figure", "id": "fig_class_fighter", "class": "sc-rules:fighter", "sprite": "sc-art:tall_model", "combat_scale": 0.5 },
+              { "type": "figure", "id": "fig_hero", "character": "sc-rules:hero", "sprite": "sc-art:tall_model" },
               { "type": "figure", "id": "fig_goblin", "character": "sc-rules:goblin", "sprite": "sc-art:tall_model" },
               { "type": "figure", "id": "fig_boss", "character": "sc-rules:boss", "sprite": "sc-art:tall_model", "combat_scale": 0.5 },
               { "type": "figure", "id": "fig_pillar", "combat": "sc-rules:scaled_fight", "terrain": "#", "sprite": "sc-art:pillar_sheet" },
@@ -661,7 +770,7 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                 "name": "Scale Camp",
                 "start": { "area": "hall", "entry": "in" },
                 "party": { "min": 1, "max": 4 },
-                "starting_party": [ "sc-rules:hero" ]
+                "starting_party": [ "sc-rules:hero", "sc-rules:squire" ]
               },
               {
                 "type": "area",
@@ -722,11 +831,19 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
             view.Show(session);
 
             CombatObservation obs = session.Combat!;
+            string heroId = obs.Combatants.Single(c => c.DefinitionId == "sc-rules:hero").Id;
+            string squireId = obs.Combatants.Single(c => c.DefinitionId == "sc-rules:squire").Id;
             string goblinId = obs.Combatants.Single(c => c.DefinitionId == "sc-rules:goblin").Id;
             string bossId = obs.Combatants.Single(c => c.DefinitionId == "sc-rules:boss").Id;
+            IFigure heroFig = view.ActiveCombatScene.FigureOf(heroId)!;
+            IFigure squireFig = view.ActiveCombatScene.FigureOf(squireId)!;
             IFigure goblinFig = view.ActiveCombatScene.FigureOf(goblinId)!;
             IFigure bossFig = view.ActiveCombatScene.FigureOf(bossId)!;
 
+            // Party hero has its own character figure omitting combat_scale -> must default to 1.0 (not inherit fighter class's 0.5, R13289-1).
+            Assert.Equal(areaPropScaleY * 1.35f * 0.3f, heroFig.Placement.Scale.Y, 3);
+            // Party squire falls back to fighter class figure (combat_scale: 0.5) -> must use 0.5.
+            Assert.Equal(areaPropScaleY * 1.35f * 0.3f * 0.5f, squireFig.Placement.Scale.Y, 3);
             Assert.Equal(areaPropScaleY * 1.35f * 0.3f, goblinFig.Placement.Scale.Y, 3);
             Assert.Equal(areaPropScaleY * 1.35f * 0.3f * 0.5f, bossFig.Placement.Scale.Y, 3);
 
@@ -1005,6 +1122,46 @@ public sealed class CombatBackdropScalePortraitAndContinuousTests
                 CombatAreaBackdrop wallBackdrop = session.ActiveCombatAreaBackdrop!;
                 Assert.True(wallBackdrop.FrontDistance < 0.5f, $"Expected enemies clamped in front of nearby wall (< 0.5), got {wallBackdrop.FrontDistance:F3}");
                 Assert.True(wallBackdrop.Scale < 1.0f, $"Expected proportional scale < 1 when wall-clamped, got {wallBackdrop.Scale:F3}");
+
+                // R13300-2: SessionProjection publishes camera.figureScale matching wallBackdrop.Scale.
+                JsonObject wallProj = SessionProjection.Build(session);
+                double projectedScale = wallProj["fight"]!["camera"]!["figureScale"]!.GetValue<double>();
+                Assert.Equal(Math.Round(wallBackdrop.Scale, 4), projectedScale, 4);
+
+                // R13300-1: At narrow 45-degree FOV against the same close wall with 4 foes, scale tracks the frustum
+                // (below old 0.25 floor) so all four foes remain strictly inside the horizontal 16:9 viewport.
+                session.FieldOfViewOverride = 45.0;
+                view.Show(session);
+                CombatAreaBackdrop narrowBackdrop = session.ActiveCombatAreaBackdrop!;
+                Assert.True(narrowBackdrop.Scale < 0.20f, $"Expected scale to follow narrow 45° frustum (< 0.20), got {narrowBackdrop.Scale:F4}");
+
+                CombatantObservation foeTemplate = obs.Combatants.First(c => c.Side != 0);
+                CombatObservation fourFoesObs = obs with
+                {
+                    Combatants =
+                    [
+                        obs.Combatants.First(c => c.Side == 0),
+                        foeTemplate with { Id = "f1", Name = "Slime 1" },
+                        foeTemplate with { Id = "f2", Name = "Slime 2" },
+                        foeTemplate with { Id = "f3", Name = "Slime 3" },
+                        foeTemplate with { Id = "f4", Name = "Slime 4" },
+                    ],
+                };
+                Dictionary<string, Vector3> fourSpots = CombatScene.WorldSpotsForAreaBackdrop(fourFoesObs, narrowBackdrop);
+                double tanY45 = Math.Tan(45.0 * Math.PI / 360.0);
+                double tanX45 = tanY45 * (16.0 / 9.0);
+                float yawRad45 = (float)(narrowBackdrop.CameraYawDegrees * Math.PI / 180.0);
+                Vector3 fwd45 = new(MathF.Sin(yawRad45), 0f, -MathF.Cos(yawRad45));
+                Vector3 right45 = new(MathF.Cos(yawRad45), 0f, MathF.Sin(yawRad45));
+                foreach ((string fid, Vector3 fspot) in fourSpots)
+                {
+                    Vector3 rel = fspot - narrowBackdrop.CameraPosition;
+                    float vz = Vector3.Dot(rel, fwd45);
+                    float vx = Vector3.Dot(rel, right45);
+                    double u = 0.5 + (0.5 * (vx / (vz * tanX45)));
+                    Assert.True(vz > 0.1f, $"Foe {fid} must be in front of camera, vz={vz:F3}");
+                    Assert.InRange(u, 0.08, 0.92);
+                }
             }
             else
             {

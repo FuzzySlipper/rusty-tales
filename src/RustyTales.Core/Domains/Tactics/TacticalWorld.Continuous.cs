@@ -1265,7 +1265,7 @@ internal sealed partial class TacticalWorld
 
     private bool IsHazardousOrFluidSurface(ContinuousAreaConfig areaCfg, double x, double y, double z, string? hitSurfaceId = null)
     {
-        if (areaCfg.ClassifySurface(x, y, z, hitSurfaceId) is ContinuousSurfaceRule rule
+        if (areaCfg.ClassifySurface(x, y, z, hitSurfaceId, rule => ContinuousWorldDomain.SurfaceMatches(_context.Runner, Area, rule)) is ContinuousSurfaceRule rule
             && (string.Equals(rule.Kind, "fluid", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(rule.Kind, "hazard", StringComparison.OrdinalIgnoreCase)))
         {

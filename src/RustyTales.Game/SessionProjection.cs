@@ -1410,6 +1410,7 @@ internal static partial class SessionProjection
                     ["pitch"] = Math.Round(areaBackdrop.CameraPitchDegrees, 4),
                     ["yaw"] = Math.Round(areaBackdrop.CameraYawDegrees, 4),
                     ["fov"] = Math.Round(areaBackdrop.CameraFovDegrees, 4),
+                    ["figureScale"] = Math.Round(areaBackdrop.Scale, 4),
                     ["position"] = new JsonArray(
                         Math.Round(areaBackdrop.CameraPosition.X, 4),
                         Math.Round(areaBackdrop.CameraPosition.Y, 4),

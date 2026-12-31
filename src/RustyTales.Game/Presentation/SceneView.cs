@@ -2800,7 +2800,15 @@ internal sealed class SceneView : IDisposable
             lateralHalfWidth = lateralHalfWidth > 0f ? MathF.Min(lateralHalfWidth, rayHalfWidth) : rayHalfWidth;
         }
 
-        float scale = Math.Clamp(frontDist / nominalFront, 0.25f, 1.0f);
+        float scale = Math.Clamp(frontDist / nominalFront, 0.05f, 1.0f);
+        float frustumHalfWidth = (float)(frontDist * tanX * 0.82);
+        if (frustumHalfWidth > 0f)
+        {
+            lateralHalfWidth = lateralHalfWidth > 0f
+                ? MathF.Min(lateralHalfWidth, frustumHalfWidth)
+                : frustumHalfWidth;
+        }
+
         float backDist = Math.Clamp(
             frontDist + (0.55f * scale),
             frontDist + 0.08f,
@@ -4025,45 +4033,25 @@ internal sealed class SceneView : IDisposable
             && CharacterFigure.Dress(rules, character) is FigureDress dress)
         {
             IReadOnlyDictionary<string, SheetAnimationClip>? anims = null;
-            float combatScale = 1f;
-            if (character.Class is Definition cls)
+            if (character.Class is Definition cls && rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
             {
-                if (rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
-                {
-                    anims = clsAnims;
-                }
-
-                if (rules.FigureCombatScales.TryGetValue(cls, out float clsScale))
-                {
-                    combatScale = clsScale;
-                }
+                anims = clsAnims;
             }
 
-            if (character.Template is Definition tpl)
+            if (character.Template is Definition tpl && rules.FigureAnimations.TryGetValue(tpl, out IReadOnlyDictionary<string, SheetAnimationClip>? tplAnims))
             {
-                if (rules.FigureAnimations.TryGetValue(tpl, out IReadOnlyDictionary<string, SheetAnimationClip>? tplAnims))
-                {
-                    anims = tplAnims;
-                }
-
-                if (rules.FigureCombatScales.TryGetValue(tpl, out float tplScale))
-                {
-                    combatScale = tplScale;
-                }
+                anims = tplAnims;
             }
 
-            if (kind is not null)
+            if (kind is not null && rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
             {
-                if (rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
-                {
-                    anims = charAnims;
-                }
-
-                if (rules.FigureCombatScales.TryGetValue(kind, out float kindScale))
-                {
-                    combatScale = kindScale;
-                }
+                anims = charAnims;
             }
+
+            Definition? sheetSubject = CharacterFigure.FigureSubjectOf(rules, character);
+            float combatScale = sheetSubject is not null && rules.FigureCombatScales.TryGetValue(sheetSubject, out float resolvedScale)
+                ? resolvedScale
+                : 1f;
 
             return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims, combatScale);
         }

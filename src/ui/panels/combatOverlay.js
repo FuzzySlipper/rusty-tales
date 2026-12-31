@@ -210,7 +210,8 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const h = surface.clientHeight;
     if (w < 10 || h < 10) return false;
 
-    const headY = fight.presentation === 'tactical' ? 1.05 : 0.92;
+    const unitScale = fight?.camera?.figureScale ?? 1;
+    const headY = (fight.presentation === 'tactical' ? 1.05 : 0.92) * unitScale;
     const pt = projectWorld(member.worldPos.x, member.worldPos.y + headY, member.worldPos.z, fight, w / h);
     if (!pt) return false;
     const x = Math.max(36, Math.min(w - 36, pt.u * w));
@@ -604,15 +605,17 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const legalTargetIds = new Set((activeAction?.targets ?? []).map((t) => t.id));
     const selectedTargetIds = new Set(selection.selectedTargets ?? []);
     const unitGroup = svgEl('g', { class: 'gb-unit-layer' });
+    const unitScale = fight?.camera?.figureScale ?? 1;
+    const projectedUnits = [];
 
     for (const member of members) {
       if (member.defeated || member.escaped || !member.worldPos) continue;
       // In first-person mode, only enemies stand in the 3D view.
       if (fight.presentation === 'first_person' && member.side === 0) continue;
 
-      const basePt = projectWorld(member.worldPos.x, member.worldPos.y + 0.04, member.worldPos.z, fight, aspect);
-      const midPt = projectWorld(member.worldPos.x, member.worldPos.y + 0.52, member.worldPos.z, fight, aspect);
-      const headPt = projectWorld(member.worldPos.x, member.worldPos.y + 1.02, member.worldPos.z, fight, aspect);
+      const basePt = projectWorld(member.worldPos.x, member.worldPos.y + 0.04 * unitScale, member.worldPos.z, fight, aspect);
+      const midPt = projectWorld(member.worldPos.x, member.worldPos.y + 0.52 * unitScale, member.worldPos.z, fight, aspect);
+      const headPt = projectWorld(member.worldPos.x, member.worldPos.y + 1.02 * unitScale, member.worldPos.z, fight, aspect);
       if (!basePt || !midPt || !headPt) continue;
 
       const cx = midPt.u * w;
@@ -621,7 +624,25 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       const by = basePt.v * h;
       const hitH = Math.max(36, Math.abs(by - headPt.v * h) * 1.15);
       const hitW = fight.presentation === 'tactical' ? Math.max(30, hitH * 0.72) : Math.max(54, hitH * 0.65);
+      projectedUnits.push({ member, cx, cy, bx, by, hitH, hitW });
+    }
 
+    if (fight.presentation === 'first_person' && projectedUnits.length > 1) {
+      for (const unit of projectedUnits) {
+        let minDx = Infinity;
+        for (const other of projectedUnits) {
+          if (other === unit) continue;
+          if (Math.abs(other.cy - unit.cy) < Math.max(unit.hitH, other.hitH) * 0.6) {
+            minDx = Math.min(minDx, Math.abs(other.cx - unit.cx));
+          }
+        }
+        if (Number.isFinite(minDx) && minDx > 1) {
+          unit.hitW = Math.min(unit.hitW, Math.max(24, minDx * 0.92));
+        }
+      }
+    }
+
+    for (const { member, cx, cy, bx, by, hitH, hitW } of projectedUnits) {
       const isActing = member.id === actorId;
       const isLegal = isTargetingMode && !unavailableAction && legalTargetIds.has(member.id);
       const isSelected = selectedTargetIds.has(member.id);

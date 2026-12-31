@@ -260,6 +260,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         // Surface multipliers from current surface + active transport + optional held-windup speed scale.
         Func<ContinuousSurfaceRule, bool> surfaceMatches = rule => SurfaceMatches(runner, area, rule);
         ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId, surfaceMatches);
+        bool startedGrounded = pose.Grounded;
         bool startedPassable = IsSurfacePassable(runner, area, currentSurface);
         double surfaceSpeedScale = ResolveSurfaceSpeedScale(runner, area, currentSurface);
         double transportScale = thrown || commandedFlight ? 1.0 : runner.Grid.ActiveContinuousTransportSpeedScale();
@@ -323,8 +324,9 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             resolvedSurface = config.ClassifySurface(groundTales.X, groundTales.Y, groundTales.Z, result.SurfaceId, surfaceMatches);
         }
 
-        // Block entry onto conditionally impassable grounded surfaces when starting on a passable surface.
-        if (!commandedFlight && startedPassable)
+        // Block grounded entry onto conditionally impassable surfaces when starting on a grounded passable surface.
+        // Never revert airborne/falling steps so ending flight or descending from a jump over water lands cleanly instead of freezing in midair (R13294-3).
+        if (!commandedFlight && startedPassable && startedGrounded)
         {
             ContinuousSurfaceRule? blockedSurface = null;
             ContinuousSurfaceRule? endpointCheckSurface = resolvedSurface
@@ -336,18 +338,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             else if (Math.Abs(nextX - before.X) > 1e-6 || Math.Abs(nextY - before.Y) > 1e-6)
             {
                 WorldPoint proposedEnd = new(area.QualifiedId, nextX, nextY, nextZ);
-                for (int i = 0; i < config.Surfaces.Count; i++)
-                {
-                    ContinuousSurfaceRule rule = config.Surfaces[i];
-                    if (rule.Min is SpatialVec3 sMin && rule.Max is SpatialVec3 sMax
-                        && surfaceMatches(rule)
-                        && !IsSurfacePassable(runner, area, rule)
-                        && TrySegmentAabbEntryT(before, proposedEnd, sMin.X, sMin.Y, sMin.Z, sMax.X, sMax.Y, sMax.Z, out _))
-                    {
-                        blockedSurface = rule;
-                        break;
-                    }
-                }
+                blockedSurface = FindBlockedSurfaceAlongSegment(runner, area, config, before, proposedEnd, surfaceMatches);
             }
 
             if (blockedSurface is not null)
@@ -945,6 +936,67 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return null;
     }
 
+    /// <summary>
+    /// Evaluates ordered surface classification at the midpoint of every surface-AABB boundary interval
+    /// along <paramref name="start"/>..<paramref name="end"/> so higher-priority passable surfaces (like
+    /// a bridge over water) win over lower-priority impassable ones while uncovered thin strips still block (R13294-2).
+    /// </summary>
+    private static ContinuousSurfaceRule? FindBlockedSurfaceAlongSegment(
+        CampaignRunner runner,
+        Definition area,
+        ContinuousAreaConfig config,
+        WorldPoint start,
+        WorldPoint end,
+        Func<ContinuousSurfaceRule, bool> surfaceMatches)
+    {
+        List<double> cuts = [0.0, 1.0];
+        for (int i = 0; i < config.Surfaces.Count; i++)
+        {
+            ContinuousSurfaceRule rule = config.Surfaces[i];
+            if (rule.Min is SpatialVec3 sMin && rule.Max is SpatialVec3 sMax
+                && surfaceMatches(rule)
+                && TrySegmentAabbInterval(start, end, sMin.X, sMin.Y, sMin.Z, sMax.X, sMax.Y, sMax.Z, out double tEnter, out double tExit))
+            {
+                if (tEnter > 1e-9 && tEnter < 1.0 - 1e-9)
+                {
+                    cuts.Add(tEnter);
+                }
+
+                if (tExit > 1e-9 && tExit < 1.0 - 1e-9)
+                {
+                    cuts.Add(tExit);
+                }
+            }
+        }
+
+        cuts.Sort();
+        double dx = end.X - start.X;
+        double dy = end.Y - start.Y;
+        double dz = end.Z - start.Z;
+        for (int i = 0; i < cuts.Count - 1; i++)
+        {
+            double a = cuts[i];
+            double b = cuts[i + 1];
+            if (b - a <= 1e-9)
+            {
+                continue;
+            }
+
+            double mid = (a + b) * 0.5;
+            double mx = start.X + (mid * dx);
+            double my = start.Y + (mid * dy);
+            double mz = start.Z + (mid * dz);
+            string? geomSurf = FindGeometrySurfaceId(config, mx, my, mz);
+            ContinuousSurfaceRule? winner = config.ClassifySurface(mx, my, mz, geomSurf, surfaceMatches);
+            if (winner is not null && !IsSurfacePassable(runner, area, winner))
+            {
+                return winner;
+            }
+        }
+
+        return null;
+    }
+
     private static bool TrySegmentAabbEntryT(
         WorldPoint start,
         WorldPoint end,
@@ -954,7 +1006,20 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         double maxX,
         double maxY,
         double maxZ,
-        out double tEnter)
+        out double tEnter) =>
+        TrySegmentAabbInterval(start, end, minX, minY, minZ, maxX, maxY, maxZ, out tEnter, out _);
+
+    private static bool TrySegmentAabbInterval(
+        WorldPoint start,
+        WorldPoint end,
+        double minX,
+        double minY,
+        double minZ,
+        double maxX,
+        double maxY,
+        double maxZ,
+        out double tEnter,
+        out double tExit)
     {
         double tMin = 0.0;
         double tMax = 1.0;
@@ -963,10 +1028,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             || !ClipSlab(start.Z, end.Z - start.Z, minZ, maxZ, ref tMin, ref tMax))
         {
             tEnter = 0.0;
+            tExit = 0.0;
             return false;
         }
 
         tEnter = tMin;
+        tExit = tMax;
         return tMin <= tMax;
     }
 

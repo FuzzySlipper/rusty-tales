@@ -57,6 +57,25 @@ public static class CharacterFigure
     }
 
     /// <summary>
+    /// The subject definition (character template or class) whose <c>figure</c> definition supplied
+    /// <see cref="SheetOf"/>, or <see langword="null"/> when the character's own look sprite (or nothing) supplied it.
+    /// </summary>
+    public static Definition? FigureSubjectOf(RuleSet rules, Character character)
+    {
+        if (character.Look?.Sprite is not null)
+        {
+            return null;
+        }
+
+        if (character.Template is Definition template && rules.Figures.ContainsKey(template))
+        {
+            return template;
+        }
+
+        return character.Class is Definition characterClass && rules.Figures.ContainsKey(characterClass) ? characterClass : null;
+    }
+
+    /// <summary>
     /// The figure <paramref name="character"/> is drawn as, or null when nothing draws it.
     /// When <paramref name="preferredItem"/> is set (for example, the active slot from <c>area.continuous.hotbar_slots</c>),
     /// it claims sockets (such as <c>hand_r</c>) and wardrobe params before other equipped items.
