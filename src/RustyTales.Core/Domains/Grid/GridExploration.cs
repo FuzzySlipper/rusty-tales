@@ -1128,25 +1128,35 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         string objKey = Domains.Systemic.StimulusEngine.ObjectKey(State.Area.QualifiedId, match.Id);
-        if (State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os))
+        State.Features.ObjectStates.TryGetValue(objKey, out WorldObjectState? os);
+        if (os is not null && os.ActiveConditions.Count > 0)
         {
-            if (os.ActiveConditions.Count > 0)
-            {
-                details.Add($"conditions: {WorldInteraction.FormatConditions(os.ActiveConditions.Entries)}");
-            }
+            details.Add($"conditions: {WorldInteraction.FormatConditions(os.ActiveConditions.Entries)}");
+        }
 
-            List<string> stateParts = [];
-            if (os.Lit is bool lit) stateParts.Add(lit ? "lit=true" : "lit=false");
+        List<string> stateParts = [];
+        if (WorldInteraction.EffectiveAreaObjectLocked(match.Json, os) is bool objLocked)
+        {
+            stateParts.Add(objLocked ? "locked" : "unlocked");
+        }
+
+        if (WorldInteraction.EffectiveAreaObjectLit(match.Json, os) is bool lit)
+        {
+            stateParts.Add(lit ? "lit=true" : "lit=false");
+        }
+
+        if (os is not null)
+        {
             if (!string.IsNullOrWhiteSpace(os.TransformedTo)) stateParts.Add($"transformed_to={os.TransformedTo}");
             foreach ((string k, string v) in os.Values.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             {
                 stateParts.Add($"{k}={v}");
             }
+        }
 
-            if (stateParts.Count > 0)
-            {
-                details.Add($"state: {string.Join(", ", stateParts)}");
-            }
+        if (stateParts.Count > 0)
+        {
+            details.Add($"state: {string.Join(", ", stateParts)}");
         }
 
         facts.Add(new TextFact(details.Count > 0

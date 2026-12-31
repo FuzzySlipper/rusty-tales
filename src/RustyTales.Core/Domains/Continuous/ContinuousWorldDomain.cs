@@ -896,7 +896,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return false;
     }
 
-    private static string? FindGeometrySurfaceId(ContinuousAreaConfig config, double x, double y, double z)
+    internal static string? FindGeometrySurfaceId(ContinuousAreaConfig config, double x, double y, double z)
     {
         if (config.Geometry is not ContinuousGeometry geo)
         {

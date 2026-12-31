@@ -118,9 +118,51 @@ public sealed class ContinuousInspectAndObserveObjectsTests
             TextFact commaCoords = Assert.Single(runner.Execute("inspect 7.5,3.5", DeterministicRandom.Shared).OfType<TextFact>());
             Assert.Contains("Grease Pan [grease_pan]", commaCoords.Text, StringComparison.Ordinal);
 
-            // 8. Inspect continuous float point on a classified surface (`oil_slick` hazard zone).
+            // 8. Inspect continuous float point on:
+            //    (a) a bounded override surface (`oil_slick` hazard zone over the `stone` floor),
+            //    (b) a geometry-only floor surface (`stone` with no entry in `surfaces`),
+            //    (c) an unbounded surface rule (`acid_grate` hazard) keyed solely by collision geometry box surface ID (R13345-2).
             TextFact surfaceInspect = Assert.Single(runner.Execute("inspect 5.5 6.5", DeterministicRandom.Shared).OfType<TextFact>());
             Assert.Contains("surface: oil_slick (hazard)", surfaceInspect.Text, StringComparison.Ordinal);
+
+            TextFact floorGeomInspect = Assert.Single(runner.Execute("inspect 3.0 5.0", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("surface: stone", floorGeomInspect.Text, StringComparison.Ordinal);
+
+            TextFact boxGeomRuleInspect = Assert.Single(runner.Execute("inspect 8.5 7.5", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("surface: acid_grate (hazard)", boxGeomRuleInspect.Text, StringComparison.Ordinal);
+
+            // 8b. Inspect a locked area.objects cabinet by ID and alias before and after systemic `set_lock` unlock/relock,
+            //     verifying live override and authored initial lock state without affecting separate interactable unlock handling (R13345-1).
+            TextFact cabinetLocked = Assert.Single(runner.Execute("inspect supply_cabinet", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("Supply Cabinet [supply_cabinet]", cabinetLocked.Text, StringComparison.Ordinal);
+            Assert.Contains("state: locked", cabinetLocked.Text, StringComparison.Ordinal);
+
+            TextFact aliasLocked = Assert.Single(runner.Execute("inspect locker", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("state: locked", aliasLocked.Text, StringComparison.Ordinal);
+
+            // Inspecting never consumes turns or clock time.
+            Assert.Equal(clockBefore, runner.State.Clock.PresentMs);
+            Assert.Equal(turnsBefore, runner.State.ElapsedTurns);
+
+            // Unlock via systemic `set_lock` interaction and re-inspect by ID and alias.
+            IReadOnlyList<PlayFact> unlockFacts = runner.Execute("unlatch supply_cabinet", DeterministicRandom.Shared);
+            Assert.DoesNotContain(unlockFacts, f => f is RefusedFact);
+            long clockAfterUnlatch = runner.State.Clock.PresentMs;
+            long turnsAfterUnlatch = runner.State.ElapsedTurns;
+
+            TextFact cabinetUnlocked = Assert.Single(runner.Execute("inspect supply_cabinet", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("state: unlocked", cabinetUnlocked.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("state: locked", cabinetUnlocked.Text, StringComparison.Ordinal);
+
+            TextFact aliasUnlocked = Assert.Single(runner.Execute("inspect locker", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("state: unlocked", aliasUnlocked.Text, StringComparison.Ordinal);
+
+            // Separate interactable lock handling remains independent via WorldInteractionState.Unlocked.
+            TextFact lockedChestBefore = Assert.Single(runner.Execute("inspect chem_chest", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.Contains("state: locked", lockedChestBefore.Text, StringComparison.Ordinal);
+            WorldInteractionDomain.StateOf(runner.State.Domains).Unlocked.Add(WorldInteractionState.Key("lab-camp:burn_lab", "chem_chest"));
+            TextFact lockedChestAfter = Assert.Single(runner.Execute("inspect chem_chest", DeterministicRandom.Shared).OfType<TextFact>());
+            Assert.DoesNotContain("state: locked", lockedChestAfter.Text, StringComparison.Ordinal);
 
             // 9. Inspect float point behind the solid wall reports blocked from view without leaking the backroom breaker.
             TextFact blockedPoint = Assert.Single(runner.Execute("inspect 14.5 3.5", DeterministicRandom.Shared).OfType<TextFact>());
@@ -144,9 +186,8 @@ public sealed class ContinuousInspectAndObserveObjectsTests
             RefusedFact unknownInspect = Assert.Single(runner.Execute("inspect nonexistent_gizmo", DeterministicRandom.Shared).OfType<RefusedFact>());
             Assert.Contains("Usage: inspect", unknownInspect.Reason, StringComparison.Ordinal);
 
-            // Inspecting never consumes turns or clock time.
-            Assert.Equal(clockBefore, runner.State.Clock.PresentMs);
-            Assert.Equal(turnsBefore, runner.State.ElapsedTurns);
+            Assert.Equal(clockAfterUnlatch, runner.State.Clock.PresentMs);
+            Assert.Equal(turnsAfterUnlatch, runner.State.ElapsedTurns);
         });
     }
 
@@ -368,7 +409,17 @@ public sealed class ContinuousInspectAndObserveObjectsTests
               },
               { "type": "variable", "id": "alarm_on", "value_type": "boolean", "initial": "false" },
               { "type": "condition", "id": "burning", "name": "Burning", "slot": "fire", "tags": ["fire", "hot"] },
-              { "type": "condition", "id": "pressurized", "name": "Pressurized", "slot": "pressure" }
+              { "type": "condition", "id": "pressurized", "name": "Pressurized", "slot": "pressure" },
+              {
+                "type": "interaction",
+                "id": "unlatch_cabinet",
+                "verb": "unlatch",
+                "target": { "tags": ["cabinet"], "reach": 4.0 },
+                "text": "You release the cabinet latch.",
+                "operations": [
+                  { "op": "set_lock", "to": "target", "locked": false }
+                ]
+              }
             ]
             """);
 
@@ -406,8 +457,10 @@ public sealed class ContinuousInspectAndObserveObjectsTests
                   "reticle": { "reach": 3.5, "cone_angle": 45, "elevation_tolerance": 50, "scan_radius": 12 },
                   "geometry": {
                     "floor_z": 0,
+                    "floor_surface": "stone",
                     "boxes": [
-                      { "min": [11.0, 0.0, 0.0], "max": [12.0, 10.0, 4.0] }
+                      { "min": [11.0, 0.0, 0.0], "max": [12.0, 10.0, 4.0] },
+                      { "min": [7.5, 6.5, 0.0], "max": [9.5, 8.5, 0.25], "surface": "acid_grate" }
                     ]
                   },
                   "surfaces": [
@@ -417,6 +470,11 @@ public sealed class ContinuousInspectAndObserveObjectsTests
                       "speed_scale": 0.7,
                       "min": [4.5, 5.5, -0.5],
                       "max": [6.5, 7.5, 1.0]
+                    },
+                    {
+                      "id": "acid_grate",
+                      "kind": "hazard",
+                      "speed_scale": 0.6
                     }
                   ]
                 },
@@ -434,9 +492,27 @@ public sealed class ContinuousInspectAndObserveObjectsTests
                     "verbs": [
                       { "verb": "pull", "label": "Unreel Hose", "text": "You pull a length of hose free." }
                     ]
+                  },
+                  {
+                    "id": "supply_cabinet",
+                    "name": "Supply Cabinet",
+                    "aliases": ["locker"],
+                    "at": [3, 3],
+                    "locked": true,
+                    "tags": ["cabinet", "metal"],
+                    "description": "Steel foam-supply cabinet."
                   }
                 ],
                 "interactables": [
+                  {
+                    "id": "chem_chest",
+                    "name": "Hazmat Chest",
+                    "kind": "chest",
+                    "pos": [4.5, 3.5, 0.5],
+                    "locked": true,
+                    "description": "Padlocked hazmat gear chest.",
+                    "tags": ["metal"]
+                  },
                   {
                     "id": "grease_pan",
                     "name": "Grease Pan",

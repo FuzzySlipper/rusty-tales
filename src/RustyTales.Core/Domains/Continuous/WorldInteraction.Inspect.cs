@@ -441,13 +441,29 @@ public static partial class WorldInteraction
 
         List<string> details = [];
 
-        ContinuousSurfaceRule? surface = config.ClassifySurface(x, y, z, null, rule => ContinuousWorldDomain.SurfaceMatches(runner, area, rule));
+        string? hitSurfaceId = ContinuousWorldDomain.FindGeometrySurfaceId(config, x, y, z);
+        if (string.IsNullOrEmpty(hitSurfaceId) && session is not null)
+        {
+            SpatialSegmentHit downHit = session.CastSegment(
+                new SpatialVec3(x, z + 0.35, y),
+                new SpatialVec3(x, z - 0.65, y));
+            if (downHit.Hit && !string.IsNullOrEmpty(downHit.SurfaceId))
+            {
+                hitSurfaceId = downHit.SurfaceId;
+            }
+        }
+
+        ContinuousSurfaceRule? surface = config.ClassifySurface(x, y, z, hitSurfaceId, rule => ContinuousWorldDomain.SurfaceMatches(runner, area, rule));
         if (surface is not null)
         {
             bool passable = ContinuousWorldDomain.IsSurfacePassable(runner, area, surface);
             details.Add(passable
                 ? $"surface: {surface.Id} ({surface.Kind})"
                 : $"surface: {surface.Id} ({surface.Kind}, impassable)");
+        }
+        else if (!string.IsNullOrEmpty(hitSurfaceId))
+        {
+            details.Add($"surface: {hitSurfaceId}");
         }
 
         if (FlowsDomain.In(runner, area) is IAreaFlows flows && !flows.Pending)
@@ -665,7 +681,14 @@ public static partial class WorldInteraction
             }
 
             List<string> stateParts = [];
-            if (item.Locked)
+            if (!string.IsNullOrWhiteSpace(item.AreaObjectId))
+            {
+                if (EffectiveAreaObjectLocked(ent.ObjectJson ?? default, ent.ObjectState) is bool objLocked)
+                {
+                    stateParts.Add(objLocked ? "locked" : "unlocked");
+                }
+            }
+            else if (item.Locked)
             {
                 stateParts.Add("locked");
             }
@@ -701,13 +724,16 @@ public static partial class WorldInteraction
                 stateParts.Add(hidden ? "switch=off" : "switch=on");
             }
 
+            bool? effectiveLit = !string.IsNullOrWhiteSpace(item.AreaObjectId)
+                ? EffectiveAreaObjectLit(ent.ObjectJson ?? default, ent.ObjectState)
+                : ent.ObjectState?.Lit;
+            if (effectiveLit is bool lit)
+            {
+                stateParts.Add(lit ? "lit=true" : "lit=false");
+            }
+
             if (ent.ObjectState is WorldObjectState os)
             {
-                if (os.Lit is bool lit)
-                {
-                    stateParts.Add(lit ? "lit=true" : "lit=false");
-                }
-
                 if (!string.IsNullOrWhiteSpace(os.TransformedTo))
                 {
                     stateParts.Add($"transformed_to={os.TransformedTo}");
@@ -885,11 +911,13 @@ public static partial class WorldInteraction
             }
 
             string id = objTarget.LocalId!;
-            JsonElement json = objTarget.OwnerPayload is ResolvedEntity { ObjectJson: JsonElement authored } ? authored : default;
+            ResolvedEntity? objEnt = objTarget.OwnerPayload as ResolvedEntity;
+            JsonElement json = objEnt?.ObjectJson ?? default;
             string kind = runner.State.Features.DynamicObjects.TryGetValue(StimulusEngine.ObjectKey(area.QualifiedId, id), out DynamicWorldObject? spawned)
                 ? spawned.Kind
                 : TextOf(json, "kind") ?? "object";
-            result.Add(new InspectTarget(id, objTarget.Name, kind, reticle.Reach, null, TextOf(json, "description"), objTarget, AreaObjectId: id));
+            bool objLocked = EffectiveAreaObjectLocked(json, objEnt?.ObjectState) == true;
+            result.Add(new InspectTarget(id, objTarget.Name, kind, reticle.Reach, null, TextOf(json, "description"), objTarget, Locked: objLocked, AreaObjectId: id));
         }
 
         // 4. All active non-party tactical bodies and lootable corpses.
@@ -1221,6 +1249,40 @@ public static partial class WorldInteraction
         }
 
         return string.Join(", ", items);
+    }
+
+    internal static bool? EffectiveAreaObjectLocked(JsonElement objJson, WorldObjectState? os)
+    {
+        if (os?.Locked is bool liveLocked)
+        {
+            return liveLocked;
+        }
+
+        if (objJson.ValueKind == JsonValueKind.Object
+            && objJson.TryGetProperty("locked", out JsonElement lockedEl)
+            && lockedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return lockedEl.GetBoolean();
+        }
+
+        return null;
+    }
+
+    internal static bool? EffectiveAreaObjectLit(JsonElement objJson, WorldObjectState? os)
+    {
+        if (os?.Lit is bool liveLit)
+        {
+            return liveLit;
+        }
+
+        if (objJson.ValueKind == JsonValueKind.Object
+            && objJson.TryGetProperty("lit", out JsonElement litEl)
+            && litEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return litEl.GetBoolean();
+        }
+
+        return null;
     }
 
     private static string[] ReadContents(JsonElement json)
