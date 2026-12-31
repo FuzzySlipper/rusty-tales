@@ -53,6 +53,37 @@ export function projectWorld(px, py, pz, fight, aspect) {
     };
   }
 
+  // Live area-backdrop first-person combat supplies exact world camera pose (#13300).
+  if (Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3) {
+    const [camX, camY, camZ] = fight.camera.position;
+    const yawRad = ((fight.camera.yaw ?? 0) * Math.PI) / 180;
+    const pitchRad = ((fight.camera.pitch ?? 0) * Math.PI) / 180;
+    const fovDeg = fight.camera.fov ?? 70;
+    const cy = Math.cos(yawRad);
+    const sy = Math.sin(yawRad);
+    const cp = Math.cos(pitchRad);
+    const sp = Math.sin(pitchRad);
+    const tanY = Math.tan((fovDeg * Math.PI) / 360);
+    const tanX = tanY * safeAspect;
+
+    const rx = px - camX;
+    const ry = py - camY;
+    const rz = pz - camZ;
+    const vx = rx * cy + rz * sy;
+    const vy = rx * (-sp * sy) + ry * cp + rz * (sp * cy);
+    const vz = rx * (cp * sy) + ry * sp + rz * (-cp * cy);
+    if (vz <= 0.05) {
+      return null;
+    }
+
+    const ndcX = vx / (vz * tanX);
+    const ndcY = vy / (vz * tanY);
+    return {
+      u: 0.5 + 0.5 * ndcX,
+      v: 0.5 - 0.5 * ndcY,
+    };
+  }
+
   // Perspective camera (first_person or side_view)
   const isFirst = presentation === 'first_person';
   const pitchDeg = isFirst ? 4 : 12;

@@ -247,6 +247,16 @@ public sealed class GridWorldDomain : ITalesDomain
                 (string module, string file, string jsonPath) = transport.DiagnosticLocation("$.speed");
                 report(new Kernel.Modules.ModuleDiagnostic("transport.speed", "Transport speed must be at least 1 cell per step.", module, file, jsonPath));
             }
+
+            if (transport.Json.TryGetProperty("continuous_speed_scale", out System.Text.Json.JsonElement contScaleEl))
+            {
+                double val = contScaleEl.GetDouble();
+                if (!double.IsFinite(val) || val <= 0.0)
+                {
+                    (string module, string file, string jsonPath) = transport.DiagnosticLocation("$.continuous_speed_scale");
+                    report(new Kernel.Modules.ModuleDiagnostic("transport.continuous-speed-scale", "Transport continuous_speed_scale must be greater than 0.", module, file, jsonPath));
+                }
+            }
         }
     }
 }

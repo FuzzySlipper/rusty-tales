@@ -40,6 +40,7 @@ public static partial class DefinitionTypes
             new("surfaces", new ReferenceKind("surface_set"), false, "With cube_object: optional surface_set supplying materials for the cube object when the area is not a voxels area or uses another surface set."),
             new("materials", new MapKind(new TextKind(), new TextKind()), false, "With cube_object: optional remap from the .cubeobject's surface names to surface names in the area's (or figure's) surface_set."),
             new("scale", new NumberKind(), false, "With cube_object: optional uniform scale multiplier (> 0; defaults to 1.0)."),
+            new("combat_scale", new NumberKind(), false, "With character or class: optional uniform scale multiplier applied to this figure in CombatScene (> 0; defaults to 1.0). Does not affect exploration AreaScene."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
             new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With character: optional silhouette or generic figure sheet drawn in combat while the character's group is unidentified."),
             new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With character: optional icon picture shown in lists while the character's group is unidentified."),
@@ -883,7 +884,15 @@ public static partial class DefinitionTypes
     [
         new("id", new TextKind(), true, "Surface identifier (for example \"water\", \"lava\", \"mud\", \"road\")."),
         new("kind", new EnumKind(["ground", "fluid", "hazard", "slippery"]), false, "Broad surface classification: \"ground\" (default), \"fluid\", \"hazard\", or \"slippery\"."),
+        new("when", EventTypes.Guard, false, "Optional guard expression; when present, this surface rule matches only while the guard holds."),
+        new("passable_when", EventTypes.Guard, false, "Optional guard expression; when present and false (and not flying), grounded movement from a passable surface cannot enter this surface."),
         new("speed_scale", new NumberKind(), false, "Horizontal movement speed multiplier on this surface (default 1.0)."),
+        new("speed_scale_when", new ListKind(new ObjectKind(
+        [
+            new("when", EventTypes.Guard, true, "Guard expression checked in order."),
+            new("scale", new NumberKind(), true, "Horizontal movement speed multiplier when the guard holds (>= 0)."),
+        ])), false, "Optional conditional speed_scale overrides evaluated in order; the first matching entry overrides speed_scale."),
+        new("refusal", new TextKind(), false, "Optional message emitted when entry onto this surface is blocked by passable_when."),
         new("jump_scale", new NumberKind(), false, "Jump speed multiplier on this surface (default 1.0)."),
         new("on_enter", new ReferenceKind("event"), false, "Optional event run when stepping onto this surface from another surface."),
         new("on_stay", new ReferenceKind("event"), false, "Optional periodic event run every stay_interval_ms while standing on this surface."),
@@ -984,11 +993,12 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Transport { get; } = new(
         "transport",
-        "An overhead mount or vehicle the party can board and dismount (for example a horse, ship, magic carpet, or balloon): supplies a movement speed in cells per step, terrain traversal policy (\"land\" or \"all\"), optional figure sprite override, indoor rule, and board/dismount hooks.",
+        "A mount or vehicle the party can board and dismount (for example a horse, ship, magic carpet, or balloon): supplies a movement speed in cells per step (and optional continuous_speed_scale for continuous 3D areas), terrain traversal policy (\"land\" or \"all\"), optional figure sprite override, indoor rule, and board/dismount hooks.",
         [
             new("name", new TextKind(), true, "Display name shown when boarding or dismounting (for example \"Horse\" or \"Magic Carpet\")."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet drawn for the party token in overhead areas while aboard (area.party_sprites still takes precedence when matching)."),
-            new("speed", new IntegerKind(), false, "Overhead exploration cells moved per step (whole number >= 1; defaults to 1, set 2 for a horse or carpet)."),
+            new("speed", new IntegerKind(), false, "Overhead exploration cells moved per step (whole number >= 1; defaults to 1, set 2 for a horse or carpet). Also used as the default speed multiplier in continuous 3D areas when continuous_speed_scale is omitted."),
+            new("continuous_speed_scale", new NumberKind(), false, "Optional horizontal movement speed multiplier in continuous 3D areas (> 0; defaults to speed when omitted)."),
             new("terrain", new EnumKind(["land", "all"]), false, "Overhead terrain passability policy: \"land\" (default, follows normal tilemap passability) or \"all\" (flies/travels over water, mountains and impassable tiles while staying inside area bounds; tactical combat still uses static passability)."),
             new("allow_indoor", new BooleanKind(), false, "Whether this transport may be boarded inside areas marked indoor: true (defaults to false)."),
             new("on_board", new ReferenceKind("event"), false, "Optional event run immediately after boarding succeeds."),
@@ -1391,6 +1401,7 @@ public static partial class DefinitionTypes
                 ]), false, "Optional New Game setup step shown when the player clicks New Game."),
             ]), false, "Optional module-owned full-viewport title screen (backdrop, logo, music, Continue/New Game/Load/Options/Credits, and pre-game options)."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
+            new("first_person_backdrop", new EnumKind(["stage", "area"]), false, "Default backdrop mode for \"first_person\" combat (\"stage\" or \"area\"), overriding the combat definition's first_person_backdrop when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),
             new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),

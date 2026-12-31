@@ -1528,6 +1528,11 @@ public sealed partial class RuleSetBuilder
         bool hasCubeObject = figure.Json.TryGetProperty("cube_object", out _);
         if (terrain)
         {
+            if (figure.Json.TryGetProperty("combat_scale", out _))
+            {
+                Error(figure, "figure.combat-scale", "$.combat_scale", "Only character and class figures may set \"combat_scale\".");
+            }
+
             if (hasCubeObject)
             {
                 Error(figure, "figure.cube_object", "$.cube_object", "A terrain figure draws a \"sprite\" sheet; remove \"cube_object\".");
@@ -1622,6 +1627,26 @@ public sealed partial class RuleSetBuilder
             _rules.Icons[subject] = icon;
         }
 
+        if (figure.Json.TryGetProperty("combat_scale", out JsonElement combatScaleEl))
+        {
+            if (body)
+            {
+                Error(figure, "figure.combat-scale", "$.combat_scale", "Only character and class figures may set \"combat_scale\".");
+            }
+            else
+            {
+                double combatScale = combatScaleEl.GetDouble();
+                if (!double.IsFinite(combatScale) || combatScale <= 0.0)
+                {
+                    Error(figure, "figure.combat-scale", "$.combat_scale", "combat_scale must be greater than 0.");
+                }
+                else
+                {
+                    _rules.FigureCombatScales[subject] = (float)combatScale;
+                }
+            }
+        }
+
         CheckFigurePortraits(figure, subject);
         if (hasSprite)
         {
@@ -1649,7 +1674,7 @@ public sealed partial class RuleSetBuilder
     /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
     private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
     {
-        foreach (string forbidden in new[] { "sprite", "cube_object", "surfaces", "materials", "scale", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "animations", "combat" })
+        foreach (string forbidden in new[] { "sprite", "cube_object", "surfaces", "materials", "scale", "combat_scale", "wears", "attachment", "attachments", "fx", "viewmodel", "world_mesh", "world_scale", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "animations", "combat" })
         {
             if (figure.Json.TryGetProperty(forbidden, out _))
             {
@@ -1712,6 +1737,11 @@ public sealed partial class RuleSetBuilder
         if (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _))
         {
             Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a character figure may set \"unknown_sprite\" or \"unknown_icon\".");
+        }
+
+        if (figure.Json.TryGetProperty("combat_scale", out _))
+        {
+            Error(figure, "figure.combat-scale", "$.combat_scale", "Only character and class figures may set \"combat_scale\".");
         }
 
         bool icon = figure.Json.TryGetProperty("icon", out _);

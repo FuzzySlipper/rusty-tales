@@ -13,6 +13,20 @@ using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains;
 
+/// <summary>A script changed or cleared a character's portrait with <c>set_portrait</c>.</summary>
+public sealed record PortraitChangedFact(string Character, string Name, string? Portrait) : PlayFact
+{
+    public override string Kind => "portrait_changed";
+
+    public override bool TraceOnly => true;
+
+    public override string Describe() => Portrait is null
+        ? $"{Name}'s portrait was cleared."
+        : $"{Name}'s portrait is now {Portrait}.";
+
+    public override (string Key, object Value)? Details => ("portrait_changed", new { character = Character, name = Name, portrait = Portrait });
+}
+
 /// <summary>One selectable option offered by an interactive <c>advancement.step</c> hook.</summary>
 public sealed record PendingAdvancementOption(string Id, string Label, string? Description = null);
 
@@ -290,8 +304,10 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
+        domain.Fact("portrait_changed", "A character's portrait asset was set or cleared by set_portrait.");
         domain.ClockWork(new ClockWork("characters.expire", ClockPhase.Effects, NextExpiry, context => Expire(CampaignContext.Of(context), context.NowMs)));
         domain.ScriptOperation(new ScriptOperation(SetCharacterTraitOp, ApplySetCharacterTrait));
+        domain.ScriptOperation(new ScriptOperation(SetPortraitOp, ApplySetPortrait));
         domain.ScriptOperation(new ScriptOperation(ManageRosterOp, ApplyManageRoster));
         domain.ScriptQuery(new ScriptQuery(
             "roster_members",
@@ -325,6 +341,15 @@ public sealed class PartyDomain : ITalesDomain
             new("value", new OrNullKind(new TextKind()), false, "New string trait value, or null/empty to remove the trait."),
         ],
         """{ "op": "set_character_trait", "member": "aria.1", "trait": "gender", "value": "female" }""");
+
+    private static readonly DefinitionType SetPortraitOp = new(
+        "set_portrait",
+        "Sets or clears a character's portrait asset (slot \"picture\"). Updates live party HUD cards and persists across saves.",
+        [
+            new("member", new TextKind(), true, "The character's ID (active party, reserve roster, or any campaign character)."),
+            new("portrait", new OrNullKind(new TextKind()), false, "Qualified or unambiguous picture-slot asset ID, or null/empty to clear the portrait override."),
+        ],
+        """{ "op": "set_portrait", "member": "aria.1", "portrait": "art:hero_portrait_2" }""");
 
     private static readonly DefinitionType ManageRosterOp = new(
         "manage_roster",
@@ -399,6 +424,54 @@ public sealed class PartyDomain : ITalesDomain
         {
             target.Traits[trait] = val!.Trim();
         }
+    }
+
+    private static void ApplySetPortrait(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        CampaignState state = campaign.Campaign;
+        string? memberToken = json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind == JsonValueKind.String
+            ? memEl.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(memberToken))
+        {
+            throw new Kernel.Scripts.ScriptValueException("set_portrait needs member, as a character ID.");
+        }
+
+        Character? target = state.Characters.AllCharacters.Find(memberToken) ?? FindRosterCharacter(state, memberToken);
+        if (target is null)
+        {
+            throw new Sdk.Scripts.ScriptRefusedException($"set_portrait: {ScriptMembers.Unknown([.. state.Characters.AllCharacters.All], memberToken, "character")}");
+        }
+
+        string? portraitRef = json.TryGetProperty("portrait", out JsonElement portEl) && portEl.ValueKind == JsonValueKind.String
+            ? portEl.GetString()?.Trim()
+            : null;
+
+        if (string.IsNullOrEmpty(portraitRef))
+        {
+            target.Portrait = null;
+            campaign.FactSink.Add(new PortraitChangedFact(target.Id, target.Name, null));
+            return;
+        }
+
+        string lookupRef = portraitRef;
+        if (!portraitRef.Contains(':', StringComparison.Ordinal)
+            && context.OperatingModule is string callerMod
+            && campaign.Rules.Find(DefinitionTypes.Asset, $"{callerMod}:{portraitRef}", out _) is not null)
+        {
+            lookupRef = $"{callerMod}:{portraitRef}";
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        Definition? resolved = CharacterRules.FindPortrait(campaign.Rules, lookupRef, problems);
+        if (resolved is null)
+        {
+            throw new Kernel.Scripts.ScriptValueException($"set_portrait: {string.Join(" ", problems.Select(p => p.Message))}");
+        }
+
+        target.Portrait = resolved;
+        campaign.FactSink.Add(new PortraitChangedFact(target.Id, target.Name, resolved.QualifiedId));
     }
 
     private static void ApplyManageRoster(DomainContext context, JsonElement json)

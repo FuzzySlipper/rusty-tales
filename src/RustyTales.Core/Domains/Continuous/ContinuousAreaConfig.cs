@@ -22,7 +22,12 @@ public sealed record ContinuousFallConfig(
     string? EventPath,
     string? HeightVar);
 
-/// <summary>Surface rule classifying ground/fluid/hazard/slippery terrain with movement multipliers and an optional enter hook.</summary>
+/// <summary>Conditional speed multiplier override on a continuous surface rule.</summary>
+public sealed record ContinuousSurfaceSpeedOverride(
+    string WhenPath,
+    double Scale);
+
+/// <summary>Surface rule classifying ground/fluid/hazard/slippery terrain with movement multipliers, optional guards, and enter/stay hooks.</summary>
 public sealed record ContinuousSurfaceRule(
     string Id,
     string Kind,
@@ -32,7 +37,11 @@ public sealed record ContinuousSurfaceRule(
     SpatialVec3? Min,
     SpatialVec3? Max,
     string? OnStayEventPath = null,
-    int StayIntervalMs = 1000);
+    int StayIntervalMs = 1000,
+    string? WhenPath = null,
+    string? PassableWhenPath = null,
+    IReadOnlyList<ContinuousSurfaceSpeedOverride>? SpeedScaleWhen = null,
+    string? Refusal = null);
 
 /// <summary>Inline solid axis-aligned 3D box in a continuous area's geometry block.</summary>
 public sealed record ContinuousBox(
@@ -343,6 +352,20 @@ public sealed record ContinuousAreaConfig(
             int idx = 0;
             foreach (JsonElement sEl in surfacesEl.EnumerateArray())
             {
+                List<ContinuousSurfaceSpeedOverride>? speedOverrides = null;
+                if (sEl.TryGetProperty("speed_scale_when", out JsonElement sswEl) && sswEl.ValueKind == JsonValueKind.Array)
+                {
+                    speedOverrides = [];
+                    int ovIdx = 0;
+                    foreach (JsonElement ovEl in sswEl.EnumerateArray())
+                    {
+                        speedOverrides.Add(new ContinuousSurfaceSpeedOverride(
+                            WhenPath: $"$.continuous.surfaces[{idx}].speed_scale_when[{ovIdx}].when",
+                            Scale: ovEl.GetProperty("scale").GetDouble()));
+                        ovIdx++;
+                    }
+                }
+
                 surfaces.Add(new ContinuousSurfaceRule(
                     Id: sEl.GetProperty("id").GetString()!,
                     Kind: sEl.TryGetProperty("kind", out JsonElement kEl) ? kEl.GetString()! : "ground",
@@ -352,7 +375,11 @@ public sealed record ContinuousAreaConfig(
                     Min: sEl.TryGetProperty("min", out JsonElement sMin) ? ReadVec3(sMin) : null,
                     Max: sEl.TryGetProperty("max", out JsonElement sMax) ? ReadVec3(sMax) : null,
                     OnStayEventPath: sEl.TryGetProperty("on_stay", out _) ? $"$.continuous.surfaces[{idx}].on_stay" : null,
-                    StayIntervalMs: sEl.TryGetProperty("stay_interval_ms", out JsonElement stayEl) ? Math.Max(1, stayEl.GetInt32()) : 1000));
+                    StayIntervalMs: sEl.TryGetProperty("stay_interval_ms", out JsonElement stayEl) ? Math.Max(1, stayEl.GetInt32()) : 1000,
+                    WhenPath: sEl.TryGetProperty("when", out _) ? $"$.continuous.surfaces[{idx}].when" : null,
+                    PassableWhenPath: sEl.TryGetProperty("passable_when", out _) ? $"$.continuous.surfaces[{idx}].passable_when" : null,
+                    SpeedScaleWhen: speedOverrides,
+                    Refusal: sEl.TryGetProperty("refusal", out JsonElement refEl) && refEl.ValueKind == JsonValueKind.String ? refEl.GetString() : null));
                 idx++;
             }
         }
@@ -524,11 +551,21 @@ public sealed record ContinuousAreaConfig(
     }
 
     /// <summary>Classifies the surface at a ground point (in Tales axes: X east, Y south, Z up) and/or collision part surface ID.</summary>
-    public ContinuousSurfaceRule? ClassifySurface(double x, double y, double z, string? hitSurfaceId)
+    public ContinuousSurfaceRule? ClassifySurface(
+        double x,
+        double y,
+        double z,
+        string? hitSurfaceId,
+        Func<ContinuousSurfaceRule, bool>? matches = null)
     {
         for (int i = 0; i < Surfaces.Count; i++)
         {
             ContinuousSurfaceRule rule = Surfaces[i];
+            if (matches is not null && !matches(rule))
+            {
+                continue;
+            }
+
             if (rule.Min is SpatialVec3 min && rule.Max is SpatialVec3 max
                 && x >= min.X && x <= max.X
                 && y >= min.Y && y <= max.Y
@@ -542,9 +579,15 @@ public sealed record ContinuousAreaConfig(
         {
             for (int i = 0; i < Surfaces.Count; i++)
             {
-                if (string.Equals(Surfaces[i].Id, hitSurfaceId, StringComparison.Ordinal))
+                ContinuousSurfaceRule rule = Surfaces[i];
+                if (matches is not null && !matches(rule))
                 {
-                    return Surfaces[i];
+                    continue;
+                }
+
+                if (string.Equals(rule.Id, hitSurfaceId, StringComparison.Ordinal))
+                {
+                    return rule;
                 }
             }
         }

@@ -471,6 +471,7 @@ Operations:
   { "op": "set_temporary", "character": "tale.imp.21", "lasts_ms": 60000, "bound_to": "tale.mage" }: Changes how long a character stays, whom it is bound to and what happens to what it has when it goes. What isn't given stays as it is.
   { "op": "set_position", "character": "tale.porter", "position": { "area": "tale:sluice", "at": [4, 2] } }: Places a character or a party, moves it to another area or takes it off the map; nothing else about it changes. Whoever is placed leaves the tactics body they were in. Someone in a party that travels together goes where it goes, so placing them alone is refused; so is placing the player's party, which teleport_party moves.
   { "op": "set_character_trait", "member": "aria.1", "trait": "gender", "value": "female" }: Sets or clears a first-class character trait (for example "gender" -> "female") on an active party or reserve roster member.
+  { "op": "set_portrait", "member": "aria.1", "portrait": "art:hero_portrait_2" }: Sets or clears a character's portrait asset (slot "picture"). Updates live party HUD cards and persists across saves.
   { "op": "manage_roster", "action": "rename", "member": "aria.1", "name": "Aria the Bold" }: Mutates the campaign's active party and reserve roster: import a legacy character record via `character.import`, or rename, delete, activate, or deactivate a member while enforcing slot and active-party limits. To create new characters in TypeScript, use `create_character` (with `join_party` or `wait_in_roster`).
   { "op": "raise_skill", "member": "aria.1", "skill": "sword", "ranks": 1 }: Spends skill points on a party member to raise a learned ranked skill by 1 or more levels.
   { "op": "teach_skill", "member": "aria.1", "skill": "sword", "tier": "expert" }: Teaches a ranked skill or promotes its mastery tier on a party member, enforcing class ceiling and min level.
@@ -615,7 +616,7 @@ Characters:
     example: set_character_data(porter, "person", { household: "reed" });
   remove_character_data(id: string, name: keyof CharacterData): void: Takes this module's data off a character when the handler returns.
     example: remove_character_data(porter, "person");
-  every handle: id: string, name: string, definition: string | null, stable_id: string | null, tags: string[], traits: Record<string, string>, party: string | null, position: CharacterPosition | null, director: GroupDirector | null
+  every handle: id: string, name: string, definition: string | null, stable_id: string | null, portrait: string | null, tags: string[], traits: Record<string, string>, party: string | null, position: CharacterPosition | null, director: GroupDirector | null
   .has(capability: CharacterCapability): boolean: Whether the character has this part.
     example: if (person.has("progression")) say(`${person.name} is level ${person.progression.level}`);
   .data<K extends keyof CharacterData>(name: K): CharacterData[K] | null: This module's data on the character, or null when none was attached.

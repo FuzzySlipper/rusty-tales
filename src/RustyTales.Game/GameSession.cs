@@ -1019,6 +1019,29 @@ internal sealed class GameSession(ModuleLibrary library)
         return "tactical";
     }
 
+    /// <summary>Resolved backdrop mode for first-person combat: campaign override, else combat definition, else "stage".</summary>
+    public string CombatFirstPersonBackdrop(Definition? combat)
+    {
+        if (Campaign is Definition campaign
+            && campaign.Json.TryGetProperty("first_person_backdrop", out JsonElement fromCampaign)
+            && fromCampaign.GetString() is string campaignMode)
+        {
+            return campaignMode;
+        }
+
+        if (combat is not null
+            && combat.Json.TryGetProperty("first_person_backdrop", out JsonElement fromCombat)
+            && fromCombat.GetString() is string combatMode)
+        {
+            return combatMode;
+        }
+
+        return "stage";
+    }
+
+    /// <summary>Active live-area backdrop framing populated by SceneView during first-person "area" backdrop combat (#13300).</summary>
+    internal RustyTales.Presentation.CombatAreaBackdrop? ActiveCombatAreaBackdrop { get; set; }
+
     internal sealed record QueuedSound(
         Definition Sound,
         ModuleSet SourceSet,

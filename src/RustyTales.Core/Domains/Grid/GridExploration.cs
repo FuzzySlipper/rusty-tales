@@ -1738,6 +1738,26 @@ public sealed class GridExploration(CampaignRunner runner)
             ? Math.Max(1, speedEl.GetInt32())
             : 1;
 
+    internal double ActiveContinuousTransportSpeedScale()
+    {
+        if (State.Transport is not Definition transport)
+        {
+            return 1.0;
+        }
+
+        if (transport.Json.TryGetProperty("continuous_speed_scale", out JsonElement scaleEl)
+            && scaleEl.ValueKind == JsonValueKind.Number)
+        {
+            double val = scaleEl.GetDouble();
+            if (double.IsFinite(val) && val > 0.0)
+            {
+                return val;
+            }
+        }
+
+        return ActiveTransportSpeed();
+    }
+
     internal string ActiveTransportTerrain() =>
         State.Transport is Definition transport
         && transport.Json.TryGetProperty("terrain", out JsonElement terrainEl)
@@ -1788,6 +1808,12 @@ public sealed class GridExploration(CampaignRunner runner)
         {
             string terrainName = blocker is not null ? blocker.Name : "this terrain";
             facts.Add(new RefusedFact($"Cannot dismount over {terrainName}; move to walkable ground first."));
+            return false;
+        }
+
+        if (ContinuousWorldDomain.DismountRefusal(runner) is string continuousRefusal)
+        {
+            facts.Add(new RefusedFact(continuousRefusal));
             return false;
         }
 

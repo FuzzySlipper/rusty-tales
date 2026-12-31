@@ -199,6 +199,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>The sprite each combat field's terrain key is drawn with, by combat definition and key.</summary>
     public Dictionary<(Definition Combat, char Key), Definition> TerrainFigures { get; } = [];
 
+    /// <summary>Optional per-character/class uniform scale multiplier applied in CombatScene (<c>figure.combat_scale</c>).</summary>
+    public Dictionary<Definition, float> FigureCombatScales { get; } = [];
+
     /// <summary>The icon asset each character or class is listed with, from figure definitions that give one.</summary>
     public Dictionary<Definition, Definition> Icons { get; } = [];
 

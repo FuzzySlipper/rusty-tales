@@ -11,6 +11,7 @@ public sealed class BoxFigure : IFigure
     private readonly Vector3 _size;
     private Vector3 _ground;
     private bool _faceRight = true;
+    private float _scale = 1f;
 
     public BoxFigure(IGraphicsService graphics, ulong objectId, Color colour, Vector3 size)
     {
@@ -22,7 +23,7 @@ public sealed class BoxFigure : IFigure
 
     public string Kind => "box";
 
-    public float Height => _size.Y;
+    public float Height => _size.Y * _scale;
 
     public bool Solid => false;
 
@@ -45,7 +46,9 @@ public sealed class BoxFigure : IFigure
         // A cube stands on its centre, raised to half its height.
         _faceRight = pose.FaceRight;
         _ground = pose.Ground;
-        Placement = new Transform(pose.Ground + new Vector3(0, _size.Y / 2, 0), Quaternion.Identity, _size);
+        _scale = pose.Scale;
+        Vector3 scaled = _size * pose.Scale;
+        Placement = new Transform(pose.Ground + new Vector3(0, scaled.Y / 2, 0), Quaternion.Identity, scaled);
         return Placement;
     }
 
@@ -62,7 +65,7 @@ public sealed class BoxFigure : IFigure
 
     public FigureSocket? Socket(string name) => null;
 
-    public Vector3 Anchor(string? socket) => BillboardFigure.BodyAnchor(_ground, _size.Y, _faceRight, socket);
+    public Vector3 Anchor(string? socket) => BillboardFigure.BodyAnchor(_ground, _size.Y * _scale, _faceRight, socket);
 
     public void Retire(List<IDisposable> retired) => retired.Add(_appearance);
 }

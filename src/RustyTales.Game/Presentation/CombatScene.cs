@@ -51,6 +51,8 @@ public sealed class CombatScene : IDisposable
     private readonly HashSet<ulong> _terrainObjects = [];
     private string? _fightKey;
     private string _presentation = "tactical";
+    private float _figureScale = 1f;
+    private CombatAreaBackdrop? _areaBackdrop;
     private MeshResource? _floorMesh;
     private Appearance? _floor;
     private Transform _floorPlacement = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
@@ -86,6 +88,15 @@ public sealed class CombatScene : IDisposable
 
     /// <summary>The ID the field's floor is published under.</summary>
     internal ulong FloorObjectId => _floorObject;
+
+    /// <summary>The ID the stage backdrop wall is published under.</summary>
+    internal ulong BackdropObjectId => _backdropObject;
+
+    /// <summary>Whether the active fight is rendering directly over the live exploration area scene (#13300).</summary>
+    internal bool UsesAreaBackdrop => _areaBackdrop is not null;
+
+    /// <summary>Current stage world spots for active combatants (diagnostics &amp; tests).</summary>
+    internal IReadOnlyDictionary<string, Vector3> StageSpots => _stageSpots;
 
     /// <summary>Whether <paramref name="objectId"/> is one of the field's terrain pieces.</summary>
     internal bool IsTerrainObject(ulong objectId) => _terrainObjects.Contains(objectId);
@@ -141,12 +152,14 @@ public sealed class CombatScene : IDisposable
     public const double TacticalPitch = 60;
 
     /// <summary>The active camera vertical field of view for perspective combat presentations.</summary>
-    public double ActiveFieldOfView => _presentation switch
-    {
-        "first_person" => 36,
-        "side_view" => 34,
-        _ => 36,
-    };
+    public double ActiveFieldOfView => _areaBackdrop is CombatAreaBackdrop ab
+        ? ab.CameraFovDegrees
+        : _presentation switch
+        {
+            "first_person" => 36,
+            "side_view" => 34,
+            _ => 36,
+        };
 
     /// <summary>How much of the viewport the tactical orthographic room fills, leaving a slim margin on every side.</summary>
     public const double Fill = 0.94;
@@ -276,13 +289,81 @@ public sealed class CombatScene : IDisposable
         return spots;
     }
 
-    /// <summary>Where the camera stands for the current fight in a view of the given width-to-height <paramref name="aspect"/>.</summary>
-    public CameraPose PoseIn(double aspect) => _presentation switch
+    /// <summary>
+    /// Computes enemy world positions directly in front of the live exploration camera
+    /// for <c>first_person_backdrop: "area"</c> combat (#13300).
+    /// </summary>
+    public static Dictionary<string, Vector3> WorldSpotsForAreaBackdrop(CombatObservation observation, CombatAreaBackdrop backdrop)
     {
-        "first_person" => PoseForFirstPerson(_width, _depth, aspect),
-        "side_view" => PoseForSideView(_width, _depth, aspect),
-        _ => PoseFor(_width, _depth, aspect),
-    };
+        Dictionary<string, Vector3> spots = new(StringComparer.Ordinal);
+        List<CombatantObservation> foes = observation.Combatants
+            .Where(member => member.Side != 0)
+            .OrderBy(member => member.Row)
+            .ThenBy(member => member.Group)
+            .ToList();
+        bool hasBackRow = foes.Any(member => member.Row > 1);
+        List<CombatantObservation> frontFoes = hasBackRow
+            ? foes.Where(member => member.Row <= 1).ToList()
+            : foes.Take(Math.Min(foes.Count, 4)).ToList();
+        List<CombatantObservation> backFoes = hasBackRow
+            ? foes.Where(member => member.Row > 1).ToList()
+            : foes.Skip(frontFoes.Count).ToList();
+
+        float yawRad = (float)(backdrop.CameraYawDegrees * Math.PI / 180.0);
+        Vector3 forward = new(MathF.Sin(yawRad), 0f, -MathF.Cos(yawRad));
+        Vector3 right = new(MathF.Cos(yawRad), 0f, MathF.Sin(yawRad));
+        Vector3 origin = new(backdrop.CameraPosition.X, backdrop.GroundY, backdrop.CameraPosition.Z);
+
+        static void PlaceRow(
+            List<CombatantObservation> rowMembers,
+            Vector3 origin,
+            Vector3 forward,
+            Vector3 right,
+            float dist,
+            float xOffset,
+            float scale,
+            float maxHalfWidth,
+            Dictionary<string, Vector3> output)
+        {
+            if (rowMembers.Count == 0)
+            {
+                return;
+            }
+
+            float spacing = (rowMembers.Count <= 2 ? 1.05f : rowMembers.Count <= 4 ? 0.88f : 0.72f) * scale;
+            if (rowMembers.Count > 1 && maxHalfWidth > 0f)
+            {
+                float maxSpacing = (maxHalfWidth * 2f) / (rowMembers.Count - 1);
+                spacing = MathF.Min(spacing, maxSpacing);
+            }
+
+            float start = -((rowMembers.Count - 1) * spacing / 2f);
+            for (int index = 0; index < rowMembers.Count; index++)
+            {
+                float lateral = start + (index * spacing) + xOffset;
+                if (maxHalfWidth > 0f)
+                {
+                    lateral = Math.Clamp(lateral, -maxHalfWidth, maxHalfWidth);
+                }
+
+                output[rowMembers[index].Id] = origin + (forward * dist) + (right * lateral);
+            }
+        }
+
+        PlaceRow(frontFoes, origin, forward, right, backdrop.FrontDistance, xOffset: 0f, backdrop.Scale, backdrop.MaxHalfWidth, spots);
+        PlaceRow(backFoes, origin, forward, right, backdrop.BackDistance, xOffset: 0.2f * backdrop.Scale, backdrop.Scale, backdrop.MaxHalfWidth, spots);
+        return spots;
+    }
+
+    /// <summary>Where the camera stands for the current fight in a view of the given width-to-height <paramref name="aspect"/>.</summary>
+    public CameraPose PoseIn(double aspect) => _areaBackdrop is CombatAreaBackdrop ab
+        ? new CameraPose(ab.CameraPosition, ab.CameraPitchDegrees, ab.CameraYawDegrees)
+        : _presentation switch
+        {
+            "first_person" => PoseForFirstPerson(_width, _depth, aspect),
+            "side_view" => PoseForSideView(_width, _depth, aspect),
+            _ => PoseFor(_width, _depth, aspect),
+        };
 
     /// <summary>Orthographic vertical world size framing the current tactical room cleanly in <paramref name="aspect"/>.</summary>
     public double OrthographicHeightIn(double aspect) => OrthographicHeightFor(_width, _depth, aspect);
@@ -399,14 +480,20 @@ public sealed class CombatScene : IDisposable
         (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null,
         List<MeshJointAttachment>? jointAttachments = null,
         RuleSet? rules = null,
-        ModuleSet? set = null)
+        ModuleSet? set = null,
+        CombatAreaBackdrop? areaBackdrop = null)
     {
+        CombatAreaBackdrop? effectiveBackdrop = presentation == "first_person" ? areaBackdrop : null;
+        string backdropSignature = effectiveBackdrop is CombatAreaBackdrop ab
+            ? $"area:{ab.CameraPosition.X:F2},{ab.CameraPosition.Y:F2},{ab.CameraPosition.Z:F2},{ab.CameraYawDegrees:F1},{ab.GroundY:F2},{ab.FrontDistance:F2},{ab.Scale:F2},{ab.MaxHalfWidth:F2}"
+            : "stage";
+        float fieldFigureScale = field?.FigureScale ?? 1f;
         string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}:{member.Side}:{member.DefinitionId ?? ""}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
-        string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}@{openedSignature}";
+        string sceneKey = $"{fightKey}@{presentation}@{backdropSignature}@{fieldFigureScale:F3}#{rosterSignature}@{openedSignature}";
         if (sceneKey != _fightKey)
         {
-            Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);
+            Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor, effectiveBackdrop);
         }
 
         HashSet<string> actingSubjects = [];
@@ -531,7 +618,7 @@ public sealed class CombatScene : IDisposable
     /// <summary>Rebuilds the active combat scene's appearance facts (used when choreography beats advance on Tick).</summary>
     public void RebuildFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
-        if (_floor is null)
+        if (_floor is null && _areaBackdrop is null)
         {
             return;
         }
@@ -615,7 +702,11 @@ public sealed class CombatScene : IDisposable
 
     private void EmitSceneFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments, HashSet<string>? fallbackActing)
     {
-        facts.Add(new AppearanceFact(_floorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
+        if (_floor is not null)
+        {
+            facts.Add(new AppearanceFact(_floorObject, false, 0, _floorPlacement, _floor, true, RenderLayer.Scene));
+        }
+
         if (_backdrop is not null)
         {
             facts.Add(new AppearanceFact(_backdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
@@ -651,11 +742,24 @@ public sealed class CombatScene : IDisposable
                 bool lunging = _choreography is not null
                     ? _choreography.IsActorLunging(key)
                     : fallbackActing?.Contains(key) == true;
-                Vector3 lunge = lunging
-                    ? _presentation == "first_person"
-                        ? new Vector3(0, 0, 0.32f)
-                        : new Vector3(state.Side == 0 ? -0.45f : 0.45f, 0, 0)
-                    : Vector3.Zero;
+                Vector3 lunge = Vector3.Zero;
+                if (lunging)
+                {
+                    if (_areaBackdrop is CombatAreaBackdrop ab)
+                    {
+                        float yawRad = (float)(ab.CameraYawDegrees * Math.PI / 180.0);
+                        lunge = new Vector3(-MathF.Sin(yawRad), 0f, MathF.Cos(yawRad)) * (0.32f * ab.Scale);
+                    }
+                    else if (_presentation == "first_person")
+                    {
+                        lunge = new Vector3(0, 0, 0.32f);
+                    }
+                    else
+                    {
+                        lunge = new Vector3(state.Side == 0 ? -0.45f : 0.45f, 0, 0);
+                    }
+                }
+
                 figure.StandOn(spot + lunge);
             }
 
@@ -735,11 +839,14 @@ public sealed class CombatScene : IDisposable
         (Material Material, UvRect Frame)? floor,
         (Material Material, UvRect Frame, bool Tile)? backdrop,
         (Material Material, UvRect Wall, UvRect? Cap)? roomWalls,
-        (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null)
+        (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null,
+        CombatAreaBackdrop? areaBackdrop = null)
     {
         Retire();
         _fightKey = sceneKey;
         _presentation = presentation;
+        _figureScale = field?.FigureScale ?? 1f;
+        _areaBackdrop = presentation == "first_person" ? areaBackdrop : null;
         _acted = 0;
 
         (int width, int depth) = presentation switch
@@ -753,74 +860,77 @@ public sealed class CombatScene : IDisposable
         _width = width;
         _depth = depth;
 
-        bool stageMode = presentation is "first_person" or "side_view";
-        bool useTiledFloor = !stageMode && tiledFloor is not null;
-        int floorMargin = stageMode ? 4 : 0;
-        int floorDepthExtra = stageMode ? 4 : 0;
-        HashSet<(int X, int Y)>? openedCoords = observation.OpenedCells.Count > 0
-            ? observation.OpenedCells.Select(cell => (cell.X, cell.Y)).ToHashSet()
-            : null;
-        _floorPlacement = new Transform(new Vector3(-floorMargin, 0, 0), Quaternion.Identity, Vector3.One);
-        AreaGeometry geometry = useTiledFloor
-            ? AreaMesh.Tilemap(tiledFloor!.Value.Tilemap, tiledFloor.Value.Sheet, tiledFloor.Value.Size, openedCoords)
-            : AreaMesh.Floor(_width + (floorMargin * 2), _depth + floorDepthExtra, floor?.Frame);
-        Material floorMat = useTiledFloor
-            ? tiledFloor!.Value.Material
-            : floor is not null ? floor.Value.Material : _plain;
-        _floorMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
-            geometry.Positions,
-            geometry.Normals,
-            geometry.Uvs,
-            geometry.Indices,
-            geometry.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
-            geometry.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? floorMat : _plain)).ToArray()));
-        _floor = _graphics.CreateMeshAppearance(_floorMesh);
-
         HashSet<Cell> wallMeshCells = [];
-        if (stageMode)
+        if (_areaBackdrop is null)
         {
-            // Fill the viewport edge-to-edge behind the fighters without dark side bars on widescreen layouts.
-            int wallMargin = 1;
-            float wallHeight = presentation == "first_person" ? 2.6f : 2.9f;
-            float wallZ = presentation == "first_person" ? 0.6f : 0.0f;
-            _backdropPlacement = new Transform(new Vector3(-wallMargin, 0, wallZ), Quaternion.Identity, Vector3.One);
-            AreaGeometry wallGeo = AreaMesh.BackdropWall(_width + (wallMargin * 2), wallHeight, 0f, backdrop?.Frame, backdrop?.Tile ?? true);
-            _backdropMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
-                wallGeo.Positions,
-                wallGeo.Normals,
-                wallGeo.Uvs,
-                wallGeo.Indices,
-                wallGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
-                wallGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? backdrop!.Value.Material : _plain)).ToArray()));
-            _backdrop = _graphics.CreateMeshAppearance(_backdropMesh);
-        }
-        else if (!useTiledFloor && roomWalls is not null)
-        {
-            // Frame the orthographic tactical battlefield with perimeter dungeon stone walls plus any
-            // interior stone wall blocks (such as Ultima IV projected dungeon corridors/doorways).
-            List<Cell> interiorWalls = [];
-            if (field is not null)
+            bool stageMode = presentation is "first_person" or "side_view";
+            bool useTiledFloor = !stageMode && tiledFloor is not null;
+            int floorMargin = stageMode ? 4 : 0;
+            int floorDepthExtra = stageMode ? 4 : 0;
+            HashSet<(int X, int Y)>? openedCoords = observation.OpenedCells.Count > 0
+                ? observation.OpenedCells.Select(cell => (cell.X, cell.Y)).ToHashSet()
+                : null;
+            _floorPlacement = new Transform(new Vector3(-floorMargin, 0, 0), Quaternion.Identity, Vector3.One);
+            AreaGeometry geometry = useTiledFloor
+                ? AreaMesh.Tilemap(tiledFloor!.Value.Tilemap, tiledFloor.Value.Sheet, tiledFloor.Value.Size, openedCoords)
+                : AreaMesh.Floor(_width + (floorMargin * 2), _depth + floorDepthExtra, floor?.Frame);
+            Material floorMat = useTiledFloor
+                ? tiledFloor!.Value.Material
+                : floor is not null ? floor.Value.Material : _plain;
+            _floorMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                geometry.Positions,
+                geometry.Normals,
+                geometry.Uvs,
+                geometry.Indices,
+                geometry.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                geometry.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? floorMat : _plain)).ToArray()));
+            _floor = _graphics.CreateMeshAppearance(_floorMesh);
+
+            if (stageMode)
             {
-                foreach ((Cell cell, Terrain terrain) in field.Terrain)
+                // Fill the viewport edge-to-edge behind the fighters without dark side bars on widescreen layouts.
+                int wallMargin = 1;
+                float wallHeight = presentation == "first_person" ? 2.6f : 2.9f;
+                float wallZ = presentation == "first_person" ? 0.6f : 0.0f;
+                _backdropPlacement = new Transform(new Vector3(-wallMargin, 0, wallZ), Quaternion.Identity, Vector3.One);
+                AreaGeometry wallGeo = AreaMesh.BackdropWall(_width + (wallMargin * 2), wallHeight, 0f, backdrop?.Frame, backdrop?.Tile ?? true);
+                _backdropMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                    wallGeo.Positions,
+                    wallGeo.Normals,
+                    wallGeo.Uvs,
+                    wallGeo.Indices,
+                    wallGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                    wallGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? backdrop!.Value.Material : _plain)).ToArray()));
+                _backdrop = _graphics.CreateMeshAppearance(_backdropMesh);
+            }
+            else if (!useTiledFloor && roomWalls is not null)
+            {
+                // Frame the orthographic tactical battlefield with perimeter dungeon stone walls plus any
+                // interior stone wall blocks (such as Ultima IV projected dungeon corridors/doorways).
+                List<Cell> interiorWalls = [];
+                if (field is not null)
                 {
-                    if (!terrain.Passable && terrain.BlocksSight && !terrain.FromTilemap && terrainFor(terrain.Key) is null)
+                    foreach ((Cell cell, Terrain terrain) in field.Terrain)
                     {
-                        interiorWalls.Add(cell);
-                        wallMeshCells.Add(cell);
+                        if (!terrain.Passable && terrain.BlocksSight && !terrain.FromTilemap && terrainFor(terrain.Key) is null)
+                        {
+                            interiorWalls.Add(cell);
+                            wallMeshCells.Add(cell);
+                        }
                     }
                 }
-            }
 
-            _backdropPlacement = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
-            AreaGeometry roomGeo = AreaMesh.TacticalRoomWalls(_width, _depth, roomWalls.Value.Wall, roomWalls.Value.Cap ?? roomWalls.Value.Wall, interiorWalls);
-            _backdropMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
-                roomGeo.Positions,
-                roomGeo.Normals,
-                roomGeo.Uvs,
-                roomGeo.Indices,
-                roomGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
-                roomGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? roomWalls.Value.Material : _plain)).ToArray()));
-            _backdrop = _graphics.CreateMeshAppearance(_backdropMesh);
+                _backdropPlacement = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
+                AreaGeometry roomGeo = AreaMesh.TacticalRoomWalls(_width, _depth, roomWalls.Value.Wall, roomWalls.Value.Cap ?? roomWalls.Value.Wall, interiorWalls);
+                _backdropMesh = _graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                    roomGeo.Positions,
+                    roomGeo.Normals,
+                    roomGeo.Uvs,
+                    roomGeo.Indices,
+                    roomGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                    roomGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? roomWalls.Value.Material : _plain)).ToArray()));
+                _backdrop = _graphics.CreateMeshAppearance(_backdropMesh);
+            }
         }
 
         if (presentation == "first_person")
@@ -845,6 +955,23 @@ public sealed class CombatScene : IDisposable
     private void BuildFirstPersonFigures(CombatObservation observation, Func<string, CombatLook?> lookFor)
     {
         // Only foes stand in front of the camera; the party is represented by the UI roster cards.
+        if (_areaBackdrop is CombatAreaBackdrop ab)
+        {
+            Dictionary<string, Vector3> areaSpots = WorldSpotsForAreaBackdrop(observation, ab);
+            foreach (CombatantObservation member in observation.Combatants.Where(m => m.Side != 0))
+            {
+                if (!areaSpots.TryGetValue(member.Id, out Vector3 spot))
+                {
+                    continue;
+                }
+
+                _stageSpots[member.Id] = spot;
+                AddFigure(member, spot, faceRight: false, lookFor);
+            }
+
+            return;
+        }
+
         List<CombatantObservation> foes = observation.Combatants.Where(member => member.Side != 0).ToList();
         int frontCount = Math.Min(foes.Count, 4);
         int backCount = Math.Max(0, foes.Count - frontCount);
@@ -973,9 +1100,10 @@ public sealed class CombatScene : IDisposable
 
         // A solid figure turns to face its foes; in the tactical view it is drawn
         // a little larger, to make up for the 60° camera foreshortening it.
+        float scaleMultiplier = _figureScale * (look?.CombatScale ?? 1f) * (_areaBackdrop?.Scale ?? 1f);
         FigurePose pose = drawn.Solid
-            ? new FigurePose(spot, SolidYawFor(_presentation, spot, faceRight, _width), faceRight, _presentation == "tactical" ? 1.35f : 1f)
-            : new FigurePose(spot, 0f, faceRight);
+            ? new FigurePose(spot, SolidYawFor(_presentation, spot, faceRight, _width, _areaBackdrop), faceRight, (_presentation == "tactical" ? 1.35f : 1f) * scaleMultiplier)
+            : new FigurePose(spot, 0f, faceRight, scaleMultiplier);
         drawn.Place(pose);
         _figures[member.Id] = new Figure(drawn, pose, attachments);
     }
@@ -991,8 +1119,15 @@ public sealed class CombatScene : IDisposable
         return _renderers.CreateFigure(GameAreaScene.CreateFigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing, look.Palette, look.AnimationOverrides));
     }
 
-    private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width)
+    private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width, CombatAreaBackdrop? areaBackdrop)
     {
+        if (areaBackdrop is not null)
+        {
+            // Face the live exploration camera directly in world space.
+            Vector3 toCamera = new(areaBackdrop.CameraPosition.X - spot.X, 0f, areaBackdrop.CameraPosition.Z - spot.Z);
+            return MathF.Atan2(toCamera.X, toCamera.Z);
+        }
+
         if (presentation == "first_person")
         {
             // Face the player with a gentle natural turn toward the centre of the party.
@@ -1039,6 +1174,8 @@ public sealed class CombatScene : IDisposable
         _floorMesh = null;
         _backdrop = null;
         _backdropMesh = null;
+        _areaBackdrop = null;
+        _figureScale = 1f;
         _fightKey = null;
     }
 
@@ -1106,7 +1243,19 @@ public sealed class CombatScene : IDisposable
     }
 }
 
-/// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, what it holds on its sockets, and the palette colours it paints over the asset's own.</summary>
+/// <summary>Live exploration camera frame used when first-person combat renders over the live area scene instead of a boxed stage (#13300).</summary>
+public sealed record CombatAreaBackdrop(
+    Vector3 CameraPosition,
+    double CameraYawDegrees,
+    double CameraPitchDegrees,
+    double CameraFovDegrees,
+    float GroundY,
+    float FrontDistance,
+    float BackDistance,
+    float Scale,
+    float MaxHalfWidth);
+
+/// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, what it holds on its sockets, the palette colours it paints over the asset's own, and optional combat scale.</summary>
 public sealed record CombatLook(
     RuleSet Rules,
     ModuleSet Set,
@@ -1114,4 +1263,5 @@ public sealed record CombatLook(
     IReadOnlyDictionary<string, int> Params,
     IReadOnlyList<EquippedAttachment>? Attachments = null,
     IReadOnlyDictionary<string, string>? Palette = null,
-    IReadOnlyDictionary<string, SheetAnimationClip>? AnimationOverrides = null);
+    IReadOnlyDictionary<string, SheetAnimationClip>? AnimationOverrides = null,
+    float CombatScale = 1f);

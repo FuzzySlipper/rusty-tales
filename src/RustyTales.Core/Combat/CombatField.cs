@@ -36,7 +36,7 @@ public sealed class CombatField : IGridTopology
     private readonly HashSet<Cell> _fieldBlockedCells = [];
     private readonly HashSet<Cell> _fieldOpaqueCells = [];
 
-    private CombatField(Definition combat, Definition? encounter, int width, int height, bool zones, bool diagonal, Dictionary<Cell, Terrain> terrain)
+    private CombatField(Definition combat, Definition? encounter, int width, int height, bool zones, bool diagonal, Dictionary<Cell, Terrain> terrain, float figureScale)
     {
         Combat = combat;
         Encounter = encounter;
@@ -45,6 +45,7 @@ public sealed class CombatField : IGridTopology
         Zones = zones;
         Diagonal = diagonal;
         _terrain = terrain;
+        FigureScale = figureScale;
     }
 
     /// <summary>The combat definition the field belongs to.</summary>
@@ -56,6 +57,9 @@ public sealed class CombatField : IGridTopology
     public int Width { get; }
 
     public int Height { get; }
+
+    /// <summary>Uniform scale multiplier applied to combatant figures on this combat field (default 1.0).</summary>
+    public float FigureScale { get; }
 
     /// <summary>Whether cells are shared zones rather than single-occupant grid squares.</summary>
     public bool Zones { get; }
@@ -135,6 +139,14 @@ public sealed class CombatField : IGridTopology
 
         int width = field.GetProperty("width").GetInt32();
         int height = field.GetProperty("height").GetInt32();
+        float figureScale = field.TryGetProperty("figure_scale", out JsonElement figureScaleEl) && figureScaleEl.ValueKind == JsonValueKind.Number
+            ? (float)figureScaleEl.GetDouble()
+            : 1f;
+        if (!float.IsFinite(figureScale) || figureScale <= 0f)
+        {
+            figureScale = 1f;
+        }
+
         bool zones = field.TryGetProperty("mode", out JsonElement mode) && mode.GetString() == "zones";
         bool diagonal = !field.TryGetProperty("metric", out JsonElement metric) || metric.GetString() == "chebyshev";
         Dictionary<char, Terrain> kinds = Kinds(field);
@@ -195,7 +207,7 @@ public sealed class CombatField : IGridTopology
             }
         }
 
-        return new CombatField(combat, encounter, width, height, zones, diagonal, terrain);
+        return new CombatField(combat, encounter, width, height, zones, diagonal, terrain, figureScale);
     }
 
     private static char TopGlyphAt(ResolvedTilemap tilemap, int x, int y)

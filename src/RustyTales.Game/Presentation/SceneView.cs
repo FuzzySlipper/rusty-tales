@@ -92,6 +92,8 @@ internal sealed class SceneView : IDisposable
     private readonly CubeObjectStructureOverlay _cubeStructures;
     private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
+    private bool _combatUsesAreaBackdrop;
+    private (int Appearances, int Attachments) _combatFrom;
     private ulong? _viewRevision;
     private bool _showingArea;
     private bool _showingOverhead;
@@ -172,6 +174,21 @@ internal sealed class SceneView : IDisposable
 
     /// <summary>Exposes the last published joint attachments for presentation tests (#12001).</summary>
     internal IReadOnlyList<MeshJointAttachment> PublishedJointAttachments => _publishedAttachments;
+
+    /// <summary>Whether the area scene is currently shown (exploration or live-area combat backdrop, #13300).</summary>
+    internal bool ShowingArea => _showingArea;
+
+    /// <summary>Whether the combat scene is currently shown.</summary>
+    internal bool ShowingCombat => _showingCombat;
+
+    /// <summary>Whether active first-person combat is rendering directly over the live area scene (#13300).</summary>
+    internal bool CombatUsesAreaBackdrop => _combatUsesAreaBackdrop;
+
+    /// <summary>Active area renderer, when an area scene is mounted (for tests, #13300).</summary>
+    internal IAreaRenderer? ActiveAreaRenderer => _areaRenderer;
+
+    /// <summary>Active combat scene instance (for tests, #13289 / #13300).</summary>
+    internal CombatScene ActiveCombatScene => _combat;
 
     /// <summary>Exposes the last world-space phase FX origin played by tactical cues, for tests (#12001).</summary>
     internal Vector3? LastTacticalPhaseFxAnchor => _tactical.LastPhaseFxAnchor;
@@ -621,6 +638,8 @@ internal sealed class SceneView : IDisposable
         List<MeshJointAttachment> jointAttachments = [];
         bool paperdoll = false;
         _showingCombat = false;
+        _combatUsesAreaBackdrop = false;
+        _combatFrom = default;
         _showingArea = false;
         _showingOverhead = false;
         _isClassicOverhead = false;
@@ -629,346 +648,91 @@ internal sealed class SceneView : IDisposable
         _activeView2D = null;
         _renderingView2D = false;
         CombatLightingState? combatLighting = null;
+        session.ActiveCombatAreaBackdrop = null;
         if (!_fxPreview.IsActive && session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)
             {
-                // The outgoing area (its fx, prefabs and tactical action decals) lets go of the camera's decal image
-                // before the fight places its own.
-                _fx.Clear();
-                _cubeStructures.Clear();
-                _prefabs.Clear();
-                _tactical.Clear();
-                _showingCombat = true;
-                combatLighting = live.Lighting;
+                string presentation = session.CombatPresentation(pending.Combat);
+                string backdropMode = session.CombatFirstPersonBackdrop(pending.Combat);
+                WorldCameraSpec combatAreaCamera = WorldCameraDomain.ResolveFor(runner);
+                bool canUseAreaBackdrop = string.Equals(presentation, "first_person", StringComparison.Ordinal)
+                    && string.Equals(backdropMode, "area", StringComparison.Ordinal)
+                    && !combatAreaCamera.IsOrthographic
+                    && AreaView2D.ResolveForParty(runner) is null;
+
                 RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
                 CombatField? field = CombatField.ForPending(rules, pending, projected);
-                string presentation = session.CombatPresentation(pending.Combat);
-                (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null;
-                ResolvedTilemap? visualTilemap = projected?.Tilemap
-                    ?? (rules.EncounterTilemaps.TryGetValue(pending.Encounter, out ResolvedTilemap? encTm) ? encTm : null);
-                if (visualTilemap is not null && _art.ArtFor(session.Set, visualTilemap.Tileset.Sheet) is SceneArt.Art encArt)
-                {
-                    tiledFloor = (visualTilemap, encArt.GetAlphaMaskMaterial(_engine.Graphics), visualTilemap.Tileset.Sheet, rules.ImageSizes[visualTilemap.Tileset.Sheet]);
-                }
+                CombatAreaBackdrop? areaBackdrop = null;
 
-                _combat.Show(
-                    pending.Continuation.RandomScope!,
-                    presentation,
-                    live,
-                    id => LiveLook(rules, session.Set, state, pending, live, id),
-                    key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? new CombatLook(rules, session.Set, sprite!, NoWardrobe) : null,
-                    field,
-                    Floor(rules, session.Set, state, state.Area),
-                    CombatBackdrop(rules, session.Set, state, pending.Event),
-                    RoomWalls(rules, session.Set, state, state.Area),
-                    facts,
-                    tiledFloor,
-                    jointAttachments,
-                    rules,
-                    session.Set);
-                FitCombatCamera(force: true);
+                if (canUseAreaBackdrop)
+                {
+                    ShowLiveArea(session, runner, rules, state, news, facts, jointAttachments, forCombatBackdrop: true, out _);
+                    areaBackdrop = ComputeCombatAreaBackdrop(runner, state, _layout);
+                    _showingCombat = true;
+                    _combatUsesAreaBackdrop = true;
+                    session.ActiveCombatAreaBackdrop = areaBackdrop;
+                    _combatFrom = (facts.Count, jointAttachments.Count);
+                    _combat.Show(
+                        pending.Continuation.RandomScope!,
+                        presentation,
+                        live,
+                        id => LiveLook(rules, session.Set, state, pending, live, id),
+                        key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? new CombatLook(rules, session.Set, sprite!, NoWardrobe) : null,
+                        field,
+                        floor: null,
+                        backdrop: null,
+                        roomWalls: null,
+                        facts,
+                        tiledFloor: null,
+                        jointAttachments,
+                        rules,
+                        session.Set,
+                        areaBackdrop: areaBackdrop);
+                }
+                else
+                {
+                    // The outgoing area (its fx, prefabs and tactical action decals) lets go of the camera's decal image
+                    // before the fight places its own.
+                    _fx.Clear();
+                    _cubeStructures.Clear();
+                    _prefabs.Clear();
+                    _tactical.Clear();
+                    _showingCombat = true;
+                    combatLighting = live.Lighting;
+                    (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null;
+                    ResolvedTilemap? visualTilemap = projected?.Tilemap
+                        ?? (rules.EncounterTilemaps.TryGetValue(pending.Encounter, out ResolvedTilemap? encTm) ? encTm : null);
+                    if (visualTilemap is not null && _art.ArtFor(session.Set, visualTilemap.Tileset.Sheet) is SceneArt.Art encArt)
+                    {
+                        tiledFloor = (visualTilemap, encArt.GetAlphaMaskMaterial(_engine.Graphics), visualTilemap.Tileset.Sheet, rules.ImageSizes[visualTilemap.Tileset.Sheet]);
+                    }
+
+                    _combat.Show(
+                        pending.Continuation.RandomScope!,
+                        presentation,
+                        live,
+                        id => LiveLook(rules, session.Set, state, pending, live, id),
+                        key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? new CombatLook(rules, session.Set, sprite!, NoWardrobe) : null,
+                        field,
+                        Floor(rules, session.Set, state, state.Area),
+                        CombatBackdrop(rules, session.Set, state, pending.Event),
+                        RoomWalls(rules, session.Set, state, state.Area),
+                        facts,
+                        tiledFloor,
+                        jointAttachments,
+                        rules,
+                        session.Set,
+                        areaBackdrop: null);
+                    FitCombatCamera(force: true);
+                }
             }
             else if (session.Screen == Screen.Play)
             {
                 // The fight lets go of the camera's decal image (and its impact decals) before the area places its own.
                 _combat.Leave();
-                _showingArea = true;
-                bool dark = runner.Grid.IsDarkAtParty();
-                AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
-                AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
-                // A script's set_atmosphere eases in over its transition when it changes the area the party is in;
-                // entering an area or loading a save shows its atmosphere at once.
-                double atmosphereTransition = 0;
-                ulong cueRevision = state.Features.PresentationRevision;
-                if (cueRevision != _cueRevision
-                    && _cueArea == state.Area.QualifiedId
-                    && state.Features.AtmosphereOverrides.TryGetValue(state.Area.QualifiedId, out AtmosphereOverride? atmosphereOverride))
-                {
-                    atmosphereTransition = atmosphereOverride.Transition;
-                }
-
-                _cueRevision = cueRevision;
-                _cueArea = state.Area.QualifiedId;
-                WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
-                bool isOverhead = cameraSpec.IsOrthographic;
-                bool isClassicOverhead = cameraSpec.IsClassicOverhead;
-                bool isTilemap = AreaPresentation.EffectiveTilemap(rules, state, state.Area) is not null;
-                AreaViewMode areaViewMode = !isOverhead
-                    ? AreaViewMode.FirstPerson
-                    : (isClassicOverhead ? AreaViewMode.Overhead : AreaViewMode.Isometric);
-                _showingOverhead = isOverhead;
-                _isClassicOverhead = isClassicOverhead;
-                _worldCameraSpec = cameraSpec;
-                _activeSafeAreaBottom = cameraSpec.SafeAreaBottom
-                    ?? (session.ActiveSkin is var (_, activeSkin)
-                        && string.Equals(SkinLayout.ResolvePreset(activeSkin), "widescreen_bar", StringComparison.Ordinal)
-                            ? WorldCameraPresets.DefaultWidescreenBarSafeAreaBottom
-                            : 0.0);
-                _activeNearClip = cameraSpec.NearClip;
-                _activeFarClip = cameraSpec.FarClip;
-                IReadOnlyList<AreaLight> stationaryLights = CollectStationaryLights(session.Set, runner, state.Area);
-                _lights.ShowArea(rules, session.Set, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights, atmosphereTransition);
-                // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
-                if (_cameraAreaId != state.Area.QualifiedId)
-                {
-                    if (ContinuousWorldDomain.ActivePose(state) is WorldPose initPose)
-                    {
-                        float eh = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
-                        _sceneEye.Position = new Vector3((float)initPose.Point.X, (float)(initPose.Point.Z + eh), (float)initPose.Point.Y);
-                    }
-                    else
-                    {
-                        _sceneEye.Position = new Vector3(state.X + 0.5f, (float)runner.Grid.GroundAt(state.Area, state.X, state.Y), state.Y + 0.5f);
-                    }
-                }
-
-                if (_groundArea != (runner, state.Area))
-                {
-                    _sounds.Leave();
-                }
-
-                SceneFacts scene = new(facts, jointAttachments);
-                ResolvedView2D? view2d = !isOverhead ? AreaView2D.ResolveForParty(runner) : null;
-                _activeView2D = view2d;
-                bool useView2D = view2d is not null && !paperdoll;
-                _renderingView2D = useView2D;
-
-                AreaScene areaScene = GameAreaScene.Create(rules, session.Set, runner, state.Area, areaViewMode, dark, lighting);
-                AreaLayout layout;
-                if (useView2D)
-                {
-                    // Suppress 3D area mesh and world props while the 2D view provider supplies the main view;
-                    // leaving the renderer ensures exiting the area or clearing view_2d restores 3D cleanly.
-                    _areaRenderer?.Leave();
-                    _areaRenderer = null;
-                    RetireAreaFigures();
-                    _cubeStructures.Clear();
-                    _prefabs.Clear();
-                    _fx.Clear();
-                    _tactical.Clear();
-                    _formationView.Clear();
-                    _groundArea = (runner, state.Area);
-                    AreaMap view2dMap = runner.Grid.PlayerMap(state.Area);
-                    layout = AreaLayout.Grid(view2dMap.Width, view2dMap.Height);
-                    _layout = layout;
-                }
-                else
-                {
-                    layout = ShowArea(areaScene, scene);
-                    _overheadLayout = isOverhead ? layout : null;
-                    ShowProps(rules, session.Set, runner, state.Area, scene, dark, lighting, isOverhead);
-                    ShowAttachedBoardIndicators(runner, state.Area, facts, dark, isOverhead, lighting);
-                    (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
-                        ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
-                        : (state.X + 0.5f, state.Y + 0.5f);
-                    _cubeStructures.Sync(rules, session.Set, runner, state.Area, dark, (focusX, focusY));
-                    _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY), isClassicOverhead && isTilemap ? null : GroundUnder);
-                    ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
-                    ShowFloorItems(rules, session.Set, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
-                    ShowInteractables(rules, session.Set, runner, state.Area, scene, dark, isOverhead);
-                    ShowActors(rules, session.Set, runner, state, scene, dark, lighting, focusX, focusY);
-                }
-
-                WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
-                _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
-                    ? Math.Clamp(fovOverride, 30.0, 130.0)
-                    : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
-
-                foreach (StrikeFact strike in news.OfType<StrikeFact>().Where(strike => strike.Area == state.Area.QualifiedId))
-                {
-                    _sounds.Play(rules, session.Set, state.Area, strike);
-                }
-
-                foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
-                {
-                    ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
-                }
-
-                // In continuous first-person areas, set up the live camera and FPS rigged body BEFORE TacticalFigures.Show
-                // so timed player action phase FX resolve authored sockets (e.g. hand_r) on the current pitched rig (#12001).
-                Vector3 tacticalEye;
-                Vector3 tacticalLook;
-                Func<string?, Vector3>? partySocketAnchor = null;
-                if (!isOverhead && continuousPose is WorldPose cPosePre)
-                {
-                    _eyeOverGround = null;
-                    float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
-                    Vector3 continuousEye = new((float)cPosePre.Point.X, (float)(cPosePre.Point.Z + eyeHeight), (float)cPosePre.Point.Y);
-                    double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
-                        ? 0.16
-                        : 0.0;
-                    SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPosePre.Yaw, cPosePre.Pitch, glideSeconds);
-                    if (ContinuousAreaConfig.UseRiggedFpsViewmodel(state.Area, state.Campaign)
-                        && ShowFpsBody(rules, session.Set, runner, state, news, cPosePre, eyeHeight))
-                    {
-                        _showingFpsBody = true;
-                        _formationView.Clear();
-                    }
-                    else
-                    {
-                        _showingFpsBody = false;
-                        RetirePartyLeader();
-                        (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                        _formationView.Sync(GameAreaScene.Create(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
-                    }
-
-                    (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
-                    Quaternion camRot = CameraRotation(liveYaw, livePitch);
-                    tacticalEye = liveEye;
-                    tacticalLook = Vector3.Transform(-Vector3.UnitZ, camRot);
-                    if (_showingFpsBody && _partyLeader is IFigure fpsFig)
-                    {
-                        Transform camWorld = new(liveEye, camRot, Vector3.One);
-                        partySocketAnchor = _fpsBodyInWorldSpace
-                            ? socket => fpsFig.Anchor(socket)
-                            : socket => ResolveViewmodelSocketInWorld(fpsFig, socket, camWorld);
-                    }
-                }
-                else
-                {
-                    float facingRadians = (int)state.Facing * MathF.PI / 2f;
-                    tacticalLook = new Vector3(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
-                    tacticalEye = new Vector3(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
-                }
-
-                // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
-                _tactical.Show(areaScene, news, GroundUnder, tacticalEye, tacticalLook, partySocketAnchor);
-                if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
-                {
-                    TriggerRealtimeCameraImpulse(rtShake, rtKick);
-                }
-
-                if (_tactical.ConsumeHitStop(out float rtHitStop) && _showingFpsBody && _partyLeader is not null)
-                {
-                    _fpsHitStopRemaining = MathF.Max(_fpsHitStopRemaining, rtHitStop);
-                    _fpsHitStopJustStarted = true;
-                    _partyLeader.SetPaused(true);
-                }
-
-                TacticalFigures.PartyMove? party = _tactical.Party;
-                bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
-                    && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
-                int partyX = remoteInArea ? state.Features.RemoteView!.X : (party?.X ?? state.X);
-                int partyY = remoteInArea ? state.Features.RemoteView!.Y : (party?.Y ?? state.Y);
-                Facing partyFacing = remoteInArea ? state.Features.RemoteView!.Facing : (party?.Facing ?? state.Facing);
-                if (isOverhead)
-                {
-                    _eyeOverGround = null;
-                    Vector3 partySpot = continuousPose is WorldPose isoContPose
-                        ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
-                        : new Vector3(partyX + 0.5f, isClassicOverhead ? 0f : Floor(partyX, partyY), partyY + 0.5f);
-                    Vector3 focus;
-                    if (cameraSpec.ActiveRoom is { } activeRoom && cameraSpec.TargetOverride is null)
-                    {
-                        float rx = (activeRoom.X + (activeRoom.Width * 0.5f)) * layout.CellSize;
-                        float rz = (activeRoom.Y + (activeRoom.Height * 0.5f)) * layout.CellSize;
-                        focus = new Vector3(rx, isClassicOverhead ? 0f : GroundUnder(rx, rz), rz);
-                    }
-                    else
-                    {
-                        focus = partySpot;
-                    }
-
-                    SetOverheadCamera(state.Area.QualifiedId, focus, partySpot, partyFacing, party, cameraSpec);
-                    _showingFpsBody = false;
-                    ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
-                }
-                else if (continuousPose is null)
-                {
-                    _showingFpsBody = false;
-                    RetirePartyLeader();
-                    _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
-                    SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
-                    if (!useView2D)
-                    {
-                        (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
-                        _formationView.Sync(areaScene, news, layout.EyeHeight, fpEye, fpYaw, Gliding);
-                    }
-                }
-
-                if (isOverhead || useView2D)
-                {
-                    _formationView.Clear();
-                }
-
-                // The inventory shows a 3D paperdoll only when the member has a figure; for 2D-portrait
-                // characters, keep the world camera active so the live 3D scene stays visible behind compact
-                // inventory drawers and accepts item drag-and-drop.
-                if (session.InventoryMember is int member)
-                {
-                    Character character = state.Party[member];
-                    CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress
-                        ? new CombatLook(rules, session.Set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)
-                        : null;
-                    if (look is not null)
-                    {
-                        paperdoll = true;
-                        _paperdoll.Show(look, facts, jointAttachments);
-                    }
-                }
-
-                if (!paperdoll && !useView2D)
-                {
-                    _fx.Show(rules, session.Set, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set, runner, state.Area), _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
-                }
-                else
-                {
-                    _fx.Clear();
-                }
-
-                // An event's picture covers the view until the party moves; otherwise the cell's backdrop or area view_2d shows.
-                Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state) ?? view2d?.Asset;
-                int? shownFrame = paperdoll || state.Picture is not null || Backdrop(rules, state) is not null
-                    ? null
-                    : view2d?.FrameIndex;
-                if (shown is not null && shown.Type == DefinitionTypes.Vignette)
-                {
-                    StopPicture();
-                    _vignetteFrom = facts.Count;
-                    _vignette.Show(rules, session.Set, shown, _art.TextureFor, facts);
-                    _vignetteCount = facts.Count - _vignetteFrom;
-                    _vignette.ConsumeAppearancesChanged();
-                    SyncActiveVignette(session);
-                }
-                else
-                {
-                    _vignette.Stop();
-                    _vignetteFrom = 0;
-                    _vignetteCount = 0;
-                    SyncActiveVignette(session);
-                    if (shown is not null && _art.PictureOf(rules, session.Set, shown) is PictureArt picture)
-                    {
-                        if (shown != _shownPicture || shownFrame != _shownPictureFrame)
-                        {
-                            StopPicture();
-                            _shownPicture = shown;
-                            _shownPictureFrame = shownFrame;
-                            _picturePlayback = shownFrame is int explicitFrame
-                                ? picture.ShowFrame(explicitFrame)
-                                : picture.PlaySheet();
-                        }
-
-                        facts.Add(new AppearanceFact(_backdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
-                    }
-                    else
-                    {
-                        StopPicture();
-                    }
-                }
-
-                // Last, so an FX ending, first-person formation glide, or camera-driven FPS rig update between publishes can emit them again alone.
-                _tacticalFrom = (facts.Count, jointAttachments.Count);
-                if (!paperdoll && !useView2D)
-                {
-                    _tactical.Emit(scene);
-                    _formationView.Emit(scene);
-                    if (_showingFpsBody && _partyLeader is IFigure fpsLeaderFig)
-                    {
-                        EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
-                    }
-                }
+                ShowLiveArea(session, runner, rules, state, news, facts, jointAttachments, forCombatBackdrop: false, out paperdoll);
             }
         }
 
@@ -1128,7 +892,14 @@ internal sealed class SceneView : IDisposable
         if (_showingCombat)
         {
             changed |= _combat.Tick(_frames, (float)_admittedSeconds, out rebuildCombat);
-            changed |= FitCombatCamera(force: _combat.NeedsCameraShakeUpdate);
+            if (!_combatUsesAreaBackdrop)
+            {
+                changed |= FitCombatCamera(force: _combat.NeedsCameraShakeUpdate);
+            }
+            else if (_combat.NeedsCameraShakeUpdate)
+            {
+                changed = true;
+            }
         }
 
         if (_showingPaperdoll)
@@ -1408,12 +1179,24 @@ internal sealed class SceneView : IDisposable
 
         if (rebuildCombat)
         {
-            List<AppearanceFact> facts = [];
-            List<MeshJointAttachment> jointAttachments = [];
-            _combat.RebuildFacts(facts, jointAttachments);
-            PublishScene(facts, jointAttachments);
-            _frames.Published();
-            _combat.ReleaseRetired();
+            if (_combatUsesAreaBackdrop)
+            {
+                List<AppearanceFact> facts = [.. _published.AsSpan(0, Math.Min(_combatFrom.Appearances, _published.Length))];
+                List<MeshJointAttachment> jointAttachments = [.. _publishedAttachments.AsSpan(0, Math.Min(_combatFrom.Attachments, _publishedAttachments.Length))];
+                _combat.RebuildFacts(facts, jointAttachments);
+                PublishScene(facts, jointAttachments);
+                _frames.Published();
+                _combat.ReleaseRetired();
+            }
+            else
+            {
+                List<AppearanceFact> facts = [];
+                List<MeshJointAttachment> jointAttachments = [];
+                _combat.RebuildFacts(facts, jointAttachments);
+                PublishScene(facts, jointAttachments);
+                _frames.Published();
+                _combat.ReleaseRetired();
+            }
         }
         else if (!_renderingView2D && (emitTactical || emitFormation || emitFpsBody))
         {
@@ -1689,6 +1472,10 @@ internal sealed class SceneView : IDisposable
         else
         {
             (Vector3 finalEye, double finalYaw, double finalPitch) = CurrentFirstPersonCamera();
+            if (_combatUsesAreaBackdrop)
+            {
+                finalEye += _combat.CameraShakeOffset;
+            }
 
             descriptor = Camera(new CameraPose(finalEye, finalPitch, finalYaw), _activeFieldOfView, _activeNearClip, _activeFarClip);
             _sceneEye.Position = finalEye;
@@ -2522,6 +2309,504 @@ internal sealed class SceneView : IDisposable
         }
 
         return delta;
+    }
+
+    /// <summary>Renders the live exploration area scene — either for play or as a live first-person combat backdrop (#13300).</summary>
+    private void ShowLiveArea(
+        GameSession session,
+        CampaignRunner runner,
+        RuleSet rules,
+        CampaignState state,
+        List<PlayFact> news,
+        List<AppearanceFact> facts,
+        List<MeshJointAttachment> jointAttachments,
+        bool forCombatBackdrop,
+        out bool paperdoll)
+    {
+        paperdoll = false;
+        _showingArea = true;
+        bool dark = runner.Grid.IsDarkAtParty();
+        AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
+        AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
+        // A script's set_atmosphere eases in over its transition when it changes the area the party is in;
+        // entering an area or loading a save shows its atmosphere at once.
+        double atmosphereTransition = 0;
+        ulong cueRevision = state.Features.PresentationRevision;
+        if (cueRevision != _cueRevision
+            && _cueArea == state.Area.QualifiedId
+            && state.Features.AtmosphereOverrides.TryGetValue(state.Area.QualifiedId, out AtmosphereOverride? atmosphereOverride))
+        {
+            atmosphereTransition = atmosphereOverride.Transition;
+        }
+
+        _cueRevision = cueRevision;
+        _cueArea = state.Area.QualifiedId;
+        WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
+        bool isOverhead = !forCombatBackdrop && cameraSpec.IsOrthographic;
+        bool isClassicOverhead = !forCombatBackdrop && cameraSpec.IsClassicOverhead;
+        bool isTilemap = AreaPresentation.EffectiveTilemap(rules, state, state.Area) is not null;
+        AreaViewMode areaViewMode = !isOverhead
+            ? AreaViewMode.FirstPerson
+            : (isClassicOverhead ? AreaViewMode.Overhead : AreaViewMode.Isometric);
+        _showingOverhead = isOverhead;
+        _isClassicOverhead = isClassicOverhead;
+        _worldCameraSpec = cameraSpec;
+        _activeSafeAreaBottom = cameraSpec.SafeAreaBottom
+            ?? (session.ActiveSkin is var (_, activeSkin)
+                && string.Equals(SkinLayout.ResolvePreset(activeSkin), "widescreen_bar", StringComparison.Ordinal)
+                    ? WorldCameraPresets.DefaultWidescreenBarSafeAreaBottom
+                    : 0.0);
+        _activeNearClip = cameraSpec.NearClip;
+        _activeFarClip = cameraSpec.FarClip;
+        IReadOnlyList<AreaLight> stationaryLights = CollectStationaryLights(session.Set!, runner, state.Area);
+        _lights.ShowArea(rules, session.Set!, state.Area, dark, isClassicOverhead, lighting, sky, stationaryLights, atmosphereTransition);
+        // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
+        if (_cameraAreaId != state.Area.QualifiedId)
+        {
+            if (ContinuousWorldDomain.ActivePose(state) is WorldPose initPose)
+            {
+                float eh = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+                _sceneEye.Position = new Vector3((float)initPose.Point.X, (float)(initPose.Point.Z + eh), (float)initPose.Point.Y);
+            }
+            else
+            {
+                _sceneEye.Position = new Vector3(state.X + 0.5f, (float)runner.Grid.GroundAt(state.Area, state.X, state.Y), state.Y + 0.5f);
+            }
+        }
+
+        if (_groundArea != (runner, state.Area))
+        {
+            _sounds.Leave();
+        }
+
+        SceneFacts scene = new(facts, jointAttachments);
+        ResolvedView2D? view2d = !isOverhead && !forCombatBackdrop ? AreaView2D.ResolveForParty(runner) : null;
+        _activeView2D = view2d;
+        bool useView2D = view2d is not null && !paperdoll;
+        _renderingView2D = useView2D;
+
+        AreaScene areaScene = GameAreaScene.Create(rules, session.Set!, runner, state.Area, areaViewMode, dark, lighting);
+        AreaLayout layout;
+        if (useView2D)
+        {
+            // Suppress 3D area mesh and world props while the 2D view provider supplies the main view;
+            // leaving the renderer ensures exiting the area or clearing view_2d restores 3D cleanly.
+            _areaRenderer?.Leave();
+            _areaRenderer = null;
+            RetireAreaFigures();
+            _cubeStructures.Clear();
+            _prefabs.Clear();
+            _fx.Clear();
+            _tactical.Clear();
+            _formationView.Clear();
+            _groundArea = (runner, state.Area);
+            AreaMap view2dMap = runner.Grid.PlayerMap(state.Area);
+            layout = AreaLayout.Grid(view2dMap.Width, view2dMap.Height);
+            _layout = layout;
+        }
+        else
+        {
+            layout = ShowArea(areaScene, scene);
+            _overheadLayout = isOverhead ? layout : null;
+            ShowProps(rules, session.Set!, runner, state.Area, scene, dark, lighting, isOverhead);
+            ShowAttachedBoardIndicators(runner, state.Area, facts, dark, isOverhead, lighting);
+            (float focusX, float focusY) = ContinuousWorldDomain.ActivePose(state) is WorldPose focusPose
+                ? ((float)focusPose.Point.X, (float)focusPose.Point.Y)
+                : (state.X + 0.5f, state.Y + 0.5f);
+            _cubeStructures.Sync(rules, session.Set!, runner, state.Area, dark, (focusX, focusY));
+            _prefabs.Sync(rules, session.Set!, runner, state.Area, dark, lighting, isClassicOverhead, facts, isClassicOverhead && isTilemap ? null : Floor, (focusX, focusY), isClassicOverhead && isTilemap ? null : GroundUnder);
+            ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
+            ShowFloorItems(rules, session.Set!, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
+            ShowInteractables(rules, session.Set!, runner, state.Area, scene, dark, isOverhead);
+            ShowActors(rules, session.Set!, runner, state, scene, dark, lighting, focusX, focusY);
+        }
+
+        WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
+        _activeFieldOfView = session.FieldOfViewOverride is double fovOverride
+            ? Math.Clamp(fovOverride, 30.0, 130.0)
+            : ContinuousAreaConfig.ResolveFov(state.Area, state.Campaign);
+
+        if (forCombatBackdrop)
+        {
+            _tactical.Clear();
+            _formationView.Clear();
+            _showingFpsBody = false;
+            RetirePartyLeader();
+            StopPicture();
+            _vignette.Stop();
+            _vignetteFrom = 0;
+            _vignetteCount = 0;
+            SyncActiveVignette(session);
+            if (continuousPose is WorldPose cPoseCombat)
+            {
+                _eyeOverGround = null;
+                float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+                Vector3 continuousEye = new((float)cPoseCombat.Point.X, (float)(cPoseCombat.Point.Z + eyeHeight), (float)cPoseCombat.Point.Y);
+                SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPoseCombat.Yaw, cPoseCombat.Pitch, trackSeconds: 0.0);
+            }
+            else
+            {
+                bool remoteInArea = state.Features.RemoteView is RemoteViewState remoteEye
+                    && string.Equals(remoteEye.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
+                int partyX = remoteInArea ? state.Features.RemoteView!.X : state.X;
+                int partyY = remoteInArea ? state.Features.RemoteView!.Y : state.Y;
+                Facing partyFacing = remoteInArea ? state.Features.RemoteView!.Facing : state.Facing;
+                _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
+                Vector3 eye = new(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f);
+                double yaw = (int)partyFacing * 90.0;
+                _lastCameraPreset = WorldCameraPresets.FirstPerson;
+                _cameraAreaId = state.Area.QualifiedId;
+                _glide = new CameraGlide(eye, eye, yaw, yaw, 0, 0, _worldSeconds, 0, false, null);
+            }
+
+            _fx.Show(rules, session.Set!, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set!, runner, state.Area), _art.TextureFor, dark, lighting, facts, Floor, suppressFog: false, sky: sky, transition: atmosphereTransition);
+            _tacticalFrom = (facts.Count, jointAttachments.Count);
+            return;
+        }
+
+        foreach (StrikeFact strike in news.OfType<StrikeFact>().Where(strike => strike.Area == state.Area.QualifiedId))
+        {
+            _sounds.Play(rules, session.Set!, state.Area, strike);
+        }
+
+        foreach (ScriptCameraCueFact cue in news.OfType<ScriptCameraCueFact>())
+        {
+            ShakeCamera((float)cue.Strength, (float)cue.DurationSec);
+        }
+
+        // In continuous first-person areas, set up the live camera and FPS rigged body BEFORE TacticalFigures.Show
+        // so timed player action phase FX resolve authored sockets (e.g. hand_r) on the current pitched rig (#12001).
+        Vector3 tacticalEye;
+        Vector3 tacticalLook;
+        Func<string?, Vector3>? partySocketAnchor = null;
+        if (!isOverhead && continuousPose is WorldPose cPosePre)
+        {
+            _eyeOverGround = null;
+            float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
+            Vector3 continuousEye = new((float)cPosePre.Point.X, (float)(cPosePre.Point.Z + eyeHeight), (float)cPosePre.Point.Y);
+            double glideSeconds = string.Equals(session.EffectiveMovementMode, "step", StringComparison.OrdinalIgnoreCase)
+                ? 0.16
+                : 0.0;
+            SetContinuousCamera(state.Area.QualifiedId, continuousEye, cPosePre.Yaw, cPosePre.Pitch, glideSeconds);
+            if (ContinuousAreaConfig.UseRiggedFpsViewmodel(state.Area, state.Campaign)
+                && ShowFpsBody(rules, session.Set!, runner, state, news, cPosePre, eyeHeight))
+            {
+                _showingFpsBody = true;
+                _formationView.Clear();
+            }
+            else
+            {
+                _showingFpsBody = false;
+                RetirePartyLeader();
+                (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
+                _formationView.Sync(GameAreaScene.Create(rules, session.Set!, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, eyeHeight, fpEye, fpYaw, Gliding);
+            }
+
+            (Vector3 liveEye, double liveYaw, double livePitch) = CurrentFirstPersonCamera();
+            Quaternion camRot = CameraRotation(liveYaw, livePitch);
+            tacticalEye = liveEye;
+            tacticalLook = Vector3.Transform(-Vector3.UnitZ, camRot);
+            if (_showingFpsBody && _partyLeader is IFigure fpsFig)
+            {
+                Transform camWorld = new(liveEye, camRot, Vector3.One);
+                partySocketAnchor = _fpsBodyInWorldSpace
+                    ? socket => fpsFig.Anchor(socket)
+                    : socket => ResolveViewmodelSocketInWorld(fpsFig, socket, camWorld);
+            }
+        }
+        else
+        {
+            float facingRadians = (int)state.Facing * MathF.PI / 2f;
+            tacticalLook = new Vector3(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
+            tacticalEye = new Vector3(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
+        }
+
+        // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
+        _tactical.Show(areaScene, news, GroundUnder, tacticalEye, tacticalLook, partySocketAnchor);
+        if (_tactical.ConsumeCameraImpulse(out float rtShake, out float rtKick))
+        {
+            TriggerRealtimeCameraImpulse(rtShake, rtKick);
+        }
+
+        if (_tactical.ConsumeHitStop(out float rtHitStop) && _showingFpsBody && _partyLeader is not null)
+        {
+            _fpsHitStopRemaining = MathF.Max(_fpsHitStopRemaining, rtHitStop);
+            _fpsHitStopJustStarted = true;
+            _partyLeader.SetPaused(true);
+        }
+
+        TacticalFigures.PartyMove? party = _tactical.Party;
+        bool remoteInAreaPlay = state.Features.RemoteView is RemoteViewState remoteEyePlay
+            && string.Equals(remoteEyePlay.AreaId, state.Area.QualifiedId, StringComparison.Ordinal);
+        int partyXPlay = remoteInAreaPlay ? state.Features.RemoteView!.X : (party?.X ?? state.X);
+        int partyYPlay = remoteInAreaPlay ? state.Features.RemoteView!.Y : (party?.Y ?? state.Y);
+        Facing partyFacingPlay = remoteInAreaPlay ? state.Features.RemoteView!.Facing : (party?.Facing ?? state.Facing);
+        if (isOverhead)
+        {
+            _eyeOverGround = null;
+            Vector3 partySpot = continuousPose is WorldPose isoContPose
+                ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
+                : new Vector3(partyXPlay + 0.5f, isClassicOverhead ? 0f : Floor(partyXPlay, partyYPlay), partyYPlay + 0.5f);
+            Vector3 focus;
+            if (cameraSpec.ActiveRoom is { } activeRoom && cameraSpec.TargetOverride is null)
+            {
+                float rx = (activeRoom.X + (activeRoom.Width * 0.5f)) * layout.CellSize;
+                float rz = (activeRoom.Y + (activeRoom.Height * 0.5f)) * layout.CellSize;
+                focus = new Vector3(rx, isClassicOverhead ? 0f : GroundUnder(rx, rz), rz);
+            }
+            else
+            {
+                focus = partySpot;
+            }
+
+            SetOverheadCamera(state.Area.QualifiedId, focus, partySpot, partyFacingPlay, party, cameraSpec);
+            _showingFpsBody = false;
+            ShowPartyLeader(rules, session.Set!, runner, state, facts, jointAttachments);
+        }
+        else if (continuousPose is null)
+        {
+            _showingFpsBody = false;
+            RetirePartyLeader();
+            _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
+            SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyXPlay + 0.5f, Floor(partyXPlay, partyYPlay) + layout.EyeHeight, partyYPlay + 0.5f), (int)partyFacingPlay * 90, party);
+            if (!useView2D)
+            {
+                (Vector3 fpEye, double fpYaw, _) = CameraAt(_worldSeconds);
+                _formationView.Sync(areaScene, news, layout.EyeHeight, fpEye, fpYaw, Gliding);
+            }
+        }
+
+        if (isOverhead || useView2D)
+        {
+            _formationView.Clear();
+        }
+
+        // The inventory shows a 3D paperdoll only when the member has a figure; for 2D-portrait
+        // characters, keep the world camera active so the live 3D scene stays visible behind compact
+        // inventory drawers and accepts item drag-and-drop.
+        if (session.InventoryMember is int member)
+        {
+            Character character = state.Party[member];
+            CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress
+                ? new CombatLook(rules, session.Set!, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors)
+                : null;
+            if (look is not null)
+            {
+                paperdoll = true;
+                _paperdoll.Show(look, facts, jointAttachments);
+            }
+        }
+
+        if (!paperdoll && !useView2D)
+        {
+            _fx.Show(rules, session.Set!, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set!, runner, state.Area), _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
+        }
+        else
+        {
+            _fx.Clear();
+        }
+
+        // An event's picture covers the view until the party moves; otherwise the cell's backdrop or area view_2d shows.
+        Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state) ?? view2d?.Asset;
+        int? shownFrame = paperdoll || state.Picture is not null || Backdrop(rules, state) is not null
+            ? null
+            : view2d?.FrameIndex;
+        if (shown is not null && shown.Type == DefinitionTypes.Vignette)
+        {
+            StopPicture();
+            _vignetteFrom = facts.Count;
+            _vignette.Show(rules, session.Set!, shown, _art.TextureFor, facts);
+            _vignetteCount = facts.Count - _vignetteFrom;
+            _vignette.ConsumeAppearancesChanged();
+            SyncActiveVignette(session);
+        }
+        else
+        {
+            _vignette.Stop();
+            _vignetteFrom = 0;
+            _vignetteCount = 0;
+            SyncActiveVignette(session);
+            if (shown is not null && _art.PictureOf(rules, session.Set!, shown) is PictureArt picture)
+            {
+                if (shown != _shownPicture || shownFrame != _shownPictureFrame)
+                {
+                    StopPicture();
+                    _shownPicture = shown;
+                    _shownPictureFrame = shownFrame;
+                    _picturePlayback = shownFrame is int explicitFrame
+                        ? picture.ShowFrame(explicitFrame)
+                        : picture.PlaySheet();
+                }
+
+                facts.Add(new AppearanceFact(_backdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
+            }
+            else
+            {
+                StopPicture();
+            }
+        }
+
+        // Last, so an FX ending, first-person formation glide, or camera-driven FPS rig update between publishes can emit them again alone.
+        _tacticalFrom = (facts.Count, jointAttachments.Count);
+        if (!paperdoll && !useView2D)
+        {
+            _tactical.Emit(scene);
+            _formationView.Emit(scene);
+            if (_showingFpsBody && _partyLeader is IFigure fpsLeaderFig)
+            {
+                EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
+            }
+        }
+    }
+
+    /// <summary>Computes camera-anchored enemy lineup framing over the live first-person area scene with wall clearance clamping (#13300).</summary>
+    private CombatAreaBackdrop ComputeCombatAreaBackdrop(CampaignRunner runner, CampaignState state, AreaLayout layout)
+    {
+        (Vector3 camEye, double camYaw, double camPitch) = _glide is CameraGlide g
+            ? (g.To, g.ToYaw, g.ToPitch)
+            : CurrentFirstPersonCamera();
+        float yawRad = (float)(camYaw * Math.PI / 180.0);
+        Vector3 forwardXZ = new(MathF.Sin(yawRad), 0f, -MathF.Cos(yawRad));
+        Vector3 rightXZ = new(MathF.Cos(yawRad), 0f, MathF.Sin(yawRad));
+
+        float groundY = ContinuousWorldDomain.ActivePose(state) is WorldPose cp
+            ? (float)cp.Point.Z
+            : Floor(state.X, state.Y);
+        float eyeHeight = MathF.Max(0.25f, camEye.Y - groundY);
+        double aspect = ReadViewportAspect();
+        double fovDeg = _activeFieldOfView;
+        double tanY = Math.Tan(fovDeg * Math.PI / 360.0);
+        double tanX = tanY * Math.Max(0.4, aspect);
+
+        float nominalFront = (float)Math.Max(0.85, Math.Max(1.5 / (0.88 * tanX), 0.54 / (0.86 * tanY)));
+        if (eyeHeight > 0.75f)
+        {
+            nominalFront = MathF.Max(nominalFront, (float)(eyeHeight / (0.82 * tanY)));
+        }
+
+        float probeRange = nominalFront + 1.2f;
+        float forwardClearance = probeRange;
+        float lateralHalfWidth = 0f;
+
+        // 1. Grid map edge clearance (covers wall_set and voxel grid dungeons).
+        if (state.Area.Json.TryGetProperty("map", out _))
+        {
+            AreaMap map = runner.Grid.Map(state.Area);
+            float cellSize = layout.CellSize > 0f ? layout.CellSize : 1f;
+            Facing facing = ContinuousAreaConfig.NearestFacing(camYaw);
+            Facing leftDir = (Facing)(((int)facing + 3) & 3);
+            Facing rightDir = (Facing)(((int)facing + 1) & 3);
+            int cx = state.X;
+            int cy = state.Y;
+            int openAhead = 0;
+            for (int step = 0; step < 4; step++)
+            {
+                if (AreaMap.EffectiveEdge(map.EdgeOf(cx, cy, facing), facing) != Edge.Open)
+                {
+                    break;
+                }
+
+                (int dx, int dy) = facing switch
+                {
+                    Facing.North => (0, -1),
+                    Facing.East => (1, 0),
+                    Facing.South => (0, 1),
+                    _ => (-1, 0),
+                };
+                int nx = cx + dx;
+                int ny = cy + dy;
+                if (!map.Contains(nx, ny))
+                {
+                    break;
+                }
+
+                openAhead++;
+                cx = nx;
+                cy = ny;
+            }
+
+            forwardClearance = MathF.Min(forwardClearance, (openAhead + 0.5f) * cellSize);
+
+            int sampleX = state.X;
+            int sampleY = state.Y;
+            if (openAhead > 0)
+            {
+                (int dx, int dy) = facing switch
+                {
+                    Facing.North => (0, -1),
+                    Facing.East => (1, 0),
+                    Facing.South => (0, 1),
+                    _ => (-1, 0),
+                };
+                sampleX += dx;
+                sampleY += dy;
+            }
+
+            bool leftBlocked = AreaMap.EffectiveEdge(map.EdgeOf(sampleX, sampleY, leftDir), leftDir) != Edge.Open;
+            bool rightBlocked = AreaMap.EffectiveEdge(map.EdgeOf(sampleX, sampleY, rightDir), rightDir) != Edge.Open;
+            if (leftBlocked || rightBlocked)
+            {
+                lateralHalfWidth = MathF.Max(0.24f, (0.5f * cellSize) - 0.12f);
+            }
+        }
+
+        // 2. Engine / spatial raycast clearance (covers voxel wall thickness, place_mesh, and continuous worlds).
+        float? CastWallDistance(Vector3 origin, Vector3 dir, float maxDist)
+        {
+            Vector3 end = origin + (dir * maxDist);
+            if (_areaRenderer?.CollisionSession is SpatialSession engineSpatial)
+            {
+                SpatialHit hit = _engine.Spatial.CastSegment(new SpatialSegmentCastRequest(
+                    engineSpatial,
+                    origin,
+                    end,
+                    new SpatialQueryFilter(0, 0),
+                    ReadOnlyMemory<SpatialEntityCollider>.Empty,
+                    ReadOnlyMemory<ulong>.Empty,
+                    ReadOnlyMemory<SpatialEntityCollider>.Empty));
+                if (hit.Present)
+                {
+                    return Vector3.Distance(origin, hit.Point);
+                }
+            }
+
+            if (runner.ActiveCollisionSession(state.Area) is ISpatialSession spatial)
+            {
+                SpatialSegmentHit hit = spatial.CastSegment(
+                    new SpatialVec3(origin.X, origin.Y, origin.Z),
+                    new SpatialVec3(end.X, end.Y, end.Z));
+                if (hit.Hit)
+                {
+                    return (float)hit.Distance;
+                }
+            }
+
+            return null;
+        }
+
+        if (CastWallDistance(camEye, forwardXZ, probeRange) is float hitFront)
+        {
+            forwardClearance = MathF.Min(forwardClearance, hitFront);
+        }
+
+        float frontDist = Math.Clamp(forwardClearance - 0.14f, 0.32f, nominalFront);
+        Vector3 lineupCenter = camEye + (forwardXZ * frontDist);
+        float? hitLeft = CastWallDistance(lineupCenter, -rightXZ, 2.0f);
+        float? hitRight = CastWallDistance(lineupCenter, rightXZ, 2.0f);
+        if (hitLeft is float hl || hitRight is float hr)
+        {
+            float sideMin = MathF.Min(hitLeft ?? 2.0f, hitRight ?? 2.0f);
+            float rayHalfWidth = MathF.Max(0.24f, sideMin - 0.14f);
+            lateralHalfWidth = lateralHalfWidth > 0f ? MathF.Min(lateralHalfWidth, rayHalfWidth) : rayHalfWidth;
+        }
+
+        float scale = Math.Clamp(frontDist / nominalFront, 0.25f, 1.0f);
+        float backDist = Math.Clamp(
+            frontDist + (0.55f * scale),
+            frontDist + 0.08f,
+            MathF.Max(frontDist + 0.08f, forwardClearance - 0.08f));
+        float effectiveGroundY = scale < 0.999f ? camEye.Y - (eyeHeight * scale) : groundY;
+        return new CombatAreaBackdrop(camEye, camYaw, camPitch, fovDeg, effectiveGroundY, frontDist, backDist, scale, lateralHalfWidth);
     }
 
     /// <summary>Fit to the Engine's current view rectangle, including layout-only changes.</summary>
@@ -3707,7 +3992,8 @@ internal sealed class SceneView : IDisposable
         }
 
         rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? anims);
-        return new CombatLook(rules, set, sprite, NoWardrobe, AnimationOverrides: anims);
+        float combatScale = rules.FigureCombatScales.TryGetValue(kind, out float cs) ? cs : 1f;
+        return new CombatLook(rules, set, sprite, NoWardrobe, AnimationOverrides: anims, CombatScale: combatScale);
     }
 
     /// <summary>
@@ -3729,7 +4015,8 @@ internal sealed class SceneView : IDisposable
             : LiveKind(rules, pending, id);
         if (observed is { Identified: false } && kind is not null && rules.UnknownFigures.TryGetValue(kind, out Definition? unknownSheet))
         {
-            return new CombatLook(rules, set, unknownSheet, NoWardrobe);
+            float unknownScale = rules.FigureCombatScales.TryGetValue(kind, out float ucs) ? ucs : 1f;
+            return new CombatLook(rules, set, unknownSheet, NoWardrobe, CombatScale: unknownScale);
         }
 
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
@@ -3738,22 +4025,47 @@ internal sealed class SceneView : IDisposable
             && CharacterFigure.Dress(rules, character) is FigureDress dress)
         {
             IReadOnlyDictionary<string, SheetAnimationClip>? anims = null;
-            if (character.Class is Definition cls && rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
+            float combatScale = 1f;
+            if (character.Class is Definition cls)
             {
-                anims = clsAnims;
+                if (rules.FigureAnimations.TryGetValue(cls, out IReadOnlyDictionary<string, SheetAnimationClip>? clsAnims))
+                {
+                    anims = clsAnims;
+                }
+
+                if (rules.FigureCombatScales.TryGetValue(cls, out float clsScale))
+                {
+                    combatScale = clsScale;
+                }
             }
 
-            if (character.Template is Definition tpl && rules.FigureAnimations.TryGetValue(tpl, out IReadOnlyDictionary<string, SheetAnimationClip>? tplAnims))
+            if (character.Template is Definition tpl)
             {
-                anims = tplAnims;
+                if (rules.FigureAnimations.TryGetValue(tpl, out IReadOnlyDictionary<string, SheetAnimationClip>? tplAnims))
+                {
+                    anims = tplAnims;
+                }
+
+                if (rules.FigureCombatScales.TryGetValue(tpl, out float tplScale))
+                {
+                    combatScale = tplScale;
+                }
             }
 
-            if (kind is not null && rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
+            if (kind is not null)
             {
-                anims = charAnims;
+                if (rules.FigureAnimations.TryGetValue(kind, out IReadOnlyDictionary<string, SheetAnimationClip>? charAnims))
+                {
+                    anims = charAnims;
+                }
+
+                if (rules.FigureCombatScales.TryGetValue(kind, out float kindScale))
+                {
+                    combatScale = kindScale;
+                }
             }
 
-            return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims);
+            return new CombatLook(rules, set, dress.Sheet, dress.Params, dress.MountedAttachments, dress.Colors, anims, combatScale);
         }
 
         return kind is null ? null : FigureFor(rules, set, kind);

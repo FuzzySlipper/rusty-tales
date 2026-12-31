@@ -189,7 +189,7 @@ public static class Parser
 
                 if (token.Text is "campaign" or "area")
                 {
-                    if ((token.Text == "campaign" && name.Text is "steps" or "days" or "hour" or "minute" or "day" or "month" or "year" or "is_day" or "date")
+                    if ((token.Text == "campaign" && name.Text is "steps" or "turns" or "days" or "hour" or "minute" or "day" or "month" or "year" or "is_day" or "date" or "transport")
                         || (token.Text == "area" && name.Text == "id"))
                     {
                         if (Peek() is { Kind: TokenKind.Operator, Text: "." } trailing)
@@ -206,7 +206,7 @@ public static class Parser
                     if (!allowedKeyed || Peek() is not { Kind: TokenKind.Operator, Text: "." })
                     {
                         string hint = token.Text == "campaign"
-                            ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.days / campaign.hour / campaign.minute / campaign.day / campaign.month / campaign.year / campaign.is_day / campaign.date."
+                            ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.turns / campaign.days / campaign.hour / campaign.minute / campaign.day / campaign.month / campaign.year / campaign.is_day / campaign.date / campaign.transport."
                             : "Read area variables as area.var.<name>, the current area as area.id, or named map edges as area.edge.<id> / area.edge_open.<id>.";
                         throw new ExpressionException(hint, token.Column);
                     }

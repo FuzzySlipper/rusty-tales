@@ -257,8 +257,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             commandedVertical = vertical > 0 && pose.Z >= config.Flight!.Ceiling ? 0 : vertical;
         }
 
-        // Surface multipliers from current surface + optional held-windup speed scale.
-        ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId);
+        // Surface multipliers from current surface + active transport + optional held-windup speed scale.
+        Func<ContinuousSurfaceRule, bool> surfaceMatches = rule => SurfaceMatches(runner, area, rule);
+        ContinuousSurfaceRule? currentSurface = config.ClassifySurface(pose.X, pose.Y, pose.Z, pose.SurfaceId, surfaceMatches);
+        bool startedPassable = IsSurfacePassable(runner, area, currentSurface);
+        double surfaceSpeedScale = ResolveSurfaceSpeedScale(runner, area, currentSurface);
+        double transportScale = thrown || commandedFlight ? 1.0 : runner.Grid.ActiveContinuousTransportSpeedScale();
         double holdScale = Tactics.TacticsDomain.ActiveHoldMoveSpeedScale(runner);
         Flows.Footing footing = pose.Flying ? Flows.Footing.Dry : Flows.FlowsDomain.Wading(runner, area, pose.Pose.Point);
         if (footing.Carried && Tactics.TacticalWorld.OpenReadOnly(new CampaignContext(runner, dice, facts), state.Clock.PresentMs) is Tactics.TacticalWorld world)
@@ -266,7 +270,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             footing = world.PartyHeldUp(footing, stepSeconds);
         }
 
-        double speedScale = (currentSurface?.SpeedScale ?? 1.0) * Math.Max(0.1, speedMultiplier) * holdScale * footing.Speed;
+        double speedScale = surfaceSpeedScale * transportScale * Math.Max(0.1, speedMultiplier) * holdScale * footing.Speed;
         double surfaceJumpScale = currentSurface?.JumpScale ?? 1.0;
         double jumpScale = surfaceJumpScale * (pose.PendingLeapScale ?? 1.0);
         bool wantJump = !commandedFlight && (jumpPressed || pose.PendingLeapScale is not null);
@@ -300,15 +304,76 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         // Compute displacement from resolved Engine transform.
         WorldPoint before = ContinuousWorld.FromEngineBodyCenter(area.QualifiedId, result.PositionBefore, config.BodyCenterHeight);
         WorldPoint after = ContinuousWorld.FromEngineBodyCenter(area.QualifiedId, result.PositionAfter, config.BodyCenterHeight);
-        pose.X = Math.Clamp(after.X, config.BoundsMin.X, config.BoundsMax.X);
-        pose.Y = Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y);
-        pose.Z = Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z);
+        double nextX = Math.Clamp(after.X, config.BoundsMin.X, config.BoundsMax.X);
+        double nextY = Math.Clamp(after.Y, config.BoundsMin.Y, config.BoundsMax.Y);
+        double nextZ = Math.Clamp(after.Z, config.BoundsMin.Z, config.BoundsMax.Z);
 
         // Clamp flying ceiling cleanly if overshoot occurred.
-        if (commandedFlight && config.Flight is not null && pose.Z > config.Flight.Ceiling)
+        if (commandedFlight && config.Flight is not null && nextZ > config.Flight.Ceiling)
         {
-            pose.Z = config.Flight.Ceiling;
+            nextZ = config.Flight.Ceiling;
         }
+
+        // Classify resolved surface (keep previous surface while airborne).
+        string? previousSurface = pose.SurfaceId;
+        ContinuousSurfaceRule? resolvedSurface = null;
+        if (result.GroundPoint is SpatialVec3 gp)
+        {
+            WorldPoint groundTales = ContinuousWorld.FromEnginePoint(area.QualifiedId, gp);
+            resolvedSurface = config.ClassifySurface(groundTales.X, groundTales.Y, groundTales.Z, result.SurfaceId, surfaceMatches);
+        }
+
+        // Block entry onto conditionally impassable grounded surfaces when starting on a passable surface.
+        if (!commandedFlight && startedPassable)
+        {
+            ContinuousSurfaceRule? blockedSurface = null;
+            ContinuousSurfaceRule? endpointCheckSurface = resolvedSurface
+                ?? config.ClassifySurface(nextX, nextY, nextZ, result.SurfaceId, surfaceMatches);
+            if (endpointCheckSurface is not null && !IsSurfacePassable(runner, area, endpointCheckSurface))
+            {
+                blockedSurface = endpointCheckSurface;
+            }
+            else if (Math.Abs(nextX - before.X) > 1e-6 || Math.Abs(nextY - before.Y) > 1e-6)
+            {
+                WorldPoint proposedEnd = new(area.QualifiedId, nextX, nextY, nextZ);
+                for (int i = 0; i < config.Surfaces.Count; i++)
+                {
+                    ContinuousSurfaceRule rule = config.Surfaces[i];
+                    if (rule.Min is SpatialVec3 sMin && rule.Max is SpatialVec3 sMax
+                        && surfaceMatches(rule)
+                        && !IsSurfacePassable(runner, area, rule)
+                        && TrySegmentAabbEntryT(before, proposedEnd, sMin.X, sMin.Y, sMin.Z, sMax.X, sMax.Y, sMax.Z, out _))
+                    {
+                        blockedSurface = rule;
+                        break;
+                    }
+                }
+            }
+
+            if (blockedSurface is not null)
+            {
+                pose.X = before.X;
+                pose.Y = before.Y;
+                pose.Z = before.Z;
+                pose.Continuation = priorContinuation with { VelocityX = 0f, VelocityZ = 0f, HostState = null };
+                SyncGridPosition(state, area, pose);
+                if (emitMovedFact && (Math.Abs(turnDeltaDegrees) > 1e-5 || Math.Abs(pitchDeltaDegrees) > 1e-5))
+                {
+                    facts.Add(new ContinuousMovedFact(area.QualifiedId, pose.X, pose.Y, pose.Z, pose.Yaw, pose.Pitch, pose.Grounded, pose.Flying, pose.SurfaceId, Walked: false));
+                }
+
+                if (!thrown && !string.IsNullOrWhiteSpace(blockedSurface.Refusal))
+                {
+                    facts.Add(new RefusedFact(blockedSurface.Refusal));
+                }
+
+                return false;
+            }
+        }
+
+        pose.X = nextX;
+        pose.Y = nextY;
+        pose.Z = nextZ;
 
         // Check fall landing before overwriting continuation.
         double landedFallHeight = 0;
@@ -347,15 +412,6 @@ public sealed class ContinuousWorldDomain : ITalesDomain
 
         pose.Continuation = nextContinuation;
         pose.StepsAdmitted++;
-
-        // Classify resolved surface (keep previous surface while airborne).
-        string? previousSurface = pose.SurfaceId;
-        ContinuousSurfaceRule? resolvedSurface = null;
-        if (result.GroundPoint is SpatialVec3 gp)
-        {
-            WorldPoint groundTales = ContinuousWorld.FromEnginePoint(area.QualifiedId, gp);
-            resolvedSurface = config.ClassifySurface(groundTales.X, groundTales.Y, groundTales.Z, result.SurfaceId);
-        }
 
         string? endpointSurfaceId = result.GroundPoint is not null
             ? (resolvedSurface?.Id ?? result.SurfaceId)
@@ -460,7 +516,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                 List<SegmentEvent> events = [];
                 if (result.GroundPoint is not null)
                 {
-                    foreach (double surfT in FindSurfaceEntryParameters(config, before, solvedEnd))
+                    foreach (double surfT in FindSurfaceEntryParameters(config, before, solvedEnd, surfaceMatches))
                     {
                         events.Add(new SegmentEvent(surfT, SegmentEventKind.SurfaceEntry, 0, 0));
                     }
@@ -589,7 +645,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                         else
                         {
                             string? geomSurf = FindGeometrySurfaceId(config, segX, segY, segZ);
-                            stopSurface = config.ClassifySurface(segX, segY, segZ, geomSurf);
+                            stopSurface = config.ClassifySurface(segX, segY, segZ, geomSurf, surfaceMatches);
                             if (hasSurfaceEntry && (stopSurface is null || string.Equals(stopSurface.Id, activeSurfaceId, StringComparison.Ordinal)))
                             {
                                 double probeT = Math.Min(1.0, stopT + 1e-6);
@@ -597,7 +653,7 @@ public sealed class ContinuousWorldDomain : ITalesDomain
                                 double py = y0 + (probeT * dy);
                                 double pz = z0 + (probeT * dz);
                                 string? probeGeom = FindGeometrySurfaceId(config, px, py, pz);
-                                ContinuousSurfaceRule? probed = config.ClassifySurface(px, py, pz, probeGeom);
+                                ContinuousSurfaceRule? probed = config.ClassifySurface(px, py, pz, probeGeom, surfaceMatches);
                                 if (probed is not null)
                                 {
                                     stopSurface = probed;
@@ -760,11 +816,20 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         return coord;
     }
 
-    private static List<double> FindSurfaceEntryParameters(ContinuousAreaConfig config, WorldPoint start, WorldPoint end)
+    private static List<double> FindSurfaceEntryParameters(
+        ContinuousAreaConfig config,
+        WorldPoint start,
+        WorldPoint end,
+        Func<ContinuousSurfaceRule, bool>? matches = null)
     {
         List<double> entries = [];
         foreach (ContinuousSurfaceRule rule in config.Surfaces)
         {
+            if (matches is not null && !matches(rule))
+            {
+                continue;
+            }
+
             if (rule.Min is SpatialVec3 min && rule.Max is SpatialVec3 max
                 && TrySegmentAabbEntryT(start, end, min.X, min.Y, min.Z, max.X, max.Y, max.Z, out double tEnter)
                 && tEnter > 1e-9 && tEnter < 1.0 - 1e-9)
@@ -1006,9 +1071,12 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             return;
         }
 
-        ContinuousSurfaceRule? activeSurface = !string.IsNullOrEmpty(pose.SurfaceId)
-            ? config.Surfaces.FirstOrDefault(s => string.Equals(s.Id, pose.SurfaceId, StringComparison.Ordinal))
-            : null;
+        ContinuousSurfaceRule? activeSurface = config.ClassifySurface(
+            pose.X,
+            pose.Y,
+            pose.Z,
+            pose.SurfaceId,
+            rule => SurfaceMatches(runner, area, rule));
         if (activeSurface is not null
             && activeSurface.OnStayEventPath is not null
             && activeSurface.StayIntervalMs > 0
@@ -1033,6 +1101,74 @@ public sealed class ContinuousWorldDomain : ITalesDomain
         {
             WorldInteraction.ScanAutoPickups(runner, dice, facts);
         }
+    }
+
+    internal static bool SurfaceMatches(CampaignRunner runner, Definition area, ContinuousSurfaceRule rule) =>
+        rule.WhenPath is null || runner.IsTrue(area, rule.WhenPath);
+
+    internal static bool IsSurfacePassable(CampaignRunner runner, Definition area, ContinuousSurfaceRule? rule) =>
+        rule?.PassableWhenPath is null || runner.IsTrue(area, rule.PassableWhenPath);
+
+    internal static double ResolveSurfaceSpeedScale(CampaignRunner runner, Definition area, ContinuousSurfaceRule? rule)
+    {
+        if (rule is null)
+        {
+            return 1.0;
+        }
+
+        if (rule.SpeedScaleWhen is { Count: > 0 } overrides)
+        {
+            for (int i = 0; i < overrides.Count; i++)
+            {
+                if (runner.IsTrue(area, overrides[i].WhenPath))
+                {
+                    return overrides[i].Scale;
+                }
+            }
+        }
+
+        return rule.SpeedScale;
+    }
+
+    internal static string? DismountRefusal(CampaignRunner runner)
+    {
+        CampaignState state = runner.State;
+        if (!IsActive(state))
+        {
+            return null;
+        }
+
+        ContinuousPoseState pose = StateOf(state.Domains);
+        if (pose.Flying)
+        {
+            return null;
+        }
+
+        Definition area = state.Area;
+        ContinuousAreaConfig config = runner.Continuous.ConfigOf(area);
+        Definition? priorTransport = state.Transport;
+        try
+        {
+            state.Transport = null;
+            ContinuousSurfaceRule? footSurface = config.ClassifySurface(
+                pose.X,
+                pose.Y,
+                pose.Z,
+                pose.SurfaceId,
+                rule => SurfaceMatches(runner, area, rule));
+            if (footSurface is not null && !IsSurfacePassable(runner, area, footSurface))
+            {
+                return !string.IsNullOrWhiteSpace(footSurface.Refusal)
+                    ? footSurface.Refusal
+                    : $"Cannot dismount over {footSurface.Id}; move to walkable ground first.";
+            }
+        }
+        finally
+        {
+            state.Transport = priorTransport;
+        }
+
+        return null;
     }
 
     internal static bool CanFlyNow(CampaignRunner runner, Definition area, ContinuousAreaConfig config)
@@ -1227,6 +1363,39 @@ public sealed class ContinuousWorldDomain : ITalesDomain
             if (cont.TryGetProperty("step_distance", out JsonElement stepDistEl) && stepDistEl.GetDouble() <= 0)
             {
                 Problem("$.continuous.step_distance", "continuous.step_distance must be > 0.");
+            }
+
+            if (cont.TryGetProperty("surfaces", out JsonElement surfacesEl) && surfacesEl.ValueKind == JsonValueKind.Array)
+            {
+                int surfIdx = 0;
+                foreach (JsonElement surf in surfacesEl.EnumerateArray())
+                {
+                    if (surf.TryGetProperty("speed_scale", out JsonElement ssEl))
+                    {
+                        double ss = ssEl.GetDouble();
+                        if (!double.IsFinite(ss) || ss < 0.0)
+                        {
+                            Problem($"$.continuous.surfaces[{surfIdx}].speed_scale", "surface speed_scale must be >= 0.");
+                        }
+                    }
+
+                    if (surf.TryGetProperty("speed_scale_when", out JsonElement sswEl) && sswEl.ValueKind == JsonValueKind.Array)
+                    {
+                        int ovIdx = 0;
+                        foreach (JsonElement ov in sswEl.EnumerateArray())
+                        {
+                            double scale = ov.GetProperty("scale").GetDouble();
+                            if (!double.IsFinite(scale) || scale < 0.0)
+                            {
+                                Problem($"$.continuous.surfaces[{surfIdx}].speed_scale_when[{ovIdx}].scale", "surface speed_scale_when scale must be >= 0.");
+                            }
+
+                            ovIdx++;
+                        }
+                    }
+
+                    surfIdx++;
+                }
             }
         }
     }

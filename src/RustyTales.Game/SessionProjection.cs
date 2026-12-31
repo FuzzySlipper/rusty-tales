@@ -1338,10 +1338,17 @@ internal static partial class SessionProjection
         }
 
         string presentation = session.CombatPresentation(pending.Combat);
+        string backdropMode = session.CombatFirstPersonBackdrop(pending.Combat);
+        RustyTales.Presentation.CombatAreaBackdrop? areaBackdrop = string.Equals(presentation, "first_person", StringComparison.Ordinal)
+            && string.Equals(backdropMode, "area", StringComparison.Ordinal)
+            ? session.ActiveCombatAreaBackdrop
+            : null;
         RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
         CombatField? field = CombatField.ForPending(rules, pending, projected);
         (int fieldWidth, int fieldDepth) = RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
-        Dictionary<string, System.Numerics.Vector3> worldSpots = RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
+        Dictionary<string, System.Numerics.Vector3> worldSpots = areaBackdrop is not null
+            ? RustyTales.Presentation.CombatScene.WorldSpotsForAreaBackdrop(observation, areaBackdrop)
+            : RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
         string fieldMetric = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldJson)
             && fieldJson.TryGetProperty("metric", out JsonElement metricEl)
             && metricEl.GetString() is string metricName
@@ -1355,6 +1362,7 @@ internal static partial class SessionProjection
         {
             ["encounter"] = pending.Encounter.Name,
             ["presentation"] = presentation,
+            ["firstPersonBackdrop"] = backdropMode,
             ["boardWidth"] = CombatRunner.BoardWidth(pending.Combat),
             ["field"] = new JsonObject
             {
@@ -1395,13 +1403,26 @@ internal static partial class SessionProjection
                     }).ToArray()),
                 }).ToArray()),
             },
-            ["camera"] = new JsonObject
-            {
-                ["orthographic"] = presentation == "tactical",
-                ["pitch"] = presentation == "tactical" ? RustyTales.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
-                ["fov"] = presentation == "first_person" ? 36.0 : presentation == "side_view" ? 34.0 : 36.0,
-                ["fill"] = RustyTales.Presentation.CombatScene.Fill,
-            },
+            ["camera"] = areaBackdrop is not null
+                ? new JsonObject
+                {
+                    ["orthographic"] = false,
+                    ["pitch"] = Math.Round(areaBackdrop.CameraPitchDegrees, 4),
+                    ["yaw"] = Math.Round(areaBackdrop.CameraYawDegrees, 4),
+                    ["fov"] = Math.Round(areaBackdrop.CameraFovDegrees, 4),
+                    ["position"] = new JsonArray(
+                        Math.Round(areaBackdrop.CameraPosition.X, 4),
+                        Math.Round(areaBackdrop.CameraPosition.Y, 4),
+                        Math.Round(areaBackdrop.CameraPosition.Z, 4)),
+                    ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+                }
+                : new JsonObject
+                {
+                    ["orthographic"] = presentation == "tactical",
+                    ["pitch"] = presentation == "tactical" ? RustyTales.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
+                    ["fov"] = presentation == "first_person" ? 36.0 : presentation == "side_view" ? 34.0 : 36.0,
+                    ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+                },
             ["track"] = track.Name,
             ["trackId"] = track.QualifiedId,
             ["phase"] = observation.Phase.ToString().ToLowerInvariant(),

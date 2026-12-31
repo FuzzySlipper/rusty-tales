@@ -15,7 +15,17 @@ public sealed partial class RuleSetBuilder
         List<Definition> fielded = _rules.OfType(DefinitionTypes.Combat).Where(combat => combat.Json.TryGetProperty("field", out _)).ToList();
         foreach (Definition combat in fielded)
         {
-            if (!combat.Json.GetProperty("field").TryGetProperty("terrain", out JsonElement terrain))
+            JsonElement field = combat.Json.GetProperty("field");
+            if (field.TryGetProperty("figure_scale", out JsonElement figureScaleEl))
+            {
+                double scale = figureScaleEl.GetDouble();
+                if (!double.IsFinite(scale) || scale <= 0.0)
+                {
+                    Error(combat, "combat.field", "$.field.figure_scale", "combat.field.figure_scale must be greater than 0.");
+                }
+            }
+
+            if (!field.TryGetProperty("terrain", out JsonElement terrain))
             {
                 continue;
             }
