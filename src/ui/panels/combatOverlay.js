@@ -210,7 +210,8 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const h = surface.clientHeight;
     if (w < 10 || h < 10) return false;
 
-    const unitScale = fight?.camera?.figureScale ?? 1;
+    const isLiveAreaCamera = Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
+    const unitScale = isLiveAreaCamera ? (fight.camera.figureScale ?? 1) : 1;
     const headY = (fight.presentation === 'tactical' ? 1.05 : 0.92) * unitScale;
     const pt = projectWorld(member.worldPos.x, member.worldPos.y + headY, member.worldPos.z, fight, w / h);
     if (!pt) return false;
@@ -605,7 +606,12 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const legalTargetIds = new Set((activeAction?.targets ?? []).map((t) => t.id));
     const selectedTargetIds = new Set(selection.selectedTargets ?? []);
     const unitGroup = svgEl('g', { class: 'gb-unit-layer' });
-    const unitScale = fight?.camera?.figureScale ?? 1;
+    const isLiveAreaCamera = Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
+    const unitScale = isLiveAreaCamera ? (fight.camera.figureScale ?? 1) : 1;
+    const camPos = isLiveAreaCamera ? fight.camera.position : null;
+    const camYawRad = isLiveAreaCamera ? ((fight.camera.yaw ?? 0) * Math.PI) / 180 : 0;
+    const camSinY = Math.sin(camYawRad);
+    const camCosY = Math.cos(camYawRad);
     const projectedUnits = [];
 
     for (const member of members) {
@@ -624,15 +630,21 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       const by = basePt.v * h;
       const hitH = Math.max(36, Math.abs(by - headPt.v * h) * 1.15);
       const hitW = fight.presentation === 'tactical' ? Math.max(30, hitH * 0.72) : Math.max(54, hitH * 0.65);
-      projectedUnits.push({ member, cx, cy, bx, by, hitH, hitW });
+      const depthXZ = camPos
+        ? (member.worldPos.x - camPos[0]) * camSinY - (member.worldPos.z - camPos[2]) * camCosY
+        : 0;
+      projectedUnits.push({ member, cx, cy, bx, by, hitH, hitW, depthXZ });
     }
 
-    if (fight.presentation === 'first_person' && projectedUnits.length > 1) {
+    if (isLiveAreaCamera && fight.presentation === 'first_person' && projectedUnits.length > 1) {
+      // Draw rear-row hitboxes before front-row hitboxes and only clamp same-row neighbors (#13300).
+      projectedUnits.sort((a, b) => b.depthXZ - a.depthXZ);
       for (const unit of projectedUnits) {
         let minDx = Infinity;
         for (const other of projectedUnits) {
           if (other === unit) continue;
-          if (Math.abs(other.cy - unit.cy) < Math.max(unit.hitH, other.hitH) * 0.6) {
+          if (Math.abs(other.depthXZ - unit.depthXZ) <= 0.04
+            && Math.abs(other.cy - unit.cy) < Math.max(unit.hitH, other.hitH) * 0.6) {
             minDx = Math.min(minDx, Math.abs(other.cx - unit.cx));
           }
         }
