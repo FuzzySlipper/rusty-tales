@@ -687,6 +687,9 @@ internal static class GameCommands
                 case "combat-ready":
                     session.CombatReady(engine);
                     break;
+                case "combat-surrender":
+                    session.CombatSurrender(engine);
+                    break;
                 case "combat-continue":
                     session.CombatContinue();
                     break;
@@ -1015,7 +1018,13 @@ internal static class GameCommands
         CombatCommand.UseAction? otherwise = payload.TryGetProperty("otherwise", out JsonElement fallback) && fallback.ValueKind == JsonValueKind.Object
             ? CombatUse(fallback, actorId)
             : null;
-        return new CombatCommand.UseAction(actorId, CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power, otherwise);
+        Cell? targetCell = payload.TryGetProperty("cell", out JsonElement cellEl)
+            && cellEl.ValueKind == JsonValueKind.Object
+            && cellEl.TryGetProperty("x", out JsonElement cx) && cx.TryGetInt32(out int x)
+            && cellEl.TryGetProperty("y", out JsonElement cy) && cy.TryGetInt32(out int y)
+            ? new Cell(x, y)
+            : null;
+        return new CombatCommand.UseAction(actorId, CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power, otherwise, targetCell);
     }
 
     private static string CombatActionId(JsonElement payload)

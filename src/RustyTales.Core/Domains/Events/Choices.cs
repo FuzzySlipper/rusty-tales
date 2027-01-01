@@ -451,6 +451,45 @@ public sealed class Choices(CampaignRunner runner)
             return;
         }
 
+        if (string.Equals(menu.Json.GetProperty("kind").GetString(), EventTypes.SelectMember.Name, StringComparison.Ordinal))
+        {
+            List<(int Number, string Label, int PartySlot)> memberChoices = runner.SelectMemberOptions(menu);
+            (int Number, string Label, int PartySlot)? chosen = memberChoices.FirstOrDefault(option => option.Number == number);
+            if (chosen is not (int, string memberLabel, int partySlot) || chosen.Value.Number == 0)
+            {
+                facts.Add(new RefusedFact($"{number} is not one of the options: {string.Join(", ", memberChoices.Select(option => option.Number))}."));
+                return;
+            }
+
+            bool selSpeakerBound = InteractionDomain.Find(State.Domains)?.SpeakerBoundWait == true;
+            if (InteractionDomain.Find(State.Domains) is AskWait selWait)
+            {
+                selWait.SpeakerBoundWait = false;
+            }
+
+            State.PendingMenu = null;
+            State.SelectedMember = partySlot;
+            facts.Add(new ChoseFact(number, memberLabel));
+            if (runner.Chain.Next(menu, "$.next") is Definition selNext)
+            {
+                if (selSpeakerBound)
+                {
+                    runner.Asking.RunInSpeakerInteraction(() => runner.Chain.Run(selNext, dice, facts));
+                }
+                else
+                {
+                    runner.Chain.Run(selNext, dice, facts);
+                }
+            }
+
+            if (selSpeakerBound && InteractionDomain.Find(State.Domains) is AskWait afterSel && State.PendingAsk is null && !afterSel.SpeakerBoundWait)
+            {
+                afterSel.Session = null;
+            }
+
+            return;
+        }
+
         List<(int Number, string Label, int Index)> offered = Offered(menu);
         (int Number, string Label, int Index)? picked = offered.FirstOrDefault(option => option.Number == number);
         if (picked is not (int, string label, int index) || picked.Value.Number == 0)
@@ -514,6 +553,16 @@ public sealed class Choices(CampaignRunner runner)
 
         if (State.PendingMenu is Definition menu)
         {
+            if (string.Equals(menu.Json.GetProperty("kind").GetString(), EventTypes.SelectMember.Name, StringComparison.Ordinal))
+            {
+                string prompt = menu.Json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                    ? promptEl.GetString()!
+                    : "Choose a party member:";
+                return new MenuFact(
+                    prompt,
+                    runner.SelectMemberOptions(menu).Select(option => (option.Number, option.Label)).ToList());
+            }
+
             return new MenuFact(
                 menu.Json.GetProperty("text").GetString()!,
                 Offered(menu).Select(option => (option.Number, option.Label)).ToList());
@@ -540,9 +589,14 @@ public sealed class Choices(CampaignRunner runner)
             return runner.Payments.PayMemberOptions(pendingPay);
         }
 
-        return State.PendingMenu is Definition menu
-            ? Offered(menu).Select(option => (option.Number, option.Label)).ToList()
-            : [];
+        if (State.PendingMenu is Definition menu)
+        {
+            return string.Equals(menu.Json.GetProperty("kind").GetString(), EventTypes.SelectMember.Name, StringComparison.Ordinal)
+                ? runner.SelectMemberOptions(menu).Select(option => (option.Number, option.Label)).ToList()
+                : Offered(menu).Select(option => (option.Number, option.Label)).ToList();
+        }
+
+        return [];
     }
 
     internal List<(int Number, string Label, int Index)> Offered(Definition menu)

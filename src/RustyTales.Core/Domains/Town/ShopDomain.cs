@@ -45,8 +45,12 @@ public sealed class ShopDomain : ITalesDomain
                 new("max_value", new NumberKind(), false, "The highest item cost this shop buys, in the item's declared buying currency; omit for no item-value limit."),
             ]), false, "Optional buying policy. Currency is required when present; fraction defaults to the ruleset economy's sell_fraction, balance defaults to unlimited buying cash, and max_value omits the item-value limit when absent."),
             new("identify_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to identify an unidentified carried/equipped item via `identify <n>`."),
+            new("identify_cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area | Roots.Item), false, "Optional fixed or expression fee charged to identify an unidentified carried/equipped item (overrides identify_fraction when present; e.g. \"100\" or \"max(50, item.cost * 0.1)\")."),
             new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
+            new("uncurse_cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area | Roots.Item), false, "Optional fixed or expression fee charged to uncurse a cursed carried/equipped item (overrides uncurse_fraction when present)."),
             new("repair_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to repair a broken/damaged carried or equipped item via `repair <n>`."),
+            new("repair_cost", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area | Roots.Item), false, "Optional fixed or expression fee charged to repair a broken/damaged carried or equipped item (overrides repair_fraction when present)."),
+            new("service_currency", new ReferenceKind("currency"), false, "Optional currency charged for identify, uncurse, and repair services (defaults to each item's declared currency)."),
             new("repair_state", new TextKind(), false, "Optional per-copy item_state key representing damage/breakage (default \"broken\": true -> false; numeric keys restore to the item's declared start value)."),
             new("restock_days", new NumberKind(), false, "Optional positive number of campaign days between automatic stock and buying-cash refreshes, counted from the start of the game: 7 restocks on days 7, 14 and 21."),
             new("owner", new TextKind(), false, "Optional owner of this shop's stock (for example \"character:camp.hall.smith\" or \"faction:britain\"). Purchased items transfer ownership to \"party\"; stolen items retain this owner."),
@@ -156,8 +160,37 @@ public sealed class ShopDomain : ITalesDomain
             new("cursed", ExprType.Boolean, "Whether this copy is known to be cursed."),
             new("charges", ExprType.Number, "Remaining charges when identified and charged, or null.", Nullable: true),
             new("count", ExprType.Number, "Stack/bundle count carried on this copy (>= 1)."),
+            new("needs_repair", ExprType.Boolean, "True when this copy currently needs repair."),
+            new("identify_price", ExprType.Number, "Fee to identify this copy in the open shop, or null when not applicable.", Nullable: true),
+            new("uncurse_price", ExprType.Number, "Fee to uncurse this copy in the open shop, or null when not applicable.", Nullable: true),
+            new("repair_price", ExprType.Number, "Fee to repair this copy in the open shop, or null when not applicable.", Nullable: true),
+            new("service_currency", ExprType.Text, "Qualified ID of the currency used for shop services on this copy, or null.", Nullable: true),
             new("tags", ExprType.Text, "Tags declared on the item.", List: true),
             ScriptField.ScalarMap("state", "Full per-copy item_state map carried by this copy."),
+        ]);
+
+    public static ScriptRecord AppraiseInfo { get; } = new(
+        "AppraiseInfo",
+        "Appraisal quote for one carried/equipped item copy (base cost, currency, and—when a shop is open—sell offer and identify/uncurse/repair service fees).",
+        [
+            new("place", ExprType.Text, "Opaque EntityPlace handle of the appraised copy."),
+            new("item", ExprType.Text, "Qualified ID of the item definition."),
+            new("name", ExprType.Text, "Display name of this copy."),
+            new("identified", ExprType.Boolean, "Whether this copy is identified."),
+            new("cursed", ExprType.Boolean, "Whether this copy is known to be cursed."),
+            new("charges", ExprType.Number, "Remaining charges when identified and charged, or null.", Nullable: true),
+            new("count", ExprType.Number, "Stack count of this copy (>= 1)."),
+            new("cost", ExprType.Number, "Base unit cost of this copy."),
+            new("currency", ExprType.Text, "Qualified ID of the item's declared currency."),
+            new("sell_price", ExprType.Number, "Open shop sell offer for this copy, or null when no shop is open.", Nullable: true),
+            new("sell_currency", ExprType.Text, "Qualified ID of the open shop's buying currency for this copy, or null.", Nullable: true),
+            new("sellable", ExprType.Boolean, "True when the open shop accepts this copy for sale."),
+            new("refusal_reason", ExprType.Text, "Why the open shop refuses to buy this copy, or null.", Nullable: true),
+            new("needs_repair", ExprType.Boolean, "True when this copy needs repair according to the open shop."),
+            new("identify_price", ExprType.Number, "Open shop fee to identify this copy, or null.", Nullable: true),
+            new("uncurse_price", ExprType.Number, "Open shop fee to uncurse this copy, or null.", Nullable: true),
+            new("repair_price", ExprType.Number, "Open shop fee to repair this copy, or null.", Nullable: true),
+            new("service_currency", ExprType.Text, "Qualified ID of the currency charged for open shop services, or null.", Nullable: true),
         ]);
 
     public static ScriptRecord ShopSessionInfo { get; } = new(
@@ -208,12 +241,13 @@ public sealed class ShopDomain : ITalesDomain
         domain.Command(new IdentifyCommand());
         domain.Command(new UncurseCommand());
         domain.Command(new RepairCommand());
+        domain.Command(new AppraiseCommand());
         domain.Command(new StealCommand("steal"));
         domain.Command(new StealCommand("pilfer"));
         domain.Gate(new CommandGate(
             "shop",
             "Shop",
-            ["buy", "sell", "give", "pool", "negotiate", "identify", "uncurse", "repair", "steal", "pilfer"],
+            ["buy", "sell", "give", "pool", "negotiate", "identify", "uncurse", "repair", "appraise", "steal", "pilfer"],
             Refusal,
             state => StateOf(state).Open,
             state =>
@@ -227,10 +261,11 @@ public sealed class ShopDomain : ITalesDomain
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
         domain.Fact("item_repaired", "An open shop repaired a damaged or broken carried/equipped item.");
         domain.Fact("shop_theft", "A party member attempted to steal stock from an open shop.");
+        domain.Fact("appraise", "Appraisal quotes for one or all carried items in an open shop.");
         domain.ProjectionSlice(new ProjectionSlice(
             "shop",
             context => ProjectShop(CampaignContext.Of(context)),
-            ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
+            ScriptType: "{ readonly text: string; readonly balances: Readonly<Record<string, number>>; readonly stock: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly needsRepair: boolean; readonly identifyPrice: number | null; readonly uncursePrice: number | null; readonly repairPrice: number | null; readonly serviceCurrency: string | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly carried: readonly ({ readonly number: number; readonly id: string; readonly name: string; readonly kind: string; readonly weight: number; readonly tags: readonly string[]; readonly effects: readonly string[]; readonly description: string | null; readonly price: number; readonly currency: string; readonly holder: string | null; readonly remaining: number | null; readonly sellable: boolean; readonly refusalReason: string | null; readonly identified: boolean; readonly cursed: boolean; readonly charges: number | null; readonly count: number; readonly needsRepair: boolean; readonly identifyPrice: number | null; readonly uncursePrice: number | null; readonly repairPrice: number | null; readonly serviceCurrency: string | null; readonly offer: string | null; readonly place: string | null; readonly cell: number | null; readonly slot: string | null; readonly slot_position: number | null; readonly owner: string | null; readonly state: Readonly<Record<string, string | number | boolean>> | null; })[]; readonly buyingCurrency: string | null; readonly buyingMaxValue: number | null; readonly merchantCash: number | null; readonly markup: number | null; readonly sellRate: number | null; readonly canIdentify: boolean; readonly canUncurse: boolean; readonly canRepair: boolean; readonly canSteal: boolean; } | null"));
         domain.Simulation(Restock);
         domain.ScriptOperation(new ScriptOperation(BuyOfferOp, ApplyBuyOffer));
         domain.ScriptOperation(new ScriptOperation(SellItemOp, ApplySellItem));
@@ -248,6 +283,12 @@ public sealed class ShopDomain : ITalesDomain
             [],
             ScriptField.RecordOf("session", ShopSessionInfo, "Transient merchant session state, or null.", nullable: true),
             (context, _) => QueryShopSession(CampaignContext.Of(context))));
+        domain.ScriptQuery(new ScriptQuery(
+            "appraise_item",
+            "Appraises one item copy addressed by its opaque EntityPlace handle, returning base cost/currency and (when a shop is open) sell price and identify/uncurse/repair service fees, or null if not found.",
+            [("place", ExprType.Text)],
+            ScriptField.RecordOf("appraisal", AppraiseInfo, "Item appraisal quote, or null if place is empty.", nullable: true),
+            (context, args) => QueryAppraiseItem(CampaignContext.Of(context), args[0].Text)));
     }
 
     private static JsonNode? ProjectShop(CampaignContext campaign)
@@ -372,6 +413,11 @@ public sealed class ShopDomain : ITalesDomain
                 ["cursed"] = offer.Cursed,
                 ["charges"] = offer.Charges,
                 ["count"] = offer.Count,
+                ["needsRepair"] = offer.NeedsRepair,
+                ["identifyPrice"] = offer.IdentifyPrice,
+                ["uncursePrice"] = offer.UncursePrice,
+                ["repairPrice"] = offer.RepairPrice,
+                ["serviceCurrency"] = offer.ServiceCurrency?.QualifiedId,
                 ["offer"] = offer.OfferKey,
                 ["place"] = offer.Place,
                 ["cell"] = offer.Cell,
@@ -547,6 +593,11 @@ public sealed class ShopDomain : ITalesDomain
                     ("cursed", ScriptArg.Of(o.Cursed)),
                     ("charges", o.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
                     ("count", ScriptArg.Of(o.Count)),
+                    ("needs_repair", ScriptArg.Of(o.NeedsRepair)),
+                    ("identify_price", o.IdentifyPrice is decimal idp ? ScriptArg.Of(idp) : ScriptArg.Null),
+                    ("uncurse_price", o.UncursePrice is decimal ucp ? ScriptArg.Of(ucp) : ScriptArg.Null),
+                    ("repair_price", o.RepairPrice is decimal rpp ? ScriptArg.Of(rpp) : ScriptArg.Null),
+                    ("service_currency", o.ServiceCurrency is not null ? ScriptArg.Of(o.ServiceCurrency.QualifiedId) : ScriptArg.Null),
                     ("tags", ScriptArg.List(tags)),
                     ("state", ScriptArg.Map(o.State ?? new Dictionary<string, Value>(StringComparer.Ordinal))),
                 ];
@@ -557,6 +608,34 @@ public sealed class ShopDomain : ITalesDomain
             ("shop", ScriptArg.Of(openShop.QualifiedId)),
             ("stock", ScriptArg.Records(stock)),
             ("carried", ScriptArg.Records(carried)));
+    }
+
+    private static ScriptArg QueryAppraiseItem(CampaignContext campaign, string place)
+    {
+        if (campaign.Runner.Shop.AppraisePlace(place) is not AppraiseItemResult quote)
+        {
+            return ScriptArg.Null;
+        }
+
+        return ScriptArg.Record(
+            ("place", ScriptArg.Of(quote.Place)),
+            ("item", ScriptArg.Of(quote.Item.QualifiedId)),
+            ("name", ScriptArg.Of(quote.DisplayName)),
+            ("identified", ScriptArg.Of(quote.Identified)),
+            ("cursed", ScriptArg.Of(quote.Cursed)),
+            ("charges", quote.Charges is int ch ? ScriptArg.Of(ch) : ScriptArg.Null),
+            ("count", ScriptArg.Of(quote.Count)),
+            ("cost", ScriptArg.Of(quote.UnitCost)),
+            ("currency", ScriptArg.Of(quote.Currency.QualifiedId)),
+            ("sell_price", quote.SellPrice is decimal sp ? ScriptArg.Of(sp) : ScriptArg.Null),
+            ("sell_currency", quote.SellCurrency is not null ? ScriptArg.Of(quote.SellCurrency.QualifiedId) : ScriptArg.Null),
+            ("sellable", ScriptArg.Of(quote.Sellable)),
+            ("refusal_reason", quote.RefusalReason is not null ? ScriptArg.Of(quote.RefusalReason) : ScriptArg.Null),
+            ("needs_repair", ScriptArg.Of(quote.NeedsRepair)),
+            ("identify_price", quote.IdentifyPrice is decimal idp ? ScriptArg.Of(idp) : ScriptArg.Null),
+            ("uncurse_price", quote.UncursePrice is decimal ucp ? ScriptArg.Of(ucp) : ScriptArg.Null),
+            ("repair_price", quote.RepairPrice is decimal rpp ? ScriptArg.Of(rpp) : ScriptArg.Null),
+            ("service_currency", quote.ServiceCurrency is not null ? ScriptArg.Of(quote.ServiceCurrency.QualifiedId) : ScriptArg.Null));
     }
 
     /// <summary>Starts a restocking group for each shop with <c>restock_days</c> that has none yet.</summary>
@@ -746,18 +825,18 @@ public sealed class ShopDomain : ITalesDomain
     private static string Refusal(DomainContext context)
     {
         Definition shop = StateOf(context.State).Open!;
-        List<string> actions = ["buy <n>", "sell <n>"];
-        if (shop.Json.TryGetProperty("identify_fraction", out _))
+        List<string> actions = ["buy <n>", "sell <n>", "appraise [n]"];
+        if (shop.Json.TryGetProperty("identify_cost", out _) || shop.Json.TryGetProperty("identify_fraction", out _))
         {
             actions.Add("identify <n>");
         }
 
-        if (shop.Json.TryGetProperty("uncurse_fraction", out _))
+        if (shop.Json.TryGetProperty("uncurse_cost", out _) || shop.Json.TryGetProperty("uncurse_fraction", out _))
         {
             actions.Add("uncurse <n>");
         }
 
-        if (shop.Json.TryGetProperty("repair_fraction", out _))
+        if (shop.Json.TryGetProperty("repair_cost", out _) || shop.Json.TryGetProperty("repair_fraction", out _))
         {
             actions.Add("repair <n>");
         }
@@ -989,6 +1068,45 @@ public sealed class ShopDomain : ITalesDomain
         }
     }
 
+    private sealed class AppraiseCommand : Command<int?>
+    {
+        public override string Verb => "appraise";
+
+        public override IReadOnlyList<string> Syntax => ["appraise", "appraise <n>"];
+
+        public override string Description => "Quotes buyback and service fees (identify, uncurse, repair) for carried item n, or all carried items, in the open shop.";
+
+        public override bool CostsTime(IReadOnlyList<string> words) => false;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int? payload)
+        {
+            payload = null;
+            if (StateOf(context.State).Open is null)
+            {
+                return false;
+            }
+
+            if (words.Count == 1)
+            {
+                return true;
+            }
+
+            if (words.Count == 2 && int.TryParse(words[1], out int number))
+            {
+                payload = number;
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, int? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Shop.Appraise(payload, campaign.FactSink);
+        }
+    }
+
     private sealed class StealCommand(string verb) : Command<(int Number, int Member)>
     {
         public override string Verb => verb;
@@ -1051,7 +1169,72 @@ public sealed record ShopOffer(
     int? SlotPosition = null,
     string? Owner = null,
     IReadOnlyDictionary<string, Value>? State = null,
-    int Count = 1);
+    int Count = 1,
+    decimal? IdentifyPrice = null,
+    decimal? UncursePrice = null,
+    decimal? RepairPrice = null,
+    Definition? ServiceCurrency = null);
+
+public sealed record AppraiseItemResult(
+    string Place,
+    Definition Item,
+    string DisplayName,
+    bool Identified,
+    bool Cursed,
+    int? Charges,
+    int Count,
+    decimal UnitCost,
+    Definition Currency,
+    decimal? SellPrice,
+    Definition? SellCurrency,
+    bool Sellable,
+    string? RefusalReason,
+    bool NeedsRepair,
+    decimal? IdentifyPrice,
+    decimal? UncursePrice,
+    decimal? RepairPrice,
+    Definition? ServiceCurrency);
+
+public sealed record AppraiseFact(IReadOnlyList<ShopOffer> Quotes) : PlayFact
+{
+    public override string Kind => "appraise";
+
+    public override string Describe()
+    {
+        if (Quotes.Count == 0)
+        {
+            return "Nothing carried to appraise.";
+        }
+
+        List<string> lines = [];
+        foreach (ShopOffer o in Quotes)
+        {
+            List<string> parts = [];
+            parts.Add(o.Sellable
+                ? $"sell {N(o.Price)} {o.Currency.Name.ToLowerInvariant()}"
+                : $"cannot sell ({o.RefusalReason ?? "refused"})");
+            string svcCurr = (o.ServiceCurrency ?? o.Currency).Name.ToLowerInvariant();
+            if (o.IdentifyPrice is decimal idp)
+            {
+                parts.Add($"identify {N(idp)} {svcCurr}");
+            }
+
+            if (o.UncursePrice is decimal ucp)
+            {
+                parts.Add($"uncurse {N(ucp)} {svcCurr}");
+            }
+
+            if (o.RepairPrice is decimal rpp)
+            {
+                parts.Add($"repair {N(rpp)} {svcCurr}");
+            }
+
+            lines.Add($"[{o.Number}] {o.DisplayName ?? o.Item.Name}: {string.Join(", ", parts)}");
+        }
+
+        return $"Appraisal: {string.Join("  ", lines)}";
+    }
+}
 
 public sealed record ShopFact(
     string Text,

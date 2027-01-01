@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -157,6 +158,10 @@ public sealed partial class CombatRunner
                 if (!_roundOpen)
                 {
                     BeginRound();
+                    if (_phase == CombatPhase.Ended)
+                    {
+                        break;
+                    }
                 }
 
                 TakeNextTurn();
@@ -217,6 +222,7 @@ public sealed partial class CombatRunner
             CombatantOrders = ObserveCombatantOrders(),
             TimedEffects = ObserveTimedEffects(),
             Plan = ObservePlan(),
+            SurrenderedSide = _surrenderedSide,
         };
     }
 
@@ -389,6 +395,21 @@ public sealed partial class CombatRunner
             return CombatCommandResult.Refused("Combat has not started.", Observe());
         }
 
+        if (command is CombatCommand.Surrender surrender)
+        {
+            if (_phase is CombatPhase.Ended)
+            {
+                return CombatCommandResult.Refused("Combat has already ended.", Observe());
+            }
+
+            if (!SurrenderSide(surrender.Side))
+            {
+                return CombatCommandResult.Refused($"Side {surrender.Side} cannot surrender.", Observe());
+            }
+
+            return CombatCommandResult.AcceptedResult(Observe());
+        }
+
         if (command is CombatCommand.Decide decision)
         {
             if (_phase is not CombatPhase.AwaitingInterrupt || _pendingDecision is null)
@@ -518,11 +539,48 @@ public sealed partial class CombatRunner
             && command.Path is not null
             && command.Path.Count > 0
             && (command.TargetIds.Count == 0 || (command.TargetIds.Count == 1 && command.TargetIds[0] == actor.Id));
+        bool areaCellAim = false;
         List<Combatant> candidates = [];
         List<Combatant> targets = [];
         if (freeMove)
         {
             targets.Add(actor);
+        }
+        else if (HasAreaShape(use) && _field is not null && (command.TargetCell is not null || (command.TargetIds.Count == 0 && ResolveAreaSpec(actor, use, preview: true)?.Origin == "self")))
+        {
+            ResolvedAreaSpec areaSpec = ResolveAreaSpec(actor, use, preview: true)!;
+            if (actor.Creature.Position is not Cell casterCell)
+            {
+                return $"{actor.Name} has no position on the combat field.";
+            }
+
+            Cell aimCell = command.TargetCell ?? casterCell;
+            if (!_field.Contains(aimCell))
+            {
+                return $"Target cell ({aimCell.X}, {aimCell.Y}) is outside the combat field.";
+            }
+
+            if (areaSpec.Origin != "self")
+            {
+                if (PreviewRange(actor, use) is decimal maxRange && _field.Distance(casterCell, aimCell) > maxRange)
+                {
+                    return $"Target cell ({aimCell.X}, {aimCell.Y}) is out of range for {use.Name}.";
+                }
+
+                if (!_field.CanSee(casterCell, aimCell))
+                {
+                    return $"{actor.Name} cannot see target cell ({aimCell.X}, {aimCell.Y}).";
+                }
+            }
+
+            areaCellAim = true;
+            foreach (CombatTargetChoice offered in choice.Targets)
+            {
+                if (Find(offered.Id) is Combatant candidate)
+                {
+                    candidates.Add(candidate);
+                }
+            }
         }
         else
         {
@@ -632,7 +690,12 @@ public sealed partial class CombatRunner
             return $"{actor.Name} has no uses remaining for {use.Name}.";
         }
 
-        result = new CheckedUse(use, choice, targets, candidates, freeMove);
+        if (!actor.CanUseAmmo(_rules, use))
+        {
+            return $"{actor.Name} has no ammunition remaining for {use.Name}.";
+        }
+
+        result = new CheckedUse(use, choice, targets, candidates, freeMove || areaCellAim);
         return null;
     }
 
@@ -671,12 +734,13 @@ public sealed partial class CombatRunner
         }
 
         using SpellInUse spellInUse = UseSpell(use.Spell ?? use.DeviceSpell, power, maxPower);
-        if (freeMove && !CanMoveAlong(actor, use, choice, command.Path!, power, maxPower, preview: false))
+        bool isFreeMovePath = choice.IsMoveAction && command.Path is { Count: > 0 } && freeMove;
+        if (isFreeMovePath && !CanMoveAlong(actor, use, choice, command.Path!, power, maxPower, preview: false))
         {
             return Refused(PathRefusal);
         }
 
-        if (targets.Count == 0 && HasMaximumTargets(use.Action))
+        if (targets.Count == 0 && HasMaximumTargets(use.Action) && !HasAreaShape(use))
         {
             return CommitTargetSelection(actor, use, choice, candidates, power, maxPower);
         }
@@ -694,7 +758,8 @@ public sealed partial class CombatRunner
             committedPortions: choice.PortionCount,
             committedSpellCosts: committedSpellCosts,
             committedSpellPoolCosts: committedSpellPoolCosts,
-            explicitTargets: true);
+            explicitTargets: targets.Count > 0,
+            targetCell: command.TargetCell);
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
@@ -800,9 +865,9 @@ public sealed partial class CombatRunner
         if (count == 0)
         {
             HandleZeroTargetItemUse(actor, use);
-            Definition? itemDef = use.Item ?? use.ItemCopy?.Item;
+            Definition? itemDef = use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item;
             Definition? spellDef = use.Spell ?? use.DeviceSpell;
-            bool isItemUse = use.ItemCopy is not null && (use.DeviceSpell is not null || use.Item is not null);
+            bool isItemUse = use.Item is not null;
             RaiseCombatActionResolved(
                 actor,
                 use,
@@ -1041,17 +1106,47 @@ public sealed partial class CombatRunner
     private int? PreviewPortionCount(Combatant actor, UseOption use)
     {
         decimal? count = PreviewNumber(use.Action, "$.portions", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
-        return count is decimal known
-            ? (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue)
-            : null;
+        if (count is not decimal known)
+        {
+            return null;
+        }
+
+        int resolved = (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue);
+        int? ammo = actor.AmmoRemaining(_rules, use, out ItemProperties.AmmoSpec? spec);
+        if (spec is not null && ammo is int avail)
+        {
+            resolved = Math.Min(resolved, avail / Math.Max(1, spec.PerShot));
+        }
+
+        return resolved;
     }
 
     private int? PreviewSwingCount(Combatant actor, UseOption use, Combatant? target)
     {
-        decimal? count = PreviewNumber(use.Action, "$.swings", new Scope(actor.Creature, target?.Creature, use.Parameters, Item: use.ItemCopy));
-        return count is decimal known
-            ? (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue)
-            : null;
+        Scope scope = new(actor.Creature, target?.Creature, use.Parameters, Item: use.ItemCopy);
+        decimal? count = null;
+        if (use.Action.Json.TryGetProperty("swings", out _))
+        {
+            count = PreviewNumber(use.Action, "$.swings", scope);
+        }
+        else if (ItemProperties.ResolveAmmoSpec(_rules, use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item, use.Action) is { ShotsOwner: { } owner, ShotsPath: { } path })
+        {
+            count = PreviewNumber(owner, path, scope);
+        }
+
+        if (count is not decimal known)
+        {
+            return null;
+        }
+
+        int resolved = (int)Math.Clamp(decimal.Floor(known), 0, int.MaxValue);
+        int? ammo = actor.AmmoRemaining(_rules, use, out ItemProperties.AmmoSpec? spec);
+        if (spec is not null && ammo is int avail)
+        {
+            resolved = Math.Min(resolved, avail / Math.Max(1, spec.PerShot));
+        }
+
+        return resolved;
     }
 
     private CombatCommandResult Refused(string reason) => CombatCommandResult.Refused(reason, Observe());
@@ -1085,7 +1180,8 @@ public sealed partial class CombatRunner
             bool isPureMove = IsPureMoveAction(use.Action);
             List<CombatMoveChoice>? freeMoves = isPureMove ? FreeMoveChoices(actor, use, preview: true) : null;
             decimal? range = PreviewRange(actor, use);
-            int? swingCount = use.Action.Json.TryGetProperty("swings", out _)
+            int? ammoRemaining = actor.AmmoRemaining(_rules, use, out ItemProperties.AmmoSpec? ammoSpec);
+            int? swingCount = (use.Action.Json.TryGetProperty("swings", out _) || ammoSpec?.ShotsPath is not null)
                 ? PreviewSwingCount(actor, use, candidates.FirstOrDefault())
                 : null;
 
@@ -1105,6 +1201,7 @@ public sealed partial class CombatRunner
                 }
             }
 
+            ResolvedAreaSpec? areaSpec = ResolveAreaSpec(actor, use, preview: true);
             includedUses.Add(index);
             actions.Add(new CombatActionChoice(
                 ActionUseId(actor, index, use),
@@ -1128,7 +1225,13 @@ public sealed partial class CombatRunner
                 SpellPoolCosts: spellPoolCosts,
                 PowerMin: powerMin,
                 PowerMax: powerMax,
-                PowerDefault: powerDefault));
+                PowerDefault: powerDefault,
+                AreaShape: areaSpec?.Shape,
+                AreaSize: areaSpec?.Size,
+                AreaOrigin: areaSpec?.Origin,
+                AreaHits: areaSpec?.Hits,
+                AmmoRemaining: ammoRemaining,
+                AmmoKind: ammoSpec?.Label));
         }
 
         // Also offer affordable pure move actions (Stride / Move / Close) for free
@@ -1265,6 +1368,8 @@ public sealed partial class CombatRunner
                     ? "Not enough actions remaining"
                     : !actor.CanUseItem(use)
                         ? "No item uses remaining"
+                    : !actor.CanUseAmmo(_rules, use)
+                        ? "Out of ammunition"
                     : SpellUnavailabilityReason(actor, use) is string spellReason
                         ? spellReason
                         : !available
@@ -2073,6 +2178,11 @@ public sealed partial class CombatRunner
 
     private void FinishBeginRoundSetup()
     {
+        if (_phase == CombatPhase.Ended)
+        {
+            return;
+        }
+
         if (Simultaneous)
         {
             _order = Everyone.ToList();
@@ -2098,14 +2208,40 @@ public sealed partial class CombatRunner
         {
             TakePlanStep(plan);
         }
-        else if (NextActor() is Combatant next)
+        else
         {
-            BeginTurn(next);
+            if (!IsActionSlotsSchedule && _pendingCasts.Count > 0 && TryResolveDuePendingCast(PeekNextActor()))
+            {
+                return;
+            }
+
+            if (NextActor() is Combatant next)
+            {
+                BeginTurn(next);
+            }
+            else if (!OweRestOfRound())
+            {
+                FinishRound();
+            }
         }
-        else if (!OweRestOfRound())
+    }
+
+    private Combatant? PeekNextActor()
+    {
+        if (IsActionSlotsSchedule || ElectiveInitiative)
         {
-            FinishRound();
+            return null;
         }
+
+        for (int i = _turnIndex; i < _order.Count; i++)
+        {
+            if (!_tookTurns.Contains(_order[i]))
+            {
+                return _order[i];
+            }
+        }
+
+        return null;
     }
 
     private Combatant? NextActor()
@@ -2210,9 +2346,21 @@ public sealed partial class CombatRunner
             return;
         }
 
+        if (IsActionSlotsSchedule && TryResolvePendingCastSlot(actor))
+        {
+            FinishCurrentTurn();
+            return;
+        }
+
         if (ShouldFlee(actor))
         {
             Flee(actor);
+            FinishCurrentTurn();
+            return;
+        }
+
+        if (EvaluateCreatureMorale(actor))
+        {
             FinishCurrentTurn();
             return;
         }
@@ -2267,6 +2415,11 @@ public sealed partial class CombatRunner
     /// <summary>Takes the rest of an automatic turn. <paramref name="acted"/> says it has already taken an action, before a player's choice held it up.</summary>
     private void ResolveAutomaticTurn(Combatant actor, bool acted = false)
     {
+        if (!acted && TryRunAiChooseActionHook(actor))
+        {
+            return;
+        }
+
         if (HasBehavior(actor))
         {
             ResolveBehaviorAutomaticTurn(actor);
@@ -2341,8 +2494,25 @@ public sealed partial class CombatRunner
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
         IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
-        bool explicitTargets = false)
+        bool explicitTargets = false,
+        Cell? targetCell = null,
+        bool resolvingPendingCast = false)
     {
+        if (!resolvingPendingCast && _plan is null && !alreadyPaid)
+        {
+            decimal delay = ComputeActionDelay(actor, use);
+            if (delay > 0m && QueueDelayedCast(actor, use, targets, targetCell, delay))
+            {
+                return;
+            }
+        }
+
+        if (HasAreaShape(use) && _field is not null)
+        {
+            targets = ResolveAreaTargets(actor, use, targetCell, targets.FirstOrDefault(), out _);
+            explicitTargets = true;
+        }
+
         if (!alreadyPaid && HasMaximumTargets(use.Action))
         {
             rollsBefore = _dice.Rolls.Count;
@@ -2504,7 +2674,9 @@ public sealed partial class CombatRunner
             AlliesNear,
             Tick: _currentTick,
             Slot: ActiveSlot?.SlotIndex ?? 0,
-            EffectPower: TimedEffectPowerFor);
+            EffectPower: TimedEffectPowerFor,
+            SideMetric: SideMetricFor,
+            LeaderDown: IsLeaderDown);
         _evaluator.Combat = moment;
         _previewEvaluator.Combat = moment;
     }
@@ -2535,6 +2707,7 @@ public sealed partial class CombatRunner
             _sides,
             _track,
             _fledSide,
-            CollectBehaviorTraces ? _behaviorTraces.ToArray() : null);
+            CollectBehaviorTraces ? _behaviorTraces.ToArray() : null,
+            SurrenderedSide: _surrenderedSide);
     }
 }

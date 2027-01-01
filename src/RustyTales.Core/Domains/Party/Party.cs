@@ -274,6 +274,20 @@ public sealed class PartyMembers(CampaignRunner runner)
         members = [];
         if (evt.Json.TryGetProperty("member", out JsonElement member))
         {
+            if (member.ValueKind == JsonValueKind.String
+                && string.Equals(member.GetString(), "selected", StringComparison.OrdinalIgnoreCase))
+            {
+                if (State.Party.Count == 0)
+                {
+                    facts.Add(new RefusedFact("the active party is empty."));
+                    return false;
+                }
+
+                int selected = Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count);
+                members.Add(selected - 1);
+                return true;
+            }
+
             int index = member.GetInt32() - 1;
             if (index < 0 || index >= State.Party.Count)
             {

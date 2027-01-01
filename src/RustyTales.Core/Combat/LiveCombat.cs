@@ -93,7 +93,13 @@ public sealed record CombatActionChoice(
     int? PowerMin = null,
     int? PowerMax = null,
     int? PowerDefault = null,
-    IReadOnlyDictionary<int, CombatSpellQuote>? SpellQuotes = null);
+    IReadOnlyDictionary<int, CombatSpellQuote>? SpellQuotes = null,
+    string? AreaShape = null,
+    int? AreaSize = null,
+    string? AreaOrigin = null,
+    string? AreaHits = null,
+    int? AmmoRemaining = null,
+    string? AmmoKind = null);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(
@@ -334,6 +340,9 @@ public sealed record CombatObservation(
 
     /// <summary>The round's orders, in a fight of simultaneous turns.</summary>
     public RoundPlanObservation? Plan { get; init; }
+
+    /// <summary>Side index that surrendered (0 = party, 1 = enemies), or null.</summary>
+    public int? SurrenderedSide { get; init; }
 }
 
 /// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
@@ -450,6 +459,19 @@ public sealed record CellFieldObservation(
     string? Color = null,
     string? Fx = null);
 
+/// <summary>Serializable snapshot of a delayed action/spell waiting to finish casting later in the round.</summary>
+public sealed record PendingCastState(
+    string Id,
+    string ActorId,
+    decimal LandingValue,
+    CombatUseState Use,
+    List<string> TargetIds,
+    Cell? TargetCell = null,
+    int? Power = null,
+    int? SlotTick = null,
+    bool InterruptOnDamage = false,
+    bool Disrupted = false);
+
 /// <summary>Serializable snapshot of one active persistent combat field.</summary>
 public sealed record ActiveCellFieldState(
     string Id,
@@ -523,7 +545,11 @@ public abstract record CombatCommand
         IReadOnlyList<string> TargetIds,
         IReadOnlyList<Cell>? Path = null,
         int? Power = null,
-        UseAction? Otherwise = null) : CombatCommand;
+        UseAction? Otherwise = null,
+        Cell? TargetCell = null) : CombatCommand;
+
+    /// <summary>Voluntarily surrender the given side (default 0 = party), ending the fight.</summary>
+    public sealed record Surrender(int Side = 0) : CombatCommand;
 
     /// <summary>Finish the active actor's turn, even when some budget remains. In simultaneous turns, the actor has given all its orders.</summary>
     public sealed record EndTurn(string ActorId) : CombatCommand;
@@ -603,7 +629,18 @@ public sealed class CombatContinuationState
 
     public int? FledSide { get; set; }
 
+    public int? SurrenderedSide { get; set; }
+
     public int? Winner { get; set; }
+
+    /// <summary>Pending delayed casts/actions scheduled to land later in the current round.</summary>
+    public List<PendingCastState> PendingCasts { get; set; } = [];
+
+    /// <summary>Last round in which a side-scoped morale rule fired, keyed by side index.</summary>
+    public Dictionary<int, int> LastMoraleRound { get; set; } = [];
+
+    /// <summary>Rolled initiative scores for the current round, keyed by combatant ID, used to interleave delayed casts deterministically.</summary>
+    public Dictionary<string, decimal> RoundInitiatives { get; set; } = [];
 
     public List<string> TurnOrder { get; set; } = [];
 

@@ -1,4 +1,5 @@
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Grids;
 
 namespace RustyTales.Core.Combat;
 
@@ -7,7 +8,7 @@ namespace RustyTales.Core.Combat;
 /// <c>combat.*</c>. The resolver and authored tactics both read them from here,
 /// so a plan and the fight it plans for measure the field the same way.
 /// </summary>
-internal static class CombatGeometry
+public static class CombatGeometry
 {
     /// <summary>Cells apart on the field; without a field or positions, everyone is 1 apart (within reach).</summary>
     public static decimal Distance(CombatField? field, Creature from, Creature to)
@@ -41,5 +42,226 @@ internal static class CombatGeometry
             && !member.Escaped
             && member.Creature != target
             && Distance(field, member.Creature, target) <= 1);
+    }
+
+    /// <summary>Parses a compass direction token into a unit cell offset on the 2D combat field.</summary>
+    public static bool TryParseDirection(string? token, out int dx, out int dy)
+    {
+        dx = 0;
+        dy = 0;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return false;
+        }
+
+        switch (token.Trim().ToLowerInvariant())
+        {
+            case "n" or "north": dy = -1; return true;
+            case "s" or "south": dy = 1; return true;
+            case "e" or "east": dx = 1; return true;
+            case "w" or "west": dx = -1; return true;
+            case "ne" or "northeast": dx = 1; dy = -1; return true;
+            case "nw" or "northwest": dx = -1; dy = -1; return true;
+            case "se" or "southeast": dx = 1; dy = 1; return true;
+            case "sw" or "southwest": dx = -1; dy = 1; return true;
+            default: return false;
+        }
+    }
+
+    /// <summary>
+    /// Computes the deterministic set of cells in a spatial area-of-effect footprint on <paramref name="field"/>,
+    /// ordered by distance from the footprint origin then <c>(Y, X)</c>.
+    /// </summary>
+    public static IReadOnlyList<Cell> AreaCells(
+        CombatField field,
+        Cell caster,
+        Cell aim,
+        string shape,
+        int size,
+        int width,
+        bool blockedByWalls)
+    {
+        if (size < 0)
+        {
+            return [];
+        }
+
+        HashSet<Cell> cells = [];
+        Cell origin = shape is "cone" or "line" ? caster : aim;
+        switch (shape)
+        {
+            case "radius" or "circle":
+            {
+                double maxR = size + 0.5;
+                double maxRSq = maxR * maxR;
+                int minX = Math.Max(0, aim.X - size);
+                int maxX = Math.Min(field.Width - 1, aim.X + size);
+                int minY = Math.Max(0, aim.Y - size);
+                int maxY = Math.Min(field.Height - 1, aim.Y + size);
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        double dx = x - aim.X;
+                        double dy = y - aim.Y;
+                        if ((dx * dx) + (dy * dy) > maxRSq)
+                        {
+                            continue;
+                        }
+
+                        Cell c = new(x, y);
+                        if (!blockedByWalls || c == aim || field.CanSee(aim, c))
+                        {
+                            cells.Add(c);
+                        }
+                    }
+                }
+
+                break;
+            }
+            case "square":
+            {
+                int minX = Math.Max(0, aim.X - size);
+                int maxX = Math.Min(field.Width - 1, aim.X + size);
+                int minY = Math.Max(0, aim.Y - size);
+                int maxY = Math.Min(field.Height - 1, aim.Y + size);
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        Cell c = new(x, y);
+                        if (!blockedByWalls || c == aim || field.CanSee(aim, c))
+                        {
+                            cells.Add(c);
+                        }
+                    }
+                }
+
+                break;
+            }
+            case "line":
+            {
+                double vx = aim.X - caster.X;
+                double vy = aim.Y - caster.Y;
+                double len = Math.Sqrt((vx * vx) + (vy * vy));
+                if (len < 1e-6)
+                {
+                    vx = 1.0;
+                    vy = 0.0;
+                    len = 1.0;
+                }
+
+                double ux = vx / len;
+                double uy = vy / len;
+                double px = -uy;
+                double py = ux;
+                int halfWidth = Math.Max(0, (Math.Max(1, width) - 1) / 2);
+                int steps = Math.Max(1, size * 4);
+                for (int s = 1; s <= steps; s++)
+                {
+                    double dist = (double)s / 4.0;
+                    if (dist > size + 0.01)
+                    {
+                        break;
+                    }
+
+                    int cx = (int)Math.Round(caster.X + (ux * dist), MidpointRounding.AwayFromZero);
+                    int cy = (int)Math.Round(caster.Y + (uy * dist), MidpointRounding.AwayFromZero);
+                    if (cx < 0 || cx >= field.Width || cy < 0 || cy >= field.Height)
+                    {
+                        break;
+                    }
+
+                    Cell center = new(cx, cy);
+                    if (center == caster)
+                    {
+                        continue;
+                    }
+
+                    if (blockedByWalls && (field.TraitsAt(new GridCell(center.X, center.Y)).BlocksSight || !field.Passable(center)))
+                    {
+                        break;
+                    }
+
+                    cells.Add(center);
+                    for (int w = -halfWidth; w <= halfWidth; w++)
+                    {
+                        if (w == 0)
+                        {
+                            continue;
+                        }
+
+                        int wx = (int)Math.Round(cx + (px * w), MidpointRounding.AwayFromZero);
+                        int wy = (int)Math.Round(cy + (py * w), MidpointRounding.AwayFromZero);
+                        if (wx >= 0 && wx < field.Width && wy >= 0 && wy < field.Height)
+                        {
+                            Cell side = new(wx, wy);
+                            if (side != caster && (!blockedByWalls || (!field.TraitsAt(new GridCell(side.X, side.Y)).BlocksSight && field.Passable(side))))
+                            {
+                                cells.Add(side);
+                            }
+                        }
+                    }
+                }
+
+                break;
+            }
+            case "cone":
+            {
+                double vx = aim.X - caster.X;
+                double vy = aim.Y - caster.Y;
+                double len = Math.Sqrt((vx * vx) + (vy * vy));
+                if (len < 1e-6)
+                {
+                    vx = 1.0;
+                    vy = 0.0;
+                    len = 1.0;
+                }
+
+                double ux = vx / len;
+                double uy = vy / len;
+                double halfAngleRad = Math.Clamp(width > 0 ? width : 45.0, 5.0, 179.0) * (Math.PI / 180.0);
+                double cosMin = Math.Cos(halfAngleRad);
+                double maxRSq = (size + 0.5) * (size + 0.5);
+                int minX = Math.Max(0, caster.X - size);
+                int maxX = Math.Min(field.Width - 1, caster.X + size);
+                int minY = Math.Max(0, caster.Y - size);
+                int maxY = Math.Min(field.Height - 1, caster.Y + size);
+                for (int y = minY; y <= maxY; y++)
+                {
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        double dx = x - caster.X;
+                        double dy = y - caster.Y;
+                        double dSq = (dx * dx) + (dy * dy);
+                        if (dSq < 0.25 || dSq > maxRSq)
+                        {
+                            continue;
+                        }
+
+                        double d = Math.Sqrt(dSq);
+                        double dot = ((dx * ux) + (dy * uy)) / d;
+                        if (dot + 1e-6 < cosMin)
+                        {
+                            continue;
+                        }
+
+                        Cell c = new(x, y);
+                        if (!blockedByWalls || field.CanSee(caster, c))
+                        {
+                            cells.Add(c);
+                        }
+                    }
+                }
+
+                break;
+            }
+        }
+
+        return cells
+            .OrderBy(c => field.Distance(origin, c))
+            .ThenBy(c => c.Y)
+            .ThenBy(c => c.X)
+            .ToList();
     }
 }

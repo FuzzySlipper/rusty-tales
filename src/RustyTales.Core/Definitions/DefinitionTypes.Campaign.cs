@@ -422,6 +422,7 @@ public static partial class DefinitionTypes
             new("exposed_contents", new BooleanKind(), false, "If true, external stimuli delivered directly to this container object also propagate to its contents (subject to sealed/transmits/blocks_stimuli and systemic.transmit; default false)."),
         ]), false, "Optional container capacity turning this object into a persistent item container."),
         new("items", new ListKind(new ReferenceKind("item")), false, "Optional initial item definitions stored inside this container object."),
+        new("loot_table", new ReferenceKind("loot-table"), false, "Optional loot-table deterministically rolled into this container object's initial items and balances when first inspected or opened."),
         new("balances", new MapKind(new SharedIdKind("currency"), new NumberKind()), false, "Money in it at the start, by currency, for example { \"gold\": 40 }. A character's service can keep its till here, and give_currency, take_currency and balance_at() reach it."),
         new("trap", new ObjectKind(
         [
@@ -1600,6 +1601,8 @@ public static partial class DefinitionTypes
             new("on_lose_event", new ReferenceKind("event"), false, "External event ID after a loss."),
             new("on_flee", new TextKind(), false, "Local node ID after fleeing."),
             new("on_flee_event", new ReferenceKind("event"), false, "External event ID after fleeing."),
+            new("on_surrender", new TextKind(), false, "Local node ID after surrender."),
+            new("on_surrender_event", new ReferenceKind("event"), false, "External event ID after surrender."),
         ]), false, "Combat encounter branching to local nodes or external events."),
         new("teleport", new ObjectKind(
         [

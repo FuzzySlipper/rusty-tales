@@ -73,8 +73,8 @@ public sealed class SpellsDomain : ITalesDomain
     {
         Fields =
         [
-            .. OperationTypes.InscribeSpell.Fields.Where(field => field.Name != "to"),
-            new("member", new TextKind(), false, "Whose spellbook: a party member's character ID (default: the first member)."),
+            .. OperationTypes.InscribeSpell.Fields.Where(field => field.Name is not ("to" or "member")),
+            new("member", new TextKind(), false, "Whose spellbook: a party member's character ID, 1-based slot, or \"selected\" (default: the first member)."),
         ],
     };
 

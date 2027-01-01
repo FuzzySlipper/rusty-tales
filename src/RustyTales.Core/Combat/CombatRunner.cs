@@ -26,7 +26,8 @@ public sealed record CombatResult(
     int? FledSide = null,
     IReadOnlyList<CombatBehaviorTrace>? BehaviorTraces = null,
     IReadOnlyList<CombatTriggerVariable>? TriggerVariableChanges = null,
-    IReadOnlyList<string>? TriggerEventIds = null);
+    IReadOnlyList<string>? TriggerEventIds = null,
+    int? SurrenderedSide = null);
 
 /// <summary>Optional encounter-specific starting positions, surprise override, anti-magic zone flag, and campaign variable scope.</summary>
 public sealed record CombatSetup(
@@ -445,6 +446,7 @@ public sealed partial class CombatRunner
     /// </summary>
     private List<Combatant> TurnOrder()
     {
+        _roundInitiatives.Clear();
         bool highestFirst = _combat.Json.GetProperty("initiative_order").GetString() == "highest-first";
         List<(decimal Value, int Index, List<Combatant> Group)> groups = [];
         if (_combat.Json.GetProperty("initiative_by").GetString() == "side")
@@ -454,7 +456,13 @@ public sealed partial class CombatRunner
                 List<Combatant> standing = _sides[side].Members.Where(member => !member.Defeated).ToList();
                 if (standing.Count > 0)
                 {
-                    groups.Add((RollInitiative(standing[0], _sides[side].Name), side, standing));
+                    decimal initVal = RollInitiative(standing[0], _sides[side].Name);
+                    foreach (Combatant m in standing)
+                    {
+                        _roundInitiatives[m.Id] = initVal;
+                    }
+
+                    groups.Add((initVal, side, standing));
                 }
             }
         }
@@ -463,7 +471,9 @@ public sealed partial class CombatRunner
             int index = 0;
             foreach (Combatant combatant in Everyone.Where(member => !member.Defeated))
             {
-                groups.Add((RollInitiative(combatant, combatant.DisplayName, combatant), index, [combatant]));
+                decimal initVal = RollInitiative(combatant, combatant.DisplayName, combatant);
+                _roundInitiatives[combatant.Id] = initVal;
+                groups.Add((initVal, index, [combatant]));
                 index++;
             }
         }
@@ -709,7 +719,7 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            if (targets.Count == 0)
+            if (targets.Count == 0 && !(preview && _field is not null && HasAreaShape(use)))
             {
                 continue;
             }
@@ -723,17 +733,23 @@ public sealed partial class CombatRunner
                 }
             }
 
+            if (!actor.CanUseAmmo(_rules, use))
+            {
+                continue;
+            }
+
             int? portionCount = null;
             if (use.Action.Json.TryGetProperty("portions", out _))
             {
                 portionCount = PreviewPortionCount(actor, use);
-                if (portionCount is null)
+                if (portionCount is null || portionCount <= 0)
                 {
                     continue;
                 }
             }
 
-            if (use.Action.Json.TryGetProperty("swings", out _))
+            if (use.Action.Json.TryGetProperty("swings", out _)
+                || ItemProperties.ResolveAmmoSpec(_rules, use.Item ?? use.ItemCopy?.Item, use.Action)?.ShotsPath is not null)
             {
                 int? swingCount = PreviewSwingCount(actor, use, targets.FirstOrDefault());
                 if (swingCount is null || swingCount <= 0)
@@ -947,6 +963,7 @@ public sealed partial class CombatRunner
         }
 
         Definition? itemDef = use.Item
+            ?? use.FromItemDef
             ?? (use.FromItem is string fromKind
                 ? actor.Creature.Equipment.FirstOrDefault(item => item.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() == fromKind)
                 : null);
@@ -957,11 +974,13 @@ public sealed partial class CombatRunner
                 ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)))
                 : targets;
             targets = ranked.Take(most).ToList();
-            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
+            string targetDesc = targets.Count > 0 ? string.Join(", ", targets.Select(target => target.DisplayName)) : "nobody";
+            Record(new ActionFact(actor.DisplayName, use.Name, targetDesc, use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
         }
         else
         {
-            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), subject: actor, targets: targets);
+            string targetDesc = targets.Count > 0 ? string.Join(", ", targets.Select(target => target.DisplayName)) : "nobody";
+            Record(new ActionFact(actor.DisplayName, use.Name, targetDesc, use.Action, use.Spell, itemDef), subject: actor, targets: targets);
         }
 
         bool isItemUse = use.Item is not null;
@@ -1087,6 +1106,26 @@ public sealed partial class CombatRunner
             }
         }
 
+        if (targets.Count == 0)
+        {
+            RaiseCombatActionResolved(
+                actor,
+                use,
+                itemDef,
+                effectiveSpell,
+                isItemUse,
+                isReaction,
+                [],
+                succeeded: false,
+                hit: false,
+                outcome: "no_target",
+                damageDealt: 0m,
+                hits: 0,
+                misses: 0,
+                defeatedTargets: []);
+            return;
+        }
+
         ResolveAction(actor, use, targets, selectedTargets, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
     }
 
@@ -1180,10 +1219,54 @@ public sealed partial class CombatRunner
     {
         if (actor.ItemOf(use) is CombatItem item)
         {
+            if (use.DeviceSpell is Definition devSpell && ItemProperties.ConsumesDeviceSpell(item.Item))
+            {
+                ItemCopy erased = item.Copy.WithErasedSpell(_rules, devSpell);
+                if (erased.ResolvedDeviceSpells(_rules).Count == 0)
+                {
+                    if (ItemProperties.DecayTo(_rules, item.Item) is Definition replacement)
+                    {
+                        item.Replace(ItemCopy.Default(replacement));
+                        ItemsChanged(actor, item.IsSharedPack);
+                        Record(new CombatItemDecayFact(actor.DisplayName, item.Item.Name, replacement.Name), subject: actor);
+                    }
+                    else
+                    {
+                        RemoveItem(actor, item);
+                    }
+                }
+                else
+                {
+                    item.Replace(erased);
+                    ItemsChanged(actor, item.IsSharedPack);
+                }
+
+                return;
+            }
+
             int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
                 ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
                 : 1;
             ConsumeCombatItem(actor, item, chargesToSpend);
+        }
+    }
+
+    /// <summary>Consumes <c>spec.PerShot</c> units of matching ammunition across equipped, personal, and shared stacks.</summary>
+    private void ConsumeAmmo(Combatant actor, UseOption use, ItemProperties.AmmoSpec spec)
+    {
+        int remainingToSpend = Math.Max(1, spec.PerShot);
+        while (remainingToSpend > 0)
+        {
+            CombatItem? ammo = actor.FindAmmoItems(_rules, spec, use.ItemCopy).FirstOrDefault();
+            if (ammo is null)
+            {
+                break;
+            }
+
+            int available = ammo.Charges ?? ammo.Copy.Count;
+            int take = Math.Min(remainingToSpend, Math.Max(1, available));
+            ConsumeCombatItem(actor, ammo, take);
+            remainingToSpend -= take;
         }
     }
 
@@ -1463,7 +1546,7 @@ public sealed partial class CombatRunner
 
         if (op == "flee")
         {
-            Escape(actor);
+            Escape(who);
             return;
         }
 
@@ -2744,6 +2827,11 @@ public sealed partial class CombatRunner
 
     private int? Winner()
     {
+        if (_surrenderedSide is int surSide)
+        {
+            return _sides.Count == 2 ? 1 - surSide : null;
+        }
+
         HashSet<int> standing = [];
         for (int sideIndex = 0; sideIndex < _sides.Count; sideIndex++)
         {

@@ -10,7 +10,7 @@ namespace RustyTales.Core.Definitions;
 /// </summary>
 public static class EventTypes
 {
-    internal static readonly ExpressionKind Guard = new(ExprType.Boolean, Roots.Campaign | Roots.Area);
+    internal static readonly ExpressionKind Guard = new(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area);
     internal static readonly Field Next = new("next", new ReferenceKind("event"), false, "The event that follows; without it, the chain ends and the party can move again.");
     internal static readonly Field Picture = new("picture", new ReferenceKind("asset", "picture"), false, "A picture shown with the event, any visual media; it stays until the party moves or another event shows one.");
     internal static readonly Field Sound = new("sound", new ReferenceKind("asset", "sound"), false, "Audio played once as the event begins.");
@@ -52,7 +52,7 @@ public static class EventTypes
         "Sets a campaign variable.",
         [
             new("variable", new ReferenceKind("variable"), true, "The variable."),
-            new("value", new ExpressionKind(null, Roots.Campaign | Roots.Area), true, "Its new value, of the variable's type; may read campaign.var or area.var."),
+            new("value", new ExpressionKind(null, Roots.Self | Roots.Campaign | Roots.Area), true, "Its new value, of the variable's type; may read self (the selected or leading party member), campaign.var or area.var."),
             Next,
         ],
         """{ "type": "event", "id": "forced", "kind": "set", "variable": "gate_open", "value": "true", "next": "through" }""");
@@ -109,13 +109,40 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "show_crest", "kind": "picture", "picture": "art:crest", "next": "set_visited" }""");
 
+    public static DefinitionType SelectMember { get; } = new(
+        "select_member",
+        "Selects one active party member (interactive choose, first matching, random, highest-scoring, or explicit 1-based slot) into campaign.selected_member so downstream branch/set/menu/effect/check/combat events read self and \"member\": \"selected\".",
+        [
+            new("mode", new EnumKind(["choose", "first", "random", "best", "slot"]), false, "Selection strategy: \"choose\" (interactive menu, default unless member is given), \"first\" (first matching when), \"random\" (uniform random matching when), \"best\" (highest score expression), or \"slot\" (explicit 1-based member)."),
+            new("member", new IntegerKind(), false, "Explicit 1-based party slot when mode is \"slot\" (or omitted)."),
+            new("prompt", new TextKind(), false, "Prompt text shown when mode is \"choose\" (default \"Choose a party member:\")."),
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional per-member eligibility filter evaluated with each candidate as self."),
+            new("score", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Numeric ranking expression used when mode is \"best\" (ties keep the earlier party slot)."),
+            new("include_dead", new BooleanKind(), false, "Whether dead party members are eligible (default false)."),
+            new("on_none", new ReferenceKind("event"), false, "Event chained when no party member satisfies the filter (without it, the chain ends)."),
+            Next, Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "pick_champion", "kind": "select_member", "mode": "choose", "prompt": "Who steps into the arena?", "next": "arena_duel" }""");
+
+    public static DefinitionType ForEachMember { get; } = new(
+        "for_each_member",
+        "Iterates an event chain (body) once for each matching active party member in marching order, setting campaign.selected_member (and self) to each member in turn and persisting progress across waits and saves.",
+        [
+            new("body", new ReferenceKind("event"), true, "Event chain run once per matching member with that member selected."),
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional per-member filter evaluated up front with each member as self."),
+            new("include_dead", new BooleanKind(), false, "Whether dead party members are included (default false)."),
+            new("restore_selected", new BooleanKind(), false, "Whether to restore the previous selected_member when the loop finishes (default true)."),
+            Next, Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "bless_all", "kind": "for_each_member", "when": "self.class == 'cleric'", "body": "grant_blessing", "next": "after_bless" }""");
+
     public static DefinitionType End { get; } = new(
         "end",
         "Ends the adventure.",
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, Branch, Teleport, Call, Return, PictureEvent, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, Branch, Teleport, Call, Return, PictureEvent, SelectMember, ForEachMember, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

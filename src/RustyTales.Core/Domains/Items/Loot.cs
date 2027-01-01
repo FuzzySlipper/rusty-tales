@@ -96,6 +96,70 @@ public sealed class Loot(CampaignRunner runner)
         }
     }
 
+    /// <summary>Rolls a loot-table into a named destination holder (or into the party when <paramref name="destination"/> is null).</summary>
+    internal void RollLootTo(Definition table, string? destination, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (string.IsNullOrWhiteSpace(destination) || string.Equals(destination, "party", StringComparison.OrdinalIgnoreCase))
+        {
+            RollLootTables([table], dice, facts);
+            return;
+        }
+
+        Dictionary<Definition, decimal> currencies = [];
+        List<ItemCopy> copies = [];
+        RollLootTableInto(table, dice, currencies, copies, depth: 0);
+
+        if (ItemPlaces.TryFindDestination(runner, State.Area, null, destination, facts, out ItemDestination dest))
+        {
+            foreach (ItemCopy copy in copies)
+            {
+                dest.TryAdd(copy, facts);
+            }
+
+            Domains.Systemic.SystemicDomain.MarkClockIndexDirty(State);
+        }
+
+        if (Goods.At(runner, destination) is Goods till)
+        {
+            foreach ((Definition curr, decimal rawAmount) in currencies)
+            {
+                decimal amount = ScaleCurrency("loot_table", curr, rawAmount, dice, facts);
+                if (amount > 0m)
+                {
+                    till.Balances[curr.Id] = till.Balances.GetValueOrDefault(curr.Id) + amount;
+                }
+            }
+        }
+        else if (State.Party.Count > 0)
+        {
+            foreach ((Definition curr, decimal rawAmount) in currencies)
+            {
+                decimal amount = ScaleCurrency("loot_table", curr, rawAmount, dice, facts);
+                if (amount > 0m)
+                {
+                    CurrencyLedger.CreditSplit(State.Party, curr.Id, amount);
+                }
+            }
+        }
+    }
+
+    /// <summary>Deterministically rolls <paramref name="table"/> into container initial items and balances.</summary>
+    internal void RollIntoContainer(Definition table, DiceRoller dice, List<ItemCopy> items, Dictionary<string, decimal> balances, string? stampOwner = null)
+    {
+        Dictionary<Definition, decimal> currencies = [];
+        List<ItemCopy> rolled = [];
+        RollLootTableInto(table, dice, currencies, rolled, depth: 0);
+        foreach (ItemCopy copy in rolled)
+        {
+            items.Add(stampOwner is not null ? copy.WithOwner(stampOwner) : copy);
+        }
+
+        foreach ((Definition curr, decimal amount) in currencies.Where(e => e.Value > 0m))
+        {
+            balances[curr.Id] = balances.GetValueOrDefault(curr.Id) + amount;
+        }
+    }
+
     /// <summary>Rolls <paramref name="character"/>'s loot table into its own pack and purse, to be found on its body.</summary>
     internal void RollOnto(Character character, DiceRoller dice)
     {
@@ -221,7 +285,7 @@ public sealed class Loot(CampaignRunner runner)
                         : tableUnidentified;
                     for (int c = 0; c < count; c++)
                     {
-                        copies.Add(ItemCopy.Default(item, identified: !unidentified));
+                        copies.Add(BuildEntryItemCopy(table, entry, entryPath, item, unidentified, dice));
                     }
                 }
                 else if (entry.TryGetProperty("table", out _))
@@ -233,6 +297,95 @@ public sealed class Loot(CampaignRunner runner)
                 break;
             }
         }
+    }
+
+    private ItemCopy BuildEntryItemCopy(Definition table, JsonElement entry, string entryPath, Definition item, bool unidentified, DiceRoller dice)
+    {
+        string? customName = entry.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String
+            ? nameEl.GetString()
+            : null;
+        string? customUnknown = entry.TryGetProperty("unknown_name", out JsonElement unkEl) && unkEl.ValueKind == JsonValueKind.String
+            ? unkEl.GetString()
+            : null;
+        decimal? customCost = entry.TryGetProperty("cost", out JsonElement costEl) && costEl.ValueKind == JsonValueKind.Number && costEl.TryGetDecimal(out decimal cVal) && cVal >= 0m
+            ? cVal
+            : null;
+        decimal? customWeight = entry.TryGetProperty("item_weight", out JsonElement wtEl) && wtEl.ValueKind == JsonValueKind.Number && wtEl.TryGetDecimal(out decimal wVal) && wVal >= 0m
+            ? wVal
+            : null;
+        Dictionary<string, Value>? customProps = null;
+        if (entry.TryGetProperty("props", out JsonElement propsEl) && propsEl.ValueKind == JsonValueKind.Object)
+        {
+            customProps = new Dictionary<string, Value>(StringComparer.Ordinal);
+            foreach (JsonProperty prop in propsEl.EnumerateObject())
+            {
+                if (ItemStates.ReadScalar(prop.Value) is Value scalar)
+                {
+                    customProps[prop.Name] = scalar;
+                }
+            }
+        }
+
+        List<string>? customSpells = null;
+        if (entry.TryGetProperty("spells", out JsonElement spellsEl) && spellsEl.ValueKind == JsonValueKind.Array)
+        {
+            customSpells = [];
+            int si = 0;
+            foreach (JsonElement spellEntry in spellsEl.EnumerateArray())
+            {
+                Definition? resolved = Rules.TryReference(table, $"{entryPath}.spells[{si}]")
+                    ?? (spellEntry.ValueKind == JsonValueKind.String ? Rules.Find(DefinitionTypes.Spell, spellEntry.GetString()!, out _) : null);
+                if (resolved is not null)
+                {
+                    customSpells.Add(resolved.QualifiedId);
+                }
+
+                si++;
+            }
+        }
+
+        ItemCopy copy = new(
+            item,
+            inscribedSpells: customSpells,
+            customName: customName,
+            customUnknownName: customUnknown,
+            customCost: customCost,
+            customWeight: customWeight,
+            props: customProps);
+        if (unidentified && copy.Carries(ItemStates.Identified))
+        {
+            copy = copy.WithIdentified(false);
+        }
+
+        if (entry.TryGetProperty("cursed", out JsonElement curEl) && curEl.ValueKind is JsonValueKind.True or JsonValueKind.False && copy.Carries(ItemStates.Cursed))
+        {
+            copy = copy.WithCursed(curEl.GetBoolean());
+        }
+
+        if (entry.TryGetProperty("charges", out JsonElement chEl) && chEl.ValueKind == JsonValueKind.Number && chEl.TryGetInt32(out int ch) && copy.Carries(ItemStates.Charges))
+        {
+            copy = copy.WithCharges(ch);
+        }
+
+        if (entry.TryGetProperty("level", out JsonElement lvlEl) && lvlEl.ValueKind == JsonValueKind.Number && lvlEl.TryGetInt32(out int lvl) && copy.Carries(ItemStates.Level))
+        {
+            copy = copy.With(ItemStates.Level, Value.Of(lvl));
+        }
+
+        if (entry.TryGetProperty("state", out JsonElement stateMap) && stateMap.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in stateMap.EnumerateObject())
+            {
+                Value val = CampaignRunner.Located(table, $"{entryPath}.state.{prop.Name}", () =>
+                    runner.Evaluate(table, $"{entryPath}.state.{prop.Name}", dice));
+                if (copy.Carries(prop.Name))
+                {
+                    copy = copy.With(prop.Name, val);
+                }
+            }
+        }
+
+        return copy;
     }
 
     /// <summary>The treasure event: currency shared among the characters, items stowed, a loot table rolled, a fight's owed loot claimed.</summary>

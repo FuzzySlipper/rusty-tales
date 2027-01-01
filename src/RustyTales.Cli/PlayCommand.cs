@@ -591,14 +591,32 @@ internal static class PlayCommand
         {
             CombatContinueCommand => runner.Fights.ResumeCombat(random),
             CombatControlCommand control => runner.Fights.SetCombatController(control.ActorId, control.Mode, random),
-            CombatUseActionCommand action => runner.Fights.SubmitCombat(action.ToAction(), random),
+            CombatUseActionCommand action => runner.Fights.SubmitCombat(ResolveUseActionCell(runner, action, random), random),
             CombatMoveCommand move => runner.Fights.SubmitCombat(new CombatCommand.UseAction(move.ActorId, move.ActionId, [move.TargetId], move.Path), random),
             CombatEndTurnCommand endTurn => runner.Fights.SubmitCombat(new CombatCommand.EndTurn(endTurn.ActorId), random),
             CombatTakeBackCommand takeBack => runner.Fights.SubmitCombat(new CombatCommand.TakeBack(takeBack.ActorId), random),
             CombatReadyCommand => runner.Fights.SubmitCombat(new CombatCommand.Ready(), random),
+            CombatSurrenderCommand => runner.Fights.SubmitCombat(new CombatCommand.Surrender(0), random),
             CombatDecisionCommand decision => runner.Fights.SubmitCombat(new CombatCommand.Decide(decision.DecisionId, decision.OptionId), random),
             _ => new CampaignCombatCommandResult(false, "The combat script command is not supported.", CombatScript.EmptyObservation(), []),
         };
+    }
+
+    private static CombatCommand.UseAction ResolveUseActionCell(CampaignRunner runner, CombatUseActionCommand action, ITalesRandom random)
+    {
+        Cell? targetCell = action.TargetCell;
+        if (targetCell is null && !string.IsNullOrWhiteSpace(action.Direction)
+            && CombatGeometry.TryParseDirection(action.Direction, out int dx, out int dy))
+        {
+            CombatObservation? obs = runner.Fights.ObserveCombat(random);
+            Cell? actorPos = obs?.Combatants.FirstOrDefault(m => string.Equals(m.Id, action.ActorId, StringComparison.Ordinal))?.Position;
+            if (actorPos is Cell pos)
+            {
+                targetCell = new Cell(pos.X + dx, pos.Y + dy);
+            }
+        }
+
+        return action.ToAction(targetCell);
     }
 
     private static bool TryControl(string text, out CombatControlMode mode)

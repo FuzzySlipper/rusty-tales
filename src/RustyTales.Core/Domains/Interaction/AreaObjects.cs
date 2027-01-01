@@ -322,12 +322,16 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         string owner = OwnerOfObject(area, objectId);
+        state.Balances ??= obj.TryGetProperty("balances", out JsonElement balances)
+            ? balances.EnumerateObject().ToDictionary(money => money.Name[(money.Name.IndexOf(':', StringComparison.Ordinal) + 1)..], money => money.Value.GetDecimal(), StringComparer.Ordinal)
+            : [];
+
         if (state.Contents is null)
         {
             List<ItemCopy> initial = [];
+            string? stampOwner = string.Equals(owner, "none", StringComparison.OrdinalIgnoreCase) ? null : owner;
             if (obj.TryGetProperty("items", out JsonElement itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
             {
-                string? stampOwner = string.Equals(owner, "none", StringComparison.OrdinalIgnoreCase) ? null : owner;
                 int itemIndex = 0;
                 foreach (JsonElement _ in itemsEl.EnumerateArray())
                 {
@@ -343,12 +347,15 @@ public sealed class AreaObjects(CampaignRunner runner)
                 }
             }
 
+            if (obj.TryGetProperty("loot_table", out _)
+                && Rules.TryReference(area, $"$.objects[{index}].loot_table") is Definition lootTable)
+            {
+                DiceRoller containerDice = new(DeterministicRandom.Shared, State.Seed, $"tales.area.object.loot.{area.QualifiedId}.{objectId}");
+                runner.Loot.RollIntoContainer(lootTable, containerDice, initial, state.Balances, stampOwner);
+            }
+
             state.LookInto(initial);
         }
-
-        state.Balances ??= obj.TryGetProperty("balances", out JsonElement balances)
-            ? balances.EnumerateObject().ToDictionary(money => money.Name[(money.Name.IndexOf(':', StringComparison.Ordinal) + 1)..], money => money.Value.GetDecimal(), StringComparer.Ordinal)
-            : [];
 
         int spaces = 16;
         decimal? maxWeight = null;

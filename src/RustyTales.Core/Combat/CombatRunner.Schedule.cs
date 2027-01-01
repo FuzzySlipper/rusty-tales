@@ -495,6 +495,12 @@ public sealed partial class CombatRunner
     private void FinishRoundStartScheduling()
     {
         _pendingRoundStartSchedule = false;
+        EvaluateSideMorale();
+        if (_phase == CombatPhase.Ended || StandingSides() <= 1)
+        {
+            return;
+        }
+
         if (!IsActionSlotsSchedule)
         {
             return;

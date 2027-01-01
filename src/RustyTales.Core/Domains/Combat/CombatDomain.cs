@@ -48,8 +48,14 @@ public sealed class CombatDomain : ITalesDomain
             new("on_lose", new ReferenceKind("event"), false, "The event after a loss; without it, the adventure ends."),
             new("on_draw", new ReferenceKind("event"), false, "The event when neither side wins within the combat's round limit; without it, the chain ends and play goes on. A fight in which everyone falls is lost."),
             new("on_flee", new ReferenceKind("event"), false, "The event after either side flees, whether by a flee action, a flee rule or (when flee_on_draw is true) the round limit."),
+            new("on_surrender", new ReferenceKind("event"), false, "The event after either side surrenders; without it, an enemy surrender falls back to on_win and a party surrender ends the chain."),
             new("flee_on_draw", new BooleanKind(), false, "Treat an undecided fight at its round limit as a flee outcome and use on_flee."),
             new("defer_loot", new BooleanKind(), false, "If true, encounter and defeated-character loot_table drops are deferred instead of awarded immediately on win, so a downstream treasure event with from_combat: true (such as a trapped chest) claims them."),
+            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "Optional single 1-based party member slot or \"selected\" participating alone on side 0 (for solo duels)."),
+            new("party_members", new ListKind(new IntegerKind()), false, "Optional list of 1-based party member slots participating on side 0 (for subset fights)."),
+            new("include_companions", new BooleanKind(), false, "Whether temporary companions join side 0 (defaults to true for full-party fights and false for solo/subset duels)."),
+            new("non_lethal", new BooleanKind(), false, "If true, losing this fight does not wipe the party or end the campaign; fallen party participants are restored to 1 HP after combat."),
+            new("mirror", new BooleanKind(), false, "If true, spawns temporary mirror duplicates of the side-0 party participants as side-1 opponents."),
             new("tag", new TextKind(), false, "Optional caller-defined tag passed through to combat.ended."),
             EventTypes.Picture,
             EventTypes.Sound,
@@ -118,9 +124,10 @@ public sealed class CombatDomain : ITalesDomain
 
             Definition? combat = null;
             rules.References.TryGetValue((definition, "$.encounter"), out Definition? encounter);
-            if (definition.Json.TryGetProperty("against", out JsonElement against) ? against.GetArrayLength() == 0 : !definition.Json.TryGetProperty("encounter", out _))
+            bool hasMirror = definition.Json.TryGetProperty("mirror", out JsonElement mirrorEl) && mirrorEl.ValueKind == JsonValueKind.True;
+            if (!hasMirror && (definition.Json.TryGetProperty("against", out JsonElement against) ? against.GetArrayLength() == 0 : !definition.Json.TryGetProperty("encounter", out _)))
             {
-                Error(definition, "event.combat", "$", "A fight needs an encounter, or against with the ID of at least one character or party.");
+                Error(definition, "event.combat", "$", "A fight needs an encounter, mirror: true, or against with the ID of at least one character or party.");
             }
 
             if (definition.Json.TryGetProperty("combat", out _))

@@ -431,6 +431,9 @@ internal sealed class SessionRecorder
             case "combat-ready":
                 return ["combat ready"];
 
+            case "combat-surrender":
+                return ["combat surrender"];
+
             case "combat-take-back":
                 if (payload.TryGetProperty("actor", out JsonElement takeBackActorEl) && takeBackActorEl.ValueKind == JsonValueKind.String)
                 {

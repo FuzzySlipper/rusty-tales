@@ -15,9 +15,10 @@ public static class Encounters
     /// <summary>Rolls an encounter's member counts, optional group/row/chance/partner chains, and hit points into combatants, numbering repeats.</summary>
     /// <param name="make">Makes a character from a definition, with a name and the level it acts at; without it they are rolled with <paramref name="dice"/>.</param>
     /// <exception cref="RuleFailure">A count or hit point expression failed or isn't a usable number.</exception>
-    public static List<Combatant> Spawn(RuleSet rules, Definition encounter, DiceRoller dice, Func<Definition, string, int?, Character>? make = null)
+    public static List<Combatant> Spawn(RuleSet rules, Definition encounter, DiceRoller dice, Func<Definition, string, int?, Character>? make = null, Scope? campaignScope = null)
     {
         Evaluator evaluator = new(rules, dice);
+        Scope evalScope = campaignScope ?? new Scope(null, null);
         make ??= (template, name, level) => CharacterMaker.Make(rules, template, name, evaluator, level);
         List<Combatant> members = [];
         int nextGroup = 0;
@@ -25,6 +26,13 @@ public static class Encounters
         foreach (JsonElement entry in encounter.Json.GetProperty("members").EnumerateArray())
         {
             string path = $"$.members[{index}]";
+            if (entry.TryGetProperty("when", out _)
+                && !Evaluate(rules, encounter, $"{path}.when", () => evaluator.Evaluate(rules.Expression(encounter, $"{path}.when"), evalScope).Boolean))
+            {
+                index++;
+                continue;
+            }
+
             if (entry.TryGetProperty("chance", out JsonElement chanceEl))
             {
                 decimal chance = chanceEl.GetDecimal();
@@ -42,7 +50,7 @@ public static class Encounters
             int? explicitLevel = entry.TryGetProperty("level", out JsonElement levelEl) ? levelEl.GetInt32() : null;
             bool? explicitIdentified = entry.TryGetProperty("identified", out JsonElement idEl) ? idEl.GetBoolean() : null;
 
-            decimal count = Evaluate(rules, encounter, $"{path}.count", () => evaluator.Evaluate(rules.Expression(encounter, $"{path}.count"), null, null).Number);
+            decimal count = Evaluate(rules, encounter, $"{path}.count", () => evaluator.Evaluate(rules.Expression(encounter, $"{path}.count"), evalScope).Number);
             if (count < 0 || count != decimal.Truncate(count) || count > int.MaxValue)
             {
                 throw new RuleFailure(new ModuleDiagnostic("combat.evaluate", $"The count came to {count}; it must be a whole number from 0 to {int.MaxValue}.", encounter.Module, encounter.File, $"{path}.count"));

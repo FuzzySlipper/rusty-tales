@@ -83,7 +83,16 @@ public sealed record DynamicCombatOptions(
     string? OnLose = null,
     string? OnFlee = null,
     string? OnDraw = null,
-    string? Tag = null)
+    string? Tag = null,
+    string? OnSurrender = null,
+    string? LootTable = null,
+    Cell? PartyStart = null,
+    Cell? EnemiesStart = null,
+    bool FleeOnDraw = false,
+    IReadOnlyList<string>? PartyMemberIds = null,
+    bool? IncludeCompanions = null,
+    bool NonLethal = false,
+    bool Mirror = false)
 {
     public bool IsEmpty =>
         Surprise is null
@@ -93,5 +102,14 @@ public sealed record DynamicCombatOptions(
         && OnLose is null
         && OnFlee is null
         && OnDraw is null
-        && Tag is null;
+        && Tag is null
+        && OnSurrender is null
+        && LootTable is null
+        && PartyStart is null
+        && EnemiesStart is null
+        && !FleeOnDraw
+        && (PartyMemberIds is null || PartyMemberIds.Count == 0)
+        && IncludeCompanions is null
+        && !NonLethal
+        && !Mirror;
 }

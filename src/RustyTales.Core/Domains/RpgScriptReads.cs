@@ -47,6 +47,7 @@ internal static class RpgScriptReads
             new("custom_name", ExprType.Text, "Per-copy identified name override, or null when using the item definition's default name.", Nullable: true),
             new("unknown_name", ExprType.Text, "Effective unidentified name (per-copy override or item definition's unknown_name), or null.", Nullable: true),
             new("cost", ExprType.Number, "Effective unit cost (per-copy override or item definition's cost)."),
+            new("currency", ExprType.Text, "Qualified ID of the item's declared currency."),
             new("weight", ExprType.Number, "Effective unit weight (per-copy override or item definition's weight)."),
             new("identified", ExprType.Boolean, "Whether this copy is identified."),
             new("cursed", ExprType.Boolean, "Whether this copy is cursed."),
@@ -213,6 +214,9 @@ internal static class RpgScriptReads
             new("row", ExprType.Number, "Formation row (1 = front)."),
             new("depth", ExprType.Number, "Standing allies directly ahead."),
             new("defeated", ExprType.Boolean, "True when defeated."),
+            new("escaped", ExprType.Boolean, "True when fled from the fight."),
+            new("template", ExprType.Text, "Character template qualified ID, or empty string."),
+            new("controller", ExprType.Text, "Control mode: \"manual\" or \"automatic\"."),
             new("order", ExprType.Text, "Current rule-defined battle order tag."),
             new("stance", ExprType.Text, "Current rule-defined stance tag."),
             new("action", ExprType.Text, "Planned action ID, or null.", Nullable: true),
@@ -262,8 +266,8 @@ internal static class RpgScriptReads
 
         domain.ScriptRoot(new ScriptRoot(
             "campaign",
-            "Live campaign context: current area ID, steps, turns, days, game clock ms, pause state, clock mode, and party cell/facing.",
-            ["area", "steps", "turns", "days", "now_ms", "game_ms", "paused", "clock_mode", "x", "y", "facing", "transport"],
+            "Live campaign context: current area ID, steps, turns, days, game clock ms, pause state, clock mode, party cell/facing, and selected_member.",
+            ["area", "steps", "turns", "days", "now_ms", "game_ms", "paused", "clock_mode", "x", "y", "facing", "transport", "selected_member", "selected_member_id"],
             ReadCampaign));
 
         domain.ScriptQuery(new ScriptQuery(
@@ -982,6 +986,7 @@ internal static class RpgScriptReads
             ("custom_name", copy.CustomName is not null ? ScriptArg.Of(copy.CustomName) : ScriptArg.Null),
             ("unknown_name", copy.EffectiveUnknownName is not null ? ScriptArg.Of(copy.EffectiveUnknownName) : ScriptArg.Null),
             ("cost", ScriptArg.Of(copy.UnitCost)),
+            ("currency", ScriptArg.Of(rules.TryReference(copy.Item, "$.currency")?.QualifiedId ?? string.Empty)),
             ("weight", ScriptArg.Of(copy.UnitWeight)),
             ("identified", ScriptArg.Of(copy.Identified)),
             ("cursed", ScriptArg.Of(copy.Cursed)),
@@ -1116,6 +1121,8 @@ internal static class RpgScriptReads
             "y" => Value.Of((decimal)state.Y),
             "facing" => Value.Of(Facings.Name(state.Facing)),
             "transport" => Value.Of(state.Transport?.QualifiedId ?? ""),
+            "selected_member" => Value.Of(state.Party.Count > 0 ? Math.Clamp(state.SelectedMember ?? 1, 1, state.Party.Count) : 0),
+            "selected_member_id" => Value.Of(state.Party.Count > 0 ? state.Party[Math.Clamp(state.SelectedMember ?? 1, 1, state.Party.Count) - 1].Id : ""),
             _ => null,
         };
     }
@@ -1286,6 +1293,9 @@ internal static class RpgScriptReads
                     ("row", ScriptArg.Of(member.Row)),
                     ("depth", ScriptArg.Of(member.Depth)),
                     ("defeated", ScriptArg.Of(member.Defeated)),
+                    ("escaped", ScriptArg.Of(member.Escaped)),
+                    ("template", ScriptArg.Of(member.Creature.Template?.QualifiedId ?? string.Empty)),
+                    ("controller", ScriptArg.Of(member.Controller == CombatControlMode.Manual ? "manual" : "automatic")),
                     ("order", ScriptArg.Of(order?.Order ?? string.Empty)),
                     ("stance", ScriptArg.Of(order?.Stance ?? string.Empty)),
                     ("action", order?.ActionId is not null ? ScriptArg.Of(order.ActionId) : ScriptArg.Null),

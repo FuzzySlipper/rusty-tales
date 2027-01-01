@@ -9,6 +9,24 @@ namespace RustyTales.Core.Domains;
 /// <summary>An event queued while something waited, paired with an optional subroutine return frame to activate when it starts (#12266).</summary>
 public sealed record PendingEvent(Definition Event, Definition? ReturnNext = null, bool IsCall = false);
 
+/// <summary>One active <c>for_each_member</c> loop frame persisted across player waits and saves.</summary>
+public sealed class MemberLoopFrame
+{
+    public required Definition Event { get; init; }
+
+    public required Definition Body { get; init; }
+
+    public Definition? Next { get; init; }
+
+    public required List<string> RemainingIds { get; init; }
+
+    public int? RestoreSelected { get; init; }
+
+    public bool ShouldRestoreSelected { get; init; } = true;
+
+    public int CallStackFloor { get; init; }
+}
+
 /// <summary>What an event chain keeps between commands.</summary>
 public sealed class ChainState
 {
@@ -20,6 +38,9 @@ public sealed class ChainState
 
     /// <summary>LIFO stack of saved caller continuation events pushed by <c>call</c>/<c>call_event</c> (#12266).</summary>
     public List<Definition> CallStack { get; } = [];
+
+    /// <summary>LIFO stack of active <c>for_each_member</c> loop frames preserved across waits and saves.</summary>
+    public List<MemberLoopFrame> MemberLoops { get; } = [];
 
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture { get; set; }
@@ -106,7 +127,7 @@ public sealed class EventsDomain : ITalesDomain
 /// </summary>
 public sealed class EventsSection : StateSection<ChainState>
 {
-    private static readonly string[] Fields = ["fired", "pending", "call_stack", "picture", "music", "view_event"];
+    private static readonly string[] Fields = ["fired", "pending", "call_stack", "member_loops", "picture", "music", "view_event"];
 
     public override string Id => "events";
 
@@ -159,6 +180,39 @@ public sealed class EventsSection : StateSection<ChainState>
             foreach (Definition caller in state.CallStack)
             {
                 writer.WriteStringValue(caller.QualifiedId);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (state.MemberLoops.Count > 0)
+        {
+            writer.WriteStartArray("member_loops");
+            foreach (MemberLoopFrame frame in state.MemberLoops)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("event", frame.Event.QualifiedId);
+                writer.WriteString("body", frame.Body.QualifiedId);
+                if (frame.Next is Definition loopNext)
+                {
+                    writer.WriteString("next", loopNext.QualifiedId);
+                }
+
+                writer.WriteStartArray("remaining");
+                foreach (string id in frame.RemainingIds)
+                {
+                    writer.WriteStringValue(id);
+                }
+
+                writer.WriteEndArray();
+                if (frame.RestoreSelected is int rs)
+                {
+                    writer.WriteNumber("restore_selected", rs);
+                }
+
+                writer.WriteBoolean("should_restore", frame.ShouldRestoreSelected);
+                writer.WriteNumber("call_floor", frame.CallStackFloor);
+                writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
@@ -315,6 +369,67 @@ public sealed class EventsSection : StateSection<ChainState>
 
                     index++;
                 }
+            }
+        }
+
+        if (json.TryGetProperty("member_loops", out JsonElement loopsEl) && loopsEl.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement entry in loopsEl.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    context.Error($"$.member_loops[{index}]", "Each member_loops entry must be an object.");
+                    index++;
+                    continue;
+                }
+
+                Definition? loopEvent = entry.TryGetProperty("event", out JsonElement evEl) && evEl.ValueKind == JsonValueKind.String
+                    ? rules.Find(DefinitionTypes.Event, evEl.GetString()!, out _)
+                    : null;
+                Definition? loopBody = entry.TryGetProperty("body", out JsonElement bEl) && bEl.ValueKind == JsonValueKind.String
+                    ? rules.Find(DefinitionTypes.Event, bEl.GetString()!, out _)
+                    : null;
+                Definition? loopNext = entry.TryGetProperty("next", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String
+                    ? rules.Find(DefinitionTypes.Event, nEl.GetString()!, out _)
+                    : null;
+                if (loopEvent is null || loopBody is null)
+                {
+                    context.Dropped($"$.member_loops[{index}]", "Member loop references an event no longer in the module set.");
+                    index++;
+                    continue;
+                }
+
+                List<string> remaining = [];
+                if (entry.TryGetProperty("remaining", out JsonElement remEl) && remEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement idEl in remEl.EnumerateArray())
+                    {
+                        if (idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString()))
+                        {
+                            remaining.Add(idEl.GetString()!);
+                        }
+                    }
+                }
+
+                int? restoreSelected = entry.TryGetProperty("restore_selected", out JsonElement rsEl) && rsEl.ValueKind == JsonValueKind.Number
+                    ? rsEl.GetInt32()
+                    : null;
+                bool shouldRestore = !entry.TryGetProperty("should_restore", out JsonElement srEl) || srEl.ValueKind != JsonValueKind.False;
+                int callFloor = entry.TryGetProperty("call_floor", out JsonElement cfEl) && cfEl.ValueKind == JsonValueKind.Number
+                    ? cfEl.GetInt32()
+                    : 0;
+                chain.MemberLoops.Add(new MemberLoopFrame
+                {
+                    Event = loopEvent,
+                    Body = loopBody,
+                    Next = loopNext,
+                    RemainingIds = remaining,
+                    RestoreSelected = restoreSelected,
+                    ShouldRestoreSelected = shouldRestore,
+                    CallStackFloor = callFloor,
+                });
+                index++;
             }
         }
 

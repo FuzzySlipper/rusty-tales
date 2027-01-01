@@ -395,6 +395,12 @@ public sealed class SceneOperations(CampaignRunner runner)
 
         (Character? AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
+            (bool hasExplicit, Character? explicitChar, int explicitMember) = ResolveExplicitMember(operation);
+            if (hasExplicit && explicitChar is not null)
+            {
+                return (explicitChar, explicitMember, explicitChar.ToLiveCreature(explicitChar.Name));
+            }
+
             bool targetsSelf = target is null
                 || (operation.TryGetProperty("to", out JsonElement toEl) && toEl.GetString() == "self");
             return targetsSelf
@@ -2217,8 +2223,17 @@ public sealed class SceneOperations(CampaignRunner runner)
                 }
                 case "if":
                 {
+                    (bool hasIfMember, Character? ifChar, int ifMember) = ResolveExplicitMember(operation);
+                    Creature ifSelf = hasIfMember && ifChar is not null ? ifChar.ToLiveCreature(ifChar.Name) : self;
+                    Character? ifSelfChar = hasIfMember && ifChar is not null ? ifChar : selfCharacter;
+                    int ifSelfMember = hasIfMember && ifChar is not null ? ifMember : selfMember;
+                    Character? ifTargetChar = hasIfMember && ifChar is not null ? ifChar : character;
+                    int ifTargetMember = hasIfMember && ifChar is not null ? ifMember : member;
+                    Creature ifTargetCreature = hasIfMember && ifChar is not null ? ifSelf : creature;
+                    Scope ifScope = hasIfMember && ifChar is not null ? CurrentScope() with { Self = ifSelf } : CurrentScope();
+
                     bool holds = CampaignRunner.Located(owner, $"{path}.when", () => evaluator.Evaluate(
-                        Rules.Expression(owner, $"{path}.when"), CurrentScope()).Boolean);
+                        Rules.Expression(owner, $"{path}.when"), ifScope).Boolean);
                     string branch = holds ? "then" : "else";
                     if (operation.TryGetProperty(branch, out JsonElement branchOps))
                     {
@@ -2226,13 +2241,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                             owner,
                             $"{path}.{branch}",
                             branchOps,
-                            character,
-                            member,
-                            creature,
-                            selfCharacter,
-                            selfMember,
-                            self,
-                            target,
+                            ifTargetChar,
+                            ifTargetMember,
+                            ifTargetCreature,
+                            ifSelfChar,
+                            ifSelfMember,
+                            ifSelf,
+                            hasIfMember && ifChar is not null ? null : target,
                             evaluator,
                             dice,
                             facts,
@@ -2254,15 +2269,19 @@ public sealed class SceneOperations(CampaignRunner runner)
                 case "check":
                 {
                     Definition checkDef = Rules.Reference(owner, $"{path}.check");
+                    (bool hasChkMember, Character? chkChar, int chkMember) = ResolveExplicitMember(operation);
                     bool bySelf = target is null
                         || (operation.TryGetProperty("by", out JsonElement byEl) && byEl.GetString() == "self");
-                    (Character? rollerCharacter, int rollerMember, Creature roller) = bySelf
-                        ? (selfCharacter, selfMember, self)
-                        : (character, member, target!);
-                    Creature? checkTarget = bySelf ? target : self;
+                    (Character? rollerCharacter, int rollerMember, Creature roller) = hasChkMember && chkChar is not null
+                        ? (chkChar, chkMember, chkChar.ToLiveCreature(chkChar.Name))
+                        : bySelf
+                            ? (selfCharacter, selfMember, self)
+                            : (character, member, target!);
+                    Creature? checkTarget = hasChkMember && chkChar is not null ? null : (bySelf ? target : self);
+                    Scope chkScope = hasChkMember && chkChar is not null ? CurrentScope() with { Self = roller } : CurrentScope();
                     decimal bonus = operation.TryGetProperty("bonus", out _)
                         ? CampaignRunner.Located(owner, $"{path}.bonus", () => evaluator.Evaluate(
-                            Rules.Expression(owner, $"{path}.bonus"), CurrentScope()).Number)
+                            Rules.Expression(owner, $"{path}.bonus"), chkScope).Number)
                         : 0;
                     CheckResult result = CampaignRunner.Located(owner, $"{path}.check", () => evaluator.Check(checkDef, roller, checkTarget, bonus));
                     facts.Add(new SceneCheckFact(rollerMember, rollerCharacter?.Name ?? roller.Label, checkDef.Name, result)
@@ -2282,13 +2301,13 @@ public sealed class SceneOperations(CampaignRunner runner)
                                 owner,
                                 $"{path}.outcomes.{chosenTier}",
                                 tierOps,
-                                character,
-                                member,
-                                creature,
-                                selfCharacter,
-                                selfMember,
-                                self,
-                                target,
+                                hasChkMember && chkChar is not null ? chkChar : character,
+                                hasChkMember && chkChar is not null ? chkMember : member,
+                                hasChkMember && chkChar is not null ? roller : creature,
+                                hasChkMember && chkChar is not null ? chkChar : selfCharacter,
+                                hasChkMember && chkChar is not null ? chkMember : selfMember,
+                                hasChkMember && chkChar is not null ? roller : self,
+                                hasChkMember && chkChar is not null ? null : target,
                                 evaluator,
                                 dice,
                                 facts,
@@ -2612,6 +2631,8 @@ public sealed class SceneOperations(CampaignRunner runner)
             CampaignDays: State.ElapsedDays,
             CampaignDate: runner.CurrentDate,
             CampaignTransport: State.Transport?.QualifiedId ?? "",
+            SelectedMember: State.Party.Count > 0 ? Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count) : 0,
+            SelectedMemberId: State.Party.Count > 0 ? State.Party[Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count) - 1].Id : "",
             PartyMembers: State.Party.Select(character => character.ToCreature()),
             AreaEdge: edgeId => runner.Grid.NamedEdgeState(activeArea, edgeId),
             ActionCharge: tactics?.ActiveActionCharge ?? 0m,

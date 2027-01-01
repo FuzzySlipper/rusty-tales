@@ -1065,7 +1065,49 @@ public sealed class CombatBehaviorController
             (from, to) => CombatGeometry.Distance(_field, from, to),
             creature => CombatGeometry.Nearest(_field, OwnerOf(creature), creature, _actors.Values),
             (from, to) => CombatGeometry.CanSee(_field, from, to),
-            (creature, target) => CombatGeometry.AlliesNear(_field, OwnerOf(creature), target, _actors.Values));
+            (creature, target) => CombatGeometry.AlliesNear(_field, OwnerOf(creature), target, _actors.Values),
+            SideMetric: (creature, metric) => BehaviorSideMetric(creature, metric),
+            LeaderDown: creature => BehaviorLeaderDown(creature));
+    }
+
+    private decimal BehaviorSideMetric(Creature? creature, string metric)
+    {
+        Combatant? self = creature is not null ? OwnerOf(creature) : null;
+        if (self is null)
+        {
+            return 0m;
+        }
+
+        List<Combatant> own = _actors.Values.Where(m => m.Side == self.Side).ToList();
+        List<Combatant> foes = _actors.Values.Where(m => m.Side != self.Side).ToList();
+        int ownInit = own.Count;
+        int ownStand = own.Count(m => !m.Defeated && !m.Escaped);
+        int ownDef = ownInit - ownStand;
+        int foeInit = foes.Count;
+        int foeStand = foes.Count(m => !m.Defeated && !m.Escaped);
+        return metric switch
+        {
+            "side_count" => ownStand,
+            "side_initial" => ownInit,
+            "side_defeated" => ownDef,
+            "side_casualty_fraction" => ownInit > 0 ? decimal.Round((decimal)ownDef / ownInit, 4) : 0m,
+            "foe_count" => foeStand,
+            "foe_initial" => foeInit,
+            "foe_defeated" => foeInit - foeStand,
+            _ => 0m,
+        };
+    }
+
+    private bool BehaviorLeaderDown(Creature? creature)
+    {
+        Combatant? self = creature is not null ? OwnerOf(creature) : null;
+        if (self is null)
+        {
+            return false;
+        }
+
+        Combatant? leader = _actors.Values.FirstOrDefault(m => m.Side == self.Side);
+        return leader is not null && (leader.Defeated || leader.Escaped);
     }
 
     private Combatant? OwnerOf(Creature creature) => _actors.Values.FirstOrDefault(actor => actor.Creature == creature);

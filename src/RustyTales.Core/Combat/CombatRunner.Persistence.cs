@@ -69,6 +69,7 @@ public sealed partial class CombatRunner
         CaptureBehaviorContinuation(state);
         CaptureInterrupts(state);
         CaptureScheduleAndEffects(state);
+        CaptureMoraleAndTiming(state);
 
         return state;
     }
@@ -115,7 +116,8 @@ public sealed partial class CombatRunner
             _fledSide,
             CollectBehaviorTraces ? _behaviorTraces.ToArray() : null,
             _triggerVariableChanges.Count > 0 ? _triggerVariableChanges.ToArray() : null,
-            _triggerEventIds.Count > 0 ? _triggerEventIds.ToArray() : null);
+            _triggerEventIds.Count > 0 ? _triggerEventIds.ToArray() : null,
+            _surrenderedSide);
     }
 
     /// <summary>The initialized sides, including their stable IDs and positions.</summary>
@@ -229,6 +231,7 @@ public sealed partial class CombatRunner
         _timeStop = state.TimeStop;
         _combatLighting = state.Lighting;
         RestoreScheduleAndEffects(state);
+        RestoreMoraleAndTiming(state);
         InitializeOriginalSides();
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);
@@ -311,7 +314,8 @@ public sealed partial class CombatRunner
         return saved.ItemId is string itemId
             && _rules.Find(DefinitionTypes.Item, itemId, out _) is Definition item
             && ItemProperties.HasCombatUse(item)
-                ? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId)
+                ? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId && use.Name == saved.Name)
+                    ?? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId)
                 : null;
     }
 

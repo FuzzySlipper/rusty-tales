@@ -499,7 +499,8 @@ public sealed class ChoiceSection : StateSection<ChainChoice>
 
         string foundKind = found.Json.GetProperty("kind").GetString()!;
         bool matches = foundKind == kind
-            || (kind == "prompt" && foundKind is "input_number" or "input_text");
+            || (kind == "prompt" && foundKind is "input_number" or "input_text")
+            || (kind == "menu" && foundKind == "select_member");
         if (!matches)
         {
             context.Dropped($"$.{kind}", $"{found.QualifiedId} is no longer a {kind} event.");

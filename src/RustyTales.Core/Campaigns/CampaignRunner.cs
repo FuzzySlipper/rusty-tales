@@ -2735,6 +2735,17 @@ public sealed partial class CampaignRunner
     /// <summary>The context registered domains run in for this command.</summary>
     internal CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
 
+    private Creature? SelectedMemberCreature()
+    {
+        if (_state.Party.Count == 0)
+        {
+            return null;
+        }
+
+        int slot = Math.Clamp(_state.SelectedMember ?? 1, 1, _state.Party.Count);
+        return _state.Party[slot - 1].ToCreature();
+    }
+
     /// <summary>
     /// Evaluates a checked boolean expression of <paramref name="owner"/> (a
     /// cell's prop condition, say) against the campaign variables and clocks. It rolls
@@ -2744,7 +2755,7 @@ public sealed partial class CampaignRunner
     {
         Evaluator evaluator = new(_rules, null);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(area: area))).Boolean;
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(SelectedMemberCreature(), area: area))).Boolean;
     }
 
     internal static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);
@@ -2753,7 +2764,7 @@ public sealed partial class CampaignRunner
     {
         Evaluator evaluator = new(_rules, dice);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(area: area)));
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(SelectedMemberCreature(), area: area)));
     }
 
     internal static T Located<T>(Definition owner, string path, Func<T> work)

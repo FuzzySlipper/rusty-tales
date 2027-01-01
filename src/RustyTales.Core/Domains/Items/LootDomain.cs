@@ -43,6 +43,16 @@ public sealed class LootDomain : ITalesDomain
                 new("table", new ReferenceKind("loot-table"), false, "A nested loot-table to roll when this entry is picked (must not form a cycle)."),
                 new("nothing", new BooleanKind(), false, "If true, this weighted slot yields no item drop."),
                 new("unidentified", new BooleanKind(), false, "Optional per-entry override for whether dropped items start unidentified."),
+                new("name", new TextKind(), false, "Optional per-copy custom identified display name override."),
+                new("unknown_name", new TextKind(), false, "Optional per-copy unidentified display name override."),
+                new("cost", new NumberKind(), false, "Optional per-copy unit cost override (>= 0)."),
+                new("item_weight", new NumberKind(), false, "Optional per-copy unit weight override (>= 0)."),
+                new("charges", new IntegerKind(), false, "Optional initial charges stamped on dropped copies."),
+                new("level", new IntegerKind(), false, "Optional initial level stamped on dropped copies."),
+                new("cursed", new BooleanKind(), false, "Optional initial cursed flag stamped on dropped copies."),
+                new("spells", new ListKind(new ReferenceKind("spell")), false, "Optional inscribed/device spell list stamped on dropped copies."),
+                new("state", new MapKind(new TextKind(), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional per-copy item_state overrides evaluated when rolled."),
+                new("props", new JsonObjectKind(), false, "Optional arbitrary per-copy scalar properties stamped on dropped copies."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; entry is eligible only while true."),
             ])), false, "Weighted entries picked deterministically per roll. Each entry specifies exactly one of item, table, or nothing: true."),
         ],
@@ -78,6 +88,16 @@ public sealed class LootDomain : ITalesDomain
         ],
         """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
 
+    /// <summary><c>{ "op": "roll_loot", "table": "world:chest_loot" }</c>.</summary>
+    public static DefinitionType RollLootOp { get; } = new(
+        "roll_loot",
+        "Rolls a loot-table definition deterministically into the party's pack/purses (default) or into a named destination holder (\"object:<id>\", \"character:<id>\", \"floor:<x>,<y>\", etc.).",
+        [
+            new("table", new ReferenceKind("loot-table"), true, "The loot-table definition (module:id) to roll."),
+            new("to", new TextKind(), false, "Optional destination holder (defaults to the party; supports \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\")."),
+        ],
+        """{ "op": "roll_loot", "table": "world:tier1_hoard" }""");
+
     public string Id => "loot";
 
     public string Description => "Loot tables, their checks, and the loot a won fight still owes the party in saves.";
@@ -96,6 +116,24 @@ public sealed class LootDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Treasure, RunTreasure));
         domain.SetCheck("event.treasure", CheckTreasure);
         domain.Fact("treasure", "Currency and items the party found or rolled, shared and stowed.");
+        domain.ScriptOperation(new ScriptOperation(RollLootOp, ApplyRollLoot));
+    }
+
+    private static void ApplyRollLoot(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!json.TryGetProperty("table", out JsonElement tableEl) || tableEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(tableEl.GetString()))
+        {
+            throw new Kernel.Scripts.ScriptValueException("roll_loot requires \"table\" (loot-table ID).");
+        }
+
+        string tableId = tableEl.GetString()!.Trim();
+        Definition table = campaign.Rules.Find(Type, tableId, out string? unknown)
+            ?? throw new Kernel.Scripts.ScriptValueException($"roll_loot names unknown loot-table \"{tableId}\" ({unknown}).");
+        string? to = json.TryGetProperty("to", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(toEl.GetString())
+            ? toEl.GetString()!.Trim()
+            : null;
+        campaign.Runner.Loot.RollLootTo(table, to, campaign.Dice, campaign.FactSink);
     }
 
     private static IDefinition? RunTreasure(DomainContext context, IDefinition evt) =>

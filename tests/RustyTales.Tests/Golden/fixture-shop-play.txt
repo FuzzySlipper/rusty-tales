@@ -6,7 +6,7 @@ seed 1
   A (hit points 6/6, 0 xp) | B (hit points 6/6, 0 xp) | gold 10 (5 + 5)
   Welcome to the store. Balances: 10 gold. Buy: [1] Tool 3.5 gold. Sell: none. Commands: buy <n>, sell <n>, leave.
 > forward
-  Can't: leave the shop first, or trade with buy <n> or sell <n>.
+  Can't: leave the shop first, or trade with buy <n>, sell <n> or appraise [n].
 > buy 1
   The party buys Tool for 3.5 gold.
   Welcome to the store. Balances: 6.5 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, leave.

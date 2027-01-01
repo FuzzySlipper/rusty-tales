@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Random;
@@ -218,13 +219,22 @@ public sealed partial class CombatRunner
         int count = targets.Count;
         int rollsBefore = _dice.Rolls.Count;
         Combatant? first = targets.Count > 0 ? targets[0] : null;
+        ItemProperties.AmmoSpec? ammoSpec = ItemProperties.ResolveAmmoSpec(_rules, use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item, use.Action);
+        int? ammoMaxShots = ammoSpec is not null
+            ? (actor.AmmoRemaining(_rules, use, out _) ?? 0) / Math.Max(1, ammoSpec.PerShot)
+            : null;
         if (use.Action.Json.TryGetProperty("portions", out _))
         {
             repeat = CombatActionRepeat.Portions;
             count = committedPortions ?? PreviewPortionCount(actor, use) ?? 0;
+            if (ammoMaxShots is int cap)
+            {
+                count = Math.Min(count, cap);
+            }
+
             targets = selectedTargets ?? (first is { Defeated: false } ? [first] : []);
         }
-        else if (use.Action.Json.TryGetProperty("swings", out _))
+        else if (use.Action.Json.TryGetProperty("swings", out _) || ammoSpec?.ShotsPath is not null)
         {
             if (first is null)
             {
@@ -248,10 +258,15 @@ public sealed partial class CombatRunner
 
             repeat = CombatActionRepeat.Swings;
             targets = [first];
-            count = (int)Math.Clamp(
-                decimal.Floor(Number(use.Action, "$.swings", new Scope(actor.Creature, first.Creature, use.Parameters, Item: use.ItemCopy))),
-                0,
-                int.MaxValue);
+            Scope swingScope = new(actor.Creature, first.Creature, use.Parameters, Item: use.ItemCopy);
+            decimal rawCount = use.Action.Json.TryGetProperty("swings", out _)
+                ? Number(use.Action, "$.swings", swingScope)
+                : Number(ammoSpec!.ShotsOwner!, ammoSpec.ShotsPath!, swingScope);
+            count = (int)Math.Clamp(decimal.Floor(rawCount), 0, int.MaxValue);
+            if (ammoMaxShots is int cap)
+            {
+                count = Math.Min(count, cap);
+            }
         }
 
         ResolveBlows(
@@ -423,6 +438,16 @@ public sealed partial class CombatRunner
         if (target is null)
         {
             return false;
+        }
+
+        if (ItemProperties.ResolveAmmoSpec(_rules, action.Use.Item ?? action.Use.FromItemDef ?? action.Use.ItemCopy?.Item, action.Use.Action) is ItemProperties.AmmoSpec blowAmmo)
+        {
+            if (!action.Actor.CanUseAmmo(_rules, action.Use))
+            {
+                return false;
+            }
+
+            ConsumeAmmo(action.Actor, action.Use, blowAmmo);
         }
 
         if (Casts(action.Use.Action) && target.Side != action.Actor.Side && LandsOn(action.Actor, target) is Combatant struck && struck != target)
@@ -930,6 +955,11 @@ public sealed partial class CombatRunner
         if (_action is ActionProgress activeAction && activeAction.Actor == damage.Source && dealt > 0m)
         {
             activeAction.TotalDamageDealt += dealt;
+        }
+
+        if (dealt > 0m)
+        {
+            InterruptPendingCastsFor(target);
         }
 
         ReactToHarm(target, damage.Source, dealt);

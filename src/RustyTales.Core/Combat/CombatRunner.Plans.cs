@@ -376,12 +376,12 @@ public sealed partial class CombatRunner
 
     private decimal LandsAt(Combatant actor, PlannedOrder order)
     {
-        if (UseOf(actor, order) is UseOption use && use.Action.Json.TryGetProperty("lands_at", out _))
-        {
-            return Number(use.Action, "$.lands_at", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
-        }
-
-        return _combat.Json.TryGetProperty("lands_at", out _) ? Number(_combat, "$.lands_at", new Scope(actor.Creature, null)) : DefaultLandsAt;
+        UseOption? use = UseOf(actor, order);
+        decimal baseMoment = use is not null && use.Action.Json.TryGetProperty("lands_at", out _)
+            ? Number(use.Action, "$.lands_at", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy))
+            : (_combat.Json.TryGetProperty("lands_at", out _) ? Number(_combat, "$.lands_at", new Scope(actor.Creature, null)) : DefaultLandsAt);
+        decimal extraDelay = use is not null ? ComputeActionDelay(actor, use) : 0m;
+        return baseMoment + extraDelay;
     }
 
     private UseOption? UseOf(Combatant actor, PlannedOrder order) => order.Use is CombatUseState use ? RestoreCommittedUse(actor, use) : null;

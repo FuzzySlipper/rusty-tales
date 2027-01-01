@@ -476,6 +476,7 @@ public enum FightOutcome
     Lost,
     Undecided,
     Fled,
+    Surrendered,
 }
 
 /// <summary>
@@ -497,7 +498,7 @@ public sealed record FightMember(
 /// <param name="Track">The combat's track (usually hit points) that <see cref="FightMember"/> values are on.</param>
 /// <param name="Ending">The finished combat as the live owner last observed it.</param>
 /// <param name="Combat">The fight's setup: event, encounter, combat definition and participants.</param>
-public sealed record FightFact(string Encounter, Definition Track, IReadOnlyList<FightMember> Members, IReadOnlyList<CombatFact> Facts, FightOutcome Outcome, int? FledSide, CombatObservation Ending, PendingCombatState Combat) : PlayFact
+public sealed record FightFact(string Encounter, Definition Track, IReadOnlyList<FightMember> Members, IReadOnlyList<CombatFact> Facts, FightOutcome Outcome, int? FledSide, CombatObservation Ending, PendingCombatState Combat, int? SurrenderedSide = null) : PlayFact
 {
     public override string Kind => "combat";
 
@@ -508,6 +509,9 @@ public sealed record FightFact(string Encounter, Definition Track, IReadOnlyList
         FightOutcome.Fled when FledSide == 0 => $"Combat with {Encounter}: the party flees.",
         FightOutcome.Fled when FledSide == 1 => $"Combat with {Encounter}: the enemies flee.",
         FightOutcome.Fled => $"Combat with {Encounter}: the fight ends by flight.",
+        FightOutcome.Surrendered when SurrenderedSide == 0 => $"Combat with {Encounter}: the party surrenders.",
+        FightOutcome.Surrendered when SurrenderedSide == 1 => $"Combat with {Encounter}: the enemies surrender.",
+        FightOutcome.Surrendered => $"Combat with {Encounter}: the fight ends by surrender.",
         _ => $"Combat with {Encounter}: neither side wins before the round limit.",
     };
 }

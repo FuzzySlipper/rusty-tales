@@ -28,7 +28,8 @@ public sealed class ItemUse(CampaignRunner runner)
         bool allowEquipped = false,
         int? requestedPower = null,
         string context = "field",
-        string? targetToken = null)
+        string? targetToken = null,
+        string? requestedSpell = null)
     {
         if (!runner.Equipment.TryPartyMember(member, "use", out Character character, facts))
         {
@@ -69,7 +70,7 @@ public sealed class ItemUse(CampaignRunner runner)
         {
             item = foundItem;
             inventoryIndex = pack.IndexOf(item);
-            if (inventoryIndex < 0 && (allowEquipped || item.Json.TryGetProperty("device_spell", out _)))
+            if (inventoryIndex < 0 && (allowEquipped || ItemProperties.HasDeviceSpells(item)))
             {
                 equipmentIndex = character.Equipment.IndexOf(item);
             }
@@ -139,9 +140,9 @@ public sealed class ItemUse(CampaignRunner runner)
             return true;
         }
 
-        if (item.Json.TryGetProperty("device_spell", out JsonElement devEl) && devEl.ValueKind == JsonValueKind.Object)
+        if (ItemProperties.HasDeviceSpells(item))
         {
-            return UseDeviceSpell(member, character, pack, inventoryIndex, equipmentIndex, fromEquipment, copy, devEl, targetMember, requestedPower, normalizedContext, targetToken, dice, facts);
+            return UseDeviceSpell(member, character, pack, inventoryIndex, equipmentIndex, fromEquipment, copy, targetMember, requestedPower, normalizedContext, targetToken, requestedSpell, dice, facts);
         }
 
         if (!item.Json.TryGetProperty("use", out JsonElement use))
@@ -313,11 +314,11 @@ public sealed class ItemUse(CampaignRunner runner)
         int equipmentIndex,
         bool fromEquipment,
         ItemCopy copy,
-        JsonElement devEl,
         int? targetMember,
         int? requestedPower,
         string context,
         string? targetToken,
+        string? requestedSpell,
         DiceRoller dice,
         List<PlayFact> facts)
     {
@@ -328,15 +329,42 @@ public sealed class ItemUse(CampaignRunner runner)
             return false;
         }
 
-        Definition? devSpell = ItemProperties.DeviceSpell(Rules, item);
-        if (devSpell is null)
+        IReadOnlyList<Definition> availableSpells = copy.ResolvedDeviceSpells(Rules);
+        if (availableSpells.Count == 0)
         {
-            facts.Add(new RefusedFact($"{copy.DisplayName} references no valid device spell."));
+            facts.Add(new RefusedFact($"{copy.DisplayName} has no spells remaining."));
             return false;
         }
 
+        Definition? devSpell;
+        if (!string.IsNullOrWhiteSpace(requestedSpell))
+        {
+            string wanted = requestedSpell.Trim();
+            devSpell = availableSpells.FirstOrDefault(s =>
+                string.Equals(s.QualifiedId, wanted, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s.Id, wanted, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s.Name, wanted, StringComparison.OrdinalIgnoreCase));
+            if (devSpell is null)
+            {
+                string choices = string.Join(", ", availableSpells.Distinct().Select(s => $"{s.Id} ({s.Name})"));
+                facts.Add(new RefusedFact($"{copy.DisplayName} does not contain spell '{wanted}'. Available: {choices}."));
+                return false;
+            }
+        }
+        else if (availableSpells.Distinct().Count() == 1)
+        {
+            devSpell = availableSpells[0];
+        }
+        else
+        {
+            string choices = string.Join(", ", availableSpells.Distinct().Select(s => $"{s.Id} ({s.Name})"));
+            facts.Add(new RefusedFact($"{copy.DisplayName} contains multiple spells; choose one with --spell <id>. Available: {choices}."));
+            return false;
+        }
+
+        bool consumesSpell = ItemProperties.ConsumesDeviceSpell(item);
         int chargesPerCast = ItemProperties.DeviceSpellChargesPerCast(item);
-        if (copy.Charges is int curCharges && curCharges < chargesPerCast)
+        if (!consumesSpell && copy.Charges is int curCharges && curCharges < chargesPerCast)
         {
             facts.Add(new RefusedFact($"{copy.DisplayName} has insufficient charges ({curCharges} left, needs {chargesPerCast})."));
             return false;
@@ -366,13 +394,34 @@ public sealed class ItemUse(CampaignRunner runner)
             ignoreCosts,
             onAdmitted: () =>
             {
-                bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
-                (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(Rules, copy, dice, chargesPerCast);
-                ApplyConsumedCopy(character, pack, inventoryIndex, equipmentIndex, fromEquipment, remaining, decayedTo);
-                facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
-                if (decayedTo is not null || (trackedUses && remaining is null))
+                if (consumesSpell)
                 {
-                    facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
+                    ItemCopy erased = copy.WithErasedSpell(Rules, devSpell);
+                    ItemCopy? remaining = erased.ResolvedDeviceSpells(Rules).Count > 0 ? erased : null;
+                    Definition? decayedTo = null;
+                    if (remaining is null && ItemProperties.DecayTo(Rules, item) is Definition replacement)
+                    {
+                        remaining = ItemCopy.Default(replacement);
+                        decayedTo = replacement;
+                    }
+
+                    ApplyConsumedCopy(character, pack, inventoryIndex, equipmentIndex, fromEquipment, remaining, decayedTo);
+                    facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
+                    if (decayedTo is not null || remaining is null)
+                    {
+                        facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
+                    }
+
+                    return;
+                }
+
+                bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
+                (ItemCopy? remainingCopy, Definition? decayedCopy) = ItemProperties.ConsumeOneUse(Rules, copy, dice, chargesPerCast);
+                ApplyConsumedCopy(character, pack, inventoryIndex, equipmentIndex, fromEquipment, remainingCopy, decayedCopy);
+                facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
+                if (decayedCopy is not null || (trackedUses && remainingCopy is null))
+                {
+                    facts.Add(new ItemDecayFact(character.Name, item, decayedCopy));
                 }
             },
             powerBoundsOverride: devBounds);

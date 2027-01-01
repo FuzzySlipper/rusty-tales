@@ -29,8 +29,8 @@ public sealed class EventChain(CampaignRunner runner)
 
     private RuleSet Rules => runner.Rules;
 
-    /// <summary>Whether there are queued events or saved subroutine return frames waiting to resume.</summary>
-    internal bool HasContinuations => State.PendingEvents.Count > 0 || State.CallStack.Count > 0;
+    /// <summary>Whether there are queued events, active member-loop frames, or saved subroutine return frames waiting to resume.</summary>
+    internal bool HasContinuations => State.PendingEvents.Count > 0 || State.CallStack.Count > 0 || State.MemberLoops.Count > 0;
 
     /// <summary>Bottom call-stack index that the active <see cref="Run"/> may unwind to.</summary>
     internal int UnwindFloor => _unwindFloor;
@@ -53,7 +53,14 @@ public sealed class EventChain(CampaignRunner runner)
 
                 runner.Separately(() => Run(queued.Event, dice, facts, drainQueueBeforeUnwind: !queued.IsCall));
             }
-            else
+            else if (State.MemberLoops.Count > 0 && State.CallStack.Count <= State.MemberLoops[^1].CallStackFloor)
+            {
+                if (runner.AdvanceMemberLoop() is Definition loopNext)
+                {
+                    runner.Separately(() => Run(loopNext, dice, facts));
+                }
+            }
+            else if (State.CallStack.Count > 0)
             {
                 int top = State.CallStack.Count - 1;
                 Definition next = State.CallStack[top];
@@ -101,11 +108,28 @@ public sealed class EventChain(CampaignRunner runner)
                 }
 
                 current = Step(current, dice, facts);
-                if (current is null && !State.Ended && !runner.NeedsPlayer() && (!drainQueueBeforeUnwind || State.PendingEvents.Count == 0) && State.CallStack.Count > _unwindFloor)
+                while (current is null && !State.Ended && !runner.NeedsPlayer())
                 {
-                    int top = State.CallStack.Count - 1;
-                    current = State.CallStack[top];
-                    State.CallStack.RemoveAt(top);
+                    if (drainQueueBeforeUnwind && State.PendingEvents.Count > 0)
+                    {
+                        break;
+                    }
+
+                    if (State.MemberLoops.Count > 0 && State.CallStack.Count <= State.MemberLoops[^1].CallStackFloor)
+                    {
+                        current = runner.AdvanceMemberLoop();
+                        continue;
+                    }
+
+                    if (State.CallStack.Count > _unwindFloor)
+                    {
+                        int top = State.CallStack.Count - 1;
+                        current = State.CallStack[top];
+                        State.CallStack.RemoveAt(top);
+                        continue;
+                    }
+
+                    break;
                 }
             }
         }

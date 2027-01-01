@@ -52,6 +52,7 @@ public sealed class EquipmentDomain : ITalesDomain
             new("target", new TextKind(), false, "Optional target member token or target argument."),
             new("power", new NumberKind(), false, "Optional positive cast power level (for device_spell or item.use hooks)."),
             new("context", new TextKind(), false, "Optional context name (default \"field\"; e.g. \"field\", \"menu\", \"character\", \"combat\", or custom)."),
+            new("spell", new TextKind(), false, "Optional spell ID/name to select when using a multi-spell scroll or device."),
             new("allow_equipped", new BooleanKind(), false, "When true, allows targeting an equipped item by ID."),
         ],
         """{ "op": "use_item", "member": "ada.1", "item": "rules:wand_fire", "target": "borin.2", "power": 3, "context": "field" }""");
@@ -264,8 +265,11 @@ public sealed class EquipmentDomain : ITalesDomain
         string useContext = json.TryGetProperty("context", out JsonElement ctxEl) && ctxEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ctxEl.GetString())
             ? ctxEl.GetString()!.Trim()
             : "field";
+        string? requestedSpell = json.TryGetProperty("spell", out JsonElement spellEl) && spellEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(spellEl.GetString())
+            ? spellEl.GetString()!.Trim()
+            : null;
         bool allowEquipped = json.TryGetProperty("allow_equipped", out JsonElement aeEl) && aeEl.ValueKind == JsonValueKind.True;
-        campaign.Runner.ItemUse.Use(member, item, targetMember, campaign.Dice, campaign.FactSink, allowEquipped, power, useContext, rawTarget);
+        campaign.Runner.ItemUse.Use(member, item, targetMember, campaign.Dice, campaign.FactSink, allowEquipped, power, useContext, rawTarget, requestedSpell);
     }
 
     private static void ApplySplitItemOp(DomainContext context, JsonElement json)
@@ -853,7 +857,7 @@ public sealed class EquipmentDomain : ITalesDomain
         }
     }
 
-    private sealed class UseCommand : Command<(int Member, string Item, int? Target, string? TargetToken, int? Power, string Context)>
+    private sealed class UseCommand : Command<(int Member, string Item, int? Target, string? TargetToken, int? Power, string Context, string? Spell)>
     {
         private static readonly string[] Aims = ["on", "with", "at"];
 
@@ -861,11 +865,11 @@ public sealed class EquipmentDomain : ITalesDomain
 
         public override bool Extensible => true;
 
-        public override IReadOnlyList<string> Syntax => ["use <member> <item> [--power <n>] [--context <ctx>]", "use <member> <item> <member> [--power <n>] [--context <ctx>]"];
+        public override IReadOnlyList<string> Syntax => ["use <member> <item> [--spell <id>] [--power <n>] [--context <ctx>]", "use <member> <item> <member> [--spell <id>] [--power <n>] [--context <ctx>]"];
 
         public override string Description => "The member uses a carried or device item, on themselves or on another member. use <item> on <target> uses it on something in the world instead.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context, string? Spell) payload)
         {
             payload = default;
             IReadOnlyList<Characters.Character> party = CampaignContext.Of(context).Campaign.Party;
@@ -881,6 +885,7 @@ public sealed class EquipmentDomain : ITalesDomain
             string? targetToken = null;
             int? power = null;
             string ctx = "field";
+            string? spell = null;
             for (int i = 3; i < words.Count; i++)
             {
                 if (words[i].Equals("--power", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count && int.TryParse(words[i + 1], out int parsedPower))
@@ -891,6 +896,10 @@ public sealed class EquipmentDomain : ITalesDomain
                 else if (words[i].Equals("--context", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count)
                 {
                     ctx = words[++i];
+                }
+                else if (words[i].Equals("--spell", StringComparison.OrdinalIgnoreCase) && i + 1 < words.Count)
+                {
+                    spell = words[++i];
                 }
                 else if (target is null && targetToken is null)
                 {
@@ -910,14 +919,14 @@ public sealed class EquipmentDomain : ITalesDomain
                 }
             }
 
-            payload = (member, item, target, targetToken, power, ctx);
+            payload = (member, item, target, targetToken, power, ctx, spell);
             return true;
         }
 
-        public override void Run(DomainContext context, (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context) payload)
+        public override void Run(DomainContext context, (int Member, string Item, int? Target, string? TargetToken, int? Power, string Context, string? Spell) payload)
         {
             CampaignContext campaign = CampaignContext.Of(context);
-            campaign.Runner.ItemUse.Use(payload.Member, payload.Item, payload.Target, context.Dice, campaign.FactSink, requestedPower: payload.Power, context: payload.Context, targetToken: payload.TargetToken);
+            campaign.Runner.ItemUse.Use(payload.Member, payload.Item, payload.Target, context.Dice, campaign.FactSink, requestedPower: payload.Power, context: payload.Context, targetToken: payload.TargetToken, requestedSpell: payload.Spell);
         }
     }
 }

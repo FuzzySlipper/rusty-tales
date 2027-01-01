@@ -1083,9 +1083,10 @@ public static class RpgHooks
             new("encounter", ExprType.Text, "The encounter definition (module:id).", "encounter"),
             new("encounter_name", ExprType.Text, "Display name of the encounter."),
             new("tag", ExprType.Text, "Optional caller-supplied tag from start_combat, wandering.select_encounter, or the combat event, or null.", Nullable: true),
-            new("outcome", ExprType.Text, "Outcome: \"win\", \"lose\", \"flee\", or \"draw\"."),
+            new("outcome", ExprType.Text, "Outcome: \"win\", \"lose\", \"flee\", \"surrender\", or \"draw\"."),
             new("rounds", ExprType.Number, "Number of combat rounds elapsed."),
             new("fled_side", ExprType.Number, "Side index that fled (0 = party, 1 = enemies), or null when neither side fled.", Nullable: true),
+            new("surrendered_side", ExprType.Number, "Side index that surrendered (0 = party, 1 = enemies), or null when neither side surrendered.", Nullable: true),
             new("enemies", ExprType.Text, "Character definition IDs (module:id) present on the enemy side.", "character", List: true),
             new("defeated_enemies", ExprType.Text, "Character definition IDs (module:id) of the enemies defeated during combat.", "character", List: true),
             new("enemy_ids", ExprType.Text, "Stable campaign character IDs present on the enemy side.", List: true),
@@ -1100,6 +1101,7 @@ public static class RpgHooks
             ("outcome", ScriptArg.Of(raised.Outcome)),
             ("rounds", ScriptArg.Of(raised.Rounds)),
             ("fled_side", raised.FledSide is int fledSide ? ScriptArg.Of(fledSide) : ScriptArg.Null),
+            ("surrendered_side", raised.SurrenderedSide is int surSide ? ScriptArg.Of(surSide) : ScriptArg.Null),
             ("enemies", ScriptArg.List(raised.Templates)),
             ("defeated_enemies", ScriptArg.List(raised.Defeated)),
             ("enemy_ids", ScriptArg.List(raised.EnemyIds ?? [])),
@@ -1566,6 +1568,75 @@ public static class RpgHooks
         CombatLegalActionsAnswerSchema,
         answer => new CombatLegalActionsAnswer(answer),
         readOnly: true,
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    private static ScriptSchemaType CombatChooseActionAnswerSchema { get; } = new ScriptRecordType(
+    [
+        new("action", NullableString),
+        new("targets", new ScriptListType(ScriptPrimitiveType.String, Nullable: true)),
+        new("cell", new ScriptListType(ScriptPrimitiveType.Number, Nullable: true)),
+        new("power", NullableNumber),
+        new("path", new ScriptListType(new ScriptListType(ScriptPrimitiveType.Number), Nullable: true)),
+        new("flee", NullableBoolean),
+        new("surrender", NullableBoolean),
+        new("end_turn", NullableBoolean),
+    ]);
+
+    private static ScriptSchemaType CombatAiCombatantsSchema { get; } = new ScriptListType(new ScriptRecordType(
+    [
+        new("id", ScriptPrimitiveType.String),
+        new("name", ScriptPrimitiveType.String),
+        new("side", ScriptPrimitiveType.Number),
+        new("template", ScriptPrimitiveType.String),
+        new("x", ScriptPrimitiveType.Number),
+        new("y", ScriptPrimitiveType.Number),
+        new("hp", ScriptPrimitiveType.Number),
+        new("max_hp", ScriptPrimitiveType.Number),
+        new("defeated", ScriptPrimitiveType.Boolean),
+        new("escaped", ScriptPrimitiveType.Boolean),
+    ]));
+
+    /// <summary>Asked before default AI chooses an action for an autonomous combatant.</summary>
+    public static HookPoint<CombatChooseActionQuery, CombatChooseActionAnswer> CombatChooseAction { get; } = new(
+        "combat.choose_action",
+        "Asked when an autonomous combatant is about to act (before combat-behavior and default Choose). Return null/undefined to run default AI, or an object { action?, targets?, cell?, power?, path?, flee?, surrender?, end_turn? } to execute that decision through the standard combat resolver.",
+        [
+            HookField<CombatChooseActionQuery>.Number("round", "The 1-based combat round number.", q => q.Round),
+            HookField<CombatChooseActionQuery>.Text("combat", "Combat definition qualified ID (module:id).", q => q.Combat, "combat"),
+            HookField<CombatChooseActionQuery>.Character("actor", "The acting autonomous combatant.", q => q.ActorId),
+            HookField<CombatChooseActionQuery>.Text("actor_name", "Combatant display name.", q => q.ActorName),
+            HookField<CombatChooseActionQuery>.Number("side", "Combatant side index (0 = party, 1 = enemies).", q => q.Side),
+            HookField<CombatChooseActionQuery>.Text("template", "Character definition qualified ID (empty if none).", q => q.Template),
+            HookField<CombatChooseActionQuery>.Number("side_standing", "Standing combatants on actor's side.", q => q.SideStanding),
+            HookField<CombatChooseActionQuery>.Number("side_initial", "Initial combatants on actor's side.", q => q.SideInitial),
+            HookField<CombatChooseActionQuery>.Number("foe_standing", "Standing combatants on opposing side(s).", q => q.FoeStanding),
+            HookField<CombatChooseActionQuery>.Schema("actions", CombatCandidatesSchema, "Legal action choices available to this combatant.", q => q.Actions),
+            HookField<CombatChooseActionQuery>.Schema("combatants", CombatAiCombatantsSchema, "All combatants currently in the fight.", q => q.Combatants),
+        ],
+        CombatChooseActionAnswerSchema,
+        answer => new CombatChooseActionAnswer(answer),
+        answerMayBeNull: true,
+        nullPasses: true);
+
+    /// <summary>Asked when a side or creature morale check evaluates during combat.</summary>
+    public static HookPoint<CombatMoraleQuery, CombatMoraleAnswer> CombatMorale { get; } = new(
+        "combat.morale",
+        "Asked when a combat side's morale is checked at round start or when a morale rule triggers. Return null/undefined to run the default morale rule, or \"hold\", \"flee\", \"rout\", or \"surrender\" to override the outcome.",
+        [
+            HookField<CombatMoraleQuery>.Number("round", "The 1-based combat round number.", q => q.Round),
+            HookField<CombatMoraleQuery>.Text("combat", "Combat definition qualified ID (module:id).", q => q.Combat, "combat"),
+            HookField<CombatMoraleQuery>.Number("side", "Side index being checked (0 = party, 1 = enemies).", q => q.Side),
+            HookField<CombatMoraleQuery>.Text("actor", "Specific combatant ID for creature-scoped morale checks, or empty for side-scoped checks.", q => q.ActorId),
+            HookField<CombatMoraleQuery>.Number("standing", "Standing combatants on this side.", q => q.Standing),
+            HookField<CombatMoraleQuery>.Number("initial", "Initial combatants on this side.", q => q.Initial),
+            HookField<CombatMoraleQuery>.Number("defeated", "Defeated or escaped combatants on this side.", q => q.Defeated),
+            HookField<CombatMoraleQuery>.Number("casualty_fraction", "Fraction of this side defeated/escaped (0..1).", q => q.CasualtyFraction),
+            HookField<CombatMoraleQuery>.Boolean("leader_down", "True when the first member of this side is defeated or escaped.", q => q.LeaderDown),
+            HookField<CombatMoraleQuery>.Text("default_outcome", "Outcome the ruleset morale check would apply if not overridden (\"hold\", \"flee\", \"rout\", or \"surrender\").", q => q.DefaultOutcome),
+        ],
+        ExprType.Text,
+        answer => new CombatMoraleAnswer(answer?.Text),
         answerMayBeNull: true,
         nullPasses: true);
 
@@ -2104,7 +2175,8 @@ public sealed record CombatEndedRaised(
     string? Tag = null,
     IReadOnlyList<string>? EnemyIds = null,
     IReadOnlyList<string>? DefeatedEnemyIds = null,
-    int? FledSide = null);
+    int? FledSide = null,
+    int? SurrenderedSide = null);
 
 /// <summary>Asked when a party member casts a field spell.</summary>
 public sealed record SpellFieldCastQuery(
@@ -2547,3 +2619,36 @@ public sealed record CombatActionResolvedRaised(
     IReadOnlyList<string> DefeatedTargets,
     string Order,
     string Stance);
+
+/// <summary>Asked before default AI chooses an action for an autonomous combatant.</summary>
+public sealed record CombatChooseActionQuery(
+    int Round,
+    string Combat,
+    string ActorId,
+    string ActorName,
+    int Side,
+    string Template,
+    int SideStanding,
+    int SideInitial,
+    int FoeStanding,
+    JsonElement Actions,
+    JsonElement Combatants);
+
+/// <summary>Structured action/flee/surrender/end_turn proposal returned by <see cref="RpgHooks.CombatChooseAction"/>.</summary>
+public sealed record CombatChooseActionAnswer(JsonElement? Decision);
+
+/// <summary>Asked when a side or creature morale check evaluates during combat.</summary>
+public sealed record CombatMoraleQuery(
+    int Round,
+    string Combat,
+    int Side,
+    string ActorId,
+    int Standing,
+    int Initial,
+    int Defeated,
+    decimal CasualtyFraction,
+    bool LeaderDown,
+    string DefaultOutcome);
+
+/// <summary>Optional morale override ("hold", "flee", "rout", or "surrender") returned by <see cref="RpgHooks.CombatMorale"/>.</summary>
+public sealed record CombatMoraleAnswer(string? Outcome);

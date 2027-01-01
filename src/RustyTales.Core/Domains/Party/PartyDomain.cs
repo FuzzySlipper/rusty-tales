@@ -188,7 +188,7 @@ public sealed class PartyDomain : ITalesDomain
         "Applies a ruleset milestone to one party member, every member, or anyone else. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
         [
             new("text", new TextKind(), true, "What the party sees first."),
-            new("member", new IntegerKind(), false, "Party member number; omit to apply the milestone to every member."),
+            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "1-based party member number or \"selected\"; omit to apply the milestone to every member."),
             new("to", new ListKind(new TextKind()), false, "Whom it is for: the IDs of characters, and of parties for everyone in them, the player's or not. Without it, member or the player's party."),
             new("raises", new MapKind(new StatKind(false), new IntegerKind()), false, "Skills to raise; the configured milestone amount is used."),
             new("swaps", new ListKind(new ObjectKind([
@@ -209,7 +209,7 @@ public sealed class PartyDomain : ITalesDomain
         "Runs the ruleset's marked-skill improvement checks for one party member, every member, or anyone else.",
         [
             new("text", new TextKind(), true, "What the party sees first."),
-            new("member", new IntegerKind(), false, "Party member number; omit to improve every member."),
+            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "1-based party member number or \"selected\"; omit to improve every member."),
             new("to", new ListKind(new TextKind()), false, "Whom it is for: the IDs of characters, and of parties for everyone in them, the player's or not. Without it, member or the player's party."),
             EventTypes.Next,
             EventTypes.Picture,
@@ -224,7 +224,7 @@ public sealed class PartyDomain : ITalesDomain
         "Changes one party member's (or every member's) class outside a training event, resetting level/XP and firing advancement.class_change_check and advancement.class_changed.",
         [
             new("class", new ReferenceKind("class"), true, "Target class definition."),
-            new("member", new IntegerKind(), false, "Party member number; omit to change every member's class."),
+            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "1-based party member number or \"selected\"; omit to change every member's class."),
             new("text", new TextKind(), false, "Optional narration emitted first."),
             new("keep_hp", new BooleanKind(), false, "Whether to retain the current level-track maximum (defaults to advancement.reclass.keep_hp or true)."),
             new("keep_spells", new BooleanKind(), false, "Whether to retain known spells (defaults to advancement.reclass.keep_spells or true)."),

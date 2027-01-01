@@ -572,8 +572,14 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             ? Rules.Reference(evt, "$.combat")
             : Rules.OfType(DefinitionTypes.Combat).Single();
         Definition? encounter = Rules.TryReference(evt, "$.encounter");
+        bool isMirror = evt.Json.TryGetProperty("mirror", out JsonElement mirEl) && mirEl.ValueKind == JsonValueKind.True;
         if (!evt.Json.TryGetProperty("against", out JsonElement against))
         {
+            if (encounter is null && isMirror)
+            {
+                return StartFightWith(evt, null, [], combat, dice, facts);
+            }
+
             return StartFight(evt, encounter!, combat, dice, facts);
         }
 
@@ -623,12 +629,80 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     {
         if (encounter is null)
         {
-            string name = opponents[0].Party is CharacterParty party && opponents.All(who => who.Party == party) ? party.Name : opponents[0].Name;
+            string name = opponents.Count > 0
+                ? (opponents[0].Party is CharacterParty party && opponents.All(who => who.Party == party) ? party.Name : opponents[0].Name)
+                : "Mirror Duel";
             string json = new JsonObject { ["type"] = "encounter", ["id"] = "against", ["name"] = name, ["members"] = new JsonArray() }.ToJsonString();
             encounter = Rules.CompileInlineDefinition("encounter", json, out string? problem) ?? throw new InvalidOperationException(problem);
         }
 
         return StartFight(evt, encounter, combat, dice, facts, opponents, options);
+    }
+
+    private List<Character> ResolveSideZeroParty(Definition? evt, DynamicCombatOptions? options, out bool subset)
+    {
+        subset = false;
+        List<Character> chosen = [];
+        void AddToken(string token)
+        {
+            if (string.Equals(token, "selected", StringComparison.OrdinalIgnoreCase))
+            {
+                if (State.Party.Count > 0)
+                {
+                    int idx = Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count);
+                    Character picked = State.Party[idx - 1];
+                    if (!chosen.Contains(picked)) chosen.Add(picked);
+                }
+
+                return;
+            }
+
+            if (int.TryParse(token, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int slot)
+                && slot >= 1 && slot <= State.Party.Count)
+            {
+                Character picked = State.Party[slot - 1];
+                if (!chosen.Contains(picked)) chosen.Add(picked);
+                return;
+            }
+
+            if (State.Party.FirstOrDefault(m => string.Equals(m.Id, token, StringComparison.Ordinal)) is Character byId
+                && !chosen.Contains(byId))
+            {
+                chosen.Add(byId);
+            }
+        }
+
+        if (evt is not null)
+        {
+            if (evt.Json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind != JsonValueKind.Null)
+            {
+                subset = true;
+                AddToken(memEl.ValueKind == JsonValueKind.Number
+                    ? memEl.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : memEl.GetString() ?? "");
+            }
+            else if (evt.Json.TryGetProperty("party_members", out JsonElement pmEl) && pmEl.ValueKind == JsonValueKind.Array && pmEl.GetArrayLength() > 0)
+            {
+                subset = true;
+                foreach (JsonElement slotEl in pmEl.EnumerateArray())
+                {
+                    AddToken(slotEl.ValueKind == JsonValueKind.Number
+                        ? slotEl.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : slotEl.GetString() ?? "");
+                }
+            }
+        }
+
+        if (!subset && options?.PartyMemberIds is { Count: > 0 } optMembers)
+        {
+            subset = true;
+            foreach (string token in optMembers)
+            {
+                AddToken(token);
+            }
+        }
+
+        return subset && chosen.Count > 0 ? chosen : [.. State.Party];
     }
 
     internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? opponents = null, DynamicCombatOptions? options = null)
@@ -643,8 +717,17 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             return null;
         }
 
+        List<Character> partyRoster = ResolveSideZeroParty(evt, options, out bool subsetParty);
+        bool includeCompanions = evt?.Json.TryGetProperty("include_companions", out JsonElement icEvt) == true && icEvt.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? icEvt.GetBoolean()
+            : options?.IncludeCompanions ?? !subsetParty;
+        bool mirrorOpponents = (evt?.Json.TryGetProperty("mirror", out JsonElement mirEvt) == true && mirEvt.ValueKind == JsonValueKind.True)
+            || options?.Mirror == true;
+
         // Whoever came for one of them stands by them.
-        List<Character> beside = runner.Temporaries.Companions([.. State.Party]).Where(character => opponents?.Contains(character) != true).ToList();
+        List<Character> beside = includeCompanions
+            ? runner.Temporaries.Companions([.. partyRoster]).Where(character => opponents?.Contains(character) != true).ToList()
+            : [];
         if (opponents is not null)
         {
             opponents = [.. opponents, .. runner.Temporaries.Companions(opponents).Except(beside)];
@@ -655,14 +738,14 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
         DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
-        foreach (Conditions.ActiveCondition held in State.Party.Concat(beside).Concat(opponents ?? []).SelectMany(character => character.ActiveConditions.Entries))
+        foreach (Conditions.ActiveCondition held in partyRoster.Concat(beside).Concat(opponents ?? []).SelectMany(character => character.ActiveConditions.Entries))
         {
             // The fight's turns run it from here.
             held.NextTurnMs = null;
         }
 
         Pack? sharedPack = runner.Packs.Shared ? State.Inventory : null;
-        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedPack)).ToList();
+        List<Combatant> party = partyRoster.Select(character => Combatant.FromCharacter(Rules, character, sharedPack)).ToList();
         if (CombatRunner.BoardWidth(combat) is not null)
         {
             // A fight on boards stands the party on its formation's board, where it has one: each
@@ -670,7 +753,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             // a formation the party is laid out from its order, as every other side is.
             for (int index = 0; index < party.Count; index++)
             {
-                if (PartyFormation.PositionOf(runner, State.Party[index]) is FormationPosition position && runner.FormationRow(State.Party[index]) is int row)
+                if (PartyFormation.PositionOf(runner, partyRoster[index]) is FormationPosition position && runner.FormationRow(partyRoster[index]) is int row)
                 {
                     party[index].Board = (position.X, position.Y);
                     party[index].ExplicitRow = row + 1;
@@ -718,7 +801,39 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combatDice = combatDice;
         try
         {
-            List<Combatant> made = Encounters.Spawn(Rules, encounter, combatDice, (definition, name, level) => Make(definition, name, level, created));
+            List<Combatant> made = Encounters.Spawn(Rules, encounter, combatDice, (definition, name, level) => Make(definition, name, level, created), runner.Operations.Scope());
+            if (mirrorOpponents)
+            {
+                foreach (Character src in partyRoster)
+                {
+                    Character clone = src.Copy();
+                    clone.Name = $"{src.Name} (Mirror)";
+                    clone.Durable.Dead = false;
+                    foreach (TrackValue track in clone.Tracks.Values)
+                    {
+                        if (track.Max is decimal max)
+                        {
+                            track.Current = max;
+                        }
+                    }
+
+                    clone.CombatControlPreference = CombatControlMode.Automatic;
+                    if (clone.Template is not null)
+                    {
+                        State.Characters.AllCharacters.AddNumbered(clone);
+                    }
+                    else
+                    {
+                        State.Characters.AllCharacters.Add(clone);
+                    }
+
+                    created.Add(clone.Id);
+                    Combatant mirrorFighter = Combatant.FromCharacter(Rules, clone);
+                    mirrorFighter.Controller = CombatControlMode.Automatic;
+                    made.Add(mirrorFighter);
+                }
+            }
+
             sides = Encounters.Distinct([new CombatSide("Party", party), new CombatSide(encounter.Name, [.. standing, .. made])]);
             foreach (Combatant enemy in made)
             {
@@ -880,21 +995,30 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         EndFightConditions(result.Sides.SelectMany(side => side.Members).Select(member => member.Character), facts);
 
         // When everyone has fallen nobody has won, and the party has lost.
-        bool allFell = result.Winner is null && result.FledSide is null && result.Sides[0].Members.All(member => member.Defeated);
-        bool drawFlees = result.Winner is null && !allFell && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
-        FightOutcome outcome = result.FledSide is not null || drawFlees
-            ? FightOutcome.Fled
-            : result.Winner switch
-            {
-                0 => FightOutcome.Won,
-                null when !allFell => FightOutcome.Undecided,
-                _ => FightOutcome.Lost,
-            };
+        bool allFell = result.Winner is null && result.FledSide is null && result.SurrenderedSide is null && result.Sides[0].Members.All(member => member.Defeated);
+        bool enemyFleeWins = result.FledSide == 1
+            && pending.Combat.Json.TryGetProperty("enemy_flee_wins", out JsonElement efw)
+            && efw.ValueKind == JsonValueKind.True;
+        bool drawFlees = result.Winner is null && !allFell && result.SurrenderedSide is null
+            && ((pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean())
+                || pending.Options?.FleeOnDraw == true);
+        FightOutcome outcome = result.SurrenderedSide is not null
+            ? FightOutcome.Surrendered
+            : enemyFleeWins
+                ? FightOutcome.Won
+                : result.FledSide is not null || drawFlees
+                    ? FightOutcome.Fled
+                    : result.Winner switch
+                    {
+                        0 => FightOutcome.Won,
+                        null when !allFell => FightOutcome.Undecided,
+                        _ => FightOutcome.Lost,
+                    };
         List<FightMember> members = pending.Members
             .Select((member, index) => ToFightMember(member, index < pending.Participants.Count ? pending.Participants[index].Id : null))
             .ToList();
         pending.Ended = result.Sides.SelectMany(side => side.Members).Select(member => member.Character.Copy()).ToList();
-        facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
+        facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending, result.SurrenderedSide));
 
         if (result.TriggerVariableChanges is { Count: > 0 } triggerVars)
         {
@@ -920,7 +1044,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         decimal earned = felled.Sum(CharacterDefinitions.ExperienceFor);
         if (earned > 0)
         {
-            runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat");
+            List<Character> sideZeroRecipients = result.Sides[0].Members.Select(member => member.Character).ToList();
+            runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat", to: sideZeroRecipients);
         }
 
         // Those who were there before the fight earn as the party does, for whoever they felled.
@@ -933,12 +1058,19 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             runner.Advancement.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", worth, false, theirs.Select(member => !member.Defeated).ToList(), dice, facts, distributionSource: "combat", to: theirs.Select(member => member.Character).ToList());
         }
 
-        if (outcome == FightOutcome.Won)
+        if (outcome == FightOutcome.Won || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 1))
         {
             List<Definition> lootTables = [];
             if (pending.Encounter.Json.TryGetProperty("loot_table", out _))
             {
                 lootTables.Add(Rules.Reference(pending.Encounter, "$.loot_table"));
+            }
+
+            if (pending.Options?.LootTable is string optLtId
+                && Rules.Find(LootDomain.Type, optLtId, out _) is Definition optLtDef
+                && !lootTables.Contains(optLtDef))
+            {
+                lootTables.Add(optLtDef);
             }
 
             lootTables.AddRange(CharacterDefinitions.LootTables(Rules, enemies.Where(enemy => enemy.Felled && !lying.Contains(enemy.Who)).Select(enemy => enemy.Template)));
@@ -983,6 +1115,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                     FightOutcome.Won => runner.Chain.Next(combatEvt, "$.on_win"),
                     FightOutcome.Undecided => runner.Chain.Next(combatEvt, "$.on_draw"),
                     FightOutcome.Fled => runner.Chain.Next(combatEvt, "$.on_flee"),
+                    FightOutcome.Surrendered => combatEvt.Json.TryGetProperty("on_surrender", out _)
+                        ? runner.Chain.Next(combatEvt, "$.on_surrender")
+                        : (result.SurrenderedSide == 1 ? runner.Chain.Next(combatEvt, "$.on_win") : null),
                     _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Chain.Next(combatEvt, "$.on_lose") : null,
                 };
             }
@@ -994,6 +1129,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 FightOutcome.Won => dynamicOptions.OnWin,
                 FightOutcome.Undecided => dynamicOptions.OnDraw,
                 FightOutcome.Fled => dynamicOptions.OnFlee,
+                FightOutcome.Surrendered => dynamicOptions.OnSurrender ?? (result.SurrenderedSide == 1 ? dynamicOptions.OnWin : null),
                 _ => dynamicOptions.OnLose,
             };
             if (nextEventId is not null)
@@ -1034,6 +1170,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             FightOutcome.Won => "win",
             FightOutcome.Lost => "lose",
             FightOutcome.Fled => "flee",
+            FightOutcome.Surrendered => "surrender",
             _ => "draw",
         };
         runner.Context(dice, facts).Raise(
@@ -1049,7 +1186,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 Tag: combatTag,
                 EnemyIds: enemyIds,
                 DefeatedEnemyIds: defeatedEnemyIds,
-                FledSide: result.FledSide));
+                FledSide: result.FledSide,
+                SurrenderedSide: result.SurrenderedSide));
 
         if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
         {
@@ -1075,11 +1213,36 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
+        bool nonLethal = (pending.Event?.Json.TryGetProperty("non_lethal", out JsonElement nlEl) == true && nlEl.ValueKind == JsonValueKind.True)
+            || pending.Options?.NonLethal == true;
+        if (nonLethal)
+        {
+            Evaluator reviveEval = new(Rules, null);
+            foreach (Combatant member in result.Sides[0].Members)
+            {
+                if (member.Defeated && !member.Escaped)
+                {
+                    member.Character.Durable.Dead = false;
+                    Creature creature = member.Character.ToLiveCreature(member.Character.Name);
+                    decimal current = creature.Track(result.Track.Id).Current ?? 0m;
+                    if (current < 1m)
+                    {
+                        TrackOperations.Set(reviveEval, creature, result.Track, 1m);
+                    }
+                }
+            }
+        }
+
         if (outcome == FightOutcome.Lost && next is null)
         {
             State.PendingLootTables.Clear();
+            if (nonLethal)
+            {
+                return null;
+            }
             State.PendingEvents.Clear();
             State.CallStack.Clear();
+            State.MemberLoops.Clear();
             if (runner.PartyStatus.TryRespawn(dice, facts))
             {
                 return null;
@@ -1205,14 +1368,21 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         Scope campaignScope = runner.Operations.Scope();
         if (evt is null)
         {
+            List<Cell?> optStarts = [];
+            if (options?.PartyStart is not null || options?.EnemiesStart is not null)
+            {
+                optStarts.Add(options.PartyStart);
+                optStarts.Add(options.EnemiesStart);
+            }
+
             if (options?.Surprise is string optSurprise)
             {
                 int optSide = optSurprise == "party" ? 0 : 1;
                 decimal optRounds = Math.Max(1, options.SurpriseRounds ?? 1);
-                return new CombatSetup([], optSide, optRounds, antiMagic, campaignScope);
+                return new CombatSetup(optStarts, optSide, optRounds, antiMagic, campaignScope);
             }
 
-            return new CombatSetup([], AntiMagic: antiMagic, CampaignScope: campaignScope);
+            return new CombatSetup(optStarts, AntiMagic: antiMagic, CampaignScope: campaignScope);
         }
 
         List<Cell?> starts = [];

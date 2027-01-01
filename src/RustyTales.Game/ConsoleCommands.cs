@@ -756,6 +756,9 @@ internal static class ConsoleCommands
             case CombatReadyCommand:
                 payload = new JsonObject { ["action"] = "combat-ready" };
                 return true;
+            case CombatSurrenderCommand:
+                payload = new JsonObject { ["action"] = "combat-surrender" };
+                return true;
             case CombatUseActionCommand useAction:
                 payload = ActionPayload(session, combat, decision, useAction, out notice);
                 return payload is not null;
@@ -817,7 +820,15 @@ internal static class ConsoleCommands
             return null;
         }
 
-        JsonObject payload = BuildCombatActionPayload(actor, matchedChoice?.Id ?? useAction.ActionId, targets, useAction.Path, useAction.Power);
+        Cell? targetCell = useAction.TargetCell;
+        if (targetCell is null && !string.IsNullOrWhiteSpace(useAction.Direction)
+            && CombatGeometry.TryParseDirection(useAction.Direction, out int dx, out int dy)
+            && combat.Combatants.FirstOrDefault(m => string.Equals(m.Id, actor, StringComparison.Ordinal))?.Position is Cell pos)
+        {
+            targetCell = new Cell(pos.X + dx, pos.Y + dy);
+        }
+
+        JsonObject payload = BuildCombatActionPayload(actor, matchedChoice?.Id ?? useAction.ActionId, targets, useAction.Path, useAction.Power, targetCell);
         if (useAction.Otherwise is CombatUseActionCommand otherwise)
         {
             if (ActionPayload(session, combat, decision, otherwise, out notice) is not JsonObject fallback)
@@ -1202,7 +1213,8 @@ internal static class ConsoleCommands
         string choiceId,
         IReadOnlyList<string> targets,
         IReadOnlyList<Cell>? path,
-        int? power = null)
+        int? power = null,
+        Cell? targetCell = null)
     {
         JsonObject payload = new()
         {
@@ -1223,6 +1235,11 @@ internal static class ConsoleCommands
         if (power is int chosenPower)
         {
             payload["power"] = chosenPower;
+        }
+
+        if (targetCell is Cell cell)
+        {
+            payload["cell"] = new JsonObject { ["x"] = cell.X, ["y"] = cell.Y };
         }
 
         return payload;

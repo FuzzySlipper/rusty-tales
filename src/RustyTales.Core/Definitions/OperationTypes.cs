@@ -11,7 +11,7 @@ namespace RustyTales.Core.Definitions;
 public static class OperationTypes
 {
     /// <summary>Roots for operation expressions; the containing field adds or removes some.</summary>
-    public const Roots ActionRoots = Roots.Self | Roots.Target | Roots.Use | Roots.Combat | Roots.Spell;
+    public const Roots ActionRoots = Roots.Self | Roots.Target | Roots.Use | Roots.Combat | Roots.Spell | Roots.Item;
 
     private static readonly Field To = new("to", new EnumKind(["target", "self"]), false, "Who it happens to: the action's target (the default) or the creature acting.");
 
@@ -34,6 +34,7 @@ public static class OperationTypes
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "How much it goes down; below 0 counts as 0."),
             new("damage_type", new TextKind(), false, $"Optional damage type tag ({DefinitionIds.FormatDescription}, other than \"all\"), such as \"fire\", \"cold\", \"physical\" or \"poison\". When set, the target's matching damage_type modifiers (and \"all\" modifiers) adjust the damage before it lowers the track."),
             OnTrack,
+            TargetMember,
             To,
             SilentOp,
         ],
@@ -45,6 +46,7 @@ public static class OperationTypes
         [
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "How much it goes up; below 0 counts as 0."),
             OnTrack,
+            TargetMember,
             To,
             SilentOp,
         ],
@@ -54,6 +56,7 @@ public static class OperationTypes
         "kill",
         "Kills a creature outright, whatever its tracks say: it is down and past healing until a revive operation. Raises character.died with its ID.",
         [
+            TargetMember,
             To,
             SilentOp,
         ],
@@ -65,6 +68,7 @@ public static class OperationTypes
         [
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), false, "What the track is raised to when it is lower, up to its cap; without it, 1."),
             OnTrack,
+            TargetMember,
             To,
             SilentOp,
         ],
@@ -77,6 +81,7 @@ public static class OperationTypes
             new("toward", new Characters.AttitudeTowardKind(Self: true), true, "Whom it is toward."),
             new("attitude", new EnumKind([.. Characters.Attitudes.Names, Characters.Attitudes.None]), true, "How it feels now; none forgets the attitude of its own, so its party and faction decide again."),
             new("reason", new TextKind(), false, "Why, for scripts and people to read."),
+            TargetMember,
             To,
         ],
         """{ "op": "set_attitude", "toward": "party", "attitude": "neutral", "reason": "they paid the toll" }""");
@@ -87,6 +92,7 @@ public static class OperationTypes
         [
             new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
             OnTrack,
+            TargetMember,
             To,
             SilentOp,
         ],
@@ -100,6 +106,7 @@ public static class OperationTypes
             new("values", new MapKind(new TextKind(), new ExpressionKind(ExprType.Number, ActionRoots)), false, "Values for the condition's declared values, worked out now, for example { \"amount\": \"1d6\" }; the rest keep their defaults."),
             new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Rounds it lasts, counted at the end of each of the holder's turns, so 1 covers its next turn. They are also a timer on the game clock, at the combat's round_seconds each: it ends the condition once the holder takes no more turns, as when the fight is over or it is down, and outside a turn-based fight. Without it, it lasts until removed."),
             new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game-clock milliseconds it lasts, outside turn-based fights (a tactical hit, an event, an item, a spell): it ends when the campaign clock reaches it, in a real-time or stepped area, and takes the place of the owner's duration_days or duration_steps. A turn-based action uses rounds instead."),
+            TargetMember,
             To,
         ],
         """{ "op": "apply_condition", "condition": "blessed", "rounds": "6" }""");
@@ -109,6 +116,7 @@ public static class OperationTypes
         "Ends a condition.",
         [
             new("condition", new ReferenceKind("condition"), true, "The condition."),
+            TargetMember,
             To,
         ],
         """{ "op": "remove_condition", "condition": "asleep" }""");
@@ -121,6 +129,7 @@ public static class OperationTypes
             new("by", new EnumKind(["target", "self"]), false, "Who rolls it: the action's target (the default) or the creature acting; the other one is the check's target."),
             new("bonus", new ExpressionKind(ExprType.Number, ActionRoots), false, "Added to the roll with the modifiers, for example \"2\" for a charge."),
             new("outcomes", new MapKind(new TextKind(), new ListKind(new OperationKind(ActionRoots | Roots.Check))), true, "Operations for each outcome tier: success, failure or one of the check's tiers. They read this check as check, and when this check is made in another check's outcomes, that one as outer."),
+            TargetMember,
         ],
         """{ "op": "check", "check": "parry", "outcomes": { "failure": [ { "op": "damage", "amount": "use.damage" } ] } }""");
 
@@ -131,6 +140,7 @@ public static class OperationTypes
             new("when", new ExpressionKind(ExprType.Boolean, ActionRoots), true, "The test, for example \"target.condition.prone\"."),
             new("then", new ListKind(new OperationKind(ActionRoots)), true, "Operations when it holds."),
             new("else", new ListKind(new OperationKind(ActionRoots)), false, "Operations when it doesn't."),
+            TargetMember,
         ],
         """{ "op": "if", "when": "target.condition.prone", "then": [ { "op": "damage", "amount": "use.damage * 2" } ], "else": [ { "op": "damage", "amount": "use.damage" } ] }""");
 
@@ -149,9 +159,11 @@ public static class OperationTypes
 
     public static DefinitionType Flee { get; } = new(
         "flee",
-        "Takes the acting creature out of the fight without felling it. When its side has no one left, the campaign gets the combat event's on_flee chain.",
-        [],
-        """{ "op": "flee" }""");
+        "Takes the target (or acting creature when to is \"self\" or omitted) out of the fight without felling it. When its side has no one left, the campaign gets the combat event's on_flee chain (or victory when enemy_flee_wins is true).",
+        [
+            To,
+        ],
+        """{ "op": "flee", "to": "target" }""");
 
     public static DefinitionType GrantBudget { get; } = new(
         "grant_budget",
@@ -180,6 +192,7 @@ public static class OperationTypes
         "identify",
         "Identifies unidentified items carried or equipped by the recipient (and in a shared pack, if any). Valid in non-combat effects, temple services, consumable uses and field spells.",
         [
+            TargetMember,
             To,
         ],
         """{ "op": "identify" }""");
@@ -188,6 +201,7 @@ public static class OperationTypes
         "uncurse",
         "Removes curses from equipped and carried items on the recipient (and in a shared pack, if any), allowing cursed gear to be unequipped. Valid in non-combat effects, temple services, consumable uses and field spells.",
         [
+            TargetMember,
             To,
         ],
         """{ "op": "uncurse" }""");
@@ -244,6 +258,7 @@ public static class OperationTypes
         "Gives a character levels for good, or takes them (for example undead level drain), with the level track, its choices and its experience to match. A level that needs a choice is taken as the character's progression.plan has it; one of the player's waits for the player to choose. Without levels of its own, the level it acts at changes.",
         [
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Whole-number level change: \"1\" gives a level, \"-1\" or \"-1d2\" drains."),
+            TargetMember,
             To,
         ],
         """{ "op": "alter_level", "amount": "-1" }""");
@@ -689,6 +704,7 @@ public static class OperationTypes
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) targeting one exact item copy to remove."),
             new("item", new ReferenceKind("item"), false, "Item definition to consume (required unless \"place\" is given; if both are given, verifies the copy at \"place\" has this item ID)."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Number of copies to remove when targeting by \"item\" (whole number >= 1; default 1)."),
+            TargetMember,
             To,
             new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Consumed ...\" text fact (default false)."),
         ],
@@ -961,6 +977,7 @@ public static class OperationTypes
         [
             new("keep_tags", new ListKind(new TextKind()), false, "Optional condition tags to preserve."),
             new("only_tags", new ListKind(new TextKind()), false, "Optional condition tags restricting removal to conditions carrying at least one listed tag."),
+            TargetMember,
             To,
         ],
         """{ "op": "clear_conditions", "keep_tags": ["permanent"] }""");
@@ -993,6 +1010,7 @@ public static class OperationTypes
             new("scope", new EnumKind(["pack", "equipment", "all"]), false, "What to clear: \"pack\", \"equipment\", or \"all\" (default \"all\")."),
             new("keep_tags", new ListKind(new TextKind()), false, "Optional item tags to preserve (for example [\"soulbound\", \"key\"])."),
             new("keep_items", new ListKind(new ReferenceKind("item")), false, "Optional item definitions (module:id) to preserve."),
+            TargetMember,
             To,
         ],
         """{ "op": "clear_inventory", "scope": "all", "keep_tags": ["soulbound"] }""");
@@ -1047,6 +1065,7 @@ public static class OperationTypes
         [
             new("spell", new ReferenceKind("spell"), true, "The spell definition to inscribe into the spellbook."),
             new("item", new ReferenceKind("item"), false, "Optional specific spellbook item ID; when omitted, inscribes into the first carried spellbook item."),
+            TargetMember,
             To,
         ],
         """{ "op": "inscribe_spell", "item": "rules:spellbook", "spell": "rules:fireball" }""");

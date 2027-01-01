@@ -369,6 +369,9 @@ public sealed class CampaignState
     /// <summary>LIFO stack of caller continuation events pushed by <c>call</c>/<c>call_event</c>, preserved across waits and saves (#12266).</summary>
     public List<Definition> CallStack => Events.CallStack;
 
+    /// <summary>LIFO stack of active <c>for_each_member</c> loop frames preserved across waits and saves.</summary>
+    public List<RustyTales.Core.Domains.MemberLoopFrame> MemberLoops => Events.MemberLoops;
+
     /// <summary>The fight waiting for a command, saved in the combat section; null without the combat domain.</summary>
     public PendingCombatState? PendingCombat
     {

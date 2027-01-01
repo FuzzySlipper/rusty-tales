@@ -204,6 +204,39 @@ public sealed record ItemCopy
         return WithSpells(ids);
     }
 
+    /// <summary>Returns a copy with one occurrence of <paramref name="spell"/> erased from its per-copy spell list (for multi-spell scrolls).</summary>
+    public ItemCopy WithErasedSpell(RuleSet rules, Definition spell)
+    {
+        List<string> ids = ResolvedDeviceSpells(rules).Select(s => s.QualifiedId).ToList();
+        int idx = ids.IndexOf(spell.QualifiedId);
+        if (idx >= 0)
+        {
+            ids.RemoveAt(idx);
+        }
+
+        return WithSpells(ids);
+    }
+
+    /// <summary>All spells currently selectable on this device/scroll copy (preserving duplicates for scrolls holding multiple copies of one spell).</summary>
+    public IReadOnlyList<Definition> ResolvedDeviceSpells(RuleSet rules)
+    {
+        if (InscribedSpells is not null)
+        {
+            List<Definition> copySpells = [];
+            foreach (string spellId in InscribedSpells)
+            {
+                if (rules.Find(DefinitionTypes.Spell, spellId, out _) is Definition s)
+                {
+                    copySpells.Add(s);
+                }
+            }
+
+            return copySpells;
+        }
+
+        return ItemProperties.DeviceSpells(rules, Item);
+    }
+
     /// <summary>Builds a mutable <see cref="ConditionSet"/> snapshot of this copy's active conditions.</summary>
     public ConditionSet CopyConditionSet() => ConditionSet.Of(Conditions);
 
@@ -1147,9 +1180,163 @@ public static class ItemProperties
     public static Definition? DecayTo(RuleSet rules, Definition item) =>
         rules.TryReference(item, "$.decay_to");
 
+    /// <summary>Ammunition and rate-of-fire specification resolved from an action and/or weapon item.</summary>
+    public sealed record AmmoSpec(
+        string? Kind,
+        string? Tag,
+        Definition? Item,
+        int PerShot,
+        bool SelfConsume,
+        Definition? ShotsOwner,
+        string? ShotsPath)
+    {
+        public string Label => Tag ?? Item?.Name ?? Kind ?? (SelfConsume ? "thrown" : "ammunition");
+    }
+
+    /// <summary>Resolves an effective <see cref="AmmoSpec"/> from <paramref name="action"/> and/or <paramref name="item"/>, or null when neither declares <c>ammo</c>.</summary>
+    public static AmmoSpec? ResolveAmmoSpec(RuleSet rules, Definition? item, Definition? action)
+    {
+        bool hasAction = action is not null && action.Json.TryGetProperty("ammo", out JsonElement actAmmo) && actAmmo.ValueKind == JsonValueKind.Object;
+        bool hasItem = item is not null && item.Json.TryGetProperty("ammo", out JsonElement itemAmmo) && itemAmmo.ValueKind == JsonValueKind.Object;
+        if (!hasAction && !hasItem)
+        {
+            return null;
+        }
+
+        Definition primary = hasAction ? action! : item!;
+        JsonElement primaryEl = primary.Json.GetProperty("ammo");
+        Definition? fallback = hasAction && hasItem ? item : null;
+        JsonElement fallbackEl = fallback is not null ? fallback.Json.GetProperty("ammo") : default;
+
+        string? ReadString(string prop)
+        {
+            if (primaryEl.TryGetProperty(prop, out JsonElement p) && p.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.GetString()))
+            {
+                return p.GetString()!.Trim();
+            }
+
+            if (fallback is not null && fallbackEl.TryGetProperty(prop, out JsonElement f) && f.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(f.GetString()))
+            {
+                return f.GetString()!.Trim();
+            }
+
+            return null;
+        }
+
+        Definition? reqItem = null;
+        if (primaryEl.TryGetProperty("item", out _))
+        {
+            reqItem = rules.TryReference(primary, "$.ammo.item");
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("item", out _))
+        {
+            reqItem = rules.TryReference(fallback, "$.ammo.item");
+        }
+
+        int perShot = 1;
+        if (primaryEl.TryGetProperty("per_shot", out JsonElement ps) && ps.ValueKind == JsonValueKind.Number)
+        {
+            perShot = Math.Max(1, ps.GetInt32());
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("per_shot", out JsonElement fps) && fps.ValueKind == JsonValueKind.Number)
+        {
+            perShot = Math.Max(1, fps.GetInt32());
+        }
+
+        bool selfConsume = false;
+        if (primaryEl.TryGetProperty("self_consume", out JsonElement sc) && sc.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            selfConsume = sc.GetBoolean();
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("self_consume", out JsonElement fsc) && fsc.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            selfConsume = fsc.GetBoolean();
+        }
+
+        Definition? shotsOwner = null;
+        string? shotsPath = null;
+        if (primaryEl.TryGetProperty("shots", out _))
+        {
+            shotsOwner = primary;
+            shotsPath = "$.ammo.shots";
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("shots", out _))
+        {
+            shotsOwner = fallback;
+            shotsPath = "$.ammo.shots";
+        }
+
+        return new AmmoSpec(ReadString("kind"), ReadString("tag"), reqItem, perShot, selfConsume, shotsOwner, shotsPath);
+    }
+
+    /// <summary>All device spells declared on <paramref name="item"/> (supporting <c>device_spells</c>, <c>device_spell.spells</c>, and <c>device_spell.spell</c>).</summary>
+    public static IReadOnlyList<Definition> DeviceSpells(RuleSet rules, Definition item)
+    {
+        List<Definition> spells = [];
+        if (item.Json.TryGetProperty("device_spells", out JsonElement topList) && topList.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < topList.GetArrayLength(); i++)
+            {
+                if (rules.TryReference(item, $"$.device_spells[{i}]") is Definition s)
+                {
+                    spells.Add(s);
+                }
+            }
+        }
+
+        if (item.Json.TryGetProperty("device_spell", out JsonElement dev) && dev.ValueKind == JsonValueKind.Object)
+        {
+            if (dev.TryGetProperty("spells", out JsonElement devList) && devList.ValueKind == JsonValueKind.Array)
+            {
+                for (int i = 0; i < devList.GetArrayLength(); i++)
+                {
+                    if (rules.TryReference(item, $"$.device_spell.spells[{i}]") is Definition s)
+                    {
+                        spells.Add(s);
+                    }
+                }
+            }
+
+            if (rules.TryReference(item, "$.device_spell.spell") is Definition single)
+            {
+                spells.Add(single);
+            }
+        }
+
+        return spells;
+    }
+
+    /// <summary>True when <paramref name="item"/> declares one or more device spells (<c>device_spell</c> or <c>device_spells</c>).</summary>
+    public static bool HasDeviceSpells(Definition item) =>
+        (item.Json.TryGetProperty("device_spells", out JsonElement topList) && topList.ValueKind == JsonValueKind.Array && topList.GetArrayLength() > 0)
+        || (item.Json.TryGetProperty("device_spell", out JsonElement dev) && dev.ValueKind == JsonValueKind.Object
+            && (dev.TryGetProperty("spell", out _)
+                || (dev.TryGetProperty("spells", out JsonElement devList) && devList.ValueKind == JsonValueKind.Array && devList.GetArrayLength() > 0)));
+
+    /// <summary>True when casting a spell from <paramref name="item"/> erases only that spell from the copy instead of consuming shared charges.</summary>
+    public static bool ConsumesDeviceSpell(Definition item)
+    {
+        if (item.Json.TryGetProperty("consume_spell", out JsonElement topCs) && topCs.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return topCs.GetBoolean();
+        }
+
+        if (item.Json.TryGetProperty("device_spell", out JsonElement dev) && dev.ValueKind == JsonValueKind.Object
+            && dev.TryGetProperty("consume_spell", out JsonElement devCs) && devCs.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return devCs.GetBoolean();
+        }
+
+        // Default: multi-spell scrolls without charges erase one spell per cast; charged staves share charges.
+        bool isMulti = (item.Json.TryGetProperty("device_spells", out JsonElement tl) && tl.ValueKind == JsonValueKind.Array && tl.GetArrayLength() > 0)
+            || (item.Json.TryGetProperty("device_spell", out JsonElement d) && d.ValueKind == JsonValueKind.Object
+                && d.TryGetProperty("spells", out JsonElement dl) && dl.ValueKind == JsonValueKind.Array && dl.GetArrayLength() > 0);
+        return isMulti && !item.Json.TryGetProperty("charges", out _);
+    }
+
     /// <summary>Spell cast by an item's <c>device_spell</c> declaration, or null.</summary>
     public static Definition? DeviceSpell(RuleSet rules, Definition item) =>
-        rules.TryReference(item, "$.device_spell.spell");
+        rules.TryReference(item, "$.device_spell.spell") ?? DeviceSpells(rules, item).FirstOrDefault();
 
     /// <summary>Number of item charges consumed per device spell cast (defaults to 1).</summary>
     public static int DeviceSpellChargesPerCast(Definition item) =>
@@ -1234,12 +1421,17 @@ public static class ItemProperties
         return new Domains.SpellPowerBounds(minPower, maxPower, defaultPower, maxPower > minPower);
     }
 
-    /// <summary>True when <paramref name="item"/>'s <c>device_spell</c> permits casting in <paramref name="context"/>.</summary>
+    /// <summary>True when <paramref name="item"/>'s device spell configuration permits casting in <paramref name="context"/>.</summary>
     public static bool DeviceSpellAllowsContext(Definition item, string context)
     {
-        if (!item.Json.TryGetProperty("device_spell", out JsonElement dev) || dev.ValueKind != JsonValueKind.Object)
+        if (!HasDeviceSpells(item))
         {
             return false;
+        }
+
+        if (!item.Json.TryGetProperty("device_spell", out JsonElement dev) || dev.ValueKind != JsonValueKind.Object)
+        {
+            return true;
         }
 
         if (!dev.TryGetProperty("contexts", out JsonElement contexts) || contexts.ValueKind != JsonValueKind.Array || contexts.GetArrayLength() == 0)
@@ -1291,9 +1483,15 @@ public static class ItemProperties
             }
         }
 
-        if (charges is null && copy.Carries(ItemStates.Count) && copy.Count > 1 && DecayChance(copy.Item) is null)
+        if (charges is null && copy.Carries(ItemStates.Count) && DecayChance(copy.Item) is null)
         {
-            return (copy.WithCount(copy.Count - 1), null);
+            int spend = Math.Max(1, chargesToSpend);
+            if (copy.Count > spend)
+            {
+                return (copy.WithCount(copy.Count - spend), null);
+            }
+
+            depleted = true;
         }
 
         decimal? decayChance = DecayChance(copy.Item);

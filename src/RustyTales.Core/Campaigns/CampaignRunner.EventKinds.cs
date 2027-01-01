@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
@@ -82,6 +83,10 @@ public sealed partial class CampaignRunner
                 return null;
             case "picture":
                 return Chain.Next(evt, "$.next");
+            case "select_member":
+                return RunSelectMember(evt, dice, facts);
+            case "for_each_member":
+                return RunForEachMember(evt, dice, facts);
             case "end":
                 string endText = json.GetProperty("text").GetString()!;
                 _state.Ended = true;
@@ -91,6 +96,171 @@ public sealed partial class CampaignRunner
             default:
                 throw new InvalidOperationException($"Unhandled built-in event kind '{kind}' on {evt.QualifiedId}.");
         }
+    }
+
+    internal List<(int Number, string Label, int PartySlot)> SelectMemberOptions(Definition evt)
+    {
+        bool includeDead = evt.Json.TryGetProperty("include_dead", out JsonElement deadEl) && deadEl.ValueKind == JsonValueKind.True;
+        bool hasWhen = evt.Json.TryGetProperty("when", out _);
+        Evaluator evaluator = new(_rules, null);
+        List<(int Number, string Label, int PartySlot)> options = [];
+        for (int i = 0; i < _state.Party.Count; i++)
+        {
+            Characters.Character member = _state.Party[i];
+            if (!includeDead && member.Durable.Dead)
+            {
+                continue;
+            }
+
+            if (hasWhen)
+            {
+                Scope scope = Operations.Scope(member.ToCreature());
+                if (!Located(evt, "$.when", () => evaluator.Evaluate(_rules.Expression(evt, "$.when"), scope).Boolean))
+                {
+                    continue;
+                }
+            }
+
+            string cls = string.IsNullOrWhiteSpace(member.ClassText) ? $"Level {member.Level}" : member.ClassText;
+            options.Add((options.Count + 1, $"{member.Name} ({cls})", i + 1));
+        }
+
+        return options;
+    }
+
+    private Definition? RunSelectMember(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        JsonElement json = evt.Json;
+        string mode = json.TryGetProperty("mode", out JsonElement modeEl) && modeEl.ValueKind == JsonValueKind.String
+            ? modeEl.GetString()!
+            : (json.TryGetProperty("member", out _) ? "slot" : "choose");
+
+        if (mode == "slot")
+        {
+            int slot = json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind == JsonValueKind.Number
+                ? memEl.GetInt32()
+                : 1;
+            if (slot < 1 || slot > _state.Party.Count)
+            {
+                return Chain.Next(evt, "$.on_none");
+            }
+
+            _state.SelectedMember = slot;
+            return Chain.Next(evt, "$.next");
+        }
+
+        List<(int Number, string Label, int PartySlot)> eligible = SelectMemberOptions(evt);
+        if (eligible.Count == 0)
+        {
+            return Chain.Next(evt, "$.on_none");
+        }
+
+        switch (mode)
+        {
+            case "choose":
+            {
+                string prompt = json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
+                    ? promptEl.GetString()!
+                    : "Choose a party member:";
+                _state.PendingMenu = evt;
+                facts.Add(new MenuFact(prompt, eligible.Select(o => (o.Number, o.Label)).ToList()));
+                return null;
+            }
+            case "first":
+                _state.SelectedMember = eligible[0].PartySlot;
+                return Chain.Next(evt, "$.next");
+            case "random":
+            {
+                int pick = (int)dice.Roll(1, eligible.Count) - 1;
+                _state.SelectedMember = eligible[pick].PartySlot;
+                return Chain.Next(evt, "$.next");
+            }
+            case "best":
+            {
+                Evaluator evaluator = new(_rules, dice);
+                bool hasScore = json.TryGetProperty("score", out _);
+                int bestSlot = eligible[0].PartySlot;
+                decimal bestScore = decimal.MinValue;
+                foreach ((_, _, int slot) in eligible)
+                {
+                    Characters.Character c = _state.Party[slot - 1];
+                    decimal score = hasScore
+                        ? Located(evt, "$.score", () => evaluator.Evaluate(_rules.Expression(evt, "$.score"), Operations.Scope(c.ToCreature())).Number)
+                        : c.LevelNow;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestSlot = slot;
+                    }
+                }
+
+                _state.SelectedMember = bestSlot;
+                return Chain.Next(evt, "$.next");
+            }
+            default:
+                _state.SelectedMember = eligible[0].PartySlot;
+                return Chain.Next(evt, "$.next");
+        }
+    }
+
+    private Definition? RunForEachMember(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        List<(int Number, string Label, int PartySlot)> eligible = SelectMemberOptions(evt);
+        Definition? next = Chain.Next(evt, "$.next");
+        if (eligible.Count == 0)
+        {
+            return next;
+        }
+
+        Definition body = _rules.Reference(evt, "$.body");
+        bool shouldRestore = !evt.Json.TryGetProperty("restore_selected", out JsonElement rsEl) || rsEl.ValueKind != JsonValueKind.False;
+        int? previousSelected = _state.SelectedMember;
+        List<string> remainingIds = eligible.Skip(1).Select(o => _state.Party[o.PartySlot - 1].Id).ToList();
+        _state.MemberLoops.Add(new MemberLoopFrame
+        {
+            Event = evt,
+            Body = body,
+            Next = next,
+            RemainingIds = remainingIds,
+            RestoreSelected = previousSelected,
+            ShouldRestoreSelected = shouldRestore,
+            CallStackFloor = _state.CallStack.Count,
+        });
+        _state.SelectedMember = eligible[0].PartySlot;
+        return body;
+    }
+
+    /// <summary>Advances the top <c>for_each_member</c> loop frame to its next live party member, or finishes the loop and returns its <c>next</c> event.</summary>
+    internal Definition? AdvanceMemberLoop()
+    {
+        while (_state.MemberLoops.Count > 0)
+        {
+            MemberLoopFrame frame = _state.MemberLoops[^1];
+            while (frame.RemainingIds.Count > 0)
+            {
+                string nextId = frame.RemainingIds[0];
+                frame.RemainingIds.RemoveAt(0);
+                int idx = _state.Party.FindIndex(c => string.Equals(c.Id, nextId, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    _state.SelectedMember = idx + 1;
+                    return frame.Body;
+                }
+            }
+
+            _state.MemberLoops.RemoveAt(_state.MemberLoops.Count - 1);
+            if (frame.ShouldRestoreSelected)
+            {
+                _state.SelectedMember = frame.RestoreSelected;
+            }
+
+            if (frame.Next is Definition loopNext)
+            {
+                return loopNext;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

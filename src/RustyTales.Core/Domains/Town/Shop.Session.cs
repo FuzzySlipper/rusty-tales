@@ -1134,6 +1134,30 @@ public sealed partial class Shop
             return;
         }
 
+        if (act == "identify" && !string.IsNullOrWhiteSpace(placeKey))
+        {
+            ShopIdentifyPlace(placeKey!, dice, facts);
+            return;
+        }
+
+        if (act == "uncurse" && !string.IsNullOrWhiteSpace(placeKey))
+        {
+            ShopUncursePlace(placeKey!, dice, facts);
+            return;
+        }
+
+        if (act == "repair" && !string.IsNullOrWhiteSpace(placeKey))
+        {
+            ShopRepairPlace(placeKey!, dice, facts);
+            return;
+        }
+
+        if (act == "appraise")
+        {
+            Appraise(null, facts);
+            return;
+        }
+
         if (!TryScriptMember(memberToken, facts, out Character? named))
         {
             return;

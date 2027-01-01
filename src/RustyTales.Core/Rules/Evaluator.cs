@@ -36,7 +36,9 @@ public sealed record CombatMoment(
     Func<Creature, Creature, decimal> AlliesNear,
     int Tick = 0,
     int Slot = 0,
-    Func<Creature?, string, decimal>? EffectPower = null);
+    Func<Creature?, string, decimal>? EffectPower = null,
+    Func<Creature?, string, decimal>? SideMetric = null,
+    Func<Creature?, bool>? LeaderDown = null);
 
 /// <summary>The hit location rolled for a combat strike and the defender's armor/defense there.</summary>
 public sealed record HitLocationResult(string Id, string Name, decimal Defense);
@@ -62,6 +64,8 @@ public sealed record Scope(
     decimal? CampaignDays = null,
     Domains.CalendarDate? CampaignDate = null,
     string? CampaignTransport = null,
+    int? SelectedMember = null,
+    string? SelectedMemberId = null,
     string? AreaId = null,
     IEnumerable<Creature>? PartyMembers = null,
     Kernel.Generation.GenScope? Gen = null,
@@ -933,6 +937,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         "transport" => scope.CampaignTransport is string transport
                             ? Value.Of(transport)
                             : throw new ExpressionException("campaign.transport has no value here: there is no campaign running.", path.Column),
+                        "selected_member" => scope.SelectedMember is int selSlot
+                            ? Value.Of(selSlot)
+                            : throw new ExpressionException("campaign.selected_member has no value here: there is no campaign running.", path.Column),
+                        "selected_member_id" => scope.SelectedMemberId is string selId
+                            ? Value.Of(selId)
+                            : throw new ExpressionException("campaign.selected_member_id has no value here: there is no campaign running.", path.Column),
                         _ => throw new ExpressionException($"campaign.{path.Name} has no value here.", path.Column),
                     };
                 }
@@ -1065,6 +1075,11 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         Creature looking = scope.Self ?? throw new ExpressionException("combat.sight needs a self creature.", path.Column);
                         Creature seen = scope.Target ?? throw new ExpressionException("combat.sight needs a target creature; it is read where an action looks at its target.", path.Column);
                         return Value.Of(fight.Sight(looking, seen));
+                    case "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction" or "side_hp_fraction"
+                        or "foe_count" or "foe_initial" or "foe_defeated":
+                        return Value.Of(fight.SideMetric?.Invoke(scope.Self, path.Name) ?? 0m);
+                    case "leader_down":
+                        return Value.Of(fight.LeaderDown?.Invoke(scope.Self) ?? false);
                     default:
                         Creature from = scope.Self ?? throw new ExpressionException("combat.distance needs a self creature.", path.Column);
                         Creature to = scope.Target ?? throw new ExpressionException("combat.distance needs a target creature; it is read where an action looks at its target.", path.Column);

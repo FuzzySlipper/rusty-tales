@@ -26,7 +26,8 @@ public sealed record UseOption(
     ItemCopy? ItemCopy = null,
     Definition? DeviceSpell = null,
     bool DeviceIgnoreKnown = true,
-    bool DeviceIgnoreCosts = true);
+    bool DeviceIgnoreCosts = true,
+    Definition? FromItemDef = null);
 
 /// <summary>The form a <see cref="Combatant"/> has assumed, and what it needs to take its own again.</summary>
 internal sealed class CombatTransformRecord
@@ -230,12 +231,110 @@ public sealed class Combatant
         }
 
         CombatItem? copy = ItemOf(use);
+        if (copy is null || copy.Item != use.Item)
+        {
+            return false;
+        }
+
+        if (use.DeviceSpell is Definition devSpell && use.Item is not null && ItemProperties.ConsumesDeviceSpell(use.Item))
+        {
+            return copy.Copy.InscribedSpells is null
+                || copy.Copy.InscribedSpells.Contains(devSpell.QualifiedId, StringComparer.Ordinal);
+        }
+
         int needed = use.Item is not null && use.DeviceSpell is not null
             ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
             : 1;
-        return copy is not null
-            && copy.Item == use.Item
-            && (copy.Charges is null || copy.Charges >= needed);
+        return copy.Charges is null || copy.Charges >= needed;
+    }
+
+    /// <summary>Finds every carried or equipped item copy matching <paramref name="spec"/> in deterministic priority order (equipped, personal pack, shared pack).</summary>
+    internal List<CombatItem> FindAmmoItems(RuleSet rules, ItemProperties.AmmoSpec spec, ItemCopy? weaponCopy)
+    {
+        List<CombatItem> matches = [];
+        if (spec.SelfConsume)
+        {
+            if (weaponCopy is not null)
+            {
+                CombatItem? exact = Items.FirstOrDefault(ci => ReferenceEquals(ci.Copy.Identity, weaponCopy.Identity));
+                if (exact is not null)
+                {
+                    matches.Add(exact);
+                }
+
+                foreach (CombatItem ci in Items)
+                {
+                    if (ci.Item == weaponCopy.Item && (exact is null || !ReferenceEquals(ci.Copy.Identity, exact.Copy.Identity)))
+                    {
+                        matches.Add(ci);
+                    }
+                }
+            }
+
+            return matches;
+        }
+
+        if (spec.Item is null && spec.Kind is null && spec.Tag is null)
+        {
+            return matches;
+        }
+
+        foreach (CombatItem ci in Items)
+        {
+            if (weaponCopy is not null && ReferenceEquals(ci.Copy.Identity, weaponCopy.Identity))
+            {
+                continue;
+            }
+
+            if (spec.Item is Definition reqItem && ci.Item != reqItem)
+            {
+                continue;
+            }
+
+            if (spec.Kind is string reqKind
+                && (!ci.Item.Json.TryGetProperty("kind", out JsonElement kindEl) || !string.Equals(kindEl.GetString(), reqKind, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            if (spec.Tag is string reqTag
+                && (!rules.Tags.TryGetValue(ci.Item, out HashSet<string>? tags) || !tags.Contains(reqTag)))
+            {
+                continue;
+            }
+
+            if ((ci.Charges ?? ci.Copy.Count) > 0)
+            {
+                matches.Add(ci);
+            }
+        }
+
+        return matches;
+    }
+
+    /// <summary>Total ammunition units available for <paramref name="use"/>, or null when the use requires no ammunition.</summary>
+    internal int? AmmoRemaining(RuleSet rules, UseOption use, out ItemProperties.AmmoSpec? spec)
+    {
+        spec = ItemProperties.ResolveAmmoSpec(rules, use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item, use.Action);
+        if (spec is null)
+        {
+            return null;
+        }
+
+        int total = 0;
+        foreach (CombatItem ci in FindAmmoItems(rules, spec, use.ItemCopy))
+        {
+            total += ci.Charges ?? ci.Copy.Count;
+        }
+
+        return total;
+    }
+
+    /// <summary>True when <paramref name="use"/> either needs no ammunition or has at least <c>per_shot</c> units available.</summary>
+    internal bool CanUseAmmo(RuleSet rules, UseOption use)
+    {
+        int? remaining = AmmoRemaining(rules, use, out ItemProperties.AmmoSpec? spec);
+        return spec is null || (remaining ?? 0) >= spec.PerShot;
     }
 
     /// <summary>Remaining charges for an item-backed use, or null when not charge-tracked.</summary>
@@ -288,7 +387,7 @@ public sealed class Combatant
 
         IReadOnlyList<CombatItem> items = combatant.Items;
         IEnumerable<Definition> spells = Domains.SpellAccess.EffectiveCombatSpells(rules, character, items)
-            .Concat(items.Select(item => ItemProperties.DeviceSpell(rules, item.Item)).OfType<Definition>());
+            .Concat(items.SelectMany(item => item.Copy.ResolvedDeviceSpells(rules)));
         combatant.Preparing.UnionWith(spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)));
         if (combatant.Preparing.Count > 0)
         {
@@ -339,8 +438,8 @@ public sealed class Combatant
                     .Where(item => item.Identified && ItemProperties.HasCombatUse(item.Item))
                     .SelectMany(item => ReadItemCombatUse(rules, item)));
             rebuilt.AddRange(own
-                .DistinctBy(use => (use.Action, use.Name, use.ItemKey))
-                .Where(use => !rebuilt.Any(given => given.Action == use.Action && given.Name == use.Name && given.ItemKey == use.ItemKey))
+                .DistinctBy(use => (use.Action, use.Name, use.ItemKey, use.DeviceSpell))
+                .Where(use => !rebuilt.Any(given => given.Action == use.Action && given.Name == use.Name && given.ItemKey == use.ItemKey && given.DeviceSpell == use.DeviceSpell))
                 .ToList());
         }
 
@@ -463,9 +562,9 @@ public sealed class Combatant
     }
 
     private static IEnumerable<UseOption> ReadItemCombatUse(RuleSet rules, CombatItem item) =>
-        ReadItemCombatUse(rules, item.Item, item.Key, item.DisplayName).Select(use => use with { ItemCopy = item.Copy });
+        ReadItemCombatUse(rules, item.Item, item.Key, item.DisplayName, item.Copy).Select(use => use with { ItemCopy = item.Copy });
 
-    internal static List<UseOption> ReadItemCombatUse(RuleSet rules, Definition item, string? itemKey, string displayName)
+    internal static List<UseOption> ReadItemCombatUse(RuleSet rules, Definition item, string? itemKey, string displayName, ItemCopy? copy = null)
     {
         if (item.Json.TryGetProperty("combat_use", out JsonElement combatUse) && combatUse.ValueKind == JsonValueKind.Object)
         {
@@ -489,24 +588,45 @@ public sealed class Combatant
                 .ToList();
         }
 
-        if (ItemProperties.DeviceSpellAllowsContext(item, "combat")
-            && ItemProperties.DeviceSpell(rules, item) is Definition devSpell
-            && devSpell.Json.TryGetProperty("effect", out JsonElement devEffect))
+        if (ItemProperties.DeviceSpellAllowsContext(item, "combat"))
         {
-            bool ignoreKnown = ItemProperties.DeviceSpellIgnoresKnown(item);
-            bool ignoreCosts = ItemProperties.DeviceSpellIgnoresCosts(item);
-            return ReadUse(rules, devSpell, devEffect, "$.effect", [])
-                .Select(use => use with
+            IReadOnlyList<Definition> deviceSpells = copy is not null
+                ? copy.ResolvedDeviceSpells(rules)
+                : ItemProperties.DeviceSpells(rules, item);
+            if (deviceSpells.Count > 0)
+            {
+                bool ignoreKnown = ItemProperties.DeviceSpellIgnoresKnown(item);
+                bool ignoreCosts = ItemProperties.DeviceSpellIgnoresCosts(item);
+                bool isMultiDef = (item.Json.TryGetProperty("device_spells", out JsonElement tl) && tl.ValueKind == JsonValueKind.Array && tl.GetArrayLength() > 0)
+                    || (item.Json.TryGetProperty("device_spell", out JsonElement d) && d.ValueKind == JsonValueKind.Object
+                        && d.TryGetProperty("spells", out JsonElement dl) && dl.ValueKind == JsonValueKind.Array && dl.GetArrayLength() > 0);
+                List<UseOption> options = [];
+                HashSet<Definition> seen = [];
+                foreach (Definition devSpell in deviceSpells)
                 {
-                    Name = displayName,
-                    Spell = null,
-                    DeviceSpell = devSpell,
-                    DeviceIgnoreKnown = ignoreKnown,
-                    DeviceIgnoreCosts = ignoreCosts,
-                    ItemKey = itemKey,
-                    Item = item,
-                })
-                .ToList();
+                    if (!seen.Add(devSpell) || !devSpell.Json.TryGetProperty("effect", out JsonElement devEffect))
+                    {
+                        continue;
+                    }
+
+                    string optionName = isMultiDef || deviceSpells.Count > 1
+                        ? $"{displayName}: {devSpell.Name}"
+                        : displayName;
+                    options.AddRange(ReadUse(rules, devSpell, devEffect, "$.effect", [])
+                        .Select(use => use with
+                        {
+                            Name = optionName,
+                            Spell = null,
+                            DeviceSpell = devSpell,
+                            DeviceIgnoreKnown = ignoreKnown,
+                            DeviceIgnoreCosts = ignoreCosts,
+                            ItemKey = itemKey,
+                            Item = item,
+                        }));
+                }
+
+                return options;
+            }
         }
 
         return [];
@@ -618,7 +738,7 @@ public sealed class Combatant
                     : action.Name.EndsWith($" ({label})", StringComparison.Ordinal)
                         ? action.Name
                         : $"{action.Name} ({label})";
-                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources, ItemCopy: copy));
+                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources, ItemCopy: copy, FromItemDef: item));
             }
         }
 

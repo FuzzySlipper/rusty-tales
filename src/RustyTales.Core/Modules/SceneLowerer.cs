@@ -350,6 +350,7 @@ internal static class SceneLowerer
             CheckTargetPair(scene, combat, $"{nodePath}.combat", "on_win", "on_win_event", nodes, outEdges, diagnostics);
             CheckTargetPair(scene, combat, $"{nodePath}.combat", "on_lose", "on_lose_event", nodes, outEdges, diagnostics);
             CheckTargetPair(scene, combat, $"{nodePath}.combat", "on_flee", "on_flee_event", nodes, outEdges, diagnostics);
+            CheckTargetPair(scene, combat, $"{nodePath}.combat", "on_surrender", "on_surrender_event", nodes, outEdges, diagnostics);
         }
 
         if (node.TryGetProperty("teleport", out JsonElement teleport))
@@ -1218,6 +1219,12 @@ internal static class SceneLowerer
             {
                 obj["on_flee"] = fleeId;
                 origins["on_flee"] = Origin(scene, fleePath);
+            }
+
+            if (ResolveTarget(scene.Id, startNode, combat, "on_surrender", "on_surrender_event", combatPath) is (string surId, string surPath))
+            {
+                obj["on_surrender"] = surId;
+                origins["on_surrender"] = Origin(scene, surPath);
             }
 
             if (!mediaAttached)

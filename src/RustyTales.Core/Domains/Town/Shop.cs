@@ -64,9 +64,9 @@ public sealed partial class Shop(CampaignRunner runner)
             text += $" Buying cash: {CampaignRunner.Fact(sessionCash)}{currSuffix}.";
         }
 
-        bool canIdentify = shop.Json.TryGetProperty("identify_fraction", out _);
-        bool canUncurse = shop.Json.TryGetProperty("uncurse_fraction", out _);
-        bool canRepair = shop.Json.TryGetProperty("repair_fraction", out _);
+        bool canIdentify = shop.Json.TryGetProperty("identify_cost", out _) || shop.Json.TryGetProperty("identify_fraction", out _);
+        bool canUncurse = shop.Json.TryGetProperty("uncurse_cost", out _) || shop.Json.TryGetProperty("uncurse_fraction", out _);
+        bool canRepair = shop.Json.TryGetProperty("repair_cost", out _) || shop.Json.TryGetProperty("repair_fraction", out _);
         bool canSteal = shop.Json.TryGetProperty("theft", out _);
         return new ShopFact(
             text,
@@ -355,6 +355,29 @@ public sealed partial class Shop(CampaignRunner runner)
                 : (held.Place is { ContainerPath.Count: > 0 } nested ? nested.ContainerPath[^1] + 1 : null);
             string? displaySlot = held.DisplaySlot;
             int? displaySlotPos = held.DisplaySlotPosition;
+            bool needsRepair = TryRepairTarget(copy, repairKey, out _);
+            Definition? serviceCurrency = null;
+            decimal? identifyPrice = null;
+            if (!copy.Identified && TryComputeServicePrice(shop, copy, "identify_cost", "identify_fraction", "identify", out decimal idFee, out Definition idCurr))
+            {
+                identifyPrice = idFee;
+                serviceCurrency ??= idCurr;
+            }
+
+            decimal? uncursePrice = null;
+            if (copy.Cursed && TryComputeServicePrice(shop, copy, "uncurse_cost", "uncurse_fraction", "uncurse", out decimal ucFee, out Definition ucCurr))
+            {
+                uncursePrice = ucFee;
+                serviceCurrency ??= ucCurr;
+            }
+
+            decimal? repairPrice = null;
+            if (needsRepair && TryComputeServicePrice(shop, copy, "repair_cost", "repair_fraction", "repair", out decimal rpFee, out Definition rpCurr))
+            {
+                repairPrice = rpFee;
+                serviceCurrency ??= rpCurr;
+            }
+
             ShopOffer offer = new(
                 carried.Count + 1,
                 item,
@@ -365,14 +388,18 @@ public sealed partial class Shop(CampaignRunner runner)
                 Identified: copy.Identified,
                 Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
                 Charges: copy.Identified ? copy.Charges : null,
-                NeedsRepair: TryRepairTarget(copy, repairKey, out _),
+                NeedsRepair: needsRepair,
                 Place: held.Place?.Key,
                 Cell: displayCell,
                 Slot: displaySlot,
                 SlotPosition: displaySlotPos,
                 Owner: copy.Owner,
                 State: new Dictionary<string, Value>(copy.State, StringComparer.Ordinal),
-                Count: copy.Count);
+                Count: copy.Count,
+                IdentifyPrice: identifyPrice,
+                UncursePrice: uncursePrice,
+                RepairPrice: repairPrice,
+                ServiceCurrency: serviceCurrency);
             string? refusal = SellEligibilityRefusal(held, item, currency, buyingCurrency, maximum) ?? RoomRefusal(held.Copy, session) ?? SellCashRefusal(item, currency, price, buyingBalance, session);
             carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
@@ -821,6 +848,190 @@ public sealed partial class Shop(CampaignRunner runner)
         Finish(session, decision, null, facts);
     }
 
+    private bool TryComputeServicePrice(
+        Definition shop,
+        ItemCopy copy,
+        string costField,
+        string fractionField,
+        string actionName,
+        out decimal price,
+        out Definition currency)
+    {
+        price = 0m;
+        currency = shop.Json.TryGetProperty("service_currency", out _)
+            ? Rules.Reference(shop, "$.service_currency")
+            : Rules.Reference(copy.Item, "$.currency");
+
+        decimal basePrice;
+        if (shop.Json.TryGetProperty(costField, out _))
+        {
+            Evaluator evaluator = new(Rules, null);
+            Scope scope = runner.Operations.Scope(State.Party.FirstOrDefault()?.ToCreature()) with { Item = copy };
+            basePrice = CampaignRunner.Located(shop, $"$.{costField}", () =>
+            {
+                decimal value = evaluator.Evaluate(Rules.Expression(shop, $"$.{costField}"), scope).Number;
+                return Math.Max(0m, value);
+            });
+        }
+        else if (shop.Json.TryGetProperty(fractionField, out JsonElement fractionValue))
+        {
+            basePrice = CampaignRunner.Located(shop, $"$.{fractionField}", () => checked(ItemCost(copy) * fractionValue.GetDecimal()));
+        }
+        else
+        {
+            return false;
+        }
+
+        price = ApplyPriceMultiplier(shop, actionName, copy.Item, basePrice, currency);
+        return true;
+    }
+
+    internal void Appraise(int? number, List<PlayFact> facts)
+    {
+        if (Opened.Open is null)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        if (number is int idx)
+        {
+            if (idx < 1 || idx > carried.Count)
+            {
+                facts.Add(new RefusedFact($"{idx} is not a carried item; use status to see carried item numbers."));
+                return;
+            }
+
+            facts.Add(new AppraiseFact([carried[idx - 1].Offer]));
+            return;
+        }
+
+        facts.Add(new AppraiseFact(carried.Select(c => c.Offer).ToList()));
+    }
+
+    internal AppraiseItemResult? AppraisePlace(string placeKey)
+    {
+        if (string.IsNullOrWhiteSpace(placeKey))
+        {
+            return null;
+        }
+
+        if (Opened.Open is not null)
+        {
+            foreach ((ShopOffer offer, Held held) in Carried())
+            {
+                if (string.Equals(held.Place?.Key, placeKey.Trim(), StringComparison.Ordinal))
+                {
+                    return new AppraiseItemResult(
+                        held.Place!.Key,
+                        held.Item,
+                        held.Copy.DisplayName,
+                        held.Copy.Identified,
+                        held.IsEquipped ? held.Copy.Cursed : (held.Copy.Identified && held.Copy.Cursed),
+                        held.Copy.Identified ? held.Copy.Charges : null,
+                        held.Copy.Count,
+                        ItemCost(held.Copy),
+                        Rules.Reference(held.Item, "$.currency"),
+                        offer.Price,
+                        offer.Currency,
+                        offer.Sellable,
+                        offer.RefusalReason,
+                        offer.NeedsRepair,
+                        offer.IdentifyPrice,
+                        offer.UncursePrice,
+                        offer.RepairPrice,
+                        offer.ServiceCurrency);
+                }
+            }
+        }
+
+        if (Conditions.EntityPlace.TryParse(placeKey.Trim(), out Conditions.EntityPlace? parsed)
+            && Conditions.ItemPlaceResolver.TryResolve(runner, parsed!) is Conditions.ResolvedItemPlace resolved)
+        {
+            ItemCopy copy = resolved.Copy;
+            Definition currency = Rules.Reference(copy.Item, "$.currency");
+            return new AppraiseItemResult(
+                parsed!.Key,
+                copy.Item,
+                copy.DisplayName,
+                copy.Identified,
+                copy.Identified && copy.Cursed,
+                copy.Identified ? copy.Charges : null,
+                copy.Count,
+                ItemCost(copy),
+                currency,
+                SellPrice: null,
+                SellCurrency: null,
+                Sellable: false,
+                RefusalReason: "no shop is open.",
+                NeedsRepair: false,
+                IdentifyPrice: null,
+                UncursePrice: null,
+                RepairPrice: null,
+                ServiceCurrency: null);
+        }
+
+        return null;
+    }
+
+    internal void ShopIdentifyPlace(string placeKey, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (Opened.Open is null)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        int idx = carried.FindIndex(entry => string.Equals(entry.Held.Place?.Key, placeKey.Trim(), StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            facts.Add(new RefusedFact($"'{placeKey}' is not a carried item."));
+            return;
+        }
+
+        ShopIdentify(idx + 1, dice, facts);
+    }
+
+    internal void ShopUncursePlace(string placeKey, DiceRoller? dice, List<PlayFact> facts)
+    {
+        if (Opened.Open is null)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        int idx = carried.FindIndex(entry => string.Equals(entry.Held.Place?.Key, placeKey.Trim(), StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            facts.Add(new RefusedFact($"'{placeKey}' is not a carried item."));
+            return;
+        }
+
+        ShopUncurse(idx + 1, facts, dice);
+    }
+
+    internal void ShopRepairPlace(string placeKey, DiceRoller? dice, List<PlayFact> facts)
+    {
+        if (Opened.Open is null)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        int idx = carried.FindIndex(entry => string.Equals(entry.Held.Place?.Key, placeKey.Trim(), StringComparison.Ordinal));
+        if (idx < 0)
+        {
+            facts.Add(new RefusedFact($"'{placeKey}' is not a carried item."));
+            return;
+        }
+
+        ShopRepair(idx + 1, facts, dice);
+    }
+
     internal void ShopIdentify(int number, DiceRoller dice, List<PlayFact> facts)
     {
         if (Opened.Open is not Definition shop)
@@ -829,7 +1040,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        if (!shop.Json.TryGetProperty("identify_fraction", out JsonElement fractionValue))
+        if (!shop.Json.TryGetProperty("identify_cost", out _) && !shop.Json.TryGetProperty("identify_fraction", out _))
         {
             facts.Add(new RefusedFact("this shop does not identify items."));
             return;
@@ -849,7 +1060,8 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Copy) * fractionValue.GetDecimal()));
+        decimal baseItemPrice = ItemCost(held.Copy);
+        TryComputeServicePrice(shop, held.Copy, "identify_cost", "identify_fraction", "identify", out decimal price, out Definition currency);
         bool hookClaimed = Rules.Domains.TryAsk(
             Sdk.RpgHooks.ItemIdentify,
             runner.Context(dice, facts),
@@ -874,18 +1086,54 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        Definition currency = Rules.Reference(held.Item, "$.currency");
-        if (!runner.Temple.CanPay(shop, $"Identifying {held.Copy.DisplayName}", currency, price, facts))
+        ShopSession session = CurrentOrEmptySession(shop);
+        Character? holder = HolderOf(held);
+        if (!AskTransaction(
+            shop, session, "identify", holder, "party",
+            held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
+            baseItemPrice, price, price, currency, null, "",
+            "this shop refuses to identify that item.", dice, facts,
+            out ShopTransactionDecision? decision))
         {
             return;
         }
 
-        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
-        Till(CurrentSession)?.Pay(currency.Id, price);
+        decimal finalPrice = decision?.TotalPrice ?? decision?.UnitPrice ?? price;
+        Definition finalCurrency = !string.IsNullOrWhiteSpace(decision?.Currency) && ResolveCurrency(decision.Currency!) is Definition curOverride
+            ? curOverride
+            : currency;
+        string effectivePayer = decision?.Payer ?? "party";
+        IReadOnlyList<Character> payPool = ResolvePayerPool(effectivePayer, holder, out _);
+        if (finalPrice > 0m)
+        {
+            if (effectivePayer == "party")
+            {
+                if (!runner.Temple.CanPay(shop, $"Identifying {held.Copy.DisplayName}", finalCurrency, finalPrice, facts))
+                {
+                    return;
+                }
+            }
+            else if (!CurrencyLedger.CanPay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange))
+            {
+                facts.Add(new RefusedFact($"Identifying {held.Copy.DisplayName} costs {CampaignRunner.Fact(finalPrice)} {finalCurrency.Name.ToLowerInvariant()}, which {holder?.Name ?? "the party"} cannot pay."));
+                return;
+            }
+
+            CurrencyLedger.Pay(payPool, finalCurrency.Id, finalPrice, Rules.CurrencyExchange);
+            Till(CurrentSession)?.Pay(finalCurrency.Id, finalPrice);
+        }
+
         ItemCopy revealed = held.Copy.WithIdentified(true);
         held.Replace(revealed);
         facts.Add(new ItemIdentifiedFact("The shop", held.Item, held.Copy.EffectiveUnknownName, revealed.DisplayName));
-        facts.Add(Snapshot()!);
+        if (decision is not null)
+        {
+            Finish(session, decision, null, facts);
+        }
+        else
+        {
+            facts.Add(Snapshot()!);
+        }
     }
 
     internal void ShopUncurse(int number, List<PlayFact> facts, DiceRoller? dice = null)
@@ -896,7 +1144,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        if (!shop.Json.TryGetProperty("uncurse_fraction", out JsonElement fractionValue))
+        if (!shop.Json.TryGetProperty("uncurse_cost", out _) && !shop.Json.TryGetProperty("uncurse_fraction", out _))
         {
             facts.Add(new RefusedFact("this shop does not uncurse items."));
             return;
@@ -917,8 +1165,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         decimal baseItemPrice = ItemCost(held.Copy);
-        decimal price = CampaignRunner.Located(shop, "$.uncurse_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
-        Definition currency = Rules.Reference(held.Item, "$.currency");
+        TryComputeServicePrice(shop, held.Copy, "uncurse_cost", "uncurse_fraction", "uncurse", out decimal price, out Definition currency);
         ShopSession session = CurrentOrEmptySession(shop);
         Character? holder = HolderOf(held);
         if (!AskTransaction(
@@ -976,7 +1223,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        if (!shop.Json.TryGetProperty("repair_fraction", out JsonElement fractionValue))
+        if (!shop.Json.TryGetProperty("repair_cost", out _) && !shop.Json.TryGetProperty("repair_fraction", out _))
         {
             facts.Add(new RefusedFact("this shop does not repair items."));
             return;
@@ -998,8 +1245,7 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         decimal baseItemPrice = ItemCost(held.Copy);
-        decimal price = CampaignRunner.Located(shop, "$.repair_fraction", () => checked(baseItemPrice * fractionValue.GetDecimal()));
-        Definition currency = Rules.Reference(held.Item, "$.currency");
+        TryComputeServicePrice(shop, held.Copy, "repair_cost", "repair_fraction", "repair", out decimal price, out Definition currency);
         ShopSession session = CurrentOrEmptySession(shop);
         Character? holder = HolderOf(held);
         if (!AskTransaction(

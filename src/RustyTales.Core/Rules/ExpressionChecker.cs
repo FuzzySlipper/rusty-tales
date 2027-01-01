@@ -176,10 +176,10 @@ internal sealed class ExpressionChecker(
             {
                 return path.Name switch
                 {
-                    "steps" or "turns" or "days" or "hour" or "minute" or "day" or "month" or "year" => ExprType.Number,
+                    "steps" or "turns" or "days" or "hour" or "minute" or "day" or "month" or "year" or "selected_member" => ExprType.Number,
                     "is_day" => ExprType.Boolean,
-                    "date" or "transport" => ExprType.Text,
-                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps, campaign.turns, campaign.days, campaign.hour, campaign.minute, campaign.day, campaign.month, campaign.year, campaign.is_day, campaign.date or campaign.transport.", path.Column),
+                    "date" or "transport" or "selected_member_id" => ExprType.Text,
+                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps, campaign.turns, campaign.days, campaign.hour, campaign.minute, campaign.day, campaign.month, campaign.year, campaign.is_day, campaign.date, campaign.transport, campaign.selected_member or campaign.selected_member_id.", path.Column),
                 };
             }
 
@@ -256,10 +256,12 @@ internal sealed class ExpressionChecker(
 
             return path.Name switch
             {
-                "round" or "tick" or "slot" or "distance" or "nearest" or "allies_near" => ExprType.Number,
-                "surprise_round" or "sight" => ExprType.Boolean,
+                "round" or "tick" or "slot" or "distance" or "nearest" or "allies_near"
+                    or "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction" or "side_hp_fraction"
+                    or "foe_count" or "foe_initial" or "foe_defeated" => ExprType.Number,
+                "surprise_round" or "sight" or "leader_down" => ExprType.Boolean,
                 "effect" => throw new ExpressionException("Read timed combat effect power as combat.effect.<tag>.", path.Column),
-                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.tick, combat.slot, combat.surprise_round, combat.effect.<tag>, combat.distance (self to target, in cells), combat.sight (whether self can see target), combat.nearest (self to its nearest enemy) or combat.allies_near (self's allies within 1 cell of target).", path.Column),
+                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.tick, combat.slot, combat.surprise_round, combat.effect.<tag>, combat.distance, combat.sight, combat.nearest, combat.allies_near, combat.side_count, combat.side_initial, combat.side_defeated, combat.side_casualty_fraction, combat.side_hp_fraction, combat.foe_count, combat.foe_initial, combat.foe_defeated or combat.leader_down.", path.Column),
             };
         }
 

@@ -119,9 +119,66 @@ internal sealed class FightSave(StateReadContext context)
                 writer.WriteString("on_draw", options.OnDraw);
             }
 
+            if (options.OnSurrender is not null)
+            {
+                writer.WriteString("on_surrender", options.OnSurrender);
+            }
+
             if (options.Tag is not null)
             {
                 writer.WriteString("tag", options.Tag);
+            }
+
+            if (options.LootTable is not null)
+            {
+                writer.WriteString("loot_table", options.LootTable);
+            }
+
+            if (options.PartyStart is Cell ps)
+            {
+                writer.WriteStartArray("party_start");
+                writer.WriteNumberValue(ps.X);
+                writer.WriteNumberValue(ps.Y);
+                writer.WriteEndArray();
+            }
+
+            if (options.EnemiesStart is Cell es)
+            {
+                writer.WriteStartArray("enemies_start");
+                writer.WriteNumberValue(es.X);
+                writer.WriteNumberValue(es.Y);
+                writer.WriteEndArray();
+            }
+
+            if (options.FleeOnDraw)
+            {
+                writer.WriteBoolean("flee_on_draw", true);
+            }
+
+            if (options.PartyMemberIds is { Count: > 0 } pmIds)
+            {
+                writer.WriteStartArray("party_member_ids");
+                foreach (string id in pmIds)
+                {
+                    writer.WriteStringValue(id);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (options.IncludeCompanions is bool ic)
+            {
+                writer.WriteBoolean("include_companions", ic);
+            }
+
+            if (options.NonLethal)
+            {
+                writer.WriteBoolean("non_lethal", true);
+            }
+
+            if (options.Mirror)
+            {
+                writer.WriteBoolean("mirror", true);
             }
 
             writer.WriteEndObject();
@@ -346,11 +403,44 @@ internal sealed class FightSave(StateReadContext context)
                 string? optOnLose = ReadOptEvent("on_lose");
                 string? optOnFlee = ReadOptEvent("on_flee");
                 string? optOnDraw = ReadOptEvent("on_draw");
+                string? optOnSurrender = ReadOptEvent("on_surrender");
                 string? optTag = optionsData.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind == JsonValueKind.String
                     ? tagEl.GetString()
                     : null;
+                string? optLootTable = optionsData.TryGetProperty("loot_table", out JsonElement ltEl) && ltEl.ValueKind == JsonValueKind.String
+                    ? Resolve(ltEl, "$.pending.options.loot_table", LootDomain.Type)?.QualifiedId
+                    : null;
+                Cell? ReadOptCell(string field)
+                {
+                    if (optionsData.TryGetProperty(field, out JsonElement cEl) && cEl.ValueKind == JsonValueKind.Array && cEl.GetArrayLength() == 2)
+                    {
+                        return new Cell(cEl[0].GetInt32(), cEl[1].GetInt32());
+                    }
 
-                DynamicCombatOptions parsed = new(optSurprise, optSurpriseRounds, optDeferLoot, optOnWin, optOnLose, optOnFlee, optOnDraw, optTag);
+                    return null;
+                }
+
+                Cell? optPartyStart = ReadOptCell("party_start");
+                Cell? optEnemiesStart = ReadOptCell("enemies_start");
+                bool optFleeOnDraw = optionsData.TryGetProperty("flee_on_draw", out JsonElement fodEl) && fodEl.ValueKind == JsonValueKind.True;
+                List<string>? optPartyMemberIds = null;
+                if (optionsData.TryGetProperty("party_member_ids", out JsonElement pmEl) && pmEl.ValueKind == JsonValueKind.Array)
+                {
+                    optPartyMemberIds = pmEl.EnumerateArray()
+                        .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
+                        .Select(e => e.GetString()!)
+                        .ToList();
+                }
+
+                bool? optIncludeCompanions = optionsData.TryGetProperty("include_companions", out JsonElement icEl) && icEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? icEl.GetBoolean()
+                    : null;
+                bool optNonLethal = optionsData.TryGetProperty("non_lethal", out JsonElement nlEl) && nlEl.ValueKind == JsonValueKind.True;
+                bool optMirror = optionsData.TryGetProperty("mirror", out JsonElement mirEl) && mirEl.ValueKind == JsonValueKind.True;
+
+                DynamicCombatOptions parsed = new(
+                    optSurprise, optSurpriseRounds, optDeferLoot, optOnWin, optOnLose, optOnFlee, optOnDraw, optTag, optOnSurrender,
+                    optLootTable, optPartyStart, optEnemiesStart, optFleeOnDraw, optPartyMemberIds, optIncludeCompanions, optNonLethal, optMirror);
                 if (!parsed.IsEmpty)
                 {
                     options = parsed;

@@ -577,3 +577,35 @@ public sealed record CombatEffectFact(
         _ => $"{Name} ({KindTag}) fades from {Scope}.",
     };
 }
+
+/// <summary>A creature began a delayed spell or action that will resolve later in the round.</summary>
+public sealed record CastStartedFact(string Who, string ActionName, decimal Delay) : CombatFact
+{
+    public override string Kind => "cast_started";
+
+    public override string Describe() => $"{Who} begins {ActionName} (delay {N(Delay)}).";
+}
+
+/// <summary>A delayed spell or action was disrupted before it could finish resolving.</summary>
+public sealed record CastInterruptedFact(string Who, string ActionName, string Reason) : CombatFact
+{
+    public override string Kind => "cast_interrupted";
+
+    public override string Describe() => $"{Who}'s {ActionName} is disrupted ({Reason}).";
+}
+
+/// <summary>A side or creature failed a morale check.</summary>
+public sealed record MoraleBrokenFact(string Subject, string Outcome) : CombatFact
+{
+    public override string Kind => "morale_broken";
+
+    public override string Describe() => $"{Subject}'s morale breaks ({Outcome}).";
+}
+
+/// <summary>A side surrendered, ending the fight.</summary>
+public sealed record SurrenderedFact(string SideName, int Side) : CombatFact
+{
+    public override string Kind => "surrendered";
+
+    public override string Describe() => $"{SideName} surrenders.";
+}

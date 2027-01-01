@@ -49,6 +49,7 @@ public static class CombatScript
                 ? (new CombatTakeBackCommand(words[2]), null)
                 : (null, Usage),
             "ready" => Exact(words, 2, new CombatReadyCommand()),
+            "surrender" => Exact(words, 2, new CombatSurrenderCommand()),
             "decide" => ParseDecision(words),
             _ => (null, $"Unknown combat script command '{words[1]}'. Use: {Usage}"),
         };
@@ -170,6 +171,8 @@ public static class CombatScript
         List<string> targets = [];
         IReadOnlyList<Cell>? path = null;
         int? power = null;
+        Cell? targetCell = null;
+        string? direction = null;
         CombatUseActionCommand? otherwise = null;
         for (int index = start + 1; index < words.Length; index++)
         {
@@ -195,6 +198,24 @@ public static class CombatScript
                 {
                     return (null, "combat action --targets needs at least one actor ID.");
                 }
+            }
+            else if (word.Equals("--cell", StringComparison.Ordinal))
+            {
+                if (++index >= words.Length || !TryCell(words[index], out Cell parsedCell))
+                {
+                    return (null, "combat action --cell must be x,y with whole-number coordinates.");
+                }
+
+                targetCell = parsedCell;
+            }
+            else if (word.Equals("--dir", StringComparison.Ordinal))
+            {
+                if (++index >= words.Length || !CombatGeometry.TryParseDirection(words[index], out _, out _))
+                {
+                    return (null, "combat action --dir must be n, s, e, w, ne, nw, se, or sw.");
+                }
+
+                direction = words[index].Trim().ToLowerInvariant();
             }
             else if (word.Equals("--path", StringComparison.Ordinal))
             {
@@ -242,7 +263,22 @@ public static class CombatScript
             }
         }
 
-        return (new CombatUseActionCommand(words[2], words[start], targets, path, power, otherwise), null);
+        return (new CombatUseActionCommand(words[2], words[start], targets, path, power, otherwise, targetCell, direction), null);
+    }
+
+    private static bool TryCell(string text, out Cell cell)
+    {
+        string[] coordinates = text.Split(',', StringSplitOptions.TrimEntries);
+        if (coordinates.Length == 2
+            && int.TryParse(coordinates[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x)
+            && int.TryParse(coordinates[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+        {
+            cell = new Cell(x, y);
+            return true;
+        }
+
+        cell = default;
+        return false;
     }
 
     private static (CombatScriptCommand? Command, string? Error) ParseMove(string[] words)
@@ -336,9 +372,9 @@ public sealed record CombatInspectCommand : CombatScriptCommand;
 public sealed record CombatAutoStepCommand : CombatScriptCommand;
 public sealed record CombatContinueCommand : CombatScriptCommand;
 public sealed record CombatControlCommand(string ActorId, CombatControlMode Mode) : CombatScriptCommand;
-public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null, CombatUseActionCommand? Otherwise = null) : CombatScriptCommand
+public sealed record CombatUseActionCommand(string ActorId, string ActionId, IReadOnlyList<string> TargetIds, IReadOnlyList<Cell>? Path, int? Power = null, CombatUseActionCommand? Otherwise = null, Cell? TargetCell = null, string? Direction = null) : CombatScriptCommand
 {
-    public CombatCommand.UseAction ToAction() => new(ActorId, ActionId, TargetIds, Path, Power, Otherwise?.ToAction());
+    public CombatCommand.UseAction ToAction(Cell? resolvedCell = null) => new(ActorId, ActionId, TargetIds, Path, Power, Otherwise?.ToAction(), resolvedCell ?? TargetCell);
 }
 
 
@@ -346,4 +382,5 @@ public sealed record CombatMoveCommand(string ActorId, string ActionId, string T
 public sealed record CombatEndTurnCommand(string ActorId) : CombatScriptCommand;
 public sealed record CombatTakeBackCommand(string ActorId) : CombatScriptCommand;
 public sealed record CombatReadyCommand : CombatScriptCommand;
+public sealed record CombatSurrenderCommand : CombatScriptCommand;
 public sealed record CombatDecisionCommand(string DecisionId, string? OptionId) : CombatScriptCommand;

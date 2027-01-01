@@ -266,7 +266,7 @@ public sealed class Wandering(CampaignRunner runner)
         string encName = root.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(nameEl.GetString())
             ? nameEl.GetString()!
             : "Encounter";
-        Definition? compiled = CompileDynamicEncounter(encName, groupsEl, out string? error);
+        Definition? compiled = CompileDynamicEncounter(encName, groupsEl, out string? error, root);
         if (compiled is null)
         {
             facts.Add(new RefusedFact($"Could not compose dynamic encounter: {error}"));
@@ -386,6 +386,13 @@ public sealed class Wandering(CampaignRunner runner)
             return false;
         }
 
+        string? onSurrender = ResolveOptionalEvent("on_surrender", out string? surrenderErr);
+        if (surrenderErr is not null)
+        {
+            error = surrenderErr;
+            return false;
+        }
+
         string? tag = null;
         if (json.TryGetProperty("tag", out JsonElement tagEl) && tagEl.ValueKind != JsonValueKind.Null)
         {
@@ -402,12 +409,93 @@ public sealed class Wandering(CampaignRunner runner)
             }
         }
 
-        DynamicCombatOptions parsed = new(surprise, surpriseRounds, deferLoot, onWin, onLose, onFlee, onDraw, tag);
+        string? lootTable = null;
+        if (json.TryGetProperty("loot_table", out JsonElement ltEl) && ltEl.ValueKind != JsonValueKind.Null)
+        {
+            if (ltEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(ltEl.GetString()))
+            {
+                error = $"{caller}: loot_table must be a loot-table ID.";
+                return false;
+            }
+
+            Definition? foundLt = rules.Find(LootDomain.Type, ltEl.GetString()!, out string? ltUnknown);
+            if (foundLt is null)
+            {
+                error = $"{caller}: loot_table names unknown loot-table \"{ltEl.GetString()}\" ({ltUnknown}).";
+                return false;
+            }
+
+            lootTable = foundLt.QualifiedId;
+        }
+
+        Cell? ReadCell(string field, out string? cellErr)
+        {
+            cellErr = null;
+            if (!json.TryGetProperty(field, out JsonElement cEl) || cEl.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (cEl.ValueKind != JsonValueKind.Array || cEl.GetArrayLength() != 2
+                || !cEl[0].TryGetInt32(out int cx) || !cEl[1].TryGetInt32(out int cy))
+            {
+                cellErr = $"{caller}: {field} must be a [x, y] coordinate pair.";
+                return null;
+            }
+
+            return new Cell(cx, cy);
+        }
+
+        Cell? partyStart = ReadCell("party_start", out string? psErr);
+        if (psErr is not null)
+        {
+            error = psErr;
+            return false;
+        }
+
+        Cell? enemiesStart = ReadCell("enemies_start", out string? esErr);
+        if (esErr is not null)
+        {
+            error = esErr;
+            return false;
+        }
+
+        bool fleeOnDraw = json.TryGetProperty("flee_on_draw", out JsonElement fodEl) && fodEl.ValueKind == JsonValueKind.True;
+        bool? includeCompanions = json.TryGetProperty("include_companions", out JsonElement icEl) && icEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? icEl.GetBoolean()
+            : null;
+        bool nonLethal = json.TryGetProperty("non_lethal", out JsonElement nlEl) && nlEl.ValueKind == JsonValueKind.True;
+        bool mirror = json.TryGetProperty("mirror", out JsonElement mirEl) && mirEl.ValueKind == JsonValueKind.True;
+
+        List<string>? partyMemberIds = null;
+        if (json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind != JsonValueKind.Null)
+        {
+            partyMemberIds = [memEl.ValueKind == JsonValueKind.Number ? memEl.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture) : memEl.GetString() ?? ""];
+        }
+        else if (json.TryGetProperty("party_members", out JsonElement pmEl) && pmEl.ValueKind == JsonValueKind.Array)
+        {
+            partyMemberIds = [];
+            foreach (JsonElement item in pmEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.Number)
+                {
+                    partyMemberIds.Add(item.GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                else if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    partyMemberIds.Add(item.GetString()!.Trim());
+                }
+            }
+        }
+
+        DynamicCombatOptions parsed = new(
+            surprise, surpriseRounds, deferLoot, onWin, onLose, onFlee, onDraw, tag, onSurrender,
+            lootTable, partyStart, enemiesStart, fleeOnDraw, partyMemberIds, includeCompanions, nonLethal, mirror);
         options = parsed.IsEmpty ? null : parsed;
         return true;
     }
 
-    internal Definition? CompileDynamicEncounter(string name, JsonElement groupsEl, out string? error)
+    internal Definition? CompileDynamicEncounter(string name, JsonElement groupsEl, out string? error, JsonElement? parentOptions = null)
     {
         List<string> entries = [];
         foreach (JsonElement g in groupsEl.EnumerateArray())
@@ -455,7 +543,32 @@ public sealed class Wandering(CampaignRunner runner)
             return null;
         }
 
-        string encJson = $"{{\"type\":\"encounter\",\"id\":\"dynamic_encounter\",\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)},\"members\":[{string.Join(",", entries)}]}}";
+        List<string> encFields =
+        [
+            "\"type\":\"encounter\"",
+            "\"id\":\"dynamic_encounter\"",
+            $"\"name\":{JsonSerializer.Serialize(name, CoreJsonContext.Default.String)}",
+            $"\"members\":[{string.Join(",", entries)}]",
+        ];
+        if (parentOptions is JsonElement opts && opts.ValueKind == JsonValueKind.Object)
+        {
+            if (opts.TryGetProperty("terrain", out JsonElement terrainEl) && terrainEl.ValueKind == JsonValueKind.Array)
+            {
+                encFields.Add($"\"terrain\":{terrainEl.GetRawText()}");
+            }
+
+            if (opts.TryGetProperty("layout", out JsonElement layoutEl) && layoutEl.ValueKind == JsonValueKind.String)
+            {
+                encFields.Add($"\"layout\":{layoutEl.GetRawText()}");
+            }
+
+            if (opts.TryGetProperty("loot_table", out JsonElement ltEl) && ltEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ltEl.GetString()))
+            {
+                encFields.Add($"\"loot_table\":{ltEl.GetRawText()}");
+            }
+        }
+
+        string encJson = "{" + string.Join(",", encFields) + "}";
         return Rules.CompileInlineDefinition("encounter", encJson, out error);
     }
 }

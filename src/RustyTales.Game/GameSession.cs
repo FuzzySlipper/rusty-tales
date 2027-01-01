@@ -2326,6 +2326,12 @@ internal sealed class GameSession(ModuleLibrary library)
         SubmitCombat(engine, new CombatCommand.Ready());
     }
 
+    /// <summary>Surrenders the party's side to end the current fight.</summary>
+    public void CombatSurrender(IEngineContext engine)
+    {
+        SubmitCombat(engine, new CombatCommand.Surrender(0));
+    }
+
     /// <summary>Ends the active actor's turn without spending a future action.</summary>
     public void CombatEndTurn(IEngineContext engine, string actorId)
     {

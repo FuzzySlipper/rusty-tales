@@ -476,6 +476,18 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("on_lose", new ReferenceKind("event"), false, "Optional follow-up event to run after a loss."),
             new("on_flee", new ReferenceKind("event"), false, "Optional follow-up event to run after either side flees."),
             new("on_draw", new ReferenceKind("event"), false, "Optional follow-up event to run on an undecided draw."),
+            new("on_surrender", new ReferenceKind("event"), false, "Optional follow-up event to run after surrender."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional loot-table awarded on win (or deferred with defer_loot: true)."),
+            new("party_start", new ListKind(new IntegerKind(), 2), false, "Optional party starting cell [x, y] on a combat field."),
+            new("enemies_start", new ListKind(new IntegerKind(), 2), false, "Optional enemies starting cell [x, y] on a combat field."),
+            new("flee_on_draw", new BooleanKind(), false, "If true, treat an undecided draw at the round limit as a flee outcome."),
+            new("terrain", new ListKind(new TextKind()), false, "Optional inline terrain grid rows when composing groups dynamically."),
+            new("layout", new EnumKind(["open", "from_area"]), false, "Optional battlefield layout source (\"open\" or \"from_area\") when composing groups dynamically."),
+            new("member", new TextKind(), false, "Optional single party member (1-based slot, \"selected\", or character ID) fighting alone on side 0 (for solo duels)."),
+            new("party_members", new ListKind(new TextKind()), false, "Optional subset of party members (1-based slots or character IDs) participating on side 0."),
+            new("include_companions", new BooleanKind(), false, "Whether temporary companions join side 0 (defaults to true for full-party fights and false for solo/subset duels)."),
+            new("non_lethal", new BooleanKind(), false, "If true, losing does not wipe the party or end the campaign; fallen side-0 participants are restored to 1 HP after combat."),
+            new("mirror", new BooleanKind(), false, "If true, spawns temporary mirror duplicates of side-0 participants as side-1 opponents."),
             new("tag", new TextKind(), false, "Optional caller-defined tag passed through to combat.ended."),
             new("groups", new ListKind(new ObjectKind(
             [
@@ -488,6 +500,31 @@ public sealed class RpgScriptsDomain : ITalesDomain
             ])), false, "Optional array of dynamic groups to compose into an encounter."),
         ],
         """{ "op": "start_combat", "name": "Ambush", "surprise": "party", "tag": "road_ambush", "groups": [ { "character": "rules:wolf", "count": 3, "level": 4 } ] }""");
+
+    public static DefinitionType SelectMemberOp { get; } = new(
+        "select_member",
+        "Sets campaign.selected_member to an active party member (by character ID) for downstream events, expressions, and \"member\": \"selected\" operations.",
+        [
+            new("member", new TextKind(), true, "Target active party member's character ID."),
+        ],
+        """{ "op": "select_member", "member": "ada.1" }""");
+
+    public static DefinitionType CombatFleeOp { get; } = new(
+        "combat_flee",
+        "Makes a single combatant or an entire side (0 = party, 1 = enemies) flee cleanly in the active combat.",
+        [
+            new("creature", new TextKind(), false, "Combatant ID to flee. Omit to rout an entire side using \"side\"."),
+            new("side", new IntegerKind(), false, "Side index to rout (0 = party, 1 = enemies). Used when \"creature\" is omitted."),
+        ],
+        """{ "op": "combat_flee", "side": 1 }""");
+
+    public static DefinitionType CombatSurrenderOp { get; } = new(
+        "combat_surrender",
+        "Ends the active combat immediately by surrender of the named side (0 = party, 1 = enemies).",
+        [
+            new("side", new IntegerKind(), true, "Side index surrendering (0 = party, 1 = enemies)."),
+        ],
+        """{ "op": "combat_surrender", "side": 1 }""");
 
     public static DefinitionType AdvanceRoamingOp { get; } = new(
         "advance_roaming",
@@ -563,6 +600,8 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.EventPoint(RpgHooks.CombatTick);
         domain.HookPoint(RpgHooks.CombatLegalActions);
         domain.HookPoint(RpgHooks.CombatOrder);
+        domain.HookPoint(RpgHooks.CombatChooseAction);
+        domain.HookPoint(RpgHooks.CombatMorale);
         domain.EventPoint(RpgHooks.CombatActionResolved);
         domain.EventPoint(RpgHooks.CombatEffectTick);
         domain.DefinitionType(Operations);
@@ -610,6 +649,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(SwitchSideOp, ApplyScriptSwitchSide));
         domain.ScriptOperation(new ScriptOperation(TransformOp, ApplyScriptTransform));
         domain.ScriptOperation(new ScriptOperation(TimeStopOp, ApplyScriptTimeStop));
+        domain.ScriptOperation(new ScriptOperation(CombatFleeOp, ApplyScriptCombatFlee));
+        domain.ScriptOperation(new ScriptOperation(CombatSurrenderOp, ApplyScriptCombatSurrender));
+        domain.ScriptOperation(new ScriptOperation(SelectMemberOp, ApplySelectMember));
         domain.ScriptOperation(new ScriptOperation(StartCombatOp, ApplyStartCombat));
         domain.ScriptOperation(new ScriptOperation(AdvanceRoamingOp, ApplyAdvanceRoaming));
         domain.ScriptOperation(new ScriptOperation(EngageOp, ApplyEngage));
@@ -1816,6 +1858,50 @@ public sealed class RpgScriptsDomain : ITalesDomain
         combat.RunScriptTimeStop(actorId, rounds, affects, clear);
     }
 
+    private static void ApplyScriptCombatFlee(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "combat_flee");
+        if (json.OptionalText("creature") is string creatureId)
+        {
+            if (!combat.FleeCreature(creatureId))
+            {
+                throw new ScriptRefusedException($"combat_flee: '{creatureId}' is not a standing combatant in the active combat.");
+            }
+
+            return;
+        }
+
+        if (json.OptionalInt32("side") is int side)
+        {
+            if (!combat.RoutSide(side))
+            {
+                throw new ScriptRefusedException($"combat_flee: side {side} has no standing combatants.");
+            }
+
+            return;
+        }
+
+        throw new ScriptValueException("combat_flee requires either \"creature\" or \"side\".");
+    }
+
+    private static void ApplyScriptCombatSurrender(DomainContext context, JsonElement json)
+    {
+        Combat.CombatRunner combat = RequireActiveCombat(CampaignContext.Of(context), "combat_surrender");
+        int side = json.OptionalInt32("side")
+            ?? throw new ScriptValueException("combat_surrender requires \"side\" (0 = party, 1 = enemies).");
+        if (!combat.SurrenderSide(side))
+        {
+            throw new ScriptRefusedException($"combat_surrender: side {side} cannot surrender right now.");
+        }
+    }
+
+    private static void ApplySelectMember(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        int member = ScriptMembers.Require(campaign, json, "select_member");
+        campaign.Campaign.SelectedMember = member;
+    }
+
     private static void ApplyStartCombat(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
@@ -1852,7 +1938,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             string name = json.TryGetProperty("name", out JsonElement nameEl) && !string.IsNullOrWhiteSpace(nameEl.GetString())
                 ? nameEl.GetString()!
                 : "Encounter";
-            Definition? compiled = campaign.Runner.Wandering.CompileDynamicEncounter(name, groupsEl, out string? error);
+            Definition? compiled = campaign.Runner.Wandering.CompileDynamicEncounter(name, groupsEl, out string? error, json);
             if (compiled is null)
             {
                 throw new ScriptValueException($"start_combat could not compose encounter: {error}");
@@ -1862,9 +1948,9 @@ public sealed class RpgScriptsDomain : ITalesDomain
             return;
         }
 
-        if (opponents.Count == 0)
+        if (opponents.Count == 0 && options?.Mirror != true)
         {
-            throw new ScriptValueException("start_combat needs against, encounter or a non-empty groups array.");
+            throw new ScriptValueException("start_combat needs against, encounter, mirror: true, or a non-empty groups array.");
         }
 
         Start(null);
