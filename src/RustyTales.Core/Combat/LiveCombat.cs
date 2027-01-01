@@ -176,7 +176,8 @@ public sealed record CombatUseState(
     string? FromItem = null,
     string? ItemKey = null,
     string? ItemId = null,
-    string? UseId = null);
+    string? UseId = null,
+    string? DeviceSpellId = null);
 
 /// <summary>
 /// The operation boundary at which a reaction is waiting. Pending damage is

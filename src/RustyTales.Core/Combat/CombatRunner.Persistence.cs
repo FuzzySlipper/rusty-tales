@@ -285,7 +285,8 @@ public sealed partial class CombatRunner
         use.FromItem,
         actor.ItemOf(use)?.Key ?? use.ItemKey,
         use.Item?.QualifiedId,
-        UseId(actor, use));
+        UseId(actor, use),
+        use.DeviceSpell?.QualifiedId);
 
     /// <summary>
     /// The use a save names: the one the creature still has, by its ID and
@@ -297,6 +298,7 @@ public sealed partial class CombatRunner
         bool IsSaved(UseOption use) => use.Action.QualifiedId == saved.ActionId
             && use.Name == saved.Name
             && use.Spell?.QualifiedId == saved.SpellId
+            && use.DeviceSpell?.QualifiedId == saved.DeviceSpellId
             && use.FromItem == saved.FromItem
             && use.ItemKey == saved.ItemKey
             && use.Item?.QualifiedId == saved.ItemId;
@@ -311,12 +313,32 @@ public sealed partial class CombatRunner
             return held;
         }
 
-        return saved.ItemId is string itemId
+        if (saved.ItemId is string itemId
             && _rules.Find(DefinitionTypes.Item, itemId, out _) is Definition item
-            && ItemProperties.HasCombatUse(item)
-                ? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId && use.Name == saved.Name)
-                    ?? Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name).FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId)
-                : null;
+            && ItemProperties.HasCombatUse(item))
+        {
+            if (saved.DeviceSpellId is string devSpellId
+                && _rules.Find(DefinitionTypes.Spell, devSpellId, out _) is Definition devSpell)
+            {
+                IReadOnlyList<UseOption> itemDeviceUses = Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, item.Name);
+                if (itemDeviceUses.FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId && use.DeviceSpell?.QualifiedId == devSpellId) is UseOption matchedDevice)
+                {
+                    return matchedDevice with { Name = saved.Name };
+                }
+
+                if (Combatant.ReadDeviceSpellCombatUse(_rules, item, devSpell, saved.ItemKey, saved.Name)
+                    .FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId) is UseOption inscribedDevice)
+                {
+                    return inscribedDevice;
+                }
+            }
+
+            IReadOnlyList<UseOption> itemUses = Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, item.Name);
+            return itemUses.FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId && use.Name == saved.Name)
+                ?? itemUses.FirstOrDefault(use => use.Action.QualifiedId == saved.ActionId);
+        }
+
+        return null;
     }
 
     private void RestoreCommittedCheckFact(CombatContinuationState state)

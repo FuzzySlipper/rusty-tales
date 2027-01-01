@@ -2590,23 +2590,49 @@ public sealed partial class CombatRunner
                         {
                             return;
                         }
-
-                        // Reserve/consume the item charge or scroll spell immediately so a 1-charge device cannot queue two delayed casts (#13370 R13370-9).
-                        PayItemUse(actor, use);
                     }
                     else
                     {
                         Spend(actor, use.Action);
-                        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: true);
+                        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
                     }
                 }
-                else
+
+                // Capture the exact UseOption (including DeviceSpellId and UseId) BEFORE default item/scroll
+                // erasure or depletion so delayed resolution restores the exact spell (#13370 R13370-13).
+                CombatUseState capturedUse = CaptureUse(actor, use);
+
+                // For delayed items/devices, ask item.use hook ONCE before default charge/scroll payment so hooks
+                // see untouched charges and can claim/preserve them; otherwise spend immediately to prevent
+                // double-queuing a single remaining charge (#13370 R13370-9 & R13370-12).
+                if (use.Item is not null)
                 {
-                    // Targets decision already paid budget & spell costs with payItem: false; consume the device charge now.
+                    if (AskItemUseHook(actor, use, targets))
+                    {
+                        string targetDesc = targets.Count > 0 ? string.Join(", ", targets.Select(target => target.DisplayName)) : "nobody";
+                        Record(new ActionFact(actor.DisplayName, use.Name, targetDesc, use.Action, use.Spell, use.Item), subject: actor, targets: targets);
+                        RaiseCombatActionResolved(
+                            actor,
+                            use,
+                            use.Item,
+                            use.Spell ?? use.DeviceSpell,
+                            isItemUse: true,
+                            isReaction: _interrupted.Count > 0,
+                            targets.Select(t => t.Id).ToList(),
+                            succeeded: true,
+                            hit: true,
+                            outcome: "handled",
+                            damageDealt: 0m,
+                            hits: 0,
+                            misses: 0,
+                            defeatedTargets: []);
+                        return;
+                    }
+
                     PayItemUse(actor, use);
                 }
 
-                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets))
+                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets, capturedUse))
                 {
                     return;
                 }

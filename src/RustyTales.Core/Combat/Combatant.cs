@@ -660,6 +660,38 @@ public sealed class Combatant
         return [];
     }
 
+    /// <summary>
+    /// Builds the combat <see cref="UseOption"/>(s) for a specific device spell <paramref name="devSpell"/> cast through
+    /// <paramref name="item"/>, even after the spell has been erased from the live copy or the device has been depleted (#13370 R13370-13).
+    /// </summary>
+    internal static IReadOnlyList<UseOption> ReadDeviceSpellCombatUse(
+        RuleSet rules,
+        Definition item,
+        Definition devSpell,
+        string? itemKey,
+        string optionName)
+    {
+        if (!devSpell.Json.TryGetProperty("effect", out JsonElement devEffect))
+        {
+            return [];
+        }
+
+        bool ignoreKnown = ItemProperties.DeviceSpellIgnoresKnown(item);
+        bool ignoreCosts = ItemProperties.DeviceSpellIgnoresCosts(item);
+        return ReadUse(rules, devSpell, devEffect, "$.effect", [])
+            .Select(use => use with
+            {
+                Name = optionName,
+                Spell = null,
+                DeviceSpell = devSpell,
+                DeviceIgnoreKnown = ignoreKnown,
+                DeviceIgnoreCosts = ignoreCosts,
+                ItemKey = itemKey,
+                Item = item,
+            })
+            .ToList();
+    }
+
     /// <summary>A new character made from <paramref name="definition"/>, as a combatant.</summary>
     public static Combatant FromDefinition(RuleSet rules, Definition definition, string name, Evaluator evaluator, int? levelOverride = null) =>
         FromCharacter(rules, CharacterMaker.Make(rules, definition, name, evaluator, levelOverride));

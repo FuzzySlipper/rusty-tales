@@ -342,7 +342,8 @@ public sealed partial class CombatRunner
         List<Combatant> targets,
         Cell? targetCell,
         decimal delay,
-        int? committedMaxTargets = null)
+        int? committedMaxTargets = null,
+        CombatUseState? capturedUse = null)
     {
         if (delay <= 0m || _plan is not null)
         {
@@ -351,7 +352,7 @@ public sealed partial class CombatRunner
 
         string id = $"cast-{_round}-{++_nextPendingCastSequence}";
         bool interruptOnDamage = ShouldInterruptCastingOnDamage(use);
-        CombatUseState capturedUse = CaptureUse(actor, use);
+        CombatUseState savedUse = capturedUse ?? CaptureUse(actor, use);
         List<string> targetIds = targets.Select(t => t.Id).ToList();
         int? power = (use.Spell ?? use.DeviceSpell) is not null ? _activeSpellPower : null;
 
@@ -365,7 +366,7 @@ public sealed partial class CombatRunner
                 id,
                 actor.Id,
                 landingTick,
-                capturedUse,
+                savedUse,
                 targetIds,
                 targetCell,
                 power,
@@ -391,7 +392,7 @@ public sealed partial class CombatRunner
                 id,
                 actor.Id,
                 landingInit,
-                capturedUse,
+                savedUse,
                 targetIds,
                 targetCell,
                 power,

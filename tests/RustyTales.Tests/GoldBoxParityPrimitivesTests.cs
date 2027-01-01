@@ -2407,6 +2407,335 @@ public sealed class GoldBoxParityPrimitivesTests
         Assert.Equal(9m, cSF.Creature.Track("mp").Current); // SurgeFoe's surge ran ONCE (10 - 1 = 9)!
     }
 
+    // -------------------------------------------------------------------------
+    // REVIEW ROUND 3 REGRESSIONS (R13370-12 and R13370-13)
+    // -------------------------------------------------------------------------
+    [Fact]
+    public void ReviewRound3Regressions_R13370_12_And_13()
+    {
+        using TempModules scratch = new();
+        scratch.Module("r3-art", "assets");
+        scratch.Manifest("r3-rules", """
+            {
+              "format": 1,
+              "id": "r3-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Round 3 Regression Rules",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """);
+
+        scratch.Write("r3-rules/defs.json", """
+            [
+              { "type": "attribute", "id": "dex", "name": "Dexterity", "min": 1, "max": 30, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mp", "name": "MP", "max": "10", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "xp", "name": "XP", "kind": "experience", "experience": "class" },
+              {
+                "type": "action",
+                "id": "delayed_wand_zap",
+                "name": "Wand Zap",
+                "cost": { "action": 1 },
+                "delay": "3",
+                "target": "enemy",
+                "range": "8",
+                "always": [ { "op": "damage", "amount": "6" } ]
+              },
+              {
+                "type": "action",
+                "id": "spell_bolt",
+                "name": "Spell Bolt",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "parameters": ["damage"],
+                "always": [ { "op": "damage", "amount": "use.damage" } ]
+              },
+              {
+                "type": "action",
+                "id": "poke",
+                "name": "Poke",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "always": [ { "op": "damage", "amount": "1" } ]
+              },
+              {
+                "type": "spell",
+                "id": "spark",
+                "name": "Spark",
+                "school": "arcane",
+                "lists": { "mage": 1 },
+                "range": "8",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "description": "Spark bolt.",
+                "cost": { "mp": "1" },
+                "effect": { "action": "spell_bolt", "damage": "4" }
+              },
+              {
+                "type": "spell",
+                "id": "ward",
+                "name": "Ward",
+                "school": "arcane",
+                "lists": { "mage": 1 },
+                "range": "8",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "casting_delay": "3",
+                "description": "Ward bolt.",
+                "cost": { "mp": "1" },
+                "effect": { "action": "spell_bolt", "damage": "2" }
+              },
+              {
+                "type": "item",
+                "id": "kept_wand",
+                "name": "Kept Wand",
+                "kind": "consumable",
+                "cost": 10,
+                "currency": "gold",
+                "weight": 1,
+                "charges": 3,
+                "combat_use": { "action": { "action": "delayed_wand_zap" } }
+              },
+              {
+                "type": "item",
+                "id": "one_shot_wand",
+                "name": "One-Shot Wand",
+                "kind": "consumable",
+                "cost": 10,
+                "currency": "gold",
+                "weight": 1,
+                "charges": 1,
+                "combat_use": { "action": { "action": "delayed_wand_zap" } }
+              },
+              {
+                "type": "item",
+                "id": "multi_scroll",
+                "name": "Twin Scroll",
+                "kind": "consumable",
+                "cost": 20,
+                "currency": "gold",
+                "weight": 0.1,
+                "device_spell": {
+                  "spells": ["spark", "ward"],
+                  "consume_spell": true,
+                  "ignore_known": true,
+                  "ignore_costs": true
+                }
+              },
+              {
+                "type": "class",
+                "id": "mage",
+                "name": "Mage",
+                "levels": [{ "xp": 0, "hp": "1d6" }],
+                "actions": [ { "action": "poke" } ]
+              },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Hero",
+                "race": "human",
+                "stats": { "dex": 18 },
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "mage", "gain": 30 }] },
+                "belongings": { "pack": ["kept_wand", "one_shot_wand"] }
+              },
+              {
+                "type": "character",
+                "id": "dummy",
+                "name": "Dummy",
+                "race": "human",
+                "stats": { "dex": 4 },
+                "vitals": { "tracks": { "hp": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "mage", "gain": 40 }] }
+              },
+              {
+                "type": "combat",
+                "id": "delayed_fight",
+                "name": "Delayed Fight",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 6,
+                "budget": [ { "id": "action", "per_turn": 2 } ],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "never",
+                "field": { "width": 6, "height": 5, "metric": "chebyshev" },
+                "actions": [ { "action": "poke" } ]
+              }
+            ]
+            """);
+
+        string campDir = scratch.Manifest("r3-camp", """
+            {
+              "format": 1,
+              "id": "r3-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Round 3 Campaign",
+              "requires": [
+                { "id": "r3-rules", "version": "^0.1.0" },
+                { "id": "r3-art", "version": "^0.1.0" }
+              ],
+              "scripts": {
+                "files": ["scripts/hooks.ts"],
+                "state": { "kept_hook_calls": { "type": "number", "default": 0 } }
+              },
+              "provenance": "Test fixture."
+            }
+            """);
+        scratch.Write("r3-camp/world.json", """
+            [
+              { "type": "variable", "id": "kept_seen_charges", "value_type": "number", "initial": -1 },
+              { "type": "variable", "id": "kept_hook_calls", "value_type": "number", "initial": 0 },
+              {
+                "type": "event",
+                "id": "fight_dummy",
+                "kind": "combat",
+                "combat": "r3-rules:delayed_fight",
+                "against": ["r3-camp.room.foe"]
+              },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "characters": [{ "id": "foe", "extends": "r3-rules:dummy", "name": "Dummy", "position": { "at": [1, 0] } }],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "R3 Main",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["r3-rules:hero"],
+                "start": { "area": "room", "entry": "start" }
+              }
+            ]
+            """);
+        Directory.CreateDirectory(Path.Combine(campDir, "scripts"));
+        File.WriteAllText(Path.Combine(campDir, "scripts", "hooks.ts"), """
+            hook("item.use", {
+                when: (q) => q.item === "r3-rules:kept_wand",
+                run: (q, state) => {
+                    const nextCalls = state.kept_hook_calls + 1;
+                    set("kept_hook_calls", nextCalls);
+                    op({ op: "set_variable", variable: "r3-camp:kept_seen_charges", value: q.charges });
+                    op({ op: "set_variable", variable: "r3-camp:kept_hook_calls", value: nextCalls });
+                    return true as const;
+                },
+            });
+            """);
+
+        using (StringWriter sw = new())
+        {
+            Assert.True(Cli.TalesCli.Run(["module", "validate", campDir, "--json"], sw, scratch.Root, TalesDomains.Default) == Cli.TalesCli.Ok, sw.ToString());
+        }
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root], domains: TalesDomains.Default);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics));
+        RuleSet rules = set.Rules!;
+
+        // --- R13370-12: Delayed kept_wand asks item.use BEFORE default consumption so charges=3 is seen and preserved;
+        //     meanwhile unhooked one_shot_wand spends its 1 charge at commitment so it cannot be double-queued. ---
+        Definition campaignDef = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaignDef, CampaignRunner.StartingParty(rules, campaignDef)!, seed: 51);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "r3-camp:fight_dummy", out _)!, DeterministicRandom.Shared);
+
+        CombatObservation obs0 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        string heroId = obs0.PendingDecision!.ActorId;
+        string dummyId = obs0.Combatants.Single(c => c.Side == 1).Id;
+        CombatActionChoice keptChoice = obs0.PendingDecision.Actions.Single(a => a.ItemId == "r3-rules:kept_wand");
+
+        CampaignCombatCommandResult keptRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, keptChoice.Id, [dummyId], null),
+            DeterministicRandom.Shared);
+        Assert.True(keptRes.Accepted, keptRes.Reason);
+        Assert.Equal(3m, runner.State.Variables["kept_seen_charges"].Number); // Hook saw untouched 3 charges!
+        Assert.Equal(1m, runner.State.Variables["kept_hook_calls"].Number);
+        ItemCopy keptCopy = runner.State.Inventory.Copies.Concat(runner.State.Party[0].Pack.Copies).Single(c => c.Item.QualifiedId == "r3-rules:kept_wand");
+        Assert.Equal(3, keptCopy.Charges); // Preserved at 3!
+        Assert.Equal(3, keptRes.Observation.PendingDecision!.Actions.Single(a => a.ItemId == "r3-rules:kept_wand").ItemCharges);
+        Assert.Equal(40m, keptRes.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]); // Hook handled it; no default cast queued.
+
+        // Now use unhooked 1-charge delayed wand with remaining 1 AP -> succeeds & spends charge; next round (or second use) has 0 charges left.
+        CombatActionChoice oneShotChoice = keptRes.Observation.PendingDecision!.Actions.Single(a => a.ItemId == "r3-rules:one_shot_wand");
+        CampaignCombatCommandResult oneShotRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(heroId, oneShotChoice.Id, [dummyId], null),
+            DeterministicRandom.Shared);
+        Assert.True(oneShotRes.Accepted, oneShotRes.Reason);
+        Assert.Equal(34m, oneShotRes.Observation.Combatants.Single(c => c.Id == dummyId).Tracks["hp"]); // 40 - 6 = 34 landed once!
+        Assert.DoesNotContain(runner.State.Inventory.Copies.Concat(runner.State.Party[0].Pack.Copies), c => c.Item.QualifiedId == "r3-rules:one_shot_wand");
+
+        // --- R13370-13: Delayed Ward on multi_scroll (alongside Spark sharing spell_bolt) deals Ward's 2 damage (NOT Spark's 4),
+        //     both directly without reload AND across Capture/Restore! ---
+        Definition combatDef = rules.Find(DefinitionTypes.Combat, "r3-rules:delayed_fight", out _)!;
+        Definition multiScrollDef = rules.Find(DefinitionTypes.Item, "r3-rules:multi_scroll", out _)!;
+
+        // 13A: Without reload
+        Character mageA = MakePartyChar(rules, "MageA", "mage", dex: 18, hp: 30, equipment: []);
+        mageA.Pack.Add(ItemCopy.Default(multiScrollDef));
+        Character waiterA = MakePartyChar(rules, "WaiterA", "mage", dex: 16, hp: 30, equipment: []);
+        Character foeA = MakePartyChar(rules, "FoeA", "mage", dex: 4, hp: 30, equipment: []);
+        Combatant cMageA = Combatant.FromCharacter(rules, mageA);
+        Combatant cWaiterA = Combatant.FromCharacter(rules, waiterA);
+        Combatant cFoeA = Combatant.FromCharacter(rules, foeA);
+        cMageA.Controller = CombatControlMode.Manual;
+        cWaiterA.Controller = CombatControlMode.Manual;
+        cFoeA.Controller = CombatControlMode.Manual;
+        CombatRunner crA = CombatRunner.Create(rules, combatDef, [new CombatSide("Party", [cMageA, cWaiterA]), new CombatSide("Foe", [cFoeA])], new DiceRoller(DeterministicRandom.Shared, 71, "r3-13a"));
+        CombatObservation startA = crA.Start(3);
+        CombatActionChoice wardChoiceA = startA.PendingDecision!.Actions.Single(a => a.Name.Contains("Ward", StringComparison.Ordinal));
+        CombatCommandResult useWardA = crA.Submit(new CombatCommand.UseAction(cMageA.Id, wardChoiceA.Id, [cFoeA.Id], null));
+        Assert.True(useWardA.Accepted, useWardA.Reason);
+        Assert.Equal(30m, cFoeA.Creature.Track("hp").Current); // Still delayed!
+        Assert.Equal(["r3-rules:spark"], mageA.Pack.Copies.Single().InscribedSpells); // Ward erased, Spark still inscribed!
+        crA.Submit(new CombatCommand.EndTurn(cMageA.Id));
+        CombatCommandResult landA = crA.Submit(new CombatCommand.EndTurn(cWaiterA.Id));
+        Assert.True(landA.Accepted, landA.Reason);
+        Assert.Equal(28m, cFoeA.Creature.Track("hp").Current); // Ward dealt 2 (30 - 2 = 28), NOT Spark's 4!
+
+        // 13B: Across Capture / Restore reload
+        Character mageB = MakePartyChar(rules, "MageB", "mage", dex: 18, hp: 30, equipment: []);
+        mageB.Pack.Add(ItemCopy.Default(multiScrollDef));
+        Character waiterB = MakePartyChar(rules, "WaiterB", "mage", dex: 16, hp: 30, equipment: []);
+        Character foeB = MakePartyChar(rules, "FoeB", "mage", dex: 4, hp: 30, equipment: []);
+        Combatant cMageB = Combatant.FromCharacter(rules, mageB);
+        Combatant cWaiterB = Combatant.FromCharacter(rules, waiterB);
+        Combatant cFoeB = Combatant.FromCharacter(rules, foeB);
+        cMageB.Controller = CombatControlMode.Manual;
+        cWaiterB.Controller = CombatControlMode.Manual;
+        cFoeB.Controller = CombatControlMode.Manual;
+        CombatRunner crB = CombatRunner.Create(rules, combatDef, [new CombatSide("Party", [cMageB, cWaiterB]), new CombatSide("Foe", [cFoeB])], new DiceRoller(DeterministicRandom.Shared, 72, "r3-13b"));
+        CombatObservation startB = crB.Start(3);
+        CombatActionChoice wardChoiceB = startB.PendingDecision!.Actions.Single(a => a.Name.Contains("Ward", StringComparison.Ordinal));
+        Assert.True(crB.Submit(new CombatCommand.UseAction(cMageB.Id, wardChoiceB.Id, [cFoeB.Id], null)).Accepted);
+        Assert.True(crB.Submit(new CombatCommand.EndTurn(cMageB.Id)).Accepted);
+
+        CombatContinuationState savedB = crB.Capture();
+        CombatRunner restoredB = CombatRunner.Restore(
+            rules,
+            combatDef,
+            [new CombatSide("Party", [cMageB, cWaiterB]), new CombatSide("Foe", [cFoeB])],
+            new DiceRoller(DeterministicRandom.Shared, 72, savedB.RandomScope!, savedB.NextRandomKey),
+            savedB);
+        CombatCommandResult landB = restoredB.Submit(new CombatCommand.EndTurn(cWaiterB.Id));
+        Assert.True(landB.Accepted, landB.Reason);
+        Assert.Equal(28m, cFoeB.Creature.Track("hp").Current); // Ward dealt 2 after reload (30 - 2 = 28), NOT Spark's 4!
+    }
+
     private static Character MakePartyChar(RuleSet rules, string name, string classId, int dex, int hp, string[] equipment)
     {
         Definition cls = rules.Find(DefinitionTypes.Class, classId, out _)!;

@@ -1693,7 +1693,7 @@ internal sealed class FightSave(StateReadContext context)
             return;
         }
 
-        if (!IsSyntheticContextSpellAction(use.ActionId, use.SpellId))
+        if (!IsSyntheticContextSpellAction(use.ActionId, use.SpellId ?? use.DeviceSpellId))
         {
             ResolveReference(use.ActionId, $"{at}.ActionId", DefinitionTypes.Action);
         }
@@ -1706,6 +1706,11 @@ internal sealed class FightSave(StateReadContext context)
         if (use.SpellId is string spellId)
         {
             ResolveReference(spellId, $"{at}.SpellId", DefinitionTypes.Spell);
+        }
+
+        if (use.DeviceSpellId is string deviceSpellId)
+        {
+            ResolveReference(deviceSpellId, $"{at}.DeviceSpellId", DefinitionTypes.Spell);
         }
 
         if (use.ItemId is string itemId)

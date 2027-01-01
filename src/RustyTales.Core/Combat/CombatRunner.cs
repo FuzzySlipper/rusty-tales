@@ -1059,7 +1059,9 @@ public sealed partial class CombatRunner
         // Ask item.use hook BEFORE default item consumption so a hook can roll checks,
         // update live combat copy count/charges via q.place, and own custom success/failure
         // costs without default PayItemUse pre-spending the copy (R12010-1 & R12010-12).
-        if (AskItemUseHook(actor, use, targets))
+        // When itemAlreadyPaid is true (delayed cast landing), item.use was already queried
+        // at commitment before the charge was spent (#13370 R13370-12).
+        if (!itemAlreadyPaid && AskItemUseHook(actor, use, targets))
         {
             RaiseCombatActionResolved(
                 actor,
