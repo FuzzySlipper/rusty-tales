@@ -13,6 +13,7 @@ using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation;
@@ -1137,6 +1138,16 @@ public sealed class InPlaceCombatTests
               { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
               { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" } } },
               {
+                "type": "action",
+                "id": "deck_cone",
+                "name": "Deck Cone",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "6",
+                "area": { "shape": "cone", "size": "3", "width": "60", "origin": "self", "hits": "enemies", "blocked_by_walls": false },
+                "always": [{ "op": "damage", "amount": "6" }]
+              },
+              {
                 "type": "character",
                 "id": "hero",
                 "name": "Avatar",
@@ -1144,7 +1155,8 @@ public sealed class InPlaceCombatTests
                 "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
                 "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
                 "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
-                "belongings": { "equipment": ["classic:long_sword"] }
+                "belongings": { "equipment": ["classic:long_sword"] },
+                "combat": { "actions": [{ "action": "deck_cone" }] }
               },
               {
                 "type": "character",
@@ -1171,6 +1183,13 @@ public sealed class InPlaceCombatTests
                 "kind": "combat",
                 "combat": "in_place_tactical",
                 "against": ["in-place-window.plains.near_foe", "in-place-window.plains.far_foe"]
+              },
+              {
+                "type": "event",
+                "id": "engage_only_far",
+                "kind": "combat",
+                "combat": "in_place_tactical",
+                "against": ["in-place-window.plains.far_foe"]
               },
               {
                 "type": "area",
@@ -1239,6 +1258,18 @@ public sealed class InPlaceCombatTests
         Assert.Equal(2, farAfter.CellX); // Far Scout NEVER teleported even after a full turn!
         Assert.Equal(20, farAfter.CellY);
         Assert.False(DefeatedRule.Holds(rules, farChar));
+
+        // R13375-11: Even when ONLY far_foe is named in against (every opponent is out of window),
+        // it must NOT be deployed at an invented cell or teleported!
+        IReadOnlyList<PlayFact> loneFarFacts = runner.RunEvent(
+            rules.Find(DefinitionTypes.Event, "in-place-window:engage_only_far", out _)!,
+            rng);
+        Assert.Null(runner.State.PendingCombat);
+        Assert.Contains(loneFarFacts.OfType<TextFact>(), t => t.Text.Contains("combat range", StringComparison.OrdinalIgnoreCase));
+        Whereabouts farAfterLone = Whereabouts.Of(ctx, farChar)!.Value;
+        Assert.Equal(2, farAfterLone.CellX);
+        Assert.Equal(20, farAfterLone.CellY);
+        Assert.False(DefeatedRule.Holds(rules, farChar));
     }
 
     /// <summary>R13375-5: Walkable raised <c>.cubeobject</c> floor slabs share one consistent height across projection, figures, and post-combat restore.</summary>
@@ -1264,6 +1295,16 @@ public sealed class InPlaceCombatTests
               { "type": "asset", "id": "dais_mesh", "media": "cube_object", "file": "dais.cubeobject" },
               { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" }, "stone": { "texture": "tex" } } },
               {
+                "type": "action",
+                "id": "deck_cone",
+                "name": "Deck Cone",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "6",
+                "area": { "shape": "cone", "size": "3", "width": "60", "origin": "self", "hits": "enemies", "blocked_by_walls": false },
+                "always": [{ "op": "damage", "amount": "6" }]
+              },
+              {
                 "type": "character",
                 "id": "hero",
                 "name": "Avatar",
@@ -1271,7 +1312,8 @@ public sealed class InPlaceCombatTests
                 "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
                 "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
                 "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
-                "belongings": { "equipment": ["classic:long_sword"] }
+                "belongings": { "equipment": ["classic:long_sword"] },
+                "combat": { "actions": [{ "action": "deck_cone" }] }
               },
               {
                 "type": "character",
@@ -1808,6 +1850,16 @@ public sealed class InPlaceCombatTests
               { "type": "asset", "id": "upper_deck", "media": "cube_object", "file": "upper_deck.cubeobject" },
               { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" }, "stone": { "texture": "tex" } } },
               {
+                "type": "action",
+                "id": "deck_cone",
+                "name": "Deck Cone",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "6",
+                "area": { "shape": "cone", "size": "3", "width": "60", "origin": "self", "hits": "enemies", "blocked_by_walls": false },
+                "always": [{ "op": "damage", "amount": "6" }]
+              },
+              {
                 "type": "character",
                 "id": "hero",
                 "name": "Avatar",
@@ -1815,7 +1867,8 @@ public sealed class InPlaceCombatTests
                 "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
                 "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
                 "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
-                "belongings": { "equipment": ["classic:long_sword"] }
+                "belongings": { "equipment": ["classic:long_sword"] },
+                "combat": { "actions": [{ "action": "deck_cone" }] }
               },
               {
                 "type": "character",
@@ -1831,6 +1884,7 @@ public sealed class InPlaceCombatTests
                 "id": "tower_skirmish",
                 "extends": "classic:standard",
                 "name": "Tower Skirmish",
+                "surprise": "0",
                 "initiative": "self.dex",
                 "presentation": "in_place",
                 "layout": "in_place",
@@ -1841,7 +1895,12 @@ public sealed class InPlaceCombatTests
                 "id": "fight_tower",
                 "kind": "combat",
                 "combat": "tower_skirmish",
-                "against": ["in-place-multistory.tower.ground_guard", "in-place-multistory.tower.courtyard_guard"]
+                "against": [
+                  "in-place-multistory.tower.ground_guard",
+                  "in-place-multistory.tower.upper_guard",
+                  "in-place-multistory.tower.under_upper_guard",
+                  "in-place-multistory.tower.courtyard_guard"
+                ]
               },
               {
                 "type": "area",
@@ -1875,6 +1934,8 @@ public sealed class InPlaceCombatTests
                 ],
                 "characters": [
                   { "id": "ground_guard", "extends": "guard_tpl", "name": "Ground Guard", "position": { "at": [9, 9], "pos": [9.5, 9.5, 0.0] } },
+                  { "id": "upper_guard", "extends": "guard_tpl", "name": "Upper Guard", "position": { "at": [10, 9], "pos": [10.5, 9.5, 3.0] } },
+                  { "id": "under_upper_guard", "extends": "guard_tpl", "name": "Under Guard", "position": { "at": [10, 9], "pos": [10.5, 9.5, 0.0] } },
                   { "id": "courtyard_guard", "extends": "guard_tpl", "name": "Courtyard Guard", "position": { "at": [9, 13], "pos": [9.5, 13.5, 0.0] } }
                 ],
                 "entries": { "start": { "at": [9, 9], "facing": "south", "pos": [9.5, 9.5, 3.0] } }
@@ -1935,6 +1996,20 @@ public sealed class InPlaceCombatTests
         CombatActionChoice moveChoice = obs.PendingDecision!.Actions.First(a => a.IsMoveAction);
         Assert.Contains(moveChoice.FreeMoves!, m => m.Destination == ladderBottom);
 
+        // R13375-12: Cone spell cast upstairs from Floor 1 toward Upper Guard (10,9,Floor 1) hits Upper Guard on Floor 1
+        // and MUST NOT hit Under Guard directly beneath on Floor 0 (even with blocked_by_walls: false)!
+        CombatantObservation upperGuard = obs.Combatants.Single(c => c.Name == "Upper Guard");
+        CombatantObservation underGuard = obs.Combatants.Single(c => c.Name == "Under Guard");
+        Assert.Equal(1, upperGuard.Position!.Value.Floor);
+        Assert.Equal(0, underGuard.Position!.Value.Floor);
+        CombatActionChoice coneChoice = obs.PendingDecision.Actions.Single(a => a.ActionId == "in-place-multistory:deck_cone");
+        CampaignCombatCommandResult coneRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(avatar.Id, coneChoice.Id, [upperGuard.Id], null),
+            rng);
+        Assert.True(coneRes.Accepted, coneRes.Reason);
+        Assert.Equal(9m, coneRes.Observation.Combatants.Single(c => c.Id == upperGuard.Id).Tracks["hit_points"]); // 15 - 6 = 9 on Floor 1!
+        Assert.Equal(15m, coneRes.Observation.Combatants.Single(c => c.Id == underGuard.Id).Tracks["hit_points"]); // Untouched on Floor 0!
+
         // Disengaging while still on Floor 1 restores ContinuousPoseState.Z = 3.0 (NOT ground 0.0), and Ground Guard stays at Z = 0.0!
         Assert.True(runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng).Accepted);
         ContinuousPoseState poseAfter = ContinuousWorldDomain.StateOf(runner.State.Domains);
@@ -1943,7 +2018,7 @@ public sealed class InPlaceCombatTests
         Whereabouts groundAfter = Whereabouts.Of(new CampaignContext(runner, null, []), groundChar)!.Value;
         Assert.Equal(0.0, groundAfter.Z, precision: 2);
 
-        // 2. Game SessionProjection emits distinct vertical worldPos.y & floor indices for the two stacked actors!
+        // 2. Game SessionProjection + GameCommands carry `floor` through MoveChoice and combat-action paths (R13375-13)!
         string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
         List<string> containers = new[]
         {
@@ -1972,6 +2047,64 @@ public sealed class InPlaceCombatTests
             Assert.Equal(1, avatarMember["position"]!["floor"]!.GetValue<int>());
             Assert.Equal(3.0 + 0.04, avatarMember["worldPos"]!["y"]!.GetValue<double>(), precision: 2);
             Assert.Equal(0.0 + 0.04, groundMember["worldPos"]!["y"]!.GetValue<double>(), precision: 2);
+
+            // Find an upper-deck move (destination on floor 1) and a ladder descent move (path steps from floor 1 down to floor 0) in projection!
+            JsonObject dec = fight["decision"]!.AsObject();
+            string actorId = dec["actorId"]!.GetValue<string>();
+            JsonObject projMoveAction = dec["actions"]!.AsArray().Select(n => n!.AsObject()).First(a => a["isMove"]!.GetValue<bool>());
+            string moveChoiceId = projMoveAction["id"]!.GetValue<string>();
+            JsonArray freeMoves = projMoveAction["freeMoves"]!.AsArray();
+
+            JsonObject upperDeckMove = freeMoves.Select(n => n!.AsObject()).First(m =>
+                m["destination"]!["floor"]?.GetValue<int>() == 1
+                && m["destination"]!["x"]!.GetValue<int>() == avatarMember["position"]!["x"]!.GetValue<int>()
+                && m["destination"]!["y"]!.GetValue<int>() == avatarMember["position"]!["y"]!.GetValue<int>() + 1);
+            JsonObject ladderDescentMove = freeMoves.Select(n => n!.AsObject()).First(m =>
+                (m["destination"]!["floor"]?.GetValue<int>() ?? 0) == 0
+                && m["destination"]!["x"]!.GetValue<int>() == ladderBottom.X
+                && m["destination"]!["y"]!.GetValue<int>() == ladderBottom.Y);
+
+            // Execute upper-deck move (floor 1 -> floor 1) via GameCommands.Run JSON payload!
+            string upperPayload = JsonSerializer.Serialize(new
+            {
+                action = "combat-action",
+                actor = actorId,
+                choice = moveChoiceId,
+                targets = Array.Empty<string>(),
+                path = upperDeckMove["path"],
+            });
+            using (JsonDocument cmdDoc = JsonDocument.Parse(upperPayload))
+            {
+                GameCommands.Run(session, engine, cmdDoc.RootElement);
+            }
+
+            JsonObject afterUpper = SessionProjection.Build(session)["fight"]!.AsObject();
+            JsonObject avatarAfterUpper = afterUpper["members"]!.AsArray().Select(n => n!.AsObject()).Single(m => m["name"]!.GetValue<string>() == "Avatar");
+            Assert.Equal(1, avatarAfterUpper["position"]!["floor"]!.GetValue<int>());
+            Assert.Equal(upperDeckMove["destination"]!["y"]!.GetValue<int>(), avatarAfterUpper["position"]!["y"]!.GetValue<int>());
+
+            // Restart fight fresh and execute ladder descent (floor 1 -> floor 0) via GameCommands.Run JSON payload!
+            Assert.True(debug.Start("in-place-multistory", "42").Succeeded);
+            Assert.True(debug.Event("fight_tower").Succeeded);
+            string ladderPayload = JsonSerializer.Serialize(new
+            {
+                action = "combat-action",
+                actor = actorId,
+                choice = moveChoiceId,
+                targets = Array.Empty<string>(),
+                path = ladderDescentMove["path"],
+            });
+            using (JsonDocument cmdDoc = JsonDocument.Parse(ladderPayload))
+            {
+                GameCommands.Run(session, engine, cmdDoc.RootElement);
+            }
+
+            JsonObject afterLadder = SessionProjection.Build(session)["fight"]!.AsObject();
+            JsonObject avatarAfterLadder = afterLadder["members"]!.AsArray().Select(n => n!.AsObject()).Single(m => m["name"]!.GetValue<string>() == "Avatar");
+            Assert.Equal(0, avatarAfterLadder["position"]!["floor"]?.GetValue<int>() ?? 0);
+            Assert.Equal(ladderBottom.X, avatarAfterLadder["position"]!["x"]!.GetValue<int>());
+            Assert.Equal(ladderBottom.Y, avatarAfterLadder["position"]!["y"]!.GetValue<int>());
+            Assert.Equal(0.0 + 0.04, avatarAfterLadder["worldPos"]!["y"]!.GetValue<double>(), precision: 2);
         });
     }
 }

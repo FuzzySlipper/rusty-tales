@@ -2034,17 +2034,25 @@ internal static partial class SessionProjection
                 ["defeated"] = target.Defeated, ["escaped"] = target.Escaped,
                 ["track"] = target.Track is decimal current ? (double)current : null,
                 ["max"] = target.MaximumTrack is decimal maximum ? (double)maximum : null,
-                ["position"] = target.Position is Cell position ? new JsonObject { ["x"] = position.X, ["y"] = position.Y } : null,
+                ["position"] = target.Position is Cell position
+                    ? position.Floor != 0
+                        ? new JsonObject { ["x"] = position.X, ["y"] = position.Y, ["floor"] = position.Floor }
+                        : new JsonObject { ["x"] = position.X, ["y"] = position.Y }
+                    : null,
             }).ToArray()),
             ["moves"] = new JsonArray(choice.Moves.Select(MoveChoice).ToArray()),
             ["freeMoves"] = choice.FreeMoves is null ? null : new JsonArray(choice.FreeMoves.Select(MoveChoice).ToArray()),
         };
     }
 
+    private static JsonObject CellProjection(Cell cell) => cell.Floor != 0
+        ? new JsonObject { ["x"] = cell.X, ["y"] = cell.Y, ["floor"] = cell.Floor }
+        : new JsonObject { ["x"] = cell.X, ["y"] = cell.Y };
+
     private static JsonObject MoveChoice(CombatMoveChoice move) => new()
     {
-        ["destination"] = new JsonObject { ["x"] = move.Destination.X, ["y"] = move.Destination.Y },
-        ["path"] = new JsonArray(move.Path.Select(cell => (JsonNode)new JsonObject { ["x"] = cell.X, ["y"] = cell.Y }).ToArray()),
+        ["destination"] = CellProjection(move.Destination),
+        ["path"] = new JsonArray(move.Path.Select(cell => (JsonNode)CellProjection(cell)).ToArray()),
         ["cost"] = move.Cost,
         ["targetIds"] = move.TargetIds is null ? null : new JsonArray(move.TargetIds.Select(targetId => (JsonNode)targetId).ToArray()),
     };

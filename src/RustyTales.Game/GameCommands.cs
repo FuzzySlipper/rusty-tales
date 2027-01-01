@@ -1025,7 +1025,7 @@ internal static class GameCommands
             && cellEl.ValueKind == JsonValueKind.Object
             && cellEl.TryGetProperty("x", out JsonElement cx) && cx.TryGetInt32(out int x)
             && cellEl.TryGetProperty("y", out JsonElement cy) && cy.TryGetInt32(out int y)
-            ? new Cell(x, y)
+            ? new Cell(x, y, cellEl.TryGetProperty("floor", out JsonElement cf) && cf.TryGetInt32(out int cFloor) ? cFloor : 0)
             : null;
         return new CombatCommand.UseAction(actorId, CombatActionId(payload), CombatTargets(payload), CombatPath(payload), power, otherwise, targetCell);
     }
@@ -1077,7 +1077,8 @@ internal static class GameCommands
                 throw new PayloadException("Each \"path\" entry must have whole-number x and y fields");
             }
 
-            cells.Add(new Cell(cellX, cellY));
+            int cellFloor = entry.TryGetProperty("floor", out JsonElement fl) && fl.TryGetInt32(out int f) ? f : 0;
+            cells.Add(new Cell(cellX, cellY, cellFloor));
         }
 
         return cells;

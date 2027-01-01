@@ -144,3 +144,111 @@ test('#13375 createCombatOverlay renders live in-place grid cells & movement hig
   const unitHits = host.querySelectorAll('.gb-unit-hit');
   assert.equal(unitHits.length, 2, 'Expected both party and enemy unit hitboxes in in-place combat');
 });
+
+test('#13375 R13375-13 createCombatOverlay preserves floor indices and heights for multi-story moves and ladder descent', () => {
+  const host = document.createElement('div');
+  host.clientWidth = 1280;
+  host.clientHeight = 720;
+  document.body.append(host);
+
+  const upperMove = {
+    destination: { x: 2, y: 1, floor: 1 },
+    cost: 1,
+    path: [{ x: 2, y: 1, floor: 1 }],
+  };
+  const ladderMove = {
+    destination: { x: 2, y: 1, floor: 0 },
+    cost: 2,
+    path: [{ x: 2, y: 1, floor: 1 }, { x: 2, y: 1, floor: 0 }],
+  };
+  const moveAction = {
+    id: 'move',
+    name: 'Move',
+    isMove: true,
+    freeMoves: [upperMove, ladderMove],
+    targets: [],
+  };
+
+  let previewed = null;
+  let confirmed = null;
+  const overlay = createCombatOverlay(host, {
+    pickTarget: () => {},
+    setPreviewMove: (mv) => { previewed = mv; },
+    confirmMove: (mv) => { confirmed = mv; },
+    getSelection: () => ({ action: moveAction, unavailableAction: null, selectedTargets: [], previewMove: previewed }),
+  });
+
+  const view = {
+    screen: 'combat',
+    fight: {
+      encounter: 'Tower Skirmish',
+      presentation: 'in_place',
+      inPlace: true,
+      canDisengage: true,
+      worldOrigin: { x: 8, y: 8 },
+      cellSize: 1.0,
+      done: false,
+      round: 1,
+      field: {
+        width: 5,
+        depth: 5,
+        hasGrid: true,
+        terrain: [],
+        groundHeights: new Array(25).fill(0.0),
+        floorLevels: [
+          { x: 2, y: 2, floor: 0, height: 0.0 },
+          { x: 2, y: 2, floor: 1, height: 3.0 },
+          { x: 2, y: 1, floor: 0, height: 0.0 },
+          { x: 2, y: 1, floor: 1, height: 3.0 },
+        ],
+      },
+      camera: {
+        inPlace: true,
+        orthographic: true,
+        target: [10.5, 1.5, 10.5],
+        yaw: 45,
+        pitch: 55,
+        orthoHeight: 10,
+      },
+      decision: {
+        actorId: 'avatar',
+        actions: [moveAction],
+      },
+      activeActorId: 'avatar',
+      members: [
+        {
+          id: 'avatar',
+          name: 'Avatar',
+          side: 0,
+          position: { x: 2, y: 2, floor: 1 },
+          worldPos: { x: 10.5, y: 3.04, z: 10.5 },
+          defeated: false,
+          escaped: false,
+        },
+      ],
+      events: [],
+    },
+  };
+
+  overlay.render(view);
+
+  const reachCells = [...host.querySelectorAll('.gb-grid-reach')];
+  assert.equal(reachCells.length, 2, 'Expected both upper-deck (floor 1) and ladder-bottom (floor 0) reachable quads at same XY');
+  const floor1Poly = reachCells.find((el) => el.getAttribute('data-grid-floor') === '1');
+  const floor0Poly = reachCells.find((el) => !el.getAttribute('data-grid-floor'));
+  assert.ok(floor1Poly, 'Expected floor-1 reachable quad with data-grid-floor="1"');
+  assert.ok(floor0Poly, 'Expected floor-0 ladder-bottom reachable quad');
+
+  // Floor 1 (height 3.0) must project higher on screen (smaller Y px) than Floor 0 (height 0.0)!
+  const firstY = (poly) => Number(poly.getAttribute('points').split(' ')[0].split(',')[1]);
+  assert.ok(firstY(floor1Poly) < firstY(floor0Poly), 'Expected floor-1 quad to project higher on screen than floor-0 quad');
+
+  // Clicking floor-1 quad previews & confirms the exact floor-1 move (preserving floor: 1 in path)!
+  floor1Poly.dispatchEvent({ type: 'click', clientX: 640, clientY: 360, stopPropagation() {} });
+  assert.deepEqual(previewed, upperMove);
+  overlay.render(view);
+  const lockedFloor1 = [...host.querySelectorAll('.gb-grid-dest')].find((el) => el.getAttribute('data-grid-floor') === '1');
+  assert.ok(lockedFloor1);
+  lockedFloor1.dispatchEvent({ type: 'click', clientX: 640, clientY: 360, stopPropagation() {} });
+  assert.deepEqual(confirmed, upperMove);
+});

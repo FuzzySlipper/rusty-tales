@@ -962,8 +962,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 }
             }
 
-            int nonAreaOpponents = standing.Count - opponentWorldCells.Count;
-            if (outOfWindowOpponents.Count > 0 && (inWindowOpponentCount + nonAreaOpponents) > 0)
+            // Always exclude out-of-window live area NPCs from local combat so distant actors NEVER deploy
+            // at invented cells or teleport on move/defeat (even when all `against` opponents are distant) (#13375 R13375-10 & R13375-11).
+            if (outOfWindowOpponents.Count > 0)
             {
                 standing.RemoveAll(outOfWindowOpponents.Contains);
                 if (created is { Count: > 0 })
@@ -1038,6 +1039,15 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                     mirrorFighter.Controller = CombatControlMode.Automatic;
                     made.Add(mirrorFighter);
                 }
+            }
+
+            if (standing.Count + made.Count == 0)
+            {
+                Remove(created);
+                characters.Ids.NextNumber = nextNumber;
+                _combatDice = null;
+                facts.Add(new TextFact("No opponents are within local combat range."));
+                return null;
             }
 
             sides = Encounters.Distinct([new CombatSide("Party", party), new CombatSide(encounter.Name, [.. standing, .. made])]);

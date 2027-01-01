@@ -272,8 +272,8 @@ public static class CombatGeometry
                             continue;
                         }
 
-                        Cell c = new(x, y);
-                        if (!blockedByWalls || field.CanSee(caster, c))
+                        Cell c = new(x, y, caster.Floor);
+                        if (field.Contains(c) && (!blockedByWalls || field.CanSee(caster, c)))
                         {
                             cells.Add(c);
                         }

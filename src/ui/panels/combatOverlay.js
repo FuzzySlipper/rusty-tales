@@ -436,12 +436,15 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       banner.hidden = true;
     }
 
+    const cellFloor = (cell) => (typeof cell?.floor === 'number' ? cell.floor : 0);
+    const cellKey = (x, y, floor = 0) => `${x},${y},${floor}`;
+
     const field = fight.field;
-    const terrainByKey = new Map((field?.terrain ?? []).map((t) => [`${t.x},${t.y}`, t]));
+    const terrainByKey = new Map((field?.terrain ?? []).map((t) => [cellKey(t.x, t.y, cellFloor(t)), t]));
     const effectsByKey = new Map();
     for (const eff of field?.effects ?? []) {
       for (const cell of eff.cells ?? []) {
-        const key = `${cell.x},${cell.y}`;
+        const key = cellKey(cell.x, cell.y, cellFloor(cell));
         if (!effectsByKey.has(key)) effectsByKey.set(key, []);
         effectsByKey.get(key).push(eff);
       }
@@ -449,7 +452,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const memberByCell = new Map();
     for (const m of members) {
       if (!m.defeated && !m.escaped && m.position) {
-        memberByCell.set(`${m.position.x},${m.position.y}`, m);
+        memberByCell.set(cellKey(m.position.x, m.position.y, cellFloor(m.position)), m);
       }
     }
 
@@ -458,22 +461,31 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       const freeMoveMap = new Map();
       if (isMoveMode) {
         for (const mv of activeAction.freeMoves ?? []) {
-          freeMoveMap.set(`${mv.destination.x},${mv.destination.y}`, mv);
+          freeMoveMap.set(cellKey(mv.destination.x, mv.destination.y, cellFloor(mv.destination)), mv);
+        }
+      }
+
+      const floorHeightByKey = new Map();
+      if (Array.isArray(field.floorLevels)) {
+        for (const fl of field.floorLevels) {
+          floorHeightByKey.set(cellKey(fl.x, fl.y, cellFloor(fl)), fl.height);
         }
       }
 
       const inPlaceOriginX = fight.inPlace ? (fight.worldOrigin?.x ?? 0) : 0;
       const inPlaceOriginY = fight.inPlace ? (fight.worldOrigin?.y ?? 0) : 0;
-      const groundAtCell = (cx, cy) => {
+      const groundAtCell = (cx, cy, floor = 0) => {
+        const exact = floorHeightByKey.get(cellKey(cx, cy, floor));
+        if (typeof exact === 'number') return exact;
         if (!fight.inPlace || !Array.isArray(field.groundHeights)) return 0;
         const idx = cy * field.width + cx;
         return typeof field.groundHeights[idx] === 'number' ? field.groundHeights[idx] : 0;
       };
 
-      const cellPolygonPoints = (cx, cy) => {
+      const cellPolygonPoints = (cx, cy, floor = 0) => {
         const wx = inPlaceOriginX + cx;
         const wz = inPlaceOriginY + cy;
-        const gy = groundAtCell(cx, cy) + (fight.inPlace ? 0.03 : 0.01);
+        const gy = groundAtCell(cx, cy, floor) + (fight.inPlace ? 0.03 : 0.01);
         const c0 = projectWorld(wx, gy, wz, fight, aspect);
         const c1 = projectWorld(wx + 1, gy, wz, fight, aspect);
         const c2 = projectWorld(wx + 1, gy, wz + 1, fight, aspect);
@@ -491,7 +503,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         const coords = steps
           .map((cell) => projectWorld(
             inPlaceOriginX + cell.x + 0.5,
-            groundAtCell(cell.x, cell.y) + (fight.inPlace ? 0.06 : 0.04),
+            groundAtCell(cell.x, cell.y, cellFloor(cell)) + (fight.inPlace ? 0.06 : 0.04),
             inPlaceOriginY + cell.y + 0.5,
             fight,
             aspect,
@@ -531,21 +543,56 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         }, isLocked ? `✓ ${move.cost} step${move.cost === 1 ? '' : 's'}` : `${move.cost} step${move.cost === 1 ? '' : 's'}`));
       };
 
-      for (let y = 0; y < field.depth; y++) {
-        for (let x = 0; x < field.width; x++) {
-          const key = `${x},${y}`;
-          const pts = cellPolygonPoints(x, y);
+      const actorFloor = cellFloor(actor?.position);
+      const cellsToRender = [];
+      const renderedKeys = new Set();
+      const addCellToRender = (x, y, floor) => {
+        const k = cellKey(x, y, floor);
+        if (!renderedKeys.has(k)) {
+          renderedKeys.add(k);
+          cellsToRender.push({ x, y, floor, key: k });
+        }
+      };
+
+      if (floorHeightByKey.size > 0) {
+        // Render reachable cross-story destinations (e.g. ladder/stair landings on other floors) first,
+        // then render the active actor's own story on top so upper-story quads are clickable over lower ground.
+        if (isMoveMode) {
+          for (const mv of activeAction.freeMoves ?? []) {
+            const f = cellFloor(mv.destination);
+            if (f !== actorFloor) addCellToRender(mv.destination.x, mv.destination.y, f);
+          }
+        }
+        for (const fl of field.floorLevels) {
+          const f = cellFloor(fl);
+          if (f === actorFloor) addCellToRender(fl.x, fl.y, f);
+        }
+      } else {
+        for (let y = 0; y < field.depth; y++) {
+          for (let x = 0; x < field.width; x++) {
+            addCellToRender(x, y, 0);
+          }
+        }
+      }
+
+      for (const { x, y, floor, key } of cellsToRender) {
+        {
+          const pts = cellPolygonPoints(x, y, floor);
           if (!pts) continue;
           const terrain = terrainByKey.get(key) ?? null;
           const cellEffects = effectsByKey.get(key) ?? [];
           const occupant = memberByCell.get(key) ?? null;
-          const isActorCell = actor?.position && actor.position.x === x && actor.position.y === y;
+          const isActorCell = actor?.position
+            && actor.position.x === x
+            && actor.position.y === y
+            && cellFloor(actor.position) === floor;
           const moveOption = isMoveMode ? freeMoveMap.get(key) ?? null : null;
           const isPreviewDest = Boolean(
             isMoveMode
             && selection.previewMove
             && selection.previewMove.destination.x === x
-            && selection.previewMove.destination.y === y,
+            && selection.previewMove.destination.y === y
+            && cellFloor(selection.previewMove.destination) === floor,
           );
 
           let cls = 'gb-grid-cell';
@@ -562,6 +609,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
             class: cls,
             'data-grid-x': x,
             'data-grid-y': y,
+            ...(floor !== 0 ? { 'data-grid-floor': floor } : {}),
           };
           if (cellEffects.length > 0) {
             const topEffect = cellEffects[cellEffects.length - 1];
