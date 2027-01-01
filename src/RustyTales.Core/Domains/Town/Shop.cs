@@ -192,7 +192,7 @@ public sealed partial class Shop(CampaignRunner runner)
         decimal baseUnit = checked(unitCost * row.Count);
         decimal price = row.ExplicitPrice is decimal explicitPrice
             ? explicitPrice
-            : ApplyPriceMultiplier(shop, "buy", row.Item, RoundCurrency(checked(baseUnit * markup)), row.Currency);
+            : ApplyPriceMultiplier(shop, "buy", row.Item, RoundCurrency(checked(baseUnit * markup)), row.Currency, row.Count);
         Dictionary<string, Value>? stateCopy = row.State.Count > 0
             ? new Dictionary<string, Value>(row.State, StringComparer.Ordinal)
             : null;
@@ -295,12 +295,12 @@ public sealed partial class Shop(CampaignRunner runner)
             "$.cost"));
     }
 
-    private decimal ApplyPriceMultiplier(Definition shop, string action, Definition item, decimal basePrice, Definition currency)
+    private decimal ApplyPriceMultiplier(Definition shop, string action, Definition item, decimal basePrice, Definition currency, int itemCount = 1)
     {
         decimal? mult = Rules.Domains.Ask(
             RustyTales.Sdk.RpgHooks.ShopPriceMultiplier,
             new CampaignContext(runner, null, []),
-            new RustyTales.Sdk.ShopPriceMultiplierQuery(shop.QualifiedId, action, item.QualifiedId, basePrice, currency.QualifiedId))?.Multiplier;
+            new RustyTales.Sdk.ShopPriceMultiplierQuery(shop.QualifiedId, action, item.QualifiedId, basePrice, currency.QualifiedId, Math.Max(1, itemCount)))?.Multiplier;
         decimal hooked = mult is decimal factor ? checked(basePrice * Math.Max(0m, factor)) : basePrice;
         decimal scaled = ModifiersDomain.Apply(State.Domains, ModifiersDomain.Price, hooked, action, item.QualifiedId, shop.QualifiedId);
         if (mult is null && scaled == basePrice)
@@ -349,7 +349,7 @@ public sealed partial class Shop(CampaignRunner runner)
             decimal unitCost = ItemCost(copy);
             decimal basePrice = CampaignRunner.Located(priceOwner, pricePath, () => checked(unitCost * copy.Count * fraction));
             Definition currency = Rules.Reference(item, "$.currency");
-            decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency);
+            decimal price = ApplyPriceMultiplier(shop, "sell", item, basePrice, currency, copy.Count);
             int? displayCell = held.Place is { Kind: Conditions.EntityPlaceKind.PackItem } p
                 ? (p.ContainerPath.Count == 0 ? p.Index + 1 : p.ContainerPath[^1] + 1)
                 : (held.Place is { ContainerPath.Count: > 0 } nested ? nested.ContainerPath[^1] + 1 : null);
@@ -882,7 +882,7 @@ public sealed partial class Shop(CampaignRunner runner)
             return false;
         }
 
-        price = ApplyPriceMultiplier(shop, actionName, copy.Item, basePrice, currency);
+        price = ApplyPriceMultiplier(shop, actionName, copy.Item, basePrice, currency, copy.Count);
         return true;
     }
 

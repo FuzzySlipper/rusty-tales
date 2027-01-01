@@ -724,6 +724,7 @@ public static class RpgHooks
             HookField<ShopPriceMultiplierQuery>.Text("item", "The item being priced (module:id).", q => q.Item, "item"),
             HookField<ShopPriceMultiplierQuery>.Number("base_price", "The base price before the multiplier.", q => q.BasePrice),
             HookField<ShopPriceMultiplierQuery>.Text("currency", "The currency (module:id).", q => q.Currency, "currency"),
+            HookField<ShopPriceMultiplierQuery>.Number("item_count", "Stack/bundle count carried on the item copy or offer (>= 1).", q => q.ItemCount),
         ],
         ExprType.Number,
         answer => new MultiplierAnswer(answer?.Number),
@@ -1986,7 +1987,7 @@ public sealed record ShopTheftAnswer(bool? Succeeded);
 public sealed record ShopTheftResolvedRaised(string Shop, string MemberId, string MemberName, string Item, decimal Cost, bool Succeeded);
 
 /// <summary>Asked when computing a shop's buy or sell price for an item.</summary>
-public sealed record ShopPriceMultiplierQuery(string Shop, string Action, string Item, decimal BasePrice, string Currency);
+public sealed record ShopPriceMultiplierQuery(string Shop, string Action, string Item, decimal BasePrice, string Currency, int ItemCount = 1);
 
 /// <summary>Asked when a shop opens or refreshes to generate dynamic per-interaction stock and merchant session state.</summary>
 public sealed record ShopStockQuery(

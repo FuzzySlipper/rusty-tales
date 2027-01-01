@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -444,5 +445,139 @@ public sealed class MultiSpellScrollAndShopIdentifyTests
         Assert.Empty(fractionId.OfType<ItemIdentifiedFact>());
         Assert.Contains(fractionId.OfType<TextFact>(), t => t.Text.Contains("already identified", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(50m, state.Party[0].Balances["gp"]);
+    }
+
+    [Fact]
+    public void ShopPriceMultiplierExposesStackItemCountMatchingSettlementOnPartialStacks()
+    {
+        using TempModules scratch = new();
+        scratch.Module("stack-rules", "ruleset");
+        scratch.Write("stack-rules/ruleset.json", """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 1, "max": 20, "default": 12 },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "class", "id": "archer", "name": "Archer", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
+              {
+                "type": "item",
+                "id": "arrows",
+                "name": "Arrows",
+                "kind": "ammo",
+                "cost": 1,
+                "currency": "gp",
+                "weight": 0.1,
+                "stackable": true,
+                "max_stack": 20,
+                "initial_count": 20
+              }
+            ]
+            """);
+        scratch.Module("stack-art", "assets");
+        string campDir = scratch.Module("stack-camp", "campaign");
+        scratch.Write("stack-camp/module.json", """
+            {
+              "format": 1,
+              "id": "stack-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Stack Price Multiplier Fixture",
+              "requires": [
+                { "id": "stack-rules", "version": "^0.1.0" },
+                { "id": "stack-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test fixture.",
+              "scripts": {
+                "files": ["scripts/pricing.ts"],
+                "state": {}
+              }
+            }
+            """);
+        scratch.Write("stack-camp/scripts/pricing.ts", """
+            function partialStackTargetPrice(count: number): number {
+              // Pays 3 gp per full 5-arrow sub-bundle so price depends non-linearly on item_count.
+              return Math.floor(count / 5) * 3;
+            }
+
+            hook("shop.price_multiplier", (q) => {
+              if (q.action === "sell" && q.item === "stack-rules:arrows" && q.base_price > 0) {
+                return partialStackTargetPrice(q.item_count) / q.base_price;
+              }
+              return null;
+            });
+
+            hook("shop.transaction", {
+              when: (q) => q.action === "sell" && q.item === "stack-rules:arrows",
+              run: (q) => ({ total_price: partialStackTargetPrice(q.item_count) })
+            });
+            """);
+        scratch.Write("stack-camp/campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Robin",
+                "stats": { "str": 12 },
+                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "stack-rules:archer", "gain": 20 }], "experience": 0 },
+                "belongings": {
+                  "balances": { "gp": 10 },
+                  "pack": [
+                    { "item": "stack-rules:arrows", "state": { "count": 10 } },
+                    { "item": "stack-rules:arrows", "state": { "count": 4 } }
+                  ]
+                }
+              },
+              {
+                "type": "event",
+                "id": "fletcher",
+                "kind": "shop",
+                "text": "Welcome to the Fletcher.",
+                "items": [{ "item": "stack-rules:arrows" }]
+              },
+              {
+                "type": "area",
+                "id": "town",
+                "name": "Town",
+                "map": [
+                  "+--+",
+                  "|  |",
+                  "+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Stack Price Test",
+                "start": { "area": "town", "entry": "start" },
+                "intro": "fletcher",
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        // 1. TypeScript validation succeeds with `q.item_count` on `shop.price_multiplier`.
+        using (StringWriter validateOut = new())
+        {
+            int valExit = TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root, "--json"], validateOut, scratch.Root);
+            Assert.True(valExit == 0, $"validate failed:\n{validateOut}");
+        }
+
+        // 2. Deterministic `tales play`: appraise quoted sell price equals actual sell settlement for both partial stacks.
+        string scriptPath = Path.Combine(scratch.Root, "shop.script");
+        File.WriteAllText(scriptPath, "appraise 1\nappraise 2\nsell 1\nsell 1\nleave\nstatus\n");
+        using StringWriter playOut = new();
+        int playExit = TalesCli.Run(["play", "--campaign", campDir, "--modules", scratch.Root, "--seed", "19", "--script", scriptPath], playOut, scratch.Root);
+        Assert.True(playExit == 0, $"play failed:\n{playOut}");
+        string transcript = playOut.ToString();
+
+        // Partial stack of 10 -> floor(10/5)*3 = 6 gold (NOT 12 for a 20-arrow bundle, NOT 5 default).
+        Assert.True(transcript.Contains("Appraisal: [1] Arrows: sell 6 gold", StringComparison.OrdinalIgnoreCase), $"transcript:\n{transcript}");
+        // Partial stack of 4 -> floor(4/5)*3 = 0 gold.
+        Assert.True(transcript.Contains("Appraisal: [2] Arrows: sell 0 gold", StringComparison.OrdinalIgnoreCase), $"transcript:\n{transcript}");
+        // Settling both sales adds 6 + 0 = 6 gp to starting 10 gp -> 16 gp total.
+        Assert.True(transcript.Contains("16 gold", StringComparison.OrdinalIgnoreCase), $"transcript:\n{transcript}");
     }
 }
