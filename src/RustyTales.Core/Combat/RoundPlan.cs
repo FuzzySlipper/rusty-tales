@@ -35,7 +35,8 @@ public sealed record PlannedOrder(
     int? Power = null,
     bool Chosen = true,
     PlannedOrder? Otherwise = null,
-    decimal? LandsAtMs = null)
+    decimal? LandsAtMs = null,
+    Cell? TargetCell = null)
 {
     /// <summary>The order in words, with <paramref name="nameOf"/> naming its targets.</summary>
     public string Describe(Func<string, string> nameOf)

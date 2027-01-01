@@ -35,7 +35,8 @@ public sealed record CombatSetup(
     int? SurprisedSide = null,
     decimal SurpriseRounds = 1,
     bool AntiMagic = false,
-    Scope? CampaignScope = null);
+    Scope? CampaignScope = null,
+    bool AllowSurrender = false);
 
 /// <summary>
 /// The fixed combat loop. Each round: initiative (every round or once, as the
@@ -1251,9 +1252,27 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>Consumes <c>spec.PerShot</c> units of matching ammunition across equipped, personal, and shared stacks.</summary>
+    /// <summary>Consumes <c>spec.PerShot</c> units of matching ammunition across equipped, personal, and shared stacks (or decrements <c>loaded_state</c> on the weapon).</summary>
     private void ConsumeAmmo(Combatant actor, UseOption use, ItemProperties.AmmoSpec spec)
     {
+        if (spec.LoadedState is string loadedKey)
+        {
+            CombatItem? weapon = actor.FindWeaponItem(use.ItemCopy);
+            if (weapon is not null && weapon.Copy.State.TryGetValue(loadedKey, out Kernel.Expressions.Value stateVal))
+            {
+                Kernel.Expressions.Value updatedVal = stateVal.Type switch
+                {
+                    Kernel.Expressions.ExprType.Boolean => Kernel.Expressions.Value.Of(false),
+                    Kernel.Expressions.ExprType.Number => Kernel.Expressions.Value.Of(Math.Max(0m, stateVal.Number - Math.Max(1, spec.PerShot))),
+                    _ => stateVal,
+                };
+                weapon.Replace(weapon.Copy.With(loadedKey, updatedVal));
+                ItemsChanged(actor, weapon.IsSharedPack);
+            }
+
+            return;
+        }
+
         int remainingToSpend = Math.Max(1, spec.PerShot);
         while (remainingToSpend > 0)
         {
@@ -1609,6 +1628,44 @@ public sealed partial class CombatRunner
                 (Combatant Owner, CombatItem Item)? resolved = placeKey is not null
                     ? FindLiveCombatItem(placeKey, who)
                     : null;
+                if (resolved is null && scope.Item is ItemCopy implicitCopy && who.FindWeaponItem(implicitCopy) is CombatItem implicitItem)
+                {
+                    resolved = (who, implicitItem);
+                }
+
+                if (resolved is null && operation.TryGetProperty("slot", out JsonElement slotEl) && slotEl.ValueKind == JsonValueKind.String)
+                {
+                    string slotId = slotEl.GetString()!;
+                    HashSet<string>? slotKinds = null;
+                    if (_rules.Find(DefinitionTypes.Slot, slotId, out _) is Definition slotDef
+                        && slotDef.Json.TryGetProperty("kinds", out JsonElement kindsEl)
+                        && kindsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        slotKinds = kindsEl.EnumerateArray().Select(e => e.GetString()!).ToHashSet(StringComparer.Ordinal);
+                    }
+
+                    CombatItem? slotMatch = who.Items.FirstOrDefault(ci =>
+                        !ci.IsSharedPack
+                        && ci.Copy.Carries(stateKey)
+                        && ci.Item.Json.TryGetProperty("kind", out JsonElement kEl)
+                        && kEl.ValueKind == JsonValueKind.String
+                        && (string.Equals(kEl.GetString(), slotId, StringComparison.Ordinal) || (slotKinds?.Contains(kEl.GetString()!) == true)));
+                    if (slotMatch is not null)
+                    {
+                        resolved = (who, slotMatch);
+                    }
+                }
+
+                if (resolved is null && operation.TryGetProperty("item", out _))
+                {
+                    Definition reqItem = _rules.Reference(owner, $"{path}.item");
+                    CombatItem? itemMatch = who.Items.FirstOrDefault(ci => ci.Item == reqItem && ci.Copy.Carries(stateKey));
+                    if (itemMatch is not null)
+                    {
+                        resolved = (who, itemMatch);
+                    }
+                }
+
                 if (resolved is not (Combatant itemOwner, CombatItem held))
                 {
                     return false;

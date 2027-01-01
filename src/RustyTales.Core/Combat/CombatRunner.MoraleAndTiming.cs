@@ -206,16 +206,16 @@ public sealed partial class CombatRunner
             return anchorTarget is not null ? [anchorTarget] : [];
         }
 
-        Cell aimCell = explicitCell
-            ?? (spec.Origin == "self" && spec.Shape is "radius" or "circle" or "square"
-                ? casterCell
-                : anchorTarget?.Creature.Position
-                    ?? Everyone
-                        .Where(m => !m.Defeated && !m.Escaped && m.Side != actor.Side && m.Creature.Position is not null)
-                        .OrderBy(m => _field.Distance(casterCell, m.Creature.Position!.Value))
-                        .ThenBy(m => m.Id, StringComparer.Ordinal)
-                        .FirstOrDefault()?.Creature.Position
-                    ?? casterCell);
+        Cell aimCell = spec.Origin == "self" && spec.Shape is "radius" or "circle" or "square"
+            ? casterCell
+            : explicitCell
+                ?? anchorTarget?.Creature.Position
+                ?? Everyone
+                    .Where(m => !m.Defeated && !m.Escaped && m.Side != actor.Side && m.Creature.Position is not null)
+                    .OrderBy(m => _field.Distance(casterCell, m.Creature.Position!.Value))
+                    .ThenBy(m => m.Id, StringComparer.Ordinal)
+                    .FirstOrDefault()?.Creature.Position
+                ?? casterCell;
 
         IReadOnlyList<Cell> cells = CombatGeometry.AreaCells(
             _field,
@@ -303,19 +303,41 @@ public sealed partial class CombatRunner
             && cEl.ValueKind == JsonValueKind.True;
     }
 
+    private bool CanSideZeroVoluntarilySurrender()
+    {
+        if (_setup?.AllowSurrender == true)
+        {
+            return true;
+        }
+
+        if (_combat.Json.TryGetProperty("allow_surrender", out JsonElement allowEl) && allowEl.ValueKind == JsonValueKind.True)
+        {
+            return true;
+        }
+
+        if (_combat.Json.TryGetProperty("morale", out JsonElement moraleEl)
+            && moraleEl.ValueKind == JsonValueKind.Array
+            && moraleEl.GetArrayLength() > 0)
+        {
+            return true;
+        }
+
+        return _rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatMorale, _rules.Scripts);
+    }
+
     private bool QueueDelayedCast(
         Combatant actor,
         UseOption use,
         List<Combatant> targets,
         Cell? targetCell,
-        decimal delay)
+        decimal delay,
+        int? committedMaxTargets = null)
     {
         if (delay <= 0m || _plan is not null)
         {
             return false;
         }
 
-        Spend(actor, use.Action);
         string id = $"cast-{_round}-{++_nextPendingCastSequence}";
         bool interruptOnDamage = ShouldInterruptCastingOnDamage(use);
         CombatUseState capturedUse = CaptureUse(actor, use);
@@ -337,7 +359,8 @@ public sealed partial class CombatRunner
                 targetCell,
                 power,
                 SlotTick: landingTick,
-                InterruptOnDamage: interruptOnDamage));
+                InterruptOnDamage: interruptOnDamage,
+                CommittedMaxTargets: committedMaxTargets));
             ScheduleSlot(
                 actor.Id,
                 landingTick,
@@ -361,7 +384,8 @@ public sealed partial class CombatRunner
                 targetIds,
                 targetCell,
                 power,
-                InterruptOnDamage: interruptOnDamage));
+                InterruptOnDamage: interruptOnDamage,
+                CommittedMaxTargets: committedMaxTargets));
         }
 
         Record(new CastStartedFact(actor.DisplayName, use.Name, delay), subject: actor, targets: targets);
@@ -453,7 +477,9 @@ public sealed partial class CombatRunner
         }
 
         string castId = tag[PendingCastSlotPrefix.Length..];
-        int idx = _pendingCasts.FindIndex(c => string.Equals(c.Id, castId, StringComparison.Ordinal));
+        int idx = _pendingCasts.FindIndex(c =>
+            string.Equals(c.Id, castId, StringComparison.Ordinal)
+            && string.Equals(c.ActorId, actor.Id, StringComparison.Ordinal));
         if (idx < 0)
         {
             return true;
@@ -461,7 +487,7 @@ public sealed partial class CombatRunner
 
         PendingCastState pending = _pendingCasts[idx];
         _pendingCasts.RemoveAt(idx);
-        if (!pending.Disrupted && string.Equals(pending.ActorId, actor.Id, StringComparison.Ordinal))
+        if (!pending.Disrupted)
         {
             ResolvePendingCast(pending);
         }
@@ -513,6 +539,7 @@ public sealed partial class CombatRunner
                 targets,
                 path: null,
                 alreadyPaid: true,
+                committedMaxTargets: pending.CommittedMaxTargets,
                 explicitTargets: pending.TargetIds.Count > 0,
                 targetCell: pending.TargetCell,
                 resolvingPendingCast: true);
@@ -898,7 +925,22 @@ public sealed partial class CombatRunner
                     return false;
                 }
 
-                (UseOption use, CombatActionChoice actionChoice, List<Combatant> targets, _, _) = checkedUse;
+                (UseOption use, CombatActionChoice actionChoice, List<Combatant> targets, _, _, _) = checkedUse;
+                if (_plan is RoundPlan activePlan)
+                {
+                    if (OrderRefusal(actor, checkedUse, cmd) is not null)
+                    {
+                        return false;
+                    }
+
+                    AddOrder(
+                        activePlan,
+                        actor,
+                        OrderOf(actor, use, targets, path, power, chosen: targetIds.Count > 0, targetCell: targetCell));
+                    acted = true;
+                    continue;
+                }
+
                 if (!TryChooseUsePower(actor, use, power, out int chosenPower, out int maxPower, out _))
                 {
                     return false;
@@ -1023,6 +1065,7 @@ public sealed partial class CombatRunner
     {
         state.SurrenderedSide = _surrenderedSide;
         state.PendingCasts = _pendingCasts.ToList();
+        state.NextPendingCastSequence = _nextPendingCastSequence;
         state.LastMoraleRound = new Dictionary<int, int>(_lastMoraleRound);
         state.RoundInitiatives = new Dictionary<string, decimal>(_roundInitiatives, StringComparer.Ordinal);
     }
@@ -1032,6 +1075,22 @@ public sealed partial class CombatRunner
         _surrenderedSide = state.SurrenderedSide;
         _pendingCasts.Clear();
         _pendingCasts.AddRange(state.PendingCasts);
+        _nextPendingCastSequence = state.NextPendingCastSequence;
+        if (_nextPendingCastSequence <= 0 && _pendingCasts.Count > 0)
+        {
+            int highest = _pendingCasts.Count;
+            foreach (PendingCastState cast in _pendingCasts)
+            {
+                int dash = cast.Id.LastIndexOf('-');
+                if (dash >= 0 && int.TryParse(cast.Id[(dash + 1)..], CultureInfo.InvariantCulture, out int seq) && seq > highest)
+                {
+                    highest = seq;
+                }
+            }
+
+            _nextPendingCastSequence = highest;
+        }
+
         _lastMoraleRound.Clear();
         foreach ((int side, int r) in state.LastMoraleRound)
         {

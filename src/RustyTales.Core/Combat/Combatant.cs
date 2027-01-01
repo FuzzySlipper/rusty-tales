@@ -312,6 +312,18 @@ public sealed class Combatant
         return matches;
     }
 
+    /// <summary>Finds the live <see cref="CombatItem"/> backing a weapon copy, if any.</summary>
+    internal CombatItem? FindWeaponItem(ItemCopy? weaponCopy)
+    {
+        if (weaponCopy is null)
+        {
+            return null;
+        }
+
+        return Items.FirstOrDefault(ci => ReferenceEquals(ci.Copy.Identity, weaponCopy.Identity))
+            ?? Items.FirstOrDefault(ci => ci.Item == weaponCopy.Item && !ci.IsSharedPack);
+    }
+
     /// <summary>Total ammunition units available for <paramref name="use"/>, or null when the use requires no ammunition.</summary>
     internal int? AmmoRemaining(RuleSet rules, UseOption use, out ItemProperties.AmmoSpec? spec)
     {
@@ -319,6 +331,22 @@ public sealed class Combatant
         if (spec is null)
         {
             return null;
+        }
+
+        if (spec.LoadedState is string loadedKey)
+        {
+            ItemCopy? liveWeapon = FindWeaponItem(use.ItemCopy)?.Copy ?? use.ItemCopy;
+            if (liveWeapon is null || !liveWeapon.State.TryGetValue(loadedKey, out Kernel.Expressions.Value stateVal))
+            {
+                return 0;
+            }
+
+            return stateVal.Type switch
+            {
+                Kernel.Expressions.ExprType.Boolean => stateVal.Boolean ? spec.PerShot : 0,
+                Kernel.Expressions.ExprType.Number => (int)Math.Max(0m, decimal.Floor(stateVal.Number)),
+                _ => 0,
+            };
         }
 
         int total = 0;

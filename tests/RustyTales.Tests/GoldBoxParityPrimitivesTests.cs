@@ -1575,6 +1575,522 @@ public sealed class GoldBoxParityPrimitivesTests
         Assert.Equal(33m, ogreAfter.Tracks["hp"]); // 40 - 7 = 33 after reload!
     }
 
+    // -------------------------------------------------------------------------
+    // REVIEW ROUND 1 REGRESSIONS (R13370-1 through R13370-8)
+    // -------------------------------------------------------------------------
+    [Fact]
+    public void ReviewRound1Regressions_AllEightFindingsCovered()
+    {
+        using TempModules scratch = new();
+        scratch.Module("rev-art", "assets");
+        string rulesDir = scratch.Manifest("rev-rules", """
+            {
+              "format": 1,
+              "id": "rev-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Review Regression Rules",
+              "requires": [],
+              "provenance": "Test fixture."
+            }
+            """);
+
+        scratch.Write("rev-rules/defs.json", """
+            [
+              { "type": "attribute", "id": "dex", "name": "Dexterity", "min": 1, "max": 30, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "track", "id": "mp", "name": "MP", "max": "10", "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "item_state", "id": "loaded", "value_type": "boolean", "initial": "true" },
+              { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["ranged", "weapon"] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "advancement", "id": "xp", "name": "XP", "kind": "experience", "experience": "class" },
+              {
+                "type": "item",
+                "id": "arbalest",
+                "name": "Arbalest",
+                "kind": "ranged",
+                "cost": 50,
+                "currency": "gold",
+                "weight": 5,
+                "state": { "loaded": "true" },
+                "parameters": { "damage": "6" },
+                "ammo": { "loaded_state": "loaded", "per_shot": 1 }
+              },
+              {
+                "type": "item",
+                "id": "bolt",
+                "name": "Bolt",
+                "kind": "ammunition",
+                "tags": ["bolt"],
+                "cost": 1,
+                "currency": "gold",
+                "weight": 0.1,
+                "stackable": true,
+                "max_stack": 20,
+                "initial_count": 5
+              },
+              {
+                "type": "action",
+                "id": "fire_arbalest",
+                "name": "Fire",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "parameters": ["damage"],
+                "always": [ { "op": "damage", "amount": "use.damage" } ]
+              },
+              {
+                "type": "action",
+                "id": "reload_arbalest",
+                "name": "Reload",
+                "cost": { "action": 1 },
+                "target": "self",
+                "available": "not item.state.loaded",
+                "ammo": { "item": "bolt", "per_shot": 1 },
+                "always": [
+                  { "op": "set_item_state", "slot": "weapon", "state": "loaded", "value": "true", "to": "self" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "delayed_capped_blast",
+                "name": "Capped Delayed Blast",
+                "cost": { "action": 1 },
+                "delay": "4",
+                "max_targets": "1",
+                "target": "enemy",
+                "range": "8",
+                "area": { "shape": "radius", "size": "2", "origin": "cell", "hits": "enemies", "blocked_by_walls": false },
+                "always": [ { "op": "damage", "amount": "5" } ]
+              },
+              {
+                "type": "action",
+                "id": "delayed_pick_bolt",
+                "name": "Delayed Pick Bolt",
+                "cost": { "action": 1 },
+                "delay": "4",
+                "max_targets": "1",
+                "target": "enemy",
+                "range": "8",
+                "always": [ { "op": "damage", "amount": "5" } ]
+              },
+              {
+                "type": "action",
+                "id": "self_nova",
+                "name": "Self Nova",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "area": { "shape": "radius", "size": "1", "origin": "self", "hits": "enemies", "blocked_by_walls": true },
+                "always": [ { "op": "damage", "amount": "4" } ]
+              },
+              {
+                "type": "action",
+                "id": "instant_cell_blast",
+                "name": "Cell Blast",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "area": { "shape": "radius", "size": "1", "origin": "cell", "hits": "enemies", "blocked_by_walls": false },
+                "always": [ { "op": "damage", "amount": "6" } ]
+              },
+              {
+                "type": "action",
+                "id": "spell_bolt",
+                "name": "Spell Bolt",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "parameters": ["damage"],
+                "always": [ { "op": "damage", "amount": "use.damage" } ]
+              },
+              {
+                "type": "action",
+                "id": "death_touch",
+                "name": "Death Touch",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "always": [ { "op": "kill" } ]
+              },
+              {
+                "type": "action",
+                "id": "poke",
+                "name": "Poke",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "always": [ { "op": "damage", "amount": "2" } ]
+              },
+              {
+                "type": "spell",
+                "id": "slow_fire",
+                "name": "Slow Fire",
+                "lists": { "mage": 1 },
+                "range": "8",
+                "duration": "Instant",
+                "area": "1 foe",
+                "casting_time": "3 segments",
+                "casting_delay": "3",
+                "cost": { "mp": "4" },
+                "effect": { "action": "spell_bolt", "damage": "6" },
+                "description": "Delayed spell with MP + prepared cost."
+              },
+              {
+                "type": "spell",
+                "id": "quick_fire",
+                "name": "Quick Fire",
+                "lists": { "mage": 1 },
+                "range": "8",
+                "duration": "Instant",
+                "area": "1 foe",
+                "casting_time": "1 segment",
+                "casting_delay": "1",
+                "cost": { "mp": "1" },
+                "effect": { "action": "spell_bolt", "damage": "3" },
+                "description": "Faster delayed spell."
+              },
+              {
+                "type": "class",
+                "id": "marksman",
+                "name": "Marksman",
+                "levels": [ { "xp": 0, "hp": "20" } ],
+                "actions": [
+                  { "action": "fire_arbalest", "from_item": "ranged" },
+                  { "action": "reload_arbalest", "from_item": "ranged" }
+                ]
+              },
+              {
+                "type": "class",
+                "id": "mage",
+                "name": "Mage",
+                "prepares_spells": true,
+                "spell_slots": [[1]],
+                "levels": [ { "xp": 0, "hp": "20" } ],
+                "actions": [
+                  { "action": "delayed_capped_blast" },
+                  { "action": "delayed_pick_bolt" },
+                  { "action": "self_nova" },
+                  { "action": "instant_cell_blast" },
+                  { "action": "poke" }
+                ]
+              },
+              {
+                "type": "character",
+                "id": "dummy",
+                "name": "Dummy",
+                "stats": { "dex": "5" },
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "combat": { "xp": 10, "actions": [ { "action": "poke" } ] }
+              },
+              {
+                "type": "character",
+                "id": "reaper",
+                "name": "Reaper",
+                "stats": { "dex": "25" },
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "combat": { "xp": 10, "actions": [ { "action": "death_touch" } ] }
+              },
+              {
+                "type": "combat",
+                "id": "legacy_no_surrender",
+                "name": "Legacy",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 60,
+                "budget": [ { "id": "action", "per_turn": 1 } ],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": {
+                  "width": 8,
+                  "height": 5,
+                  "terrain": { "#": { "name": "Wall", "passable": false, "blocks_sight": true } }
+                }
+              },
+              {
+                "type": "combat",
+                "id": "slots_combat",
+                "name": "Action Slots",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 60,
+                "schedule": { "mode": "action_slots", "ticks_per_round": 10, "direction": "ascending" },
+                "budget": [ { "id": "action", "per_turn": 1 } ],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": { "width": 8, "height": 5 }
+              },
+              {
+                "type": "combat",
+                "id": "simul_combat",
+                "name": "Simultaneous",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 60,
+                "turns": "simultaneous",
+                "budget": [ { "id": "action", "per_turn": 1 } ],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": { "width": 8, "height": 5 }
+              }
+            ]
+            """);
+
+        string campDir = scratch.Manifest("rev-camp", """
+            {
+              "format": 1,
+              "id": "rev-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Review Camp",
+              "requires": [
+                { "id": "rev-rules", "version": "^0.1.0" },
+                { "id": "rev-art", "version": "^0.1.0" }
+              ],
+              "scripts": { "files": ["scripts/ai.ts"] },
+              "provenance": "Test fixture."
+            }
+            """);
+
+        scratch.Write("rev-camp/scripts/ai.ts", """
+            hook("combat.choose_action", (q) => {
+              if (q.side === 1 && q.actor_name === "SimulFoe") {
+                const poke = q.actions.find(a => a.action_id === "rev-rules:poke");
+                if (poke && poke.targets.length > 0) {
+                  return { action: poke.id, targets: [poke.targets[0]!.id] };
+                }
+              }
+              return null;
+            });
+            """);
+
+        scratch.Write("rev-camp/world.json", """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "encounter",
+                "id": "reaper_duel",
+                "name": "Reaper Duel",
+                "members": [ { "character": "rev-rules:reaper", "count": "1" } ]
+              },
+              {
+                "type": "event",
+                "id": "nonlethal_kill_duel",
+                "kind": "combat",
+                "combat": "rev-rules:legacy_no_surrender",
+                "encounter": "reaper_duel",
+                "member": 1,
+                "non_lethal": true,
+                "on_lose": "duel_lost"
+              },
+              { "type": "event", "id": "duel_lost", "kind": "text", "text": "You yield the spar." },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Review Camp",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4, "fallen": "left" },
+                "intro": "duel_lost"
+              }
+            ]
+            """);
+
+        using (StringWriter valOut = new())
+        {
+            int code = RustyTales.Cli.TalesCli.Run(["module", "validate", campDir], valOut, scratch.Root);
+            Assert.True(code == RustyTales.Cli.TalesCli.Ok, $"rev-camp validate failed:\n{valOut}");
+        }
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+        Definition legacyCombat = rules.Find(DefinitionTypes.Combat, "rev-rules:legacy_no_surrender", out _)!;
+        Definition slotsCombat = rules.Find(DefinitionTypes.Combat, "rev-rules:slots_combat", out _)!;
+        Definition simulCombat = rules.Find(DefinitionTypes.Combat, "rev-rules:simul_combat", out _)!;
+
+        Character MakeRevChar(string name, string clsId, int dex)
+        {
+            Character c = new() { Name = name, Modules = [], Race = rules.Find(DefinitionTypes.Race, "human", out _) };
+            c.Levels.Add(new LevelTaken(rules.Find(DefinitionTypes.Class, clsId, out _)!, 20, []));
+            c.Attributes["dex"] = dex;
+            c.Tracks["hp"] = new TrackValue { Current = 20m, Max = 20m };
+            c.Tracks["mp"] = new TrackValue { Current = 10m, Max = 10m };
+            return c;
+        }
+
+        // R13370-1: loaded_state blocks firing even with 5 reserve bolts until Reload sets loaded=true!
+        Character xbowHero = MakeRevChar("Marks", "marksman", dex: 20);
+        xbowHero.Equipment.Add(ItemCopy.Default(rules.Find(DefinitionTypes.Item, "arbalest", out _)!));
+        xbowHero.Pack.Add(ItemCopy.Default(rules.Find(DefinitionTypes.Item, "bolt", out _)!)); // 5 reserve bolts
+        Character d1 = CharacterMaker.Make(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "D1", new Evaluator(rules, null));
+        Combatant cMarks = Combatant.FromCharacter(rules, xbowHero);
+        Combatant cD1 = Combatant.FromCharacter(rules, d1);
+        cMarks.Controller = CombatControlMode.Manual;
+        cD1.Controller = CombatControlMode.Manual;
+        CombatRunner r1 = CombatRunner.Create(rules, legacyCombat, [new CombatSide("P", [cMarks]), new CombatSide("E", [cD1])], new DiceRoller(DeterministicRandom.Shared, 1, "r1"));
+        cMarks.Creature.Position = new Cell(1, 1);
+        cD1.Creature.Position = new Cell(4, 1);
+        CombatObservation oR1 = r1.Start(5);
+        CombatActionChoice fire = oR1.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:fire_arbalest");
+        oR1 = r1.Submit(new CombatCommand.UseAction(cMarks.Id, fire.Id, [cD1.Id])).Observation;
+        Assert.False(xbowHero.Equipment.Copies.Single().State["loaded"].Boolean);
+        Assert.Equal(5, xbowHero.Pack.Copies.Single().Count); // reserve bolts untouched while firing chambered bolt
+        oR1 = r1.Submit(new CombatCommand.EndTurn(cD1.Id)).Observation;
+        // Unloaded weapon CANNOT fire even though 5 reserve bolts sit in pack!
+        Assert.DoesNotContain(oR1.PendingDecision!.Actions, a => a.ActionId == "rev-rules:fire_arbalest");
+        // Reload sets loaded=true and consumes 1 reserve bolt (5 -> 4)
+        CombatActionChoice reload = oR1.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:reload_arbalest");
+        oR1 = r1.Submit(new CombatCommand.UseAction(cMarks.Id, reload.Id, [cMarks.Id])).Observation;
+        Assert.True(xbowHero.Equipment.Copies.Single().State["loaded"].Boolean);
+        Assert.Equal(4, xbowHero.Pack.Copies.Single().Count);
+        oR1 = r1.Submit(new CombatCommand.EndTurn(cD1.Id)).Observation;
+        Assert.Contains(oR1.PendingDecision!.Actions, a => a.ActionId == "rev-rules:fire_arbalest");
+
+        // R13370-8: Legacy combat with no surrender config REFUSES voluntary side-0 surrender!
+        CombatCommandResult refuseSur = r1.Submit(new CombatCommand.Surrender(0));
+        Assert.False(refuseSur.Accepted);
+
+        // R13370-2: Non-lethal duel with party.fallen="left" + bench member + op:"kill" keeps duelist in party!
+        Character duelist = MakeRevChar("Duelist", "mage", dex: 5);
+        Character bench = MakeRevChar("Bench", "mage", dex: 5);
+        Definition campDef = rules.Find(DefinitionTypes.Campaign, "main", out _)!;
+        CampaignRunner camp = new(rules, CampaignRunner.NewState(rules, campDef, [duelist, bench], seed: 2));
+        camp.Begin(DeterministicRandom.Shared);
+        camp.RunEvent(rules.Find(DefinitionTypes.Event, "rev-camp:nonlethal_kill_duel", out _)!, DeterministicRandom.Shared);
+        Assert.Equal(2, camp.State.Party.Count); // Duelist was NOT removed by LeaveIfDead!
+        Assert.False(camp.State.Party[0].Durable.Dead);
+        Assert.True(camp.State.Party[0].Tracks["hp"].Current >= 1m);
+
+        // R13370-3 & R13370-4: Delayed spell charges MP + prepared cast ONCE; delayed max_targets=1 caps AoE AND delays 2-step target pick!
+        Character m1 = MakeRevChar("Mage1", "mage", dex: 20);
+        Definition slowFire = rules.Find(DefinitionTypes.Spell, "rev-rules:slow_fire", out _)!;
+        m1.Spells.Add(slowFire);
+        m1.Prepared = [slowFire]; // Only ONE prepared cast!
+        Character e1 = CharacterMaker.Make(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "E1", new Evaluator(rules, null));
+        Character e2 = CharacterMaker.Make(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "E2", new Evaluator(rules, null));
+        Combatant cM1 = Combatant.FromCharacter(rules, m1);
+        Combatant cE1 = Combatant.FromCharacter(rules, e1);
+        Combatant cE2 = Combatant.FromCharacter(rules, e2);
+        cM1.Controller = CombatControlMode.Manual;
+        cE1.Controller = CombatControlMode.Manual;
+        cE2.Controller = CombatControlMode.Manual;
+        CombatRunner r34 = CombatRunner.Create(rules, legacyCombat, [new CombatSide("P", [cM1]), new CombatSide("E", [cE1, cE2])], new DiceRoller(DeterministicRandom.Shared, 34, "r34"));
+        cM1.Creature.Position = new Cell(1, 2);
+        cE1.Creature.Position = new Cell(4, 2);
+        cE2.Creature.Position = new Cell(5, 2);
+        CombatObservation o34 = r34.Start(5);
+        // R13370-6: Self-centered radius nova refuses --cell aimed at (4,2)
+        CombatActionChoice selfNova = o34.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:self_nova");
+        Assert.False(r34.Submit(new CombatCommand.UseAction(cM1.Id, selfNova.Id, [], TargetCell: new Cell(4, 2))).Accepted);
+        // Cast Slow Fire (MP 4, 1 prepared cast, delay 3) -> charged immediately, resolves when round ends, unavailable in Round 2!
+        CombatActionChoice sfChoice = o34.PendingDecision!.Actions.Single(a => a.SpellId == "rev-rules:slow_fire");
+        o34 = r34.Submit(new CombatCommand.UseAction(cM1.Id, sfChoice.Id, [cE1.Id])).Observation;
+        Assert.Equal(6m, m1.Tracks["mp"].Current); // 10 - 4 = 6 paid once!
+        Assert.Empty(m1.Prepared); // 1 prepared cast spent!
+        // Lands at 20-3=17 before E1/E2 (dex 5), dealing 6 damage -> E1 at 24 HP!
+        Assert.Equal(24m, cE1.Creature.Track("hp").Current);
+        o34 = r34.Submit(new CombatCommand.EndTurn(cE1.Id)).Observation;
+        o34 = r34.Submit(new CombatCommand.EndTurn(cE2.Id)).Observation;
+        // Round 2: Slow Fire is NO LONGER available (cannot be cast twice!) and MP is still 6!
+        Assert.DoesNotContain(o34.PendingDecision!.Actions, a => a.SpellId == "rev-rules:slow_fire");
+        Assert.Equal(6m, m1.Tracks["mp"].Current);
+
+        // Round 2: Cast delayed_capped_blast (delay 4, max_targets 1, radius 2) at (4,2) covering BOTH E1 & E2 -> hits AT MOST ONE!
+        decimal e1Before = cE1.Creature.Track("hp").Current!.Value;
+        decimal e2Before = cE2.Creature.Track("hp").Current!.Value;
+        CombatActionChoice capBlast = o34.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:delayed_capped_blast");
+        o34 = r34.Submit(new CombatCommand.UseAction(cM1.Id, capBlast.Id, [], TargetCell: new Cell(4, 2))).Observation;
+        int hitCount = (cE1.Creature.Track("hp").Current < e1Before ? 1 : 0) + (cE2.Creature.Track("hp").Current < e2Before ? 1 : 0);
+        Assert.Equal(1, hitCount);
+
+        // Round 3: Manual two-step target selection on delayed_pick_bolt STILL delays!
+        o34 = r34.Submit(new CombatCommand.EndTurn(cE1.Id)).Observation;
+        o34 = r34.Submit(new CombatCommand.EndTurn(cE2.Id)).Observation;
+        CombatActionChoice pickBolt = o34.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:delayed_pick_bolt");
+        CombatObservation pickStep = r34.Submit(new CombatCommand.UseAction(cM1.Id, pickBolt.Id, [])).Observation;
+        Assert.Equal(CombatDecisionKind.Targets, pickStep.PendingDecision!.Kind);
+        CombatObservation afterPick = r34.Submit(new CombatCommand.UseAction(cM1.Id, pickBolt.Id, [cE1.Id])).Observation;
+        Assert.Contains(afterPick.Facts, f => f is CastStartedFact { ActionName: "Delayed Pick Bolt" });
+
+        // R13370-5: action_slots reload preserves NextPendingCastSequence so two casters' delayed spells BOTH land!
+        Character casterA = MakeRevChar("CasterA", "mage", dex: 18);
+        Character casterB = MakeRevChar("CasterB", "mage", dex: 16);
+        Definition quickFire = rules.Find(DefinitionTypes.Spell, "rev-rules:quick_fire", out _)!;
+        casterA.Spells.Add(slowFire);
+        casterA.Prepared = [slowFire];
+        casterB.Spells.Add(quickFire);
+        casterB.Prepared = [quickFire];
+        Character targetDummy = CharacterMaker.Make(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "Target", new Evaluator(rules, null));
+        Combatant cA = Combatant.FromCharacter(rules, casterA);
+        Combatant cB = Combatant.FromCharacter(rules, casterB);
+        Combatant cT = Combatant.FromCharacter(rules, targetDummy);
+        cA.Controller = CombatControlMode.Manual;
+        cB.Controller = CombatControlMode.Manual;
+        cT.Controller = CombatControlMode.Manual;
+        CombatRunner slotRunner = CombatRunner.Create(rules, slotsCombat, [new CombatSide("P", [cA, cB]), new CombatSide("E", [cT])], new DiceRoller(DeterministicRandom.Shared, 55, "slots-r5"));
+        cA.Creature.Position = new Cell(1, 1);
+        cB.Creature.Position = new Cell(1, 2);
+        cT.Creature.Position = new Cell(4, 1);
+        CombatObservation sObs = slotRunner.Start(3);
+        // CasterA queues Slow Fire (delay 3)
+        CombatActionChoice aSpell = sObs.PendingDecision!.Actions.Single(a => a.SpellId == "rev-rules:slow_fire");
+        sObs = slotRunner.Submit(new CombatCommand.UseAction(cA.Id, aSpell.Id, [cT.Id])).Observation;
+        Assert.Equal(cB.Id, sObs.ActiveActorId);
+        // Save and reload BEFORE CasterB acts!
+        CombatContinuationState snap = slotRunner.Capture();
+        CombatRunner resumedSlots = CombatRunner.Restore(
+            rules,
+            slotsCombat,
+            [new CombatSide("P", [cA, cB]), new CombatSide("E", [cT])],
+            new DiceRoller(DeterministicRandom.Shared, 55, snap.RandomScope!, snap.NextRandomKey),
+            snap);
+        CombatObservation sObs2 = resumedSlots.Observe();
+        CombatActionChoice bSpell = sObs2.PendingDecision!.Actions.Single(a => a.SpellId == "rev-rules:quick_fire");
+        sObs2 = resumedSlots.Submit(new CombatCommand.UseAction(cB.Id, bSpell.Id, [cT.Id])).Observation;
+        // Both Quick Fire (3 dmg) AND Slow Fire (6 dmg) must land -> Target HP = 30 - 9 = 21!
+        while (sObs2.Phase == CombatPhase.AwaitingAction && sObs2.Round == 1)
+        {
+            sObs2 = resumedSlots.Submit(new CombatCommand.EndTurn(sObs2.ActiveActorId!)).Observation;
+        }
+        Assert.Equal(21m, cT.Creature.Track("hp").Current);
+
+        // R13370-7: Simultaneous fight accepts --cell blast order AND queues scripted AI hook into plan (no planning-phase damage)!
+        Character sHero = MakeRevChar("SimulHero", "mage", dex: 15);
+        Character sFoe = CharacterMaker.Make(rules, rules.Find(DefinitionTypes.Character, "dummy", out _)!, "SimulFoe", new Evaluator(rules, null));
+        Combatant cSH = Combatant.FromCharacter(rules, sHero);
+        Combatant cSF = Combatant.FromCharacter(rules, sFoe);
+        cSH.Controller = CombatControlMode.Manual;
+        cSF.Controller = CombatControlMode.Automatic;
+        CombatRunner simulRunner = CombatRunner.Create(rules, simulCombat, [new CombatSide("P", [cSH]), new CombatSide("E", [cSF])], new DiceRoller(DeterministicRandom.Shared, 77, "simul-r7"));
+        simulRunner.HookContext = sink => new CampaignContext(camp, new DiceRoller(DeterministicRandom.Shared, 77, "simul-ctx"), sink);
+        cSH.Creature.Position = new Cell(1, 2);
+        cSF.Creature.Position = new Cell(4, 2);
+        CombatObservation simObs = simulRunner.Start(3);
+        Assert.Equal(20m, cSH.Creature.Track("hp").Current); // Scripted AI did NOT deal damage during planning!
+        CombatActionChoice cellBlast = simObs.PendingDecision!.Actions.Single(a => a.ActionId == "rev-rules:instant_cell_blast");
+        CombatCommandResult cellOrderRes = simulRunner.Submit(new CombatCommand.UseAction(cSH.Id, cellBlast.Id, [], TargetCell: new Cell(4, 2)));
+        Assert.True(cellOrderRes.Accepted, cellOrderRes.Reason);
+        // Placing Hero's single-budget --cell order completes Round 1 planning -> Round 1 lands BOTH Hero's cell blast (6 dmg) AND SimulFoe's scripted poke (2 dmg)!
+        Assert.Equal(2, cellOrderRes.Observation.Round);
+        Assert.Equal(24m, cSF.Creature.Track("hp").Current); // 30 - 6 = 24
+        Assert.Equal(18m, cSH.Creature.Track("hp").Current); // 20 - 2 = 18
+    }
+
     private static Character MakePartyChar(RuleSet rules, string name, string classId, int dex, int hp, string[] equipment)
     {
         Definition cls = rules.Find(DefinitionTypes.Class, classId, out _)!;

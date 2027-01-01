@@ -236,7 +236,7 @@ public sealed partial class CombatRunner
                 return Refused($"The fallback can't be ordered: {problem}");
             }
 
-            otherwise = OrderOf(actor, second!.Use, second.Targets, fallback.Path, fallback.Power, chosen: second.Targets.Count > 0);
+            otherwise = OrderOf(actor, second!.Use, second.Targets, fallback.Path, fallback.Power, chosen: second.Targets.Count > 0, targetCell: fallback.TargetCell);
         }
 
         RoundPlan plan = _plan!;
@@ -249,7 +249,7 @@ public sealed partial class CombatRunner
             _behaviorRejectedActionIds?.Add(asked.Choice.Id);
         }
 
-        AddOrder(plan, actor, OrderOf(actor, asked.Use, asked.Targets, command.Path, command.Power, chosen: asked.Targets.Count > 0) with { Otherwise = otherwise });
+        AddOrder(plan, actor, OrderOf(actor, asked.Use, asked.Targets, command.Path, command.Power, chosen: asked.Targets.Count > 0, targetCell: command.TargetCell) with { Otherwise = otherwise });
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
     }
@@ -268,7 +268,7 @@ public sealed partial class CombatRunner
             : null;
     }
 
-    private PlannedOrder OrderOf(Combatant actor, UseOption use, IReadOnlyList<Combatant> targets, IReadOnlyList<Cell>? path, int? power, bool chosen) => new(
+    private PlannedOrder OrderOf(Combatant actor, UseOption use, IReadOnlyList<Combatant> targets, IReadOnlyList<Cell>? path, int? power, bool chosen, Cell? targetCell = null) => new(
         actor.Id,
         0,
         use.Name,
@@ -277,7 +277,8 @@ public sealed partial class CombatRunner
         targets.Select(target => target.Id).ToList(),
         path,
         power,
-        chosen);
+        chosen,
+        TargetCell: targetCell);
 
     /// <summary>Adds an order after its fighter's others, keeping every fighter's together in listing order, and takes what it costs from the budget.</summary>
     private void AddOrder(RoundPlan plan, Combatant actor, PlannedOrder order)
@@ -538,7 +539,7 @@ public sealed partial class CombatRunner
     }
 
     private static CombatCommand.UseAction CommandOf(PlannedOrder order, CombatActionChoice choice) =>
-        new(order.ActorId, choice.Id, order.TargetIds, order.Path, order.Power);
+        new(order.ActorId, choice.Id, order.TargetIds, order.Path, order.Power, TargetCell: order.TargetCell);
 
     /// <summary>Carries out an order that was found possible, paying for it now.</summary>
     private void CarryOut(RoundPlan plan, LandingOrder landing)
@@ -629,7 +630,7 @@ public sealed partial class CombatRunner
             path = open ? path : null;
         }
 
-        if (targets.Count == 0)
+        if (targets.Count == 0 && order.TargetCell is null && !HasAreaShape(use))
         {
             targets = HasMaximumTargets(use.Action) ? choice.Targets.Select(target => Find(target.Id)!).ToList() : [actor];
         }
@@ -647,7 +648,8 @@ public sealed partial class CombatRunner
             committedPortions: choice.PortionCount,
             committedSpellCosts: costs,
             committedSpellPoolCosts: poolCosts,
-            explicitTargets: order.Chosen);
+            explicitTargets: order.Chosen,
+            targetCell: order.TargetCell);
         return null;
     }
 

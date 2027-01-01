@@ -1117,7 +1117,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                     FightOutcome.Fled => runner.Chain.Next(combatEvt, "$.on_flee"),
                     FightOutcome.Surrendered => combatEvt.Json.TryGetProperty("on_surrender", out _)
                         ? runner.Chain.Next(combatEvt, "$.on_surrender")
-                        : (result.SurrenderedSide == 1 ? runner.Chain.Next(combatEvt, "$.on_win") : null),
+                        : (result.SurrenderedSide == 1
+                            ? runner.Chain.Next(combatEvt, "$.on_win")
+                            : (combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Chain.Next(combatEvt, "$.on_lose") : null)),
                     _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Chain.Next(combatEvt, "$.on_lose") : null,
                 };
             }
@@ -1129,7 +1131,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 FightOutcome.Won => dynamicOptions.OnWin,
                 FightOutcome.Undecided => dynamicOptions.OnDraw,
                 FightOutcome.Fled => dynamicOptions.OnFlee,
-                FightOutcome.Surrendered => dynamicOptions.OnSurrender ?? (result.SurrenderedSide == 1 ? dynamicOptions.OnWin : null),
+                FightOutcome.Surrendered => dynamicOptions.OnSurrender
+                    ?? (result.SurrenderedSide == 1 ? dynamicOptions.OnWin : dynamicOptions.OnLose),
                 _ => dynamicOptions.OnLose,
             };
             if (nextEventId is not null)
@@ -1140,6 +1143,27 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         foreach (Character character in pending.Created.Select(State.Characters.AllCharacters.Find).OfType<Character>().Except(Staying(pending.Created)).ToList())
         {
             runner.Temporaries.Raise(new CampaignContext(runner, dice, facts), character, TemporaryCharacters.FightOver);
+        }
+
+        bool nonLethal = (pending.Event?.Json.TryGetProperty("non_lethal", out JsonElement nlEl) == true && nlEl.ValueKind == JsonValueKind.True)
+            || pending.Options?.NonLethal == true;
+        if (nonLethal)
+        {
+            // Restore fallen non-lethal participants BEFORE DropFight / LeaveIfDead so `fallen: "left"` never removes them from the party!
+            Evaluator reviveEval = new(Rules, null);
+            foreach (Combatant member in result.Sides[0].Members)
+            {
+                if (member.Defeated && !member.Escaped)
+                {
+                    member.Character.Durable.Dead = false;
+                    Creature creature = member.Character.ToLiveCreature(member.Character.Name);
+                    decimal current = creature.Track(result.Track.Id).Current ?? 0m;
+                    if (current < 1m)
+                    {
+                        TrackOperations.Set(reviveEval, creature, result.Track, 1m);
+                    }
+                }
+            }
         }
 
         DropFight();
@@ -1213,27 +1237,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
-        bool nonLethal = (pending.Event?.Json.TryGetProperty("non_lethal", out JsonElement nlEl) == true && nlEl.ValueKind == JsonValueKind.True)
-            || pending.Options?.NonLethal == true;
-        if (nonLethal)
-        {
-            Evaluator reviveEval = new(Rules, null);
-            foreach (Combatant member in result.Sides[0].Members)
-            {
-                if (member.Defeated && !member.Escaped)
-                {
-                    member.Character.Durable.Dead = false;
-                    Creature creature = member.Character.ToLiveCreature(member.Character.Name);
-                    decimal current = creature.Track(result.Track.Id).Current ?? 0m;
-                    if (current < 1m)
-                    {
-                        TrackOperations.Set(reviveEval, creature, result.Track, 1m);
-                    }
-                }
-            }
-        }
-
-        if (outcome == FightOutcome.Lost && next is null)
+        bool partyDefeat = outcome == FightOutcome.Lost
+            || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 0);
+        if (partyDefeat && next is null)
         {
             State.PendingLootTables.Clear();
             if (nonLethal)
@@ -1366,6 +1372,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
     {
         bool antiMagic = runner.Grid.IsAntiMagicAtParty();
         Scope campaignScope = runner.Operations.Scope();
+        bool allowSurrender = options?.OnSurrender is not null
+            || (evt is not null && evt.Json.TryGetProperty("on_surrender", out _));
         if (evt is null)
         {
             List<Cell?> optStarts = [];
@@ -1379,10 +1387,10 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             {
                 int optSide = optSurprise == "party" ? 0 : 1;
                 decimal optRounds = Math.Max(1, options.SurpriseRounds ?? 1);
-                return new CombatSetup(optStarts, optSide, optRounds, antiMagic, campaignScope);
+                return new CombatSetup(optStarts, optSide, optRounds, antiMagic, campaignScope, allowSurrender);
             }
 
-            return new CombatSetup(optStarts, AntiMagic: antiMagic, CampaignScope: campaignScope);
+            return new CombatSetup(optStarts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender);
         }
 
         List<Cell?> starts = [];
@@ -1396,11 +1404,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         if (!evt.Json.TryGetProperty("surprise", out JsonElement surprise))
         {
-            return new CombatSetup(starts, AntiMagic: antiMagic, CampaignScope: campaignScope);
+            return new CombatSetup(starts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender);
         }
 
         int side = surprise.GetString() == "party" ? 0 : 1;
         decimal rounds = evt.Json.TryGetProperty("surprise_rounds", out JsonElement count) ? count.GetInt32() : 1;
-        return new CombatSetup(starts, side, rounds, antiMagic, campaignScope);
+        return new CombatSetup(starts, side, rounds, antiMagic, campaignScope, allowSurrender);
     }
 }

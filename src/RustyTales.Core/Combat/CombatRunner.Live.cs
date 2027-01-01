@@ -402,6 +402,11 @@ public sealed partial class CombatRunner
                 return CombatCommandResult.Refused("Combat has already ended.", Observe());
             }
 
+            if (surrender.Side == 0 && !CanSideZeroVoluntarilySurrender())
+            {
+                return CombatCommandResult.Refused("Surrender is not permitted in this fight.", Observe());
+            }
+
             if (!SurrenderSide(surrender.Side))
             {
                 return CombatCommandResult.Refused($"Side {surrender.Side} cannot surrender.", Observe());
@@ -479,7 +484,7 @@ public sealed partial class CombatRunner
     /// <summary>A use a command asks for, found and checked against the choices its actor has.</summary>
     /// <param name="Candidates">Every target the use could be given.</param>
     /// <param name="FreeMove">Whether it is only a move along the command's path, at no one.</param>
-    private sealed record CheckedUse(UseOption Use, CombatActionChoice Choice, List<Combatant> Targets, List<Combatant> Candidates, bool FreeMove);
+    private sealed record CheckedUse(UseOption Use, CombatActionChoice Choice, List<Combatant> Targets, List<Combatant> Candidates, bool FreeMove, bool AreaCellAim = false);
 
     /// <summary>
     /// Checks <paramref name="command"/> against <paramref name="decision"/>, what <paramref name="actor"/> can do now,
@@ -560,7 +565,14 @@ public sealed partial class CombatRunner
                 return $"Target cell ({aimCell.X}, {aimCell.Y}) is outside the combat field.";
             }
 
-            if (areaSpec.Origin != "self")
+            if (areaSpec.Origin == "self" && areaSpec.Shape is "radius" or "circle" or "square")
+            {
+                if (command.TargetCell is Cell explicitSelfCell && explicitSelfCell != casterCell)
+                {
+                    return $"{use.Name} is centered on {actor.Name} and cannot be aimed at another cell.";
+                }
+            }
+            else if (areaSpec.Origin != "self")
             {
                 if (PreviewRange(actor, use) is decimal maxRange && _field.Distance(casterCell, aimCell) > maxRange)
                 {
@@ -695,7 +707,7 @@ public sealed partial class CombatRunner
             return $"{actor.Name} has no ammunition remaining for {use.Name}.";
         }
 
-        result = new CheckedUse(use, choice, targets, candidates, freeMove || areaCellAim);
+        result = new CheckedUse(use, choice, targets, candidates, freeMove, areaCellAim);
         return null;
     }
 
@@ -727,7 +739,7 @@ public sealed partial class CombatRunner
             return Refused("Only an order in simultaneous turns can have a fallback; this action happens now.");
         }
 
-        (UseOption use, CombatActionChoice choice, List<Combatant> targets, List<Combatant> candidates, bool freeMove) = asked!;
+        (UseOption use, CombatActionChoice choice, List<Combatant> targets, List<Combatant> candidates, bool freeMove, _) = asked!;
         if (!TryChooseUsePower(actor, use, command.Power, out int power, out int maxPower, out string? powerProblem))
         {
             return Refused(powerProblem!);
@@ -2498,12 +2510,36 @@ public sealed partial class CombatRunner
         Cell? targetCell = null,
         bool resolvingPendingCast = false)
     {
-        if (!resolvingPendingCast && _plan is null && !alreadyPaid)
+        if (!resolvingPendingCast && _plan is null)
         {
             decimal delay = ComputeActionDelay(actor, use);
-            if (delay > 0m && QueueDelayedCast(actor, use, targets, targetCell, delay))
+            if (delay > 0m)
             {
-                return;
+                int? queuedMaxTargets = committedMaxTargets;
+                if (!alreadyPaid)
+                {
+                    if (HasMaximumTargets(use.Action))
+                    {
+                        int availableForMax = HasAreaShape(use) && _field is not null
+                            ? Math.Max(1, Everyone.Count())
+                            : targets.Count;
+                        queuedMaxTargets = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, availableForMax);
+                        if (queuedMaxTargets == 0)
+                        {
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        Spend(actor, use.Action);
+                        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
+                    }
+                }
+
+                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets))
+                {
+                    return;
+                }
             }
         }
 

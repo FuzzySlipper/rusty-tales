@@ -470,7 +470,8 @@ public sealed record PendingCastState(
     int? Power = null,
     int? SlotTick = null,
     bool InterruptOnDamage = false,
-    bool Disrupted = false);
+    bool Disrupted = false,
+    int? CommittedMaxTargets = null);
 
 /// <summary>Serializable snapshot of one active persistent combat field.</summary>
 public sealed record ActiveCellFieldState(
@@ -635,6 +636,9 @@ public sealed class CombatContinuationState
 
     /// <summary>Pending delayed casts/actions scheduled to land later in the current round.</summary>
     public List<PendingCastState> PendingCasts { get; set; } = [];
+
+    /// <summary>Next deterministic sequence number for delayed cast IDs (persisted across save/reload).</summary>
+    public int NextPendingCastSequence { get; set; }
 
     /// <summary>Last round in which a side-scoped morale rule fired, keyed by side index.</summary>
     public Dictionary<int, int> LastMoraleRound { get; set; } = [];

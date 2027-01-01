@@ -1188,9 +1188,10 @@ public static class ItemProperties
         int PerShot,
         bool SelfConsume,
         Definition? ShotsOwner,
-        string? ShotsPath)
+        string? ShotsPath,
+        string? LoadedState = null)
     {
-        public string Label => Tag ?? Item?.Name ?? Kind ?? (SelfConsume ? "thrown" : "ammunition");
+        public string Label => Tag ?? Item?.Name ?? Kind ?? LoadedState ?? (SelfConsume ? "thrown" : "ammunition");
     }
 
     /// <summary>Resolves an effective <see cref="AmmoSpec"/> from <paramref name="action"/> and/or <paramref name="item"/>, or null when neither declares <c>ammo</c>.</summary>
@@ -1203,10 +1204,19 @@ public static class ItemProperties
             return null;
         }
 
+        // Non-attack self-targeted actions (e.g., reload, inspect) only consume ammo when the action itself declares an ammo block.
+        if (!hasAction
+            && action is not null
+            && action.Json.TryGetProperty("target", out JsonElement tgtEl)
+            && string.Equals(tgtEl.GetString(), "self", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
         Definition primary = hasAction ? action! : item!;
         JsonElement primaryEl = primary.Json.GetProperty("ammo");
-        Definition? fallback = hasAction && hasItem ? item : null;
-        JsonElement fallbackEl = fallback is not null ? fallback.Json.GetProperty("ammo") : default;
+        Definition? fallback = null;
+        JsonElement fallbackEl = default;
 
         string? ReadString(string prop)
         {
@@ -1266,7 +1276,7 @@ public static class ItemProperties
             shotsPath = "$.ammo.shots";
         }
 
-        return new AmmoSpec(ReadString("kind"), ReadString("tag"), reqItem, perShot, selfConsume, shotsOwner, shotsPath);
+        return new AmmoSpec(ReadString("kind"), ReadString("tag"), reqItem, perShot, selfConsume, shotsOwner, shotsPath, ReadString("loaded_state"));
     }
 
     /// <summary>All device spells declared on <paramref name="item"/> (supporting <c>device_spells</c>, <c>device_spell.spells</c>, and <c>device_spell.spell</c>).</summary>

@@ -146,6 +146,7 @@ public static partial class DefinitionTypes
             ])), false, "Optional side or creature morale check rules supporting flee, full-side rout, or surrender outcomes."),
             new("interrupt_casting_on_damage", new BooleanKind(), false, "If true, taking damage before a delayed action or spell finishes casting disrupts it and cancels its pending resolution (default false)."),
             new("enemy_flee_wins", new BooleanKind(), false, "If true, all enemies fleeing ends the fight as a victory (awarding encounter loot and routing to on_win) instead of FightOutcome.Fled (default false)."),
+            new("allow_surrender", new BooleanKind(), false, "If true, players may voluntarily surrender via `combat surrender` even when no morale rules or on_surrender event are declared (default false)."),
             new("field", new ObjectKind(
             [
                 new("width", new IntegerKind(), true, "Cells across; the first side starts on the left edge and the second on the right."),
@@ -215,6 +216,7 @@ public static partial class DefinitionTypes
         new("item", new ReferenceKind("item"), false, "Specific ammunition item definition ID."),
         new("per_shot", new IntegerKind(), false, "Ammunition units consumed per shot/attack/swing/portion (positive whole number; default 1)."),
         new("self_consume", new BooleanKind(), false, "If true, consumes the weapon item itself on each shot (thrown daggers, darts, javelins) instead of separate ammo."),
+        new("loaded_state", new TextKind(), false, "Optional item_state key on the weapon (boolean or integer count) that must be true / >= per_shot before firing; firing consumes from this weapon state rather than reserve carried ammo until reloaded."),
         new("shots", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Target | Roots.Use | Roots.Combat | Roots.Item), false, "Optional deterministic rate-of-fire expression (attacks/shots per action), automatically clamped to remaining ammunition."),
     ]);
 
