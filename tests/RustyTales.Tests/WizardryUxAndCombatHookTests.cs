@@ -49,6 +49,7 @@ public sealed class WizardryUxAndCombatHookTests
               { "type": "slot", "id": "hand", "name": "Hand", "kinds": ["shield"] },
               { "type": "class", "id": "fighter", "name": "Fighter", "actions": [], "levels": [{ "xp": 0, "hp": "20" }] },
               { "type": "item", "id": "w7_item_00138", "name": "LEATHER/HELM", "kind": "helm", "cost": 10, "currency": "coin", "weight": 2 },
+              { "type": "item", "id": "w7_item_00140", "name": "Pack +1", "kind": "misc", "cost": 12, "currency": "coin", "weight": 1 },
               { "type": "item", "id": "w7_item_00139", "name": "BUCKLER/SHIELD", "kind": "shield", "cost": 15, "currency": "coin", "weight": 3 },
               {
                 "type": "item",
@@ -93,6 +94,7 @@ public sealed class WizardryUxAndCombatHookTests
                 "belongings": {
                   "pack": [
                     "slash-rules:w7_item_00138",
+                    "slash-rules:w7_item_00140",
                     "slash-rules:w7_item_00139",
                     "slash-rules:w7_item_00200"
                   ]
@@ -140,13 +142,19 @@ public sealed class WizardryUxAndCombatHookTests
         Assert.DoesNotContain(unequipBySlot, f => f is RefusedFact);
         Assert.Empty(runner.State.Party[0].Equipment.Copies);
 
-        // 3. Use and drop also match item names containing '/'.
+        // 3. Use and drop also match item names containing '/', while explicit `pack/1` takes priority over normalized item names like "Pack +1" (#13382 R13382-1).
         IReadOnlyList<PlayFact> useSalve = runner.Execute("use THESUS HEAL/SALVE", DeterministicRandom.Shared);
         Assert.DoesNotContain(useSalve, f => f is RefusedFact);
         Assert.Contains(useSalve, f => f.Describe().Contains("salve soothes", StringComparison.OrdinalIgnoreCase));
 
+        IReadOnlyList<PlayFact> dropCellOne = runner.Execute("drop THESUS pack/1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(dropCellOne, f => f is RefusedFact);
+        Assert.Contains(dropCellOne, f => f.Describe().Contains("LEATHER/HELM", StringComparison.Ordinal));
+        Assert.Contains(runner.Packs.PackOf(runner.State, runner.State.Party[0]).CopyCells, c => c?.Item.Id == "w7_item_00140");
+
         IReadOnlyList<PlayFact> dropShield = runner.Execute("drop THESUS BUCKLER/SHIELD", DeterministicRandom.Shared);
         Assert.DoesNotContain(dropShield, f => f is RefusedFact);
+        Assert.Contains(dropShield, f => f.Describe().Contains("BUCKLER/SHIELD", StringComparison.Ordinal));
 
         // 4. Non-existent slash token still reports a clear place refusal (not silently accepted).
         IReadOnlyList<PlayFact> badSlash = runner.Execute("equip THESUS bogus/place", DeterministicRandom.Shared);
@@ -179,6 +187,38 @@ public sealed class WizardryUxAndCombatHookTests
                 "field": {
                   "target": "ally",
                   "operations": [{ "op": "heal", "track": "hp", "amount": "spell.power * 2" }]
+                }
+              },
+              {
+                "type": "spell",
+                "id": "w7_spell_00079",
+                "name": "LAY ON HANDS",
+                "lists": { "priest": 1 },
+                "range": "Touch",
+                "duration": "Instant",
+                "area": "One ally",
+                "casting_time": "1 action",
+                "description": "Restores hit points by touch.",
+                "cost": { "sp": "1" },
+                "field": {
+                  "target": "ally",
+                  "operations": [{ "op": "heal", "track": "hp", "amount": "1" }]
+                }
+              },
+              {
+                "type": "spell",
+                "id": "w7_spell_00080",
+                "name": "WARD AT DAWN",
+                "lists": { "priest": 1 },
+                "range": "Self",
+                "duration": "Instant",
+                "area": "Caster",
+                "casting_time": "1 action",
+                "description": "Restores 1 hit point to the caster.",
+                "cost": { "sp": "1" },
+                "field": {
+                  "target": "self",
+                  "operations": [{ "op": "heal", "track": "hp", "amount": "1" }]
                 }
               },
               {
@@ -228,10 +268,10 @@ public sealed class WizardryUxAndCombatHookTests
                 "type": "character",
                 "id": "nobal",
                 "name": "Nobal",
-                "vitals": { "tracks": { "hp": { "current": 20, "max": 20 }, "sp": { "current": 20, "max": 20 } } },
+                "vitals": { "tracks": { "hp": { "current": 15, "max": 20 }, "sp": { "current": 20, "max": 20 } } },
                 "stats": { "wis": 14 },
                 "progression": { "levels": [{ "class": "spell-rules:priest", "gain": 20 }], "experience": 0 },
-                "spells": { "known": ["spell-rules:w7_spell_00078"] }
+                "spells": { "known": ["spell-rules:w7_spell_00078", "spell-rules:w7_spell_00079", "spell-rules:w7_spell_00080"] }
               },
               {
                 "type": "character",
@@ -288,6 +328,24 @@ public sealed class WizardryUxAndCombatHookTests
         IReadOnlyList<PlayFact> byId = runner.Execute("cast 1 w7_spell_00078 2", DeterministicRandom.Shared);
         Assert.DoesNotContain(byId, f => f is RefusedFact);
         Assert.Equal(19m, runner.State.Party[1].Tracks["hp"].Current);
+
+        // 4b. Unquoted spell names containing "on" or "at" resolve longest-prefix first for bare, prepositioned, and omitted targets (#13383 R13383-1).
+        runner.State.Party[1].Tracks["hp"].Current = 10m;
+        IReadOnlyList<PlayFact> layBare = runner.Execute("cast nobal lay on hands pentas", DeterministicRandom.Shared);
+        Assert.DoesNotContain(layBare, f => f is RefusedFact);
+        Assert.Equal(11m, runner.State.Party[1].Tracks["hp"].Current);
+
+        IReadOnlyList<PlayFact> layAt = runner.Execute("cast nobal lay on hands at pentas", DeterministicRandom.Shared);
+        Assert.DoesNotContain(layAt, f => f is RefusedFact);
+        Assert.Equal(12m, runner.State.Party[1].Tracks["hp"].Current);
+
+        IReadOnlyList<PlayFact> layOn = runner.Execute("cast nobal lay on hands on pentas", DeterministicRandom.Shared);
+        Assert.DoesNotContain(layOn, f => f is RefusedFact);
+        Assert.Equal(13m, runner.State.Party[1].Tracks["hp"].Current);
+
+        IReadOnlyList<PlayFact> wardOmitted = runner.Execute("cast nobal ward at dawn", DeterministicRandom.Shared);
+        Assert.DoesNotContain(wardOmitted, f => f is RefusedFact);
+        Assert.Equal(16m, runner.State.Party[0].Tracks["hp"].Current);
 
         // 5. Unknown spell typo reports full attempted spell phrase + human-readable known spells.
         IReadOnlyList<PlayFact> typo = runner.Execute("cast nobal heal wound pentas", DeterministicRandom.Shared);
@@ -693,6 +751,193 @@ public sealed class WizardryUxAndCombatHookTests
                 List<string> verboseFightLog = verboseProj["fight"]!["log"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
                 Assert.Contains(verboseFightLog, line => line.Contains("\"op\":\"map_set\"", StringComparison.Ordinal));
             }
+        });
+    }
+
+    [Fact]
+    public void LivePlayAndActSuppressRawScriptOperationJsonUntilVerbose()
+    {
+        using TempModules scratch = new();
+        scratch.Module("live-hook-rules", "ruleset");
+        scratch.Write("live-hook-rules/ruleset.json", """
+            [
+              { "type": "attribute", "id": "agi", "name": "Agility", "min": 1, "max": 20, "default": 12 },
+              { "type": "currency", "id": "coin", "name": "Coin" },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              {
+                "type": "action",
+                "id": "strike",
+                "name": "Strike",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "always": [{ "op": "damage", "track": "hp", "amount": "2" }]
+              },
+              { "type": "action", "id": "pass", "name": "Wait", "cost": { "action": 1 }, "target": "self", "always": [] },
+              { "type": "class", "id": "fighter", "name": "Fighter", "actions": [{ "action": "strike" }, { "action": "pass" }], "levels": [{ "xp": 0, "hp": "30" }] },
+              {
+                "type": "character",
+                "id": "goblin",
+                "name": "Goblin",
+                "stats": { "agi": 1 },
+                "vitals": { "tracks": { "hp": "30" } },
+                "combat": { "xp": 5, "actions": [{ "action": "pass" }] }
+              },
+              {
+                "type": "combat",
+                "id": "clash",
+                "name": "Clash",
+                "initiative": "self.agi",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "round_seconds": 6,
+                "round_limit": 10,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "never"
+              }
+            ]
+            """);
+        scratch.Module("live-hook-art", "assets");
+        string campDir = scratch.Module("live-hook-camp", "campaign");
+        scratch.Write("live-hook-camp/module.json", """
+            {
+              "format": 1,
+              "id": "live-hook-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Live Combat Hook Trace Fixture",
+              "requires": [
+                { "id": "live-hook-rules", "version": "^0.1.0" },
+                { "id": "live-hook-art", "version": "^0.1.0" }
+              ],
+              "provenance": "Test fixture.",
+              "scripts": {
+                "files": ["scripts/hooks.ts"],
+                "state": { "hook_runs": 0 }
+              }
+            }
+            """);
+        string hookScript = """
+            hook("combat.order", {
+              when: (q) => q.side === 0 && q.phase === "commit",
+              run: (q, state) => {
+                set("hook_runs", state.hook_runs + 1);
+                op({ op: "map_set", scope: "campaign", map: "w7_raw", key: "skill.oratory", value: 4 });
+                const targetId = q.targets[0]?.id ?? q.actor.id;
+                op({ op: "apply", creature: targetId, do: { op: "damage", track: "live-hook-rules:hp", amount: "2" } });
+                say("A hidden ward crackles across the foe!");
+                return true as const;
+              }
+            });
+            """;
+        scratch.Write("live-hook-camp/scripts/hooks.ts", hookScript);
+        scratch.Write("live-hook-camp/campaign.json", """
+            [
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Hero",
+                "stats": { "agi": 18 },
+                "vitals": { "tracks": { "hp": { "current": 30, "max": 30 } } },
+                "progression": { "levels": [{ "class": "live-hook-rules:fighter", "gain": 30 }], "experience": 0 }
+              },
+              {
+                "type": "encounter",
+                "id": "goblins",
+                "name": "Goblin",
+                "members": [{ "character": "live-hook-rules:goblin", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "fight_evt",
+                "kind": "combat",
+                "encounter": "goblins",
+                "combat": "live-hook-rules:clash"
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": [
+                  "+--+",
+                  "|  |",
+                  "+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Live Combat Hook Test",
+                "start": { "area": "hall", "entry": "start" },
+                "intro": "fight_evt",
+                "party": { "min": 1, "max": 1 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+        using (StringWriter validateOut = new())
+        {
+            int valExit = TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root, "--json"], validateOut, scratch.Root);
+            Assert.True(valExit == 0, $"validate failed:\n{validateOut}");
+        }
+
+        List<string> packs = new[] { "live-hook-rules", "live-hook-art", "live-hook-camp" }
+            .Select(dir => EngineContentTests.Pack(Path.Combine(scratch.Root, dir), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start(session.Campaigns[0].Id, "31").Succeeded);
+            Assert.Equal(Screen.Combat, session.Screen);
+            Assert.False(session.VerboseJournal);
+
+            // 1. Quiet `tales live play` (`TalesDebugModule.Play`): keeps ward narration, hides map_set/apply JSON.
+            var quietPlay = debug.Play("strike Goblin");
+            Assert.True(quietPlay.Succeeded, quietPlay.Message);
+            Assert.Contains("A hidden ward crackles across the foe!", quietPlay.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"op\":\"map_set\"", quietPlay.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"op\":\"apply\"", quietPlay.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("hook_runs is now", quietPlay.Message, StringComparison.Ordinal);
+
+            // 2. Quiet `tales live act` (`TalesDebugModule.Act`): combatLogDelta hides trace-only hook ops.
+            CombatObservation obsBeforeAct = session.Combat!;
+            string heroId = obsBeforeAct.PendingDecision!.ActorId;
+            string goblinId = obsBeforeAct.Combatants.Single(c => c.Name == "Goblin").Id;
+            string strikeId = obsBeforeAct.PendingDecision.Actions.Single(a => a.Name == "Strike").Id;
+            string actPayload = JsonSerializer.Serialize(new
+            {
+                action = "combat-action",
+                actor = heroId,
+                choice = strikeId,
+                targets = new[] { goblinId },
+            });
+            var quietAct = debug.Act(actPayload);
+            Assert.True(quietAct.Succeeded, quietAct.Message);
+            Assert.Contains("A hidden ward crackles across the foe!", quietAct.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("map_set", quietAct.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("hook_runs is now", quietAct.Message, StringComparison.Ordinal);
+
+            // 3. Verbose journal enabled: both `tales live play` and `tales live act` retain map_set and apply ops.
+            session.SetVerboseJournal(true);
+
+            var verbosePlay = debug.Play("strike Goblin");
+            Assert.True(verbosePlay.Succeeded, verbosePlay.Message);
+            Assert.Contains("A hidden ward crackles across the foe!", verbosePlay.Message, StringComparison.Ordinal);
+            Assert.Contains("\"op\":\"map_set\"", verbosePlay.Message, StringComparison.Ordinal);
+            Assert.Contains("\"op\":\"apply\"", verbosePlay.Message, StringComparison.Ordinal);
+
+            var verboseAct = debug.Act(actPayload);
+            Assert.True(verboseAct.Succeeded, verboseAct.Message);
+            Assert.Contains("map_set", verboseAct.Message, StringComparison.Ordinal);
+            Assert.Contains("apply", verboseAct.Message, StringComparison.Ordinal);
         });
     }
 }

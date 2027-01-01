@@ -193,6 +193,23 @@ public sealed class Puzzles(CampaignRunner runner)
             return true;
         }
 
+        List<PlayFact> placeFacts = [];
+        if (runner.Equipment.TryResolvePackSource(character, itemOrPlace, verb, placeFacts, out Equipment.CellPlace? resolvedSource, out ItemCopy? resolvedCopy, out bool matchedPlaceSyntax)
+            && resolvedSource?.Cell is int resolvedCell
+            && resolvedCopy is not null)
+        {
+            pack = resolvedSource.Pack;
+            cellIndex = resolvedCell;
+            copy = resolvedCopy;
+            return true;
+        }
+
+        if (matchedPlaceSyntax)
+        {
+            facts.AddRange(placeFacts);
+            return false;
+        }
+
         string normItem = AreaObjects.NormalizeNoun(itemOrPlace);
         for (int i = 0; i < pack.Cells.Count; i++)
         {
@@ -208,14 +225,9 @@ public sealed class Puzzles(CampaignRunner runner)
             }
         }
 
-        if (runner.Equipment.TryResolvePackSource(character, itemOrPlace, verb, facts, out Equipment.CellPlace? resolvedSource, out ItemCopy? resolvedCopy)
-            && resolvedSource?.Cell is int resolvedCell
-            && resolvedCopy is not null)
+        if (facts.Count == 0 && placeFacts.Count > 0)
         {
-            pack = resolvedSource.Pack;
-            cellIndex = resolvedCell;
-            copy = resolvedCopy;
-            return true;
+            facts.AddRange(placeFacts);
         }
 
         if (facts.Count == 0)

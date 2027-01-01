@@ -213,7 +213,122 @@ public sealed class Spells(CampaignRunner runner)
         return true;
     }
 
+    private static readonly string[] CastAimPrepositions = ["at", "on"];
+
     internal static string FormatSpellHint(Definition spell) => $"{spell.Name} ({spell.Id})";
+
+    internal static bool IsWorldTargetSpell(Definition? spell) =>
+        spell is not null
+        && spell.Json.TryGetProperty("field", out JsonElement field)
+        && field.TryGetProperty("target", out JsonElement targetEl)
+        && targetEl.ValueKind == JsonValueKind.String
+        && WorldSpellOperations.IsWorldTargetKind(targetEl.GetString()!);
+
+    /// <summary>
+    /// Splits the positional tokens of <c>cast &lt;member&gt; ...</c> (after flags are stripped) into
+    /// <c>(Spell, Target, TargetToken)</c> for <see cref="SpellsDomain"/>, resolving the longest known spell
+    /// prefix before interpreting <c>at</c>/<c>on</c> prepositions so spells like <c>LAY ON HANDS</c> work with
+    /// bare, omitted, or prepositioned targets while preserving world-targeted and object casts.
+    /// </summary>
+    internal static bool TryParseCastPositional(
+        RuleSet rules,
+        CampaignState state,
+        Character? caster,
+        IReadOnlyList<string> positional,
+        out string spell,
+        out int? target,
+        out string? targetToken)
+    {
+        spell = string.Empty;
+        target = null;
+        targetToken = null;
+        if (positional.Count == 0)
+        {
+            return false;
+        }
+
+        IReadOnlyList<Character> party = state.Party;
+        for (int count = positional.Count; count >= 1; count--)
+        {
+            string candidate = string.Join(' ', positional.Take(count));
+            Definition? matched = TryFindSpellByNameOrId(rules, state, caster, candidate, out string? ambiguity);
+            if (matched is null && ambiguity is null)
+            {
+                continue;
+            }
+
+            if (count == positional.Count)
+            {
+                spell = candidate;
+                return true;
+            }
+
+            List<string> trailing = positional.Skip(count).ToList();
+            if (trailing.Count >= 2 && CastAimPrepositions.Contains(trailing[0], StringComparer.OrdinalIgnoreCase))
+            {
+                if (IsWorldTargetSpell(matched))
+                {
+                    return false;
+                }
+
+                string afterPrep = string.Join(' ', trailing.Skip(1));
+                if (CampaignRunner.TryResolveMemberToken(party, afterPrep, out int aimTarget))
+                {
+                    spell = candidate;
+                    target = aimTarget;
+                    targetToken = afterPrep;
+                    return true;
+                }
+
+                return false;
+            }
+
+            spell = candidate;
+            targetToken = string.Join(' ', trailing);
+            target = CampaignRunner.TryResolveMemberToken(party, targetToken, out int resolved) ? resolved : null;
+            return true;
+        }
+
+        bool hasAimWord = positional.Any(word => CastAimPrepositions.Contains(word, StringComparer.OrdinalIgnoreCase));
+        if (hasAimWord)
+        {
+            for (int prepIdx = positional.Count - 2; prepIdx >= 1; prepIdx--)
+            {
+                if (!CastAimPrepositions.Contains(positional[prepIdx], StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string after = string.Join(' ', positional.Skip(prepIdx + 1));
+                if (CampaignRunner.TryResolveMemberToken(party, after, out int aimTarget))
+                {
+                    spell = string.Join(' ', positional.Take(prepIdx));
+                    target = aimTarget;
+                    targetToken = after;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        if (positional.Count == 1)
+        {
+            spell = positional[0];
+            return true;
+        }
+
+        if (CampaignRunner.TryResolveMemberToken(party, positional[^1], out int trailingTarget))
+        {
+            spell = string.Join(' ', positional.Take(positional.Count - 1));
+            target = trailingTarget;
+            targetToken = positional[^1];
+            return true;
+        }
+
+        spell = string.Join(' ', positional);
+        return true;
+    }
 
     internal static Definition? TryFindSpellByNameOrId(
         RuleSet rules,

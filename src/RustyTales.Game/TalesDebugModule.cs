@@ -739,9 +739,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             }
 
             List<string> logBefore = [.. _session.Log];
-            List<string> combatBefore = _session.Combat is CombatObservation combatSnap
-                ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
-                : [];
+            List<string> combatBefore = VisibleCombatLines(_session.Combat);
 
             GameCommands.Run(_session, _engine, document.RootElement, "live-act");
             _session.FinishPassing(_engine);
@@ -753,9 +751,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             }
 
             List<string> logDelta = DiffSuffix(logBefore, _session.Log);
-            List<string> combatAfter = _session.Combat is CombatObservation combatNow
-                ? combatNow.Facts.Select(fact => fact.Describe()).ToList()
-                : [];
+            List<string> combatAfter = VisibleCombatLines(_session.Combat);
             List<string> combatDelta = DiffSuffix(combatBefore, combatAfter);
 
             JsonObject result = new()
@@ -772,6 +768,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Success(result.ToJsonString());
         }
     }
+
+    private List<string> VisibleCombatLines(CombatObservation? combat) =>
+        combat is null
+            ? []
+            : combat.Facts
+                .Where(fact => _session.VerboseJournal || !fact.TraceOnly)
+                .Select(fact => fact.Describe())
+                .ToList();
 
     private static List<string> DiffSuffix(IReadOnlyList<string> before, IReadOnlyList<string> after)
     {
@@ -868,9 +872,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         string? areaBeforeId = _session.Runner?.State.Area.QualifiedId;
         string? areaBeforeName = _session.Runner?.State.Area.Name;
         Dictionary<(string Member, string Track), decimal> tracksBefore = SnapshotPartyTracks(_session.Runner);
-        List<string> combatBefore = _session.Combat is CombatObservation combatSnap
-            ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
-            : [];
+        List<string> combatBefore = VisibleCombatLines(_session.Combat);
 
         using (JsonDocument consolePayload = JsonDocument.Parse(new JsonObject { ["action"] = "console", ["command"] = command }.ToJsonString()))
         {
@@ -887,7 +889,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 ? $"{_session.Screen}: ended (round {combat.Round}; run `continue` to return to exploration)"
                 : $"{_session.Screen}: round {combat.Round} actor={combat.ActiveActorId ?? "none"}";
             lines.Add(header);
-            List<string> combatAfter = combat.Facts.Select(fact => fact.Describe()).ToList();
+            List<string> combatAfter = VisibleCombatLines(combat);
             lines.AddRange(DiffSuffix(combatBefore, combatAfter));
             if (combat.Phase != CombatPhase.Ended
                 && combat.PendingDecision is CombatDecision decision
@@ -1532,9 +1534,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     {
         List<string> logBefore = [.. _session.Log];
         ulong chatSeqBefore = _session.TableChat.Count > 0 ? _session.TableChat[^1].Sequence : 0;
-        List<string> combatBefore = _session.Combat is CombatObservation combatSnap
-            ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
-            : [];
+        List<string> combatBefore = VisibleCombatLines(_session.Combat);
 
         ActionReply reply = GameCommands.RunFor(_session, _engine, seat.Member, payload, seen, source);
         _session.FinishPassing(_engine);
@@ -1542,9 +1542,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         List<string> logDelta = DiffSuffix(logBefore, _session.Log);
         List<TableChatMessage> chatDelta = _session.TableChat.Where(line => line.Sequence > chatSeqBefore).ToList();
-        List<string> combatAfter = _session.Combat is CombatObservation combatNow
-            ? combatNow.Facts.Select(fact => fact.Describe()).ToList()
-            : [];
+        List<string> combatAfter = VisibleCombatLines(_session.Combat);
         List<string> combatDelta = DiffSuffix(combatBefore, combatAfter);
 
         JsonObject result = new()

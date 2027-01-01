@@ -778,12 +778,13 @@ public sealed class InteractionDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             IReadOnlyList<Characters.Character> party = campaign.Campaign.Party;
-            if (words.Count < 4 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int casterMember))
+            if (words.Count < 3 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int casterMember))
             {
                 return false;
             }
 
             List<string> clean = [words[0], words[1]];
+            List<string> positional = [];
             for (int i = 2; i < words.Count; i++)
             {
                 if ((words[i].Equals("--power", StringComparison.OrdinalIgnoreCase)
@@ -796,6 +797,7 @@ public sealed class InteractionDomain : ITalesDomain
                 }
 
                 clean.Add(words[i]);
+                positional.Add(words[i]);
             }
 
             string cleanLine = string.Join(" ", clean);
@@ -804,38 +806,8 @@ public sealed class InteractionDomain : ITalesDomain
                 return false;
             }
 
-            int prepIdx = -1;
-            for (int i = clean.Count - 2; i >= 3; i--)
-            {
-                if (clean[i].Equals("at", StringComparison.OrdinalIgnoreCase)
-                    || clean[i].Equals("on", StringComparison.OrdinalIgnoreCase))
-                {
-                    string afterCandidate = string.Join(" ", clean.Skip(i + 1));
-                    if (CampaignRunner.TryResolveMemberToken(party, afterCandidate, out _))
-                    {
-                        prepIdx = i;
-                        break;
-                    }
-                }
-            }
-
-            if (prepIdx < 0)
-            {
-                return false;
-            }
-
-            string spellToken = string.Join(" ", clean.Skip(2).Take(prepIdx - 2));
             Characters.Character? caster = casterMember >= 1 && casterMember <= party.Count ? party[casterMember - 1] : null;
-            Definition? spell = Spells.TryFindSpellByNameOrId(campaign.Rules, campaign.Campaign, caster, spellToken, out _);
-            if (spell is not null
-                && spell.Json.TryGetProperty("field", out System.Text.Json.JsonElement field)
-                && field.TryGetProperty("target", out System.Text.Json.JsonElement targetEl)
-                && WorldSpellOperations.IsWorldTargetKind(targetEl.GetString()!))
-            {
-                return false;
-            }
-
-            return true;
+            return Spells.TryParseCastPositional(campaign.Rules, campaign.Campaign, caster, positional, out _, out _, out _);
         }
 
         public override void Run(DomainContext context, string payload)

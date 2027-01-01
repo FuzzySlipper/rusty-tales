@@ -606,8 +606,6 @@ public sealed class SpellsDomain : ITalesDomain
 
     private sealed class CastCommand : Command<(int Member, string Spell, int? Target, string? TargetToken, int? Power, string Context)>
     {
-        private static readonly string[] Aims = ["at", "on"];
-
         public override string Verb => "cast";
 
         public override bool Extensible => true;
@@ -663,63 +661,13 @@ public sealed class SpellsDomain : ITalesDomain
                 return false;
             }
 
-            // Support `cast <member> <spell name> at|on <party-member>` alongside world-targeted aimed casts.
-            bool hasAimWord = positional.Any(word => Aims.Contains(word, StringComparer.OrdinalIgnoreCase));
-            if (hasAimWord)
+            Characters.Character? caster = member >= 1 && member <= party.Count ? party[member - 1] : null;
+            if (!Spells.TryParseCastPositional(campaign.Rules, campaign.Campaign, caster, positional, out string spell, out int? target, out string? targetToken))
             {
-                for (int prepIdx = positional.Count - 2; prepIdx >= 1; prepIdx--)
-                {
-                    if (!Aims.Contains(positional[prepIdx], StringComparer.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    string after = string.Join(' ', positional.Skip(prepIdx + 1));
-                    if (CampaignRunner.TryResolveMemberToken(party, after, out int aimTarget))
-                    {
-                        string before = string.Join(' ', positional.Take(prepIdx));
-                        payload = (member, before, aimTarget, after, power, castContext);
-                        return true;
-                    }
-                }
-
                 return false;
             }
 
-            Characters.Character? caster = member >= 1 && member <= party.Count ? party[member - 1] : null;
-            for (int count = positional.Count; count >= 1; count--)
-            {
-                string candidate = string.Join(' ', positional.Take(count));
-                if (Spells.TryFindSpellByNameOrId(campaign.Rules, campaign.Campaign, caster, candidate, out string? ambiguity) is not null
-                    || ambiguity is not null)
-                {
-                    if (count == positional.Count)
-                    {
-                        payload = (member, candidate, null, null, power, castContext);
-                        return true;
-                    }
-
-                    string targetToken = string.Join(' ', positional.Skip(count));
-                    int? target = CampaignRunner.TryResolveMemberToken(party, targetToken, out int resolved) ? resolved : null;
-                    payload = (member, candidate, target, targetToken, power, castContext);
-                    return true;
-                }
-            }
-
-            if (positional.Count == 1)
-            {
-                payload = (member, positional[0], null, null, power, castContext);
-                return true;
-            }
-
-            if (CampaignRunner.TryResolveMemberToken(party, positional[^1], out int trailingTarget))
-            {
-                string spellPhrase = string.Join(' ', positional.Take(positional.Count - 1));
-                payload = (member, spellPhrase, trailingTarget, positional[^1], power, castContext);
-                return true;
-            }
-
-            payload = (member, string.Join(' ', positional), null, null, power, castContext);
+            payload = (member, spell, target, targetToken, power, castContext);
             return true;
         }
 

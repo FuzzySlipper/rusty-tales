@@ -379,7 +379,7 @@ public sealed class Equipment(CampaignRunner runner)
     internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy) =>
         TryResolvePackSource(character, target, verb, facts, out source, out copy, out _);
 
-    private bool TryResolvePackSource(
+    internal bool TryResolvePackSource(
         Character character,
         string target,
         string verb,
