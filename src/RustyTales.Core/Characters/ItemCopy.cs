@@ -69,11 +69,16 @@ public sealed record ItemCopy
             : conditions.Select(c => c.Copy()).ToArray();
         InscribedSpells = inscribedSpells is null
             ? null
-            : inscribedSpells
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Select(s => s.Trim())
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
+            : IsSpellbook
+                ? inscribedSpells
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Select(s => s.Trim())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray()
+                : inscribedSpells
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Select(s => s.Trim())
+                    .ToArray();
         if (props is not null && props.Count > 0)
         {
             SortedDictionary<string, Value> sortedProps = new(StringComparer.Ordinal);
@@ -142,8 +147,9 @@ public sealed record ItemCopy
     public IReadOnlyList<ActiveCondition> Conditions { get; }
 
     /// <summary>
-    /// Per-copy inscribed spell IDs when this spellbook copy's spells were modified from its item definition's defaults;
-    /// null when this copy uses the item definition's declared <c>spells</c> list unchanged.
+    /// Per-copy inscribed spell IDs when a spellbook's or multi-spell device/scroll's spells differ from its
+    /// item definition's defaults (deduplicated for spellbooks; ordered duplicates preserved for device scrolls);
+    /// null when this copy uses the item definition's declared spell list unchanged.
     /// </summary>
     public IReadOnlyList<string>? InscribedSpells { get; }
 

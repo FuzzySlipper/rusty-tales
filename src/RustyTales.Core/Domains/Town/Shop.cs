@@ -1054,12 +1054,6 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         Held held = carried[number - 1].Held;
-        if (held.Copy.Identified)
-        {
-            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is already identified."));
-            return;
-        }
-
         decimal baseItemPrice = ItemCost(held.Copy);
         TryComputeServicePrice(shop, held.Copy, "identify_cost", "identify_fraction", "identify", out decimal price, out Definition currency);
         bool hookClaimed = Rules.Domains.TryAsk(
@@ -1123,9 +1117,16 @@ public sealed partial class Shop(CampaignRunner runner)
             Till(CurrentSession)?.Pay(finalCurrency.Id, finalPrice);
         }
 
-        ItemCopy revealed = held.Copy.WithIdentified(true);
-        held.Replace(revealed);
-        facts.Add(new ItemIdentifiedFact("The shop", held.Item, held.Copy.EffectiveUnknownName, revealed.DisplayName));
+        if (held.Copy.Identified)
+        {
+            facts.Add(new TextFact($"{held.Copy.DisplayName} is already identified."));
+        }
+        else
+        {
+            ItemCopy revealed = held.Copy.WithIdentified(true);
+            held.Replace(revealed);
+            facts.Add(new ItemIdentifiedFact("The shop", held.Item, held.Copy.EffectiveUnknownName, revealed.DisplayName));
+        }
         if (decision is not null)
         {
             Finish(session, decision, null, facts);
