@@ -836,17 +836,19 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             int height = inPlaceFieldEl.GetProperty("height").GetInt32();
             int originX = State.X;
             int originY = State.Y;
+            float partyZ = (float)runner.Grid.GroundAt(State.Area, originX + 0.5, originY + 0.5);
             if (ContinuousWorldDomain.IsActive(State))
             {
                 ContinuousPoseState pose = ContinuousWorldDomain.StateOf(State.Domains);
                 originX = (int)Math.Floor(pose.X);
                 originY = (int)Math.Floor(pose.Y);
+                partyZ = (float)pose.Z;
             }
 
             // Collect live world cells of all in-area `against` opponents so we can frame the combat window
-            // around both the party and live opponents without teleporting/clamping them (#13375 R13375-4).
+            // around both the party and live opponents without teleporting/clamping them (#13375 R13375-4 & R13375-10).
             CampaignContext lookupCtx = new(runner, dice, facts);
-            List<(Combatant Enemy, int WorldX, int WorldY)> opponentWorldCells = [];
+            List<(Combatant Enemy, int WorldX, int WorldY, float WorldZ)> opponentWorldCells = [];
             int minX = originX;
             int maxX = originX;
             int minY = originY;
@@ -856,7 +858,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 if (Whereabouts.Of(lookupCtx, enemy.Character) is Whereabouts pos
                     && string.Equals(pos.Area, State.Area.QualifiedId, StringComparison.Ordinal))
                 {
-                    opponentWorldCells.Add((enemy, pos.CellX, pos.CellY));
+                    float ez = (float)pos.Z;
+                    opponentWorldCells.Add((enemy, pos.CellX, pos.CellY, ez));
                     int candMinX = Math.Min(minX, pos.CellX);
                     int candMaxX = Math.Max(maxX, pos.CellX);
                     int candMinY = Math.Min(minY, pos.CellY);
@@ -923,28 +926,52 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 CellSize: projected.CellSize);
 
             combatantStarts = new Dictionary<string, Cell>(StringComparer.Ordinal);
+            Cell rawPartyCell = projected.CellForWorld(originX, originY, partyZ);
             Cell partyCell = new(
-                Math.Clamp(originX - projected.WorldOriginX, 0, width - 1),
-                Math.Clamp(originY - projected.WorldOriginY, 0, height - 1));
+                Math.Clamp(rawPartyCell.X, 0, width - 1),
+                Math.Clamp(rawPartyCell.Y, 0, height - 1),
+                rawPartyCell.Floor);
             inPlacePartyAnchor = partyCell;
             if (party.Count > 0 && !string.IsNullOrEmpty(party[0].Id))
             {
                 combatantStarts[party[0].Id] = partyCell;
             }
 
-            foreach ((Combatant enemy, int ex, int ey) in opponentWorldCells)
+            // Exclude out-of-window live area NPCs from local combat when other opponents are in range
+            // so distant actors never fight at invented cells or teleport on move/defeat (#13375 R13375-10).
+            HashSet<Combatant> outOfWindowOpponents = [];
+            int inWindowOpponentCount = 0;
+            foreach ((Combatant enemy, int ex, int ey, float ez) in opponentWorldCells)
             {
                 int lx = ex - projected.WorldOriginX;
                 int ly = ey - projected.WorldOriginY;
                 if (lx >= 0 && ly >= 0 && lx < width && ly < height)
                 {
-                    Cell enemyCell = new(lx, ly);
+                    inWindowOpponentCount++;
+                    Cell enemyCell = projected.CellForWorld(ex, ey, ez);
                     if (!string.IsNullOrEmpty(enemy.Id))
                     {
                         combatantStarts[enemy.Id] = enemyCell;
                     }
 
                     inPlaceEnemyAnchor ??= enemyCell;
+                }
+                else
+                {
+                    outOfWindowOpponents.Add(enemy);
+                }
+            }
+
+            int nonAreaOpponents = standing.Count - opponentWorldCells.Count;
+            if (outOfWindowOpponents.Count > 0 && (inWindowOpponentCount + nonAreaOpponents) > 0)
+            {
+                standing.RemoveAll(outOfWindowOpponents.Contains);
+                if (created is { Count: > 0 })
+                {
+                    foreach (Combatant removed in outOfWindowOpponents)
+                    {
+                        created.Remove(removed.Character.Id);
+                    }
                 }
             }
 
@@ -954,7 +981,8 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 int stepDist = Math.Min(3, Math.Max(1, Math.Min(width, height) / 3));
                 inPlaceEnemyAnchor = new Cell(
                     Math.Clamp(partyCell.X + (fx * stepDist), 0, width - 1),
-                    Math.Clamp(partyCell.Y + (fy * stepDist), 0, height - 1));
+                    Math.Clamp(partyCell.Y + (fy * stepDist), 0, height - 1),
+                    partyCell.Floor);
             }
         }
         else if (AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter, normalizedOptions))
@@ -1610,11 +1638,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         int fieldWidth = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldEl) ? fieldEl.GetProperty("width").GetInt32() : 0;
         int fieldHeight = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldElH) ? fieldElH.GetProperty("height").GetInt32() : 0;
 
-        double FloorHeightAt(int wx, int wy) => AreaCombatProjector.SampleWalkableFloor(
+        double FloorHeightAt(int wx, int wy, int floor) => AreaCombatProjector.SampleWalkableFloor(
             projected,
             wx + 0.5f,
             wy + 0.5f,
-            (x, y) => (float)runner.Grid.GroundAt(area, x, y));
+            (x, y) => (float)runner.Grid.GroundAt(area, x, y),
+            floor);
 
         // 1. Move the party to the surviving/disengaged leader's final combat cell (skipping only on full lethal wipe).
         bool partyWiped = (outcome == FightOutcome.Lost || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 0)) && !nonLethal;
@@ -1647,7 +1676,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 if (ContinuousWorldDomain.IsActive(State))
                 {
                     ContinuousPoseState pose = ContinuousWorldDomain.StateOf(State.Domains);
-                    double wz = FloorHeightAt(wx, wy);
+                    double wz = FloorHeightAt(wx, wy, localCell.Floor);
                     pose.X = wx + 0.5;
                     pose.Y = wy + 0.5;
                     pose.Z = wz;
@@ -1695,7 +1724,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
             int ewx = origin.WorldOriginX + enemyLocal.X;
             int ewy = origin.WorldOriginY + enemyLocal.Y;
-            double ewz = FloorHeightAt(ewx, ewy);
+            double ewz = FloorHeightAt(ewx, ewy, enemyLocal.Floor);
             SpatialVec3? worldPt = isContinuous ? new SpatialVec3(ewx + 0.5, ewy + 0.5, ewz) : null;
             CharacterPosition finalPos = new(area, ewx, ewy, State.Facing, worldPt);
 

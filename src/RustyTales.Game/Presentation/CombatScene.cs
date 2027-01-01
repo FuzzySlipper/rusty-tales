@@ -368,16 +368,20 @@ public sealed class CombatScene : IDisposable
         CombatObservation observation,
         int worldOriginX,
         int worldOriginY,
-        Func<float, float, float>? groundAt = null)
+        Func<float, float, float>? groundAt = null,
+        Func<float, float, int, float>? groundAtFloor = null)
     {
         Dictionary<string, Vector3> spots = new(StringComparer.Ordinal);
         foreach (CombatantObservation member in observation.Combatants)
         {
             if (member.Position is Cell cell)
             {
-                float wx = worldOriginX + cell.X + 0.5f;
-                float wz = worldOriginY + cell.Y + 0.5f;
-                float wy = (groundAt is not null ? groundAt(wx, wz) : 0f) + 0.04f;
+                float wx = worldOriginX + cell.X + (Math.Max(1, member.FootprintWidth) * 0.5f);
+                float wz = worldOriginY + cell.Y + (Math.Max(1, member.FootprintHeight) * 0.5f);
+                float baseGround = groundAtFloor is not null
+                    ? groundAtFloor(wx, wz, cell.Floor)
+                    : groundAt is not null ? groundAt(wx, wz) : 0f;
+                float wy = baseGround + 0.04f;
                 spots[member.Id] = new Vector3(wx, wy, wz);
             }
         }
@@ -386,14 +390,14 @@ public sealed class CombatScene : IDisposable
     }
 
     public static Dictionary<string, Vector3> WorldSpotsForInPlace(CombatObservation observation, CombatInPlaceFrame frame) =>
-        WorldSpotsForInPlace(observation, frame.WorldOriginX, frame.WorldOriginY, frame.GroundAt);
+        WorldSpotsForInPlace(observation, frame.WorldOriginX, frame.WorldOriginY, frame.GroundAt, frame.GroundAtFloor);
 
     private Vector3 InPlaceSpot(Cell cell)
     {
         CombatInPlaceFrame frame = _inPlaceFrame!;
         float wx = frame.WorldOriginX + cell.X + 0.5f;
         float wz = frame.WorldOriginY + cell.Y + 0.5f;
-        float wy = frame.GroundAt(wx, wz) + 0.04f;
+        float wy = frame.FloorAt(wx, wz, cell.Floor) + 0.04f;
         return new Vector3(wx, wy, wz);
     }
 
@@ -1349,7 +1353,12 @@ public sealed record CombatInPlaceFrame(
     double CameraYawDegrees,
     double CameraPitchDegrees,
     double CameraFovDegrees,
-    double OrthoHeight);
+    double OrthoHeight,
+    Func<float, float, int, float>? GroundAtFloor = null)
+{
+    public float FloorAt(float wx, float wz, int floor = 0) =>
+        GroundAtFloor is not null ? GroundAtFloor(wx, wz, floor) : GroundAt(wx, wz);
+}
 
 /// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, what it holds on its sockets, the palette colours it paints over the asset's own, and optional combat scale.</summary>
 public sealed record CombatLook(

@@ -110,6 +110,23 @@ public sealed class Character
     /// <summary>Whether it has anything to lose. Someone made from a definition without <c>vitals</c> hasn't, and is never down.</summary>
     public bool HasVitals => Template is not Definition definition || definition.TryGet("vitals", out _);
 
+    /// <summary>Tactical combat footprint [width, height] in cells, read from <see cref="Template"/>'s <c>footprint</c> (defaults to 1x1).</summary>
+    public (int Width, int Height) Footprint
+    {
+        get
+        {
+            if (Template is Definition definition
+                && definition.TryGet("footprint", out System.Text.Json.JsonElement fp)
+                && fp.ValueKind == System.Text.Json.JsonValueKind.Array
+                && fp.GetArrayLength() == 2)
+            {
+                return (Math.Max(1, fp[0].GetInt32()), Math.Max(1, fp[1].GetInt32()));
+            }
+
+            return (1, 1);
+        }
+    }
+
     /// <summary>The attitudes it has of its own, by whom they are toward (see <see cref="Characters.Attitudes"/>).</summary>
     public SortedList<string, PersonalAttitude> Attitudes { get; } = new(StringComparer.Ordinal);
 
@@ -364,6 +381,9 @@ public sealed class Character
     internal void WriteSheet(Creature creature)
     {
         creature.CharacterId = Id;
+        (int fpW, int fpH) = Footprint;
+        creature.FootprintWidth = fpW;
+        creature.FootprintHeight = fpH;
         creature.Template = Template;
         creature.Race = Race;
         creature.Level = LevelNow;

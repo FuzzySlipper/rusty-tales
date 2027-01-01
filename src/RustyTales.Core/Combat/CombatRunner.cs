@@ -92,7 +92,16 @@ public sealed partial class CombatRunner
         _inPlace = projected?.InPlace == true;
         _worldOrigin = _inPlace ? new Cell(projected!.WorldOriginX, projected.WorldOriginY) : null;
         _cellSize = _inPlace && projected!.CellSize > 0f ? projected.CellSize : 1f;
-        _field = CombatField.Of(rules, combat, encounter, projected?.Terrain, projected?.Tilemap, projected?.BlockedEdges);
+        _field = CombatField.Of(
+            rules,
+            combat,
+            encounter,
+            projected?.Terrain,
+            projected?.Tilemap,
+            projected?.BlockedEdges,
+            projected?.FloorHeights,
+            projected?.VerticalLinks,
+            projected?.CanSee3D);
         AssignStableIds();
         if (initialize)
         {
@@ -124,17 +133,20 @@ public sealed partial class CombatRunner
                     member.Side = side;
                     if (!string.IsNullOrEmpty(member.Id) && explicitStarts.TryGetValue(member.Id, out Cell wanted))
                     {
-                        if (_field.Contains(wanted) && _field.Passable(wanted) && (_field.Zones || !occupied.Contains(wanted)))
+                        if (_field.CanOccupy(wanted, member.FootprintWidth, member.FootprintHeight, _field.Zones ? null : occupied))
                         {
                             member.Creature.Position = wanted;
                             if (!_field.Zones)
                             {
-                                occupied.Add(wanted);
+                                foreach (Cell occ in member.OccupiedCells(wanted))
+                                {
+                                    occupied.Add(occ);
+                                }
                             }
                         }
                         else
                         {
-                            member.Creature.Position = _field.Deploy(side, 1, wanted, occupied)[0];
+                            member.Creature.Position = _field.Deploy(side, 1, wanted, occupied, member.FootprintWidth, member.FootprintHeight)[0];
                         }
                     }
                 }
@@ -152,10 +164,9 @@ public sealed partial class CombatRunner
                 }
 
                 Cell? anchor = _setup is not null && _setup.Starts.Count > side ? _setup.Starts[side] : null;
-                IReadOnlyList<Cell> cells = _field.Deploy(side, unplaced.Count, anchor, occupied);
-                for (int i = 0; i < unplaced.Count; i++)
+                foreach (Combatant member in unplaced)
                 {
-                    unplaced[i].Creature.Position = cells[i];
+                    member.Creature.Position = _field.Deploy(side, 1, anchor, occupied, member.FootprintWidth, member.FootprintHeight)[0];
                 }
             }
 
@@ -166,14 +177,13 @@ public sealed partial class CombatRunner
         for (int side = 0; side < _sides.Count; side++)
         {
             Cell? anchor = _setup is not null && _setup.Starts.Count > side ? _setup.Starts[side] : null;
-            IReadOnlyList<Cell>? cells = _field?.Deploy(side, _sides[side].Members.Count, anchor, occupied);
             for (int index = 0; index < _sides[side].Members.Count; index++)
             {
                 Combatant member = _sides[side].Members[index];
                 StartCombatTracks(member);
                 member.RefreshUsesAndReactions(_rules, _combat);
                 member.Side = side;
-                member.Creature.Position = cells?[index];
+                member.Creature.Position = _field?.Deploy(side, 1, anchor, occupied, member.FootprintWidth, member.FootprintHeight)[0];
             }
         }
 
@@ -2347,51 +2357,56 @@ public sealed partial class CombatRunner
     /// the goal, falls back first to a reachable wall-opening encounter trigger
     /// and otherwise to the closest reachable cell to the goal.
     /// </summary>
-    private Dictionary<Cell, int> CostsToReach(Combatant actor, Cell start, Cell goal, decimal within, HashSet<Cell> blocked)
+    private Dictionary<Cell, int> CostsToReach(Combatant actor, Cell start, Cell goal, decimal within, HashSet<Cell> blocked, Combatant? goalCombatant = null)
     {
-        List<GridCell> goals = [];
-        for (int x = 0; x < _field!.Width; x++)
+        int actorW = actor.FootprintWidth;
+        int actorH = actor.FootprintHeight;
+        int goalW = goalCombatant?.FootprintWidth ?? 1;
+        int goalH = goalCombatant?.FootprintHeight ?? 1;
+
+        List<Cell> goals = [];
+        foreach (Cell cell in _field!.AllCells())
         {
-            for (int y = 0; y < _field.Height; y++)
+            // A positive reach stops beside the target; within 0 means the
+            // actor must enter the target's cell, which is valid for zones.
+            if (_field.FootprintDistance(cell, actorW, actorH, goal, goalW, goalH) <= within
+                && (within <= 0 || cell != goal)
+                && _field.CanOccupy(cell, actorW, actorH, blocked)
+                && _field.CanSeeFootprint(cell, actorW, actorH, goal, goalW, goalH))
             {
-                Cell cell = new(x, y);
-                // A positive reach stops beside the target; within 0 means the
-                // actor must enter the target's cell, which is valid for zones.
-                if (_field.Distance(cell, goal) <= within && (within <= 0 || cell != goal) && _field.Passable(cell) && !blocked.Contains(cell) && _field.CanSee(cell, goal))
-                {
-                    goals.Add(cell);
-                }
+                goals.Add(cell);
             }
         }
 
-        HashSet<GridCell> blockedGrid = blocked.Select(cell => (GridCell)cell).ToHashSet();
-        Dictionary<GridCell, int> costs = GridSearch.CostsToGoals(_field, goals, blockedGrid);
+        Dictionary<Cell, int> costs = _field.CostsToGoals(goals, actorW, actorH, blocked);
         if (costs.ContainsKey(start) || _field.Zones)
         {
-            return costs.ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+            return costs;
         }
 
         // Sealed barrier fallback: prefer a reachable wall-opening encounter trigger,
         // otherwise advance to the reachable cell closest to the target.
-        HashSet<GridCell> reachable = GridSearch.FloodFill(_field, start, blockedGrid);
-        List<GridCell> triggerGoals = ReachableWallOpeningTriggers(actor, start, reachable);
-        if (triggerGoals.Count > 0)
+        HashSet<Cell> reachable = _field.FloodFill(start, actorW, actorH, blocked);
+        if (actorW == 1 && actorH == 1 && !_field.HasMultiStory)
         {
-            return GridSearch.CostsToGoals(_field, triggerGoals, blockedGrid)
-                .ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+            List<GridCell> triggerGoals = ReachableWallOpeningTriggers(actor, start, reachable.Select(c => (GridCell)c).ToHashSet());
+            if (triggerGoals.Count > 0)
+            {
+                return _field.CostsToGoals(triggerGoals.Select(g => (Cell)g), actorW, actorH, blocked);
+            }
         }
 
-        int startDistance = _field.Distance(start, goal);
+        int startDistance = _field.FootprintDistance(start, actorW, actorH, goal, goalW, goalH);
         int bestDistance = startDistance;
-        List<GridCell> closest = [];
-        foreach (GridCell candidate in reachable)
+        List<Cell> closest = [];
+        foreach (Cell candidate in reachable)
         {
-            if (candidate == (GridCell)start)
+            if (candidate == start)
             {
                 continue;
             }
 
-            int distance = _field.Distance((Cell)candidate, goal);
+            int distance = _field.FootprintDistance(candidate, actorW, actorH, goal, goalW, goalH);
             if (distance < bestDistance)
             {
                 bestDistance = distance;
@@ -2406,11 +2421,10 @@ public sealed partial class CombatRunner
 
         if (closest.Count > 0)
         {
-            return GridSearch.CostsToGoals(_field, closest, blockedGrid)
-                .ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+            return _field.CostsToGoals(closest, actorW, actorH, blocked);
         }
 
-        return costs.ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+        return costs;
     }
 
     private List<GridCell> ReachableWallOpeningTriggers(Combatant actor, Cell start, HashSet<GridCell> reachable)

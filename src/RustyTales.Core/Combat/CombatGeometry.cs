@@ -10,16 +10,21 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public static class CombatGeometry
 {
-    /// <summary>Cells apart on the field; without a field or positions, everyone is 1 apart (within reach).</summary>
+    /// <summary>Cells apart on the field (accounting for multi-cell footprints); without a field or positions, everyone is 1 apart (within reach).</summary>
     public static decimal Distance(CombatField? field, Creature from, Creature to)
     {
-        return field is not null && from.Position is Cell a && to.Position is Cell b ? field.Distance(a, b) : 1;
+        return field is not null && from.Position is Cell a && to.Position is Cell b
+            ? field.FootprintDistance(a, from.FootprintWidth, from.FootprintHeight, b, to.FootprintWidth, to.FootprintHeight)
+            : 1;
     }
 
-    /// <summary>Whether nothing on the field blocks the line of sight between two creatures; without a field or positions, always.</summary>
+    /// <summary>Whether nothing on the field blocks the line of sight between two creatures (accounting for multi-cell footprints and elevation); without a field or positions, always.</summary>
     public static bool CanSee(CombatField? field, Creature from, Creature to)
     {
-        return field is null || from.Position is not Cell a || to.Position is not Cell b || field.CanSee(a, b);
+        return field is null
+            || from.Position is not Cell a
+            || to.Position is not Cell b
+            || field.CanSeeFootprint(a, from.FootprintWidth, from.FootprintHeight, b, to.FootprintWidth, to.FootprintHeight);
     }
 
     /// <summary>How far <paramref name="self"/> is from its nearest enemy still on the field (0 with none).</summary>
@@ -109,8 +114,8 @@ public static class CombatGeometry
                             continue;
                         }
 
-                        Cell c = new(x, y);
-                        if (!blockedByWalls || c == aim || field.CanSee(aim, c))
+                        Cell c = new(x, y, aim.Floor);
+                        if (field.Contains(c) && (!blockedByWalls || c == aim || field.CanSee(aim, c)))
                         {
                             cells.Add(c);
                         }
@@ -129,8 +134,8 @@ public static class CombatGeometry
                 {
                     for (int x = minX; x <= maxX; x++)
                     {
-                        Cell c = new(x, y);
-                        if (!blockedByWalls || c == aim || field.CanSee(aim, c))
+                        Cell c = new(x, y, aim.Floor);
+                        if (field.Contains(c) && (!blockedByWalls || c == aim || field.CanSee(aim, c)))
                         {
                             cells.Add(c);
                         }
@@ -173,17 +178,18 @@ public static class CombatGeometry
                         break;
                     }
 
-                    Cell center = new(cx, cy);
+                    Cell center = new(cx, cy, caster.Floor);
                     if (center == caster)
                     {
                         continue;
                     }
 
-                    if (blockedByWalls
-                        && (field.TraitsAt(new GridCell(center.X, center.Y)).BlocksSight
-                            || !field.Passable(center)
-                            || (center != previousCenter && !field.CanSee(previousCenter, center))
-                            || !field.CanSee(caster, center)))
+                    if (!field.Contains(center)
+                        || (blockedByWalls
+                            && (field.TraitsAt(new GridCell(center.X, center.Y)).BlocksSight
+                                || !field.Passable(center)
+                                || (center != previousCenter && !field.CanSee(previousCenter, center))
+                                || !field.CanSee(caster, center))))
                     {
                         break;
                     }
@@ -203,16 +209,17 @@ public static class CombatGeometry
                                 break;
                             }
 
-                            Cell side = new(wx, wy);
+                            Cell side = new(wx, wy, caster.Floor);
                             if (side == caster)
                             {
                                 continue;
                             }
 
-                            if (blockedByWalls
-                                && (field.TraitsAt(new GridCell(side.X, side.Y)).BlocksSight
-                                    || !field.Passable(side)
-                                    || (side != previousSide && !field.CanSee(previousSide, side))))
+                            if (!field.Contains(side)
+                                || (blockedByWalls
+                                    && (field.TraitsAt(new GridCell(side.X, side.Y)).BlocksSight
+                                        || !field.Passable(side)
+                                        || (side != previousSide && !field.CanSee(previousSide, side)))))
                             {
                                 break;
                             }

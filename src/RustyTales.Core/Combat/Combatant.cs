@@ -94,6 +94,18 @@ public sealed class Combatant
     /// <summary>Who is fighting. What happens to the fighter happens to them.</summary>
     public Character Character { get; }
 
+    /// <summary>Tactical footprint width in grid cells (minimum 1).</summary>
+    public int FootprintWidth => Math.Max(1, Creature.FootprintWidth);
+
+    /// <summary>Tactical footprint height in grid cells (minimum 1).</summary>
+    public int FootprintHeight => Math.Max(1, Creature.FootprintHeight);
+
+    /// <summary>All grid cells occupied by this combatant when anchored at <paramref name="anchor"/>.</summary>
+    public IEnumerable<Cell> OccupiedCells(Cell anchor) => Creature.OccupiedCells(anchor);
+
+    /// <summary>All grid cells currently occupied by this combatant.</summary>
+    public IEnumerable<Cell> OccupiedCells() => Creature.OccupiedCells();
+
     /// <summary>Whether this member's next turn is supplied by the live caller or the automatic policy.</summary>
     public CombatControlMode Controller { get; set; } = CombatControlMode.Automatic;
 

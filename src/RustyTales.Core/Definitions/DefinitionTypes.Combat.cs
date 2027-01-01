@@ -155,6 +155,9 @@ public static partial class DefinitionTypes
                 new("figure_scale", new NumberKind(), false, "Optional uniform scale multiplier applied to combatant figures on this combat field (> 0; defaults to 1.0). Terrain figures and exploration AreaScene are unaffected."),
                 new("mode", new EnumKind(["grid", "zones"]), false, "A grid (the default), where one creature occupies a cell, or zones, where a cell is a shared zone and several creatures may stand together."),
                 new("metric", new EnumKind(["chebyshev", "manhattan"]), false, "How distance counts: a diagonal step is 1 (chebyshev, the default) or there are only straight steps (manhattan)."),
+                new("movement_unit", new EnumKind(["cells", "metres"]), false, "Unit used by combat move action distances: \"cells\" (the default, 1 unit = 1 cell cost) or \"metres\" (1 unit = 1 metre, converted via the live grid's cell_size — for example 1 metre on 0.5 m ground grants 2 cell steps while checking every intermediate barrier)."),
+                new("stride", new NumberKind(), false, "Optional combat stride length in metres (> 0) when movement_unit is \"cells\": each 1 unit of move budget spans stride / cell_size cells (for example stride 1.0 on 0.5 m ground gives 2 cells per budget point)."),
+                new("stride_cells", new IntegerKind(), false, "Optional explicit cell multiplier (>= 1) per unit of combat move budget when movement_unit is \"cells\" and stride is omitted."),
                 new("terrain", new MapKind(new TextKind(), new ObjectKind(
                 [
                     new("name", new TextKind(), true, "Display name, for example \"Pillar\"."),

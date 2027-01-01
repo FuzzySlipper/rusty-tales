@@ -1379,16 +1379,18 @@ internal static partial class SessionProjection
             : RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
 
         Func<float, float, float>? inPlaceGroundAt = null;
+        Func<float, float, int, float>? inPlaceGroundAtFloor = null;
         if (inPlace)
         {
             Func<float, float, float> fallbackGround = inPlaceFrame is not null
                 ? inPlaceFrame.GroundAt
                 : (wx, wz) => (float)runner.Grid.GroundAt(runner.State.Area, wx, wz);
             inPlaceGroundAt = (wx, wz) => RustyTales.Core.Grids.AreaCombatProjector.SampleWalkableFloor(projected, wx, wz, fallbackGround);
+            inPlaceGroundAtFloor = (wx, wz, floor) => RustyTales.Core.Grids.AreaCombatProjector.SampleWalkableFloor(projected, wx, wz, fallbackGround, floor);
         }
 
         Dictionary<string, System.Numerics.Vector3> worldSpots = inPlace
-            ? RustyTales.Presentation.CombatScene.WorldSpotsForInPlace(observation, projected!.WorldOriginX, projected.WorldOriginY, inPlaceGroundAt)
+            ? RustyTales.Presentation.CombatScene.WorldSpotsForInPlace(observation, projected!.WorldOriginX, projected.WorldOriginY, inPlaceGroundAt, inPlaceGroundAtFloor)
             : areaBackdrop is not null
                 ? RustyTales.Presentation.CombatScene.WorldSpotsForAreaBackdrop(observation, areaBackdrop)
                 : RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
@@ -1409,11 +1411,15 @@ internal static partial class SessionProjection
             ["hasGrid"] = field is not null,
             ["mode"] = field?.Zones == true ? "zones" : "grid",
             ["metric"] = fieldMetric,
+            ["movementUnit"] = field?.MovementUnit ?? "cells",
+            ["stride"] = field?.StrideMetres,
+            ["strideCells"] = field?.StrideCells,
             ["terrain"] = new JsonArray((field?.Terrain ?? new Dictionary<Cell, Terrain>())
                 .Select(entry => (JsonNode)new JsonObject
                 {
                     ["x"] = entry.Key.X,
                     ["y"] = entry.Key.Y,
+                    ["floor"] = entry.Key.Floor,
                     ["key"] = entry.Value.Key.ToString(),
                     ["name"] = entry.Value.Name,
                     ["passable"] = entry.Value.Passable,
@@ -1421,14 +1427,16 @@ internal static partial class SessionProjection
                     ["cost"] = entry.Value.Cost,
                 }).ToArray()),
             ["blockedEdges"] = new JsonArray((field?.BlockedEdges ?? new Dictionary<(Cell From, Cell To), RustyTales.Core.Grids.BlockedEdge>())
-                .OrderBy(entry => entry.Key.From.Y)
+                .OrderBy(entry => entry.Key.From.Floor)
+                .ThenBy(entry => entry.Key.From.Y)
                 .ThenBy(entry => entry.Key.From.X)
+                .ThenBy(entry => entry.Key.To.Floor)
                 .ThenBy(entry => entry.Key.To.Y)
                 .ThenBy(entry => entry.Key.To.X)
                 .Select(entry => (JsonNode)new JsonObject
                 {
-                    ["from"] = new JsonObject { ["x"] = entry.Key.From.X, ["y"] = entry.Key.From.Y },
-                    ["to"] = new JsonObject { ["x"] = entry.Key.To.X, ["y"] = entry.Key.To.Y },
+                    ["from"] = new JsonObject { ["x"] = entry.Key.From.X, ["y"] = entry.Key.From.Y, ["floor"] = entry.Key.From.Floor },
+                    ["to"] = new JsonObject { ["x"] = entry.Key.To.X, ["y"] = entry.Key.To.Y, ["floor"] = entry.Key.To.Floor },
                     ["blocksMovement"] = entry.Value.BlocksMovement,
                     ["blocksSight"] = entry.Value.BlocksSight,
                 }).ToArray()),
@@ -1468,6 +1476,30 @@ internal static partial class SessionProjection
             }
 
             fieldObj["groundHeights"] = heightsArray;
+        }
+
+        if (field is { HasMultiStory: true })
+        {
+            fieldObj["floorLevels"] = new JsonArray(field.FloorHeights
+                .OrderBy(e => e.Key.Floor)
+                .ThenBy(e => e.Key.Y)
+                .ThenBy(e => e.Key.X)
+                .Select(e => (JsonNode)new JsonObject
+                {
+                    ["x"] = e.Key.X,
+                    ["y"] = e.Key.Y,
+                    ["floor"] = e.Key.Floor,
+                    ["height"] = Math.Round(e.Value, 4),
+                }).ToArray());
+            fieldObj["verticalLinks"] = new JsonArray(field.VerticalLinks
+                .OrderBy(e => e.Key.Floor)
+                .ThenBy(e => e.Key.Y)
+                .ThenBy(e => e.Key.X)
+                .SelectMany(e => e.Value.Select(to => (JsonNode)new JsonObject
+                {
+                    ["from"] = new JsonObject { ["x"] = e.Key.X, ["y"] = e.Key.Y, ["floor"] = e.Key.Floor },
+                    ["to"] = new JsonObject { ["x"] = to.X, ["y"] = to.Y, ["floor"] = to.Floor },
+                })).ToArray());
         }
 
         JsonObject cameraObj;
@@ -1910,7 +1942,12 @@ internal static partial class SessionProjection
             ["conditions"] = member.Conditions is not null ? Strings(member.Conditions) : new JsonArray(),
             ["conditionIcons"] = ConditionIconsFor(rules, member.Conditions, imageUrl),
             ["budget"] = new JsonObject(member.Budget.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
-            ["position"] = member.Position is Cell position ? new JsonObject { ["x"] = position.X, ["y"] = position.Y } : null,
+            ["position"] = member.Position is Cell position
+                ? position.Floor != 0
+                    ? new JsonObject { ["x"] = position.X, ["y"] = position.Y, ["floor"] = position.Floor }
+                    : new JsonObject { ["x"] = position.X, ["y"] = position.Y }
+                : null,
+            ["footprint"] = new JsonObject { ["width"] = member.FootprintWidth, ["height"] = member.FootprintHeight },
             ["worldPos"] = worldSpots.TryGetValue(member.Id, out System.Numerics.Vector3 spot)
                 ? new JsonObject { ["x"] = Math.Round(spot.X, 4), ["y"] = Math.Round(spot.Y, 4), ["z"] = Math.Round(spot.Z, 4) }
                 : null,

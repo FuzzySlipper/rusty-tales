@@ -31,7 +31,50 @@ public sealed record ProjectedBattlefield(
     int WorldOriginY = 0,
     bool InPlace = false,
     float CellSize = 1f,
-    float[,]? GroundHeights = null);
+    float[,]? GroundHeights = null,
+    IReadOnlyDictionary<Cell, float>? FloorHeights = null,
+    IReadOnlyDictionary<Cell, IReadOnlyList<Cell>>? VerticalLinks = null,
+    Func<Cell, Cell, bool>? CanSee3D = null)
+{
+    /// <summary>
+    /// Maps a live world coordinate (<paramref name="worldX"/>, <paramref name="worldY"/>, <paramref name="worldZ"/>)
+    /// to the local combat <see cref="Cell"/> whose walkable floor elevation is closest to <paramref name="worldZ"/> (#13375 R13375-9).
+    /// </summary>
+    public Cell CellForWorld(int worldX, int worldY, float worldZ)
+    {
+        int lx = worldX - WorldOriginX;
+        int ly = worldY - WorldOriginY;
+        if (FloorHeights is null || FloorHeights.Count == 0)
+        {
+            return new Cell(lx, ly, 0);
+        }
+
+        int bestFloor = 0;
+        float bestDist = float.PositiveInfinity;
+        for (int floor = 0; floor < 16; floor++)
+        {
+            Cell candidate = new(lx, ly, floor);
+            if (!FloorHeights.TryGetValue(candidate, out float h))
+            {
+                if (floor > 0)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            float dist = MathF.Abs(h - worldZ);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestFloor = floor;
+            }
+        }
+
+        return new Cell(lx, ly, bestFloor);
+    }
+}
 
 /// <summary>
 /// Ultima IV-style contextual and Ultima VI-style in-place battlefield projector: translates the
@@ -187,20 +230,27 @@ public static class AreaCombatProjector
 
     /// <summary>
     /// Samples the consistent walkable floor elevation (in Tales cells) at world (<paramref name="wx"/>, <paramref name="wz"/>)
-    /// using <paramref name="projected"/>'s <see cref="ProjectedBattlefield.GroundHeights"/> (which includes raised walkable
-    /// <c>.cubeobject</c> slabs) when in bounds, falling back to <paramref name="fallback"/> otherwise (#13375 R13375-5).
+    /// on story <paramref name="floor"/> using <paramref name="projected"/>'s multi-story <see cref="ProjectedBattlefield.FloorHeights"/>
+    /// or <see cref="ProjectedBattlefield.GroundHeights"/> when in bounds, falling back to <paramref name="fallback"/> otherwise (#13375 R13375-5 &amp; R13375-9).
     /// </summary>
     public static float SampleWalkableFloor(
         ProjectedBattlefield? projected,
         float wx,
         float wz,
-        Func<float, float, float> fallback)
+        Func<float, float, float> fallback,
+        int floor = 0)
     {
-        if (projected is { InPlace: true, GroundHeights: float[,] heights })
+        if (projected is { InPlace: true })
         {
             int lx = (int)MathF.Floor(wx) - projected.WorldOriginX;
             int ly = (int)MathF.Floor(wz) - projected.WorldOriginY;
-            if (lx >= 0 && ly >= 0 && lx < heights.GetLength(0) && ly < heights.GetLength(1))
+            if (projected.FloorHeights is not null && projected.FloorHeights.TryGetValue(new Cell(lx, ly, floor), out float levelHeight))
+            {
+                return levelHeight;
+            }
+
+            if (floor == 0 && projected.GroundHeights is float[,] heights
+                && lx >= 0 && ly >= 0 && lx < heights.GetLength(0) && ly < heights.GetLength(1))
             {
                 return heights[lx, ly];
             }
@@ -257,9 +307,57 @@ public static class AreaCombatProjector
 
         Dictionary<Cell, Terrain> cells = [];
         Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges = [];
+        Dictionary<Cell, float> floorHeights = [];
+        Dictionary<Cell, List<Cell>> verticalLinkLists = [];
         float[,] groundHeights = new float[width, height];
+        List<(float FloorZ, string? SurfaceId)>[,] columnLevels = new List<(float FloorZ, string? SurfaceId)>[width, height];
         Terrain borderWall = new('#', "Area Border", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
         Terrain structureWall = new('#', "Structure", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+        bool hasMultiStory = false;
+
+        HashSet<(int X, int Y)> climbableColumns = [];
+        if (area.Json.TryGetProperty("objects", out JsonElement areaObjects) && areaObjects.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement obj in areaObjects.EnumerateArray())
+            {
+                if (!obj.TryGetProperty("at", out JsonElement atEl) || atEl.ValueKind != JsonValueKind.Array || atEl.GetArrayLength() < 2)
+                {
+                    continue;
+                }
+
+                string id = obj.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString()! : "";
+                string name = obj.TryGetProperty("name", out JsonElement nameEl) && nameEl.ValueKind == JsonValueKind.String ? nameEl.GetString()! : "";
+                if (IsVerticalConnectorLabel(id) || IsVerticalConnectorLabel(name))
+                {
+                    climbableColumns.Add((atEl[0].GetInt32(), atEl[1].GetInt32()));
+                }
+            }
+        }
+
+        void AddVerticalLink(Cell a, Cell b)
+        {
+            if (!verticalLinkLists.TryGetValue(a, out List<Cell>? listA))
+            {
+                listA = [];
+                verticalLinkLists[a] = listA;
+            }
+
+            if (!listA.Contains(b))
+            {
+                listA.Add(b);
+            }
+
+            if (!verticalLinkLists.TryGetValue(b, out List<Cell>? listB))
+            {
+                listB = [];
+                verticalLinkLists[b] = listB;
+            }
+
+            if (!listB.Contains(a))
+            {
+                listB.Add(a);
+            }
+        }
 
         for (int ly = 0; ly < height; ly++)
         {
@@ -269,125 +367,208 @@ public static class AreaCombatProjector
             {
                 int wxCell = worldOriginX + lx;
                 float wxCenter = wxCell + 0.5f;
-                Cell local = new(lx, ly);
+                Cell baseLocal = new(lx, ly, 0);
 
                 if (wxCell < 0 || wyCell < 0 || wxCell >= terrain.Width || wyCell >= terrain.Height)
                 {
                     groundHeights[lx, ly] = 0f;
-                    cells[local] = borderWall;
+                    columnLevels[lx, ly] = [];
+                    cells[baseLocal] = borderWall;
                     continue;
                 }
 
                 float groundZ = (float)terrain.GroundAt(wxCenter, wyCenter);
-                float floorZ = groundZ;
-                string? floorSurface = null;
-                bool cubePassable = true;
+                List<(float FloorZ, string? SurfaceId)> levels = cubeSampler.HasSolidParts
+                    ? cubeSampler.SampleColumnLevels(wxCenter, wyCenter, groundZ, stepHeight, bodyHeight)
+                    : [(groundZ, null)];
+                columnLevels[lx, ly] = levels;
 
-                if (cubeSampler.HasSolidParts)
+                if (levels.Count == 0)
                 {
-                    cubePassable = cubeSampler.SampleColumn(
-                        wxCenter,
-                        wyCenter,
-                        groundZ,
-                        stepHeight,
-                        bodyHeight,
-                        out floorZ,
-                        out floorSurface);
-                }
-
-                groundHeights[lx, ly] = floorZ;
-                if (!cubePassable)
-                {
-                    cells[local] = structureWall;
+                    groundHeights[lx, ly] = groundZ;
+                    cells[baseLocal] = structureWall;
                     continue;
                 }
 
-                if (continuous is not null)
+                if (levels.Count > 1)
                 {
-                    int gIdx = terrain.GroundIndexAt(wxCenter * terrain.CellSize, wyCenter * terrain.CellSize);
-                    string? groundId = gIdx >= 0 && gIdx < terrain.Grounds.Count ? terrain.Grounds[gIdx].Id : null;
-                    string? hitSurface = floorSurface ?? groundId;
-                    ContinuousSurfaceRule? rule = continuous.ClassifySurface(
-                        wxCenter,
-                        wyCenter,
-                        floorZ,
-                        hitSurface,
-                        r => ContinuousWorldDomain.SurfaceMatches(runner, area, r));
+                    hasMultiStory = true;
+                }
 
-                    if (rule is not null)
+                groundHeights[lx, ly] = levels[0].FloorZ;
+                int gIdx = terrain.GroundIndexAt(wxCenter * terrain.CellSize, wyCenter * terrain.CellSize);
+                string? groundId = gIdx >= 0 && gIdx < terrain.Grounds.Count ? terrain.Grounds[gIdx].Id : null;
+                bool columnClimbable = climbableColumns.Contains((wxCell, wyCell));
+
+                for (int f = 0; f < levels.Count; f++)
+                {
+                    Cell levelCell = new(lx, ly, f);
+                    float floorZ = levels[f].FloorZ;
+                    string? floorSurface = levels[f].SurfaceId;
+                    floorHeights[levelCell] = floorZ;
+
+                    if (IsVerticalConnectorLabel(floorSurface))
                     {
-                        if (!ContinuousWorldDomain.IsSurfacePassable(runner, area, rule))
-                        {
-                            cells[local] = new Terrain('~', rule.Id, Passable: false, Cost: 1, BlocksSight: false, FromTilemap: false);
-                            continue;
-                        }
+                        columnClimbable = true;
+                    }
 
-                        double speedScale = ContinuousWorldDomain.ResolveSurfaceSpeedScale(runner, area, rule);
-                        if (speedScale > 0.0 && speedScale < 0.95)
+                    if (continuous is not null)
+                    {
+                        string? hitSurface = floorSurface ?? groundId;
+                        ContinuousSurfaceRule? rule = continuous.ClassifySurface(
+                            wxCenter,
+                            wyCenter,
+                            floorZ,
+                            hitSurface,
+                            r => ContinuousWorldDomain.SurfaceMatches(runner, area, r));
+
+                        if (rule is not null)
                         {
-                            int cost = Math.Clamp((int)Math.Round(1.0 / Math.Max(0.1, speedScale)), 2, 6);
-                            cells[local] = new Terrain(',', rule.Id, Passable: true, Cost: cost, BlocksSight: false, FromTilemap: false);
+                            if (!ContinuousWorldDomain.IsSurfacePassable(runner, area, rule))
+                            {
+                                cells[levelCell] = new Terrain('~', rule.Id, Passable: false, Cost: 1, BlocksSight: false, FromTilemap: false);
+                                continue;
+                            }
+
+                            double speedScale = ContinuousWorldDomain.ResolveSurfaceSpeedScale(runner, area, rule);
+                            if (speedScale > 0.0 && speedScale < 0.95)
+                            {
+                                int cost = Math.Clamp((int)Math.Round(1.0 / Math.Max(0.1, speedScale)), 2, 6);
+                                cells[levelCell] = new Terrain(',', rule.Id, Passable: true, Cost: cost, BlocksSight: false, FromTilemap: false);
+                            }
                         }
+                    }
+                }
+
+                // Connect stacked stories in the same column when a ladder or vertical stair connector is present.
+                if (columnClimbable && levels.Count > 1)
+                {
+                    for (int f = 0; f + 1 < levels.Count; f++)
+                    {
+                        AddVerticalLink(new Cell(lx, ly, f), new Cell(lx, ly, f + 1));
                     }
                 }
             }
         }
 
-        // Check edge blockers between orthogonal neighbors: map edges (when authored), terrain slope/cliffs, and thin cubeobject walls.
+        // Check edge blockers and cross-story stair/ramp links between orthogonal neighbors.
         float midClearOffset = Math.Max(stepHeight * 0.75f, 0.12f);
         float highClearOffset = Math.Min(Math.Max(midClearOffset + 0.05f, bodyHeight * 0.7f), eyeHeight);
         for (int ly = 0; ly < height; ly++)
         {
             for (int lx = 0; lx < width; lx++)
             {
-                Cell a = new(lx, ly);
                 int wxA = worldOriginX + lx;
                 int wyA = worldOriginY + ly;
-                float hA = groundHeights[lx, ly];
+                List<(float FloorZ, string? SurfaceId)> levelsA = columnLevels[lx, ly];
+
+                void CompareNeighbor(int nx, int ny, Facing dirFromA)
+                {
+                    List<(float FloorZ, string? SurfaceId)> levelsB = columnLevels[nx, ny];
+                    if (levelsA.Count <= 1 && levelsB.Count <= 1)
+                    {
+                        CheckTerrainEdge(
+                            liveMap,
+                            cubeSampler,
+                            wxA,
+                            wyA,
+                            dirFromA,
+                            new Cell(lx, ly, 0),
+                            new Cell(nx, ny, 0),
+                            groundHeights[lx, ly],
+                            groundHeights[nx, ny],
+                            maxEdgeRise,
+                            midClearOffset,
+                            highClearOffset,
+                            eyeHeight,
+                            blockedEdges);
+                        return;
+                    }
+
+                    for (int fa = 0; fa < levelsA.Count; fa++)
+                    {
+                        Cell cellA = new(lx, ly, fa);
+                        float hA = levelsA[fa].FloorZ;
+                        for (int fb = 0; fb < levelsB.Count; fb++)
+                        {
+                            Cell cellB = new(nx, ny, fb);
+                            float hB = levelsB[fb].FloorZ;
+                            if (fa == fb)
+                            {
+                                CheckTerrainEdge(
+                                    liveMap,
+                                    cubeSampler,
+                                    wxA,
+                                    wyA,
+                                    dirFromA,
+                                    cellA,
+                                    cellB,
+                                    hA,
+                                    hB,
+                                    maxEdgeRise,
+                                    midClearOffset,
+                                    highClearOffset,
+                                    eyeHeight,
+                                    blockedEdges);
+                            }
+                            else if (MathF.Abs(hB - hA) <= maxEdgeRise)
+                            {
+                                // Staircase / ramp stepping cleanly across story indices (e.g. Floor 0 top stair <-> Floor 1 landing).
+                                float ax = wxA + 0.5f;
+                                float ay = wyA + 0.5f;
+                                (int dx, int dy) = Facings.Step(dirFromA);
+                                float bx = ax + dx;
+                                float by = ay + dy;
+                                float zHigh = MathF.Max(hA, hB);
+                                bool blocked = cubeSampler.HasSolidParts
+                                    && (cubeSampler.BlocksSegment(ax, ay, zHigh + midClearOffset, bx, by, zHigh + midClearOffset)
+                                        || cubeSampler.BlocksSegment(ax, ay, zHigh + highClearOffset, bx, by, zHigh + highClearOffset));
+                                if (!blocked)
+                                {
+                                    AddVerticalLink(cellA, cellB);
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (lx + 1 < width)
                 {
-                    Cell b = new(lx + 1, ly);
-                    CheckTerrainEdge(
-                        liveMap,
-                        cubeSampler,
-                        wxA,
-                        wyA,
-                        Facing.East,
-                        a,
-                        b,
-                        hA,
-                        groundHeights[lx + 1, ly],
-                        maxEdgeRise,
-                        midClearOffset,
-                        highClearOffset,
-                        eyeHeight,
-                        blockedEdges);
+                    CompareNeighbor(lx + 1, ly, Facing.East);
                 }
 
                 if (ly + 1 < height)
                 {
-                    Cell b = new(lx, ly + 1);
-                    CheckTerrainEdge(
-                        liveMap,
-                        cubeSampler,
-                        wxA,
-                        wyA,
-                        Facing.South,
-                        a,
-                        b,
-                        hA,
-                        groundHeights[lx, ly + 1],
-                        maxEdgeRise,
-                        midClearOffset,
-                        highClearOffset,
-                        eyeHeight,
-                        blockedEdges);
+                    CompareNeighbor(lx, ly + 1, Facing.South);
                 }
             }
         }
 
         ApplyBlockingBoardObjects(runner, area, worldOriginX, worldOriginY, width, height, cells);
+
+        IReadOnlyDictionary<Cell, IReadOnlyList<Cell>>? verticalLinks = verticalLinkLists.Count > 0
+            ? verticalLinkLists.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<Cell>)kv.Value)
+            : null;
+        Func<Cell, Cell, bool>? canSee3D = hasMultiStory && cubeSampler.HasSolidParts
+            ? (from, to) =>
+            {
+                if (from == to)
+                {
+                    return true;
+                }
+
+                if (!floorHeights.TryGetValue(from, out float hFrom) || !floorHeights.TryGetValue(to, out float hTo))
+                {
+                    return false;
+                }
+
+                float fx = worldOriginX + from.X + 0.5f;
+                float fy = worldOriginY + from.Y + 0.5f;
+                float tx = worldOriginX + to.X + 0.5f;
+                float ty = worldOriginY + to.Y + 0.5f;
+                return !cubeSampler.BlocksSegment(fx, fy, hFrom + eyeHeight, tx, ty, hTo + eyeHeight);
+            }
+            : null;
 
         return new ProjectedBattlefield(
             cells,
@@ -397,7 +578,21 @@ public static class AreaCombatProjector
             WorldOriginY: worldOriginY,
             InPlace: true,
             CellSize: cellSize,
-            GroundHeights: groundHeights);
+            GroundHeights: groundHeights,
+            FloorHeights: hasMultiStory ? floorHeights : null,
+            VerticalLinks: verticalLinks,
+            CanSee3D: canSee3D);
+    }
+
+    private static bool IsVerticalConnectorLabel(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        return value.Contains("ladder", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("stair", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void CheckTerrainEdge(

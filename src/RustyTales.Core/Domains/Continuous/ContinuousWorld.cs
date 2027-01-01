@@ -640,10 +640,11 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
                     point.Y - 0.5,
                     point.Y + 0.5);
                 if (sampler.HasSolidParts
-                    && sampler.SampleColumn(
+                    && sampler.SampleFloorNear(
                         (float)point.X,
                         (float)point.Y,
                         (float)ground,
+                        (float)point.Z,
                         (float)Math.Max(0.05, config.StepHeight),
                         (float)Math.Max(0.25, config.BodyHeight),
                         out float floorZ,

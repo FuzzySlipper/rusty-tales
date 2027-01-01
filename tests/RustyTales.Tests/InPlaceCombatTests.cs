@@ -1211,14 +1211,21 @@ public sealed class InPlaceCombatTests
         CombatAreaOrigin origin = pending.AreaOrigin!.Value;
 
         // Near Scout at world (27, 20) fits in the shifted 11x11 window alongside Avatar at (20, 20) with ZERO clamping!
+        // Far Scout at world (2, 20) is outside the 11x11 window, so it is NOT placed at an invented cell in local combat (R13375-10)!
         PendingFightMember avatarStart = pending.Members.Single(m => m.Name == "Avatar");
         PendingFightMember nearStart = pending.Members.Single(m => m.Name == "Near Scout");
+        Assert.DoesNotContain(pending.Members, m => m.Name == "Far Scout");
         Assert.Equal(20, origin.WorldOriginX + avatarStart.Position!.Value.X);
         Assert.Equal(20, origin.WorldOriginY + avatarStart.Position!.Value.Y);
         Assert.Equal(27, origin.WorldOriginX + nearStart.Position!.Value.X);
         Assert.Equal(20, origin.WorldOriginY + nearStart.Position!.Value.Y);
 
-        // Immediately disengage: neither Near Scout (27, 20) nor Far Scout (2, 20, outside window) may be teleported!
+        // Take a real turn (let Near Scout take a turn too!) before disengaging: Far Scout stays untouched at (2, 20)!
+        CombatObservation obs0 = runner.Fights.ObserveCombat(rng)!;
+        Assert.DoesNotContain(obs0.Combatants, c => c.Name == "Far Scout");
+        CampaignCombatCommandResult endHeroTurn = runner.Fights.SubmitCombat(new CombatCommand.EndTurn(obs0.PendingDecision!.ActorId), rng);
+        Assert.True(endHeroTurn.Accepted, endHeroTurn.Reason);
+
         CampaignCombatCommandResult dis = runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng);
         Assert.True(dis.Accepted, dis.Reason);
 
@@ -1227,10 +1234,11 @@ public sealed class InPlaceCombatTests
         Character farChar = runner.State.Characters.AllCharacters.Find("in-place-window.plains.far_foe")!;
         Whereabouts nearAfter = Whereabouts.Of(ctx, nearChar)!.Value;
         Whereabouts farAfter = Whereabouts.Of(ctx, farChar)!.Value;
-        Assert.Equal(27, nearAfter.CellX);
+        Assert.InRange(nearAfter.CellX, 20, 27); // Near Scout walked west toward Avatar on its real turn
         Assert.Equal(20, nearAfter.CellY);
-        Assert.Equal(2, farAfter.CellX);
+        Assert.Equal(2, farAfter.CellX); // Far Scout NEVER teleported even after a full turn!
         Assert.Equal(20, farAfter.CellY);
+        Assert.False(DefeatedRule.Holds(rules, farChar));
     }
 
     /// <summary>R13375-5: Walkable raised <c>.cubeobject</c> floor slabs share one consistent height across projection, figures, and post-combat restore.</summary>
@@ -1440,5 +1448,530 @@ public sealed class InPlaceCombatTests
         Assert.Contains(new Cell(4, 3), openedHit);
         Assert.Contains(new Cell(5, 3), openedHit);
         Assert.DoesNotContain(new Cell(2, 2), openedHit); // Side wall still blocks (2,2)
+    }
+
+    /// <summary>R13375-8: Configurable combat stride and metre-based movement budgets convert cleanly across previews, execution, and AI while checking intermediate barriers.</summary>
+    [Fact]
+    public void InPlaceCombat_StrideAndMetreMovementBudget_RespectsCellSizeAndIntermediateBarriers()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-stride",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 100, 150, 100));
+        File.WriteAllBytes(Path.Combine(dir, "height.png"), TestFiles.SolidPng(16, 16, 128, 128, 128));
+        // Water barrier column at px == 10 (world x == 10), open grass elsewhere.
+        File.WriteAllBytes(Path.Combine(dir, "ground.png"), TestFiles.RgbaPng(16, 16, (px, _) =>
+            px == 10 ? ((byte)30, (byte)80, (byte)200, (byte)255) : ((byte)60, (byte)160, (byte)60, (byte)255)));
+
+        scratch.Write("in-place-stride/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
+              { "type": "asset", "id": "ground_img", "media": "image", "file": "ground.png" },
+              { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" }, "water": { "texture": "tex" } } },
+              {
+                "type": "action",
+                "id": "step_one",
+                "name": "Step",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "always": [{ "op": "move", "distance": "1", "within": "1" }]
+              },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Runner",
+                "race": "classic:human",
+                "stats": { "str": 14, "dex": 18, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 30 }] },
+                "combat": { "actions": [{ "action": "step_one" }] }
+              },
+              {
+                "type": "character",
+                "id": "foe_tpl",
+                "name": "Target",
+                "race": "classic:human",
+                "stats": { "str": 10, "dex": 4, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] }
+              },
+              {
+                "type": "combat",
+                "id": "stride_fight",
+                "extends": "classic:standard",
+                "name": "Stride Fight",
+                "surprise": "0",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 11, "height": 11, "metric": "manhattan", "stride": 1.0 },
+                "actions": [{ "action": "step_one" }]
+              },
+              {
+                "type": "combat",
+                "id": "metre_fight",
+                "extends": "classic:standard",
+                "name": "Metre Fight",
+                "surprise": "0",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 11, "height": 11, "metric": "manhattan", "movement_unit": "metres" },
+                "actions": [{ "action": "step_one" }]
+              },
+              {
+                "type": "event",
+                "id": "fight_stride",
+                "kind": "combat",
+                "combat": "stride_fight",
+                "against": ["in-place-stride.field_a.foe"]
+              },
+              {
+                "type": "event",
+                "id": "fight_metres",
+                "kind": "combat",
+                "combat": "metre_fight",
+                "against": ["in-place-stride.field_a.foe"]
+              },
+              {
+                "type": "area",
+                "id": "field_a",
+                "name": "Half-Metre Field",
+                "renderer": "terrain",
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [16, 16, 12] },
+                  "surfaces": [{ "id": "water", "passable_when": "false" }]
+                },
+                "terrain": {
+                  "size": [16, 16],
+                  "cell_size": 0.5,
+                  "surfaces": "mats",
+                  "heights": { "image": "height_img", "low": 0.0, "high": 0.0 },
+                  "ground_map": "ground_img",
+                  "grounds": [
+                    { "id": "grass", "surface": "grass", "key": "#3ca03c" },
+                    { "id": "water", "surface": "water", "key": "#1e50c8" }
+                  ]
+                },
+                "characters": [
+                  { "id": "foe", "extends": "foe_tpl", "name": "Target", "position": { "at": [4, 8] } }
+                ],
+                "entries": { "start": { "at": [9, 8], "facing": "west", "pos": [9.5, 8.5, 0.0] } }
+              },
+              {
+                "type": "campaign",
+                "id": "stride_demo",
+                "name": "Stride Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "start": { "area": "field_a", "entry": "start" }
+              }
+            ]
+            """);
+
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        var rng = DeterministicRandom.Shared;
+
+        // 1. Stride 1.0 m on 0.5 m ground => distance=1 yields 2 cells in preview, execution, and AI, while water at x=10 blocks jumping to x=11!
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "in-place-stride:fight_stride", out _)!, rng);
+        CombatObservation obsStride = runner.Fights.ObserveCombat(rng)!;
+        Assert.Equal(0.5f, obsStride.CellSize);
+        Assert.Equal(1.0f, obsStride.Field!.Stride);
+        CombatantObservation hero = obsStride.Combatants.Single(c => c.Name == "Runner");
+        Cell start = hero.Position!.Value;
+        CombatActionChoice stepChoice = obsStride.PendingDecision!.Actions.Single(a => a.ActionId == "in-place-stride:step_one");
+        // FreeMoves reaches 2 cells west (start.X - 2, start.Y) on open grass, but CANNOT cross the water barrier at world x=10 to (start.X + 2, start.Y)!
+        Assert.Contains(stepChoice.FreeMoves!, m => m.Destination == new Cell(start.X - 2, start.Y) && m.Cost == 2);
+        Assert.DoesNotContain(stepChoice.FreeMoves!, m => m.Destination == new Cell(start.X + 2, start.Y));
+
+        // Automatic turn (AI) also steps 2 full cells west toward Foe at (4, 8) using distance=1!
+        CampaignCombatCommandResult aiStep = runner.Fights.StepCombatAutomatically(hero.Id, rng);
+        Assert.True(aiStep.Accepted, aiStep.Reason);
+        MoveFact mv = aiStep.Observation.Facts.OfType<MoveFact>().First(f => f.Who == "Runner");
+        Assert.Equal(2, mv.Cells);
+        Assert.Equal(new Cell(start.X - 2, start.Y), mv.To);
+
+        // Disengage and reset to (9, 8) to verify movement_unit="metres" identically!
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng).Accepted);
+        runner.State.X = 9;
+        runner.State.Y = 8;
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        pose.X = 9.5;
+        pose.Y = 8.5;
+
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "in-place-stride:fight_metres", out _)!, rng);
+        CombatObservation obsMetres = runner.Fights.ObserveCombat(rng)!;
+        Assert.Equal("metres", obsMetres.Field!.MovementUnit);
+        Cell startM = obsMetres.Combatants.Single(c => c.Name == "Runner").Position!.Value;
+        CombatActionChoice stepM = obsMetres.PendingDecision!.Actions.Single(a => a.ActionId == "in-place-stride:step_one");
+        Assert.Contains(stepM.FreeMoves!, m => m.Destination == new Cell(startM.X - 2, startM.Y) && m.Cost == 2);
+        Assert.DoesNotContain(stepM.FreeMoves!, m => m.Destination == new Cell(startM.X + 2, startM.Y));
+    }
+
+    /// <summary>R13375-7: Multi-cell actor footprints (2x2) reserve all cells on deployment/occupancy, require sufficiently wide doorways, and work with targeting and AoE.</summary>
+    [Fact]
+    public void InPlaceCombat_MultiCellFootprint_BlocksFullSpaceAndRequiresWideDoorway()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-footprint",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 120, 120, 120));
+        scratch.Write("in-place-footprint/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "surface_set", "id": "hull", "surfaces": { "stone": { "texture": "tex" } } },
+              {
+                "type": "action",
+                "id": "fire_burst",
+                "name": "Fire Burst",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "8",
+                "area": { "shape": "radius", "size": "0", "origin": "cell", "hits": "enemies", "blocked_by_walls": false },
+                "always": [{ "op": "damage", "amount": "5" }]
+              },
+              {
+                "type": "character",
+                "id": "dragon_hero",
+                "name": "Hatchling Dragon",
+                "footprint": [2, 2],
+                "race": "classic:human",
+                "stats": { "str": 16, "dex": 18, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 50, "max": 50 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 50 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "knight_tpl",
+                "name": "Knight",
+                "race": "classic:human",
+                "stats": { "str": 14, "dex": 14, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 30, "max": 30 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 30 }] },
+                "belongings": { "equipment": ["classic:long_sword"] },
+                "combat": { "actions": [{ "action": "fire_burst" }] }
+              },
+              {
+                "type": "combat",
+                "id": "hall_skirmish",
+                "extends": "classic:standard",
+                "name": "Hall Skirmish",
+                "surprise": "0",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 7, "height": 7, "metric": "manhattan" }
+              },
+              {
+                "type": "event",
+                "id": "dragon_fight",
+                "kind": "combat",
+                "combat": "hall_skirmish",
+                "against": ["in-place-footprint.hall.knight"]
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Pillared Hall",
+                "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "hull",
+                  "cell_size": 2.0,
+                  "resolution": 8,
+                  "walls": "stone",
+                  "floors": "stone",
+                  "ceilings": "stone"
+                },
+                "map": [
+                  "+--+--+--+--+--+--+--+",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+--+--+--+--+--+--+--+"
+                ],
+                "characters": [
+                  { "id": "knight", "extends": "knight_tpl", "name": "Knight", "position": { "at": [5, 1] } }
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "fp_demo",
+                "name": "Footprint Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["dragon_hero"],
+                "start": { "area": "hall", "entry": "start" }
+              }
+            ]
+            """);
+
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        var rng = DeterministicRandom.Shared;
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "in-place-footprint:dragon_fight", out _)!, rng);
+
+        CombatObservation obs = runner.Fights.ObserveCombat(rng)!;
+        CombatantObservation dragon = obs.Combatants.Single(c => c.Name == "Hatchling Dragon");
+        Assert.Equal(2, dragon.FootprintWidth);
+        Assert.Equal(2, dragon.FootprintHeight);
+        Assert.Equal(new Cell(1, 1), dragon.Position);
+
+        // Dividing wall sits between x=2 and x=3, with:
+        // - a 1-cell narrow opening at row 1 (y=1 open, y=0 and y=2 walled),
+        // - a 2-cell wide opening at rows 4..5 (both y=4 and y=5 open)!
+        CombatField field = CombatField.ForPending(rules, runner.State.PendingCombat!, runner.Fights.ProjectedBattlefieldFor(runner.State.PendingCombat!)!)!;
+        // 2x2 dragon CANNOT step through the 1-cell doorway at row 1 (either (1,1)->(2,1) or (2,1)->(3,1))!
+        Assert.False(field.CanStepFootprint(new Cell(1, 1), new Cell(2, 1), 2, 2));
+        Assert.False(field.CanStepFootprint(new Cell(2, 1), new Cell(3, 1), 2, 2));
+        Assert.False(field.CanStepFootprint(new Cell(1, 0), new Cell(2, 0), 2, 2));
+        // 2x2 dragon CAN step directly through the 2-cell doorway at rows 4..5!
+        Assert.True(field.CanStepFootprint(new Cell(1, 4), new Cell(2, 4), 2, 2));
+        Assert.True(field.CanStepFootprint(new Cell(2, 4), new Cell(3, 4), 2, 2));
+
+        CombatActionChoice moveAction = obs.PendingDecision!.Actions.First(a => a.IsMoveAction);
+        // Any path from (1,1) to (3,0) or (3,1) must detour south through the 2-cell doorway (cost >= 8, never crossing (2,1) or (2,0))!
+        CombatMoveChoice? toEastNorth = moveAction.FreeMoves!.FirstOrDefault(m => m.Destination == new Cell(3, 0));
+        if (toEastNorth is not null)
+        {
+            Assert.True(toEastNorth.Cost >= 8, $"Expected detour cost >= 8 around 1-cell door, got {toEastNorth.Cost}");
+            Assert.DoesNotContain(new Cell(2, 0), toEastNorth.Path);
+            Assert.DoesNotContain(new Cell(2, 1), toEastNorth.Path);
+        }
+
+        // 2x2 dragon CAN walk south and cross through the 2-cell opening at rows 4..5 to anchor at (3, 4)!
+        Assert.Contains(moveAction.FreeMoves!, m => m.Destination == new Cell(3, 4));
+
+        // Verify a 1x1 Knight cannot step onto ANY of the dragon's 4 occupied cells {(1,1),(2,1),(1,2),(2,2)},
+        // AND can hit the dragon with melee from (3, 1) (adjacent to its eastern cell (2,1)) or AoE targeting its bottom-right cell (2,2)!
+        Assert.Equal(1, field.FootprintDistance(new Cell(1, 1), 2, 2, new Cell(3, 1), 1, 1)); // Adjacent to east cell (2,1)!
+        Assert.Equal(1, field.FootprintDistance(new Cell(1, 1), 2, 2, new Cell(2, 3), 1, 1)); // Adjacent to south-east cell (2,2)!
+
+        // End dragon's turn -> Knight's turn (set Knight manual so we can inspect its blocked cells & cast radius-0 AoE on dragon's SE cell (2,2)!).
+        CombatantObservation knightObs = obs.Combatants.Single(c => c.Name == "Knight");
+        Assert.True(runner.Fights.SetCombatController(knightObs.Id, CombatControlMode.Manual, rng).Accepted);
+        CampaignCombatCommandResult afterDragonEnd = runner.Fights.SubmitCombat(new CombatCommand.EndTurn(dragon.Id), rng);
+        Assert.True(afterDragonEnd.Accepted, afterDragonEnd.Reason);
+        CombatDecision knightDec = afterDragonEnd.Observation.PendingDecision!;
+        Assert.Equal(knightObs.Id, knightDec.ActorId);
+
+        // Knight cannot move into ANY of the dragon's 4 cells (specifically (2,1) right across the 1-cell doorway!).
+        CombatActionChoice knightMove = knightDec.Actions.First(a => a.IsMoveAction);
+        Assert.DoesNotContain(knightMove.FreeMoves!, m => m.Destination == new Cell(2, 1));
+        Assert.DoesNotContain(knightMove.FreeMoves!, m => m.Destination == new Cell(2, 2));
+
+        // Radius-0 Fire Burst aimed at dragon's northeast occupied cell (2, 1) (visible through row-1 doorway, NOT its anchor (1, 1)) hits the dragon!
+        CombatActionChoice burst = knightDec.Actions.Single(a => a.ActionId == "in-place-footprint:fire_burst");
+        CampaignCombatCommandResult burstRes = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(knightObs.Id, burst.Id, [], null, TargetCell: new Cell(2, 1)),
+            rng);
+        Assert.True(burstRes.Accepted, burstRes.Reason);
+        Assert.Equal(45m, burstRes.Observation.Combatants.Single(c => c.Id == dragon.Id).Tracks["hit_points"]);
+    }
+
+    /// <summary>R13375-9: Multi-story building supports stacked actors at the same XY, ladder/stair floor traversal, 3D LOS across stories, SessionProjection heights, and Floor 1 exit pose restore.</summary>
+    [Fact]
+    public void InPlaceCombat_MultiStoryBuilding_SupportsStackedActorsStairsLadderLosProjectionAndExit()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-multistory",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 120, 120, 120));
+        File.WriteAllBytes(Path.Combine(dir, "height.png"), TestFiles.SolidPng(16, 16, 128, 128, 128));
+
+        // Second-floor deck: 4x4 cells (world X in [8..12], Y in [8..12]), slab occupies z in [2.5..3.0] => walkable top at z = 3.0!
+        // Ground floor beneath (z = 0.0) has 2.5 cells of clear headroom (> body_height 1.6), so both Floor 0 (z=0.0) and Floor 1 (z=3.0) are walkable!
+        File.WriteAllText(
+            Path.Combine(dir, "upper_deck.cubeobject"),
+            PackCubeObject("upper_deck", cellSize: 0.5, surfaces: ["stone"], sx: 8, sy: 1, sz: 8, cx: -4, cy: 5, cz: -4, lookAt: (_, _, _) => 1));
+
+        scratch.Write("in-place-multistory/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
+              { "type": "asset", "id": "upper_deck", "media": "cube_object", "file": "upper_deck.cubeobject" },
+              { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" }, "stone": { "texture": "tex" } } },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Avatar",
+                "race": "classic:human",
+                "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
+                "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "guard_tpl",
+                "name": "Tower Guard",
+                "race": "classic:human",
+                "stats": { "str": 10, "dex": 6, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 15, "max": 15 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 15 }] }
+              },
+              {
+                "type": "combat",
+                "id": "tower_skirmish",
+                "extends": "classic:standard",
+                "name": "Tower Skirmish",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 9, "height": 9, "metric": "manhattan" }
+              },
+              {
+                "type": "event",
+                "id": "fight_tower",
+                "kind": "combat",
+                "combat": "tower_skirmish",
+                "against": ["in-place-multistory.tower.ground_guard", "in-place-multistory.tower.courtyard_guard"]
+              },
+              {
+                "type": "area",
+                "id": "tower",
+                "name": "Two-Story Tower",
+                "renderer": "terrain",
+                "camera": { "preset": "isometric", "pitch": 55, "yaw": 45, "ortho_size": 10 },
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [16, 16, 12] },
+                  "step_height": 0.4,
+                  "body_height": 1.6,
+                  "eye_height": 1.4
+                },
+                "terrain": {
+                  "size": [16, 16],
+                  "cell_size": 1.0,
+                  "surfaces": "mats",
+                  "heights": { "image": "height_img", "low": 0.0, "high": 0.0 },
+                  "grounds": [{ "id": "grass", "surface": "grass", "key": "#3ca03c" }]
+                },
+                "cube_objects": [
+                  {
+                    "id": "second_floor",
+                    "pos": [10.0, 10.0, 0.0],
+                    "surfaces": "mats",
+                    "parts": [{ "id": "deck", "cube_object": "upper_deck", "solid": true }]
+                  }
+                ],
+                "objects": [
+                  { "id": "tower_ladder", "name": "Wooden Ladder", "at": [11, 10] }
+                ],
+                "characters": [
+                  { "id": "ground_guard", "extends": "guard_tpl", "name": "Ground Guard", "position": { "at": [9, 9], "pos": [9.5, 9.5, 0.0] } },
+                  { "id": "courtyard_guard", "extends": "guard_tpl", "name": "Courtyard Guard", "position": { "at": [9, 13], "pos": [9.5, 13.5, 0.0] } }
+                ],
+                "entries": { "start": { "at": [9, 9], "facing": "south", "pos": [9.5, 9.5, 3.0] } }
+              },
+              {
+                "type": "campaign",
+                "id": "tower_demo",
+                "name": "Tower Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "start": { "area": "tower", "entry": "start" }
+              }
+            ]
+            """);
+
+        // 1. Core multi-story deployment, stacked actors, 3D LOS, ladder transition, and Floor 1 exit pose restore!
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        var rng = DeterministicRandom.Shared;
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "in-place-multistory:fight_tower", out _)!, rng);
+
+        PendingCombatState pending = runner.State.PendingCombat!;
+        ProjectedBattlefield projected = runner.Fights.ProjectedBattlefieldFor(pending)!;
+        CombatField field = CombatField.ForPending(rules, pending, projected)!;
+        Assert.True(field.HasMultiStory);
+
+        CombatObservation obs = runner.Fights.ObserveCombat(rng)!;
+        CombatantObservation avatar = obs.Combatants.Single(c => c.Name == "Avatar");
+        CombatantObservation groundGuard = obs.Combatants.Single(c => c.Name == "Ground Guard");
+        CombatantObservation courtyardGuard = obs.Combatants.Single(c => c.Name == "Courtyard Guard");
+
+        // Stacked actors at the exact same world (9, 9) occupy Floor 1 (z=3.0) and Floor 0 (z=0.0) without colliding!
+        Cell avatarCell = avatar.Position!.Value;
+        Cell groundCell = groundGuard.Position!.Value;
+        Cell courtyardCell = courtyardGuard.Position!.Value;
+        Assert.Equal(avatarCell.X, groundCell.X);
+        Assert.Equal(avatarCell.Y, groundCell.Y);
+        Assert.Equal(1, avatarCell.Floor);
+        Assert.Equal(0, groundCell.Floor);
+        Assert.Equal(3.0f, field.FloorHeights[avatarCell], precision: 2);
+        Assert.Equal(0.0f, field.FloorHeights[groundCell], precision: 2);
+
+        // Elevation-aware 3D LOS:
+        // - Through solid 2nd-floor slab directly beneath Avatar -> BLOCKED!
+        Assert.False(field.CanSee(avatarCell, groundCell));
+        // - From south balcony edge (world 9,11 Floor 1) out into open courtyard (world 9,13 Floor 0) -> CLEAR!
+        Cell balconyEdge = new(9 - projected.WorldOriginX, 11 - projected.WorldOriginY, 1);
+        Assert.True(field.CanSee(balconyEdge, courtyardCell));
+
+        // Ladder at world (11, 10) links Floor 1 <-> Floor 0 cleanly, while stepping off non-ladder balcony edge to ground is blocked!
+        Cell ladderTop = new(11 - projected.WorldOriginX, 10 - projected.WorldOriginY, 1);
+        Cell ladderBottom = new(11 - projected.WorldOriginX, 10 - projected.WorldOriginY, 0);
+        Assert.True(field.CanStep(ladderTop, ladderBottom));
+        Assert.True(field.CanStep(ladderBottom, ladderTop));
+        Cell belowBalcony = new(9 - projected.WorldOriginX, 12 - projected.WorldOriginY, 0);
+        Assert.False(field.CanStep(balconyEdge, belowBalcony));
+
+        // FreeMoves from Avatar (Floor 1) can walk to the ladder and climb down to Floor 0!
+        CombatActionChoice moveChoice = obs.PendingDecision!.Actions.First(a => a.IsMoveAction);
+        Assert.Contains(moveChoice.FreeMoves!, m => m.Destination == ladderBottom);
+
+        // Disengaging while still on Floor 1 restores ContinuousPoseState.Z = 3.0 (NOT ground 0.0), and Ground Guard stays at Z = 0.0!
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng).Accepted);
+        ContinuousPoseState poseAfter = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        Assert.Equal(3.0, poseAfter.Z, precision: 2);
+        Character groundChar = runner.State.Characters.AllCharacters.Find("in-place-multistory.tower.ground_guard")!;
+        Whereabouts groundAfter = Whereabouts.Of(new CampaignContext(runner, null, []), groundChar)!.Value;
+        Assert.Equal(0.0, groundAfter.Z, precision: 2);
+
+        // 2. Game SessionProjection emits distinct vertical worldPos.y & floor indices for the two stacked actors!
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> containers = new[]
+        {
+            Path.Combine(repoModules, "classic"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
+            dir,
+        }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("in-place-multistory", "42").Succeeded);
+            Assert.True(debug.Event("fight_tower").Succeeded);
+
+            JsonObject projection = SessionProjection.Build(session);
+            JsonObject fight = projection["fight"]!.AsObject();
+            JsonObject fieldObj = fight["field"]!.AsObject();
+            Assert.NotNull(fieldObj["floorLevels"]);
+            Assert.NotNull(fieldObj["verticalLinks"]);
+
+            JsonObject avatarMember = fight["members"]!.AsArray().Select(n => n!.AsObject()).Single(m => m["name"]!.GetValue<string>() == "Avatar");
+            JsonObject groundMember = fight["members"]!.AsArray().Select(n => n!.AsObject()).Single(m => m["name"]!.GetValue<string>() == "Ground Guard");
+            Assert.Equal(1, avatarMember["position"]!["floor"]!.GetValue<int>());
+            Assert.Equal(3.0 + 0.04, avatarMember["worldPos"]!["y"]!.GetValue<double>(), precision: 2);
+            Assert.Equal(0.0 + 0.04, groundMember["worldPos"]!["y"]!.GetValue<double>(), precision: 2);
+        });
     }
 }

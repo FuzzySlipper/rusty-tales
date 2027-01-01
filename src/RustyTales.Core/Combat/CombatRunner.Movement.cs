@@ -103,7 +103,8 @@ public sealed partial class CombatRunner
             return;
         }
 
-        decimal allowed = Number(owner, $"{path}.distance", scope);
+        decimal authoredDistance = Number(owner, $"{path}.distance", scope);
+        decimal allowed = _field.MovementBudgetCells(authoredDistance, _cellSize);
         decimal within = operation.TryGetProperty("within", out _) ? Number(owner, $"{path}.within", scope) : 1;
         decimal? beyond = operation.TryGetProperty("beyond", out _) ? Number(owner, $"{path}.beyond", scope) : null;
         bool provokes = !operation.TryGetProperty("provokes", out JsonElement provoking) || provoking.GetBoolean();
@@ -120,7 +121,7 @@ public sealed partial class CombatRunner
             Away = away,
             Escape = escape,
             Blocked = blocked,
-            ToGoal = away || ownPath ? null : CostsToReach(actor, start, goalCell, within, blocked),
+            ToGoal = away || ownPath ? null : CostsToReach(actor, start, goalCell, within, blocked, goal),
             Path = chosen,
             Enemies = provokes ? Everyone.Where(member => member.Side != actor.Side).ToList() : [],
             FrameStart = _operationFrames.Count,
@@ -143,11 +144,11 @@ public sealed partial class CombatRunner
             }
 
             movement.Here = step;
-            movement.Spent += _field!.Cost(step);
+            movement.Spent += _field!.FootprintCost(step, actor.FootprintWidth, actor.FootprintHeight);
             movement.Steps++;
             movement.PendingStep = null;
             movement.EnemiesAsked = 0;
-            movement.Entering = _activeFields.Where(field => field.Cells.Contains(step)).Select(field => field.Id).ToList();
+            movement.Entering = _activeFields.Where(field => actor.OccupiedCells(step).Any(c => field.Cells.Contains(c))).Select(field => field.Id).ToList();
             goesOn = EnterCell(movement);
         }
 
@@ -159,8 +160,8 @@ public sealed partial class CombatRunner
         }
 
         if (movement.Escape && !actor.Defeated && movement.Spent < movement.Allowed && IsEdge(movement.Here)
-            && movement.Target.Creature.Position is Cell goal && StepAway(movement.Here, goal, movement.Blocked) is null
-            && (movement.Path is null || MovementDestinationAllowed(movement.Here, goal, movement.Within, movement.Beyond, movement.Away)))
+            && movement.Target.Creature.Position is Cell goal && StepAway(actor, movement.Here, movement.Target, movement.Blocked) is null
+            && (movement.Path is null || MovementDestinationAllowed(actor, movement.Here, movement.Target, movement.Within, movement.Beyond, movement.Away)))
         {
             Escape(actor);
         }
@@ -169,33 +170,43 @@ public sealed partial class CombatRunner
     /// <summary>The cell a move goes to next, or null when it has arrived, is stuck or can't afford another step.</summary>
     private Cell? NextStep(MovementProgress movement)
     {
+        Combatant actor = movement.Actor;
+        int actorW = actor.FootprintWidth;
+        int actorH = actor.FootprintHeight;
         Cell? next;
         if (movement.Path is IReadOnlyList<Cell> path)
         {
             next = movement.Steps < path.Count
-                && _field!.CanStep(movement.Here, path[movement.Steps])
-                && !movement.Blocked.Contains(path[movement.Steps])
+                && _field!.CanStepFootprint(movement.Here, path[movement.Steps], actorW, actorH, movement.Blocked)
                     ? path[movement.Steps]
                     : null;
         }
         else
         {
-            Cell goal = movement.Target.Creature.Position!.Value;
+            Combatant target = movement.Target;
+            Cell goal = target.Creature.Position!.Value;
+            int goalW = target.FootprintWidth;
+            int goalH = target.FootprintHeight;
             bool arrived = movement.Away
-                ? movement.Beyond is decimal far && _field!.Distance(movement.Here, goal) >= far
-                : _field!.Distance(movement.Here, goal) <= movement.Within && _field.CanSee(movement.Here, goal);
+                ? movement.Beyond is decimal far && _field!.FootprintDistance(movement.Here, actorW, actorH, goal, goalW, goalH) >= far
+                : _field!.FootprintDistance(movement.Here, actorW, actorH, goal, goalW, goalH) <= movement.Within
+                    && _field.CanSeeFootprint(movement.Here, actorW, actorH, goal, goalW, goalH);
             next = arrived
                 ? null
-                : movement.Away ? StepAway(movement.Here, goal, movement.Blocked) : StepToward(movement.Here, movement.ToGoal!);
+                : movement.Away
+                    ? StepAway(actor, movement.Here, target, movement.Blocked)
+                    : StepToward(actor, movement.Here, movement.ToGoal!, movement.Blocked);
         }
 
-        return next is Cell step && movement.Spent + _field!.Cost(step) <= movement.Allowed ? step : null;
+        return next is Cell step && movement.Spent + _field!.FootprintCost(step, actorW, actorH) <= movement.Allowed ? step : null;
     }
 
     /// <summary>Lets each enemy whose reach the step leaves, and that hasn't had its chance yet, react to it.</summary>
     private void LetEnemiesStrike(MovementProgress movement, Cell step)
     {
         Cell from = movement.Here;
+        int actorW = movement.Actor.FootprintWidth;
+        int actorH = movement.Actor.FootprintHeight;
         while (movement.EnemiesAsked < movement.Enemies.Count)
         {
             Combatant enemy = movement.Enemies[movement.EnemiesAsked++];
@@ -209,7 +220,8 @@ public sealed partial class CombatRunner
                 decimal reach = reaction.Json.TryGetProperty("reach", out _)
                     ? Number(reaction, "$.reach", new Scope(enemy.Creature, null))
                     : 1;
-                return _field!.Distance(watcher, from) <= reach && _field.Distance(watcher, step) > reach;
+                return _field!.FootprintDistance(watcher, enemy.FootprintWidth, enemy.FootprintHeight, from, actorW, actorH) <= reach
+                    && _field.FootprintDistance(watcher, enemy.FootprintWidth, enemy.FootprintHeight, step, actorW, actorH) > reach;
             });
         }
     }
@@ -246,7 +258,7 @@ public sealed partial class CombatRunner
         bool opened = CheckFieldTriggers(actor, movement.Here);
         if (opened && !stopped && movement.ToGoal is not null)
         {
-            movement.ToGoal = CostsToReach(actor, movement.Here, movement.Target.Creature.Position!.Value, movement.Within, movement.Blocked);
+            movement.ToGoal = CostsToReach(actor, movement.Here, movement.Target.Creature.Position!.Value, movement.Within, movement.Blocked, movement.Target);
         }
 
         return !stopped;
@@ -255,12 +267,14 @@ public sealed partial class CombatRunner
     private bool IsEdge(Cell cell) => cell.X == 0 || cell.Y == 0 || cell.X == _field!.Width - 1 || cell.Y == _field.Height - 1;
 
     /// <summary>The neighbouring cell on the cheapest way to the goal, the first in neighbour order on a tie, or null if none gets closer.</summary>
-    private Cell? StepToward(Cell here, Dictionary<Cell, int> toGoal)
+    private Cell? StepToward(Combatant actor, Cell here, Dictionary<Cell, int> toGoal, HashSet<Cell> blocked)
     {
+        int w = actor.FootprintWidth;
+        int h = actor.FootprintHeight;
         int now = toGoal.TryGetValue(here, out int cost) ? cost : int.MaxValue;
         return _field!.Neighbours(here)
-            .Where(cell => _field.CanStep(here, cell) && toGoal.ContainsKey(cell))
-            .Select(cell => (Cell: cell, Total: _field.Cost(cell) + toGoal[cell]))
+            .Where(cell => _field.CanStepFootprint(here, cell, w, h, blocked) && toGoal.ContainsKey(cell))
+            .Select(cell => (Cell: cell, Total: _field.FootprintCost(cell, w, h) + toGoal[cell]))
             .Where(entry => entry.Total <= now && toGoal[entry.Cell] < now)
             .OrderBy(entry => entry.Total)
             .Select(entry => (Cell?)entry.Cell)
@@ -268,12 +282,17 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>The open neighbouring cell that most increases the distance from the goal, or null if none does.</summary>
-    private Cell? StepAway(Cell here, Cell goal, HashSet<Cell> blocked)
+    private Cell? StepAway(Combatant actor, Cell here, Combatant target, HashSet<Cell> blocked)
     {
-        int now = _field!.Distance(here, goal);
+        Cell goal = target.Creature.Position!.Value;
+        int w = actor.FootprintWidth;
+        int h = actor.FootprintHeight;
+        int gw = target.FootprintWidth;
+        int gh = target.FootprintHeight;
+        int now = _field!.FootprintDistance(here, w, h, goal, gw, gh);
         return _field.Neighbours(here)
-            .Where(cell => !blocked.Contains(cell) && _field.CanStep(here, cell))
-            .Select(cell => (Cell: cell, Distance: _field.Distance(cell, goal)))
+            .Where(cell => _field.CanStepFootprint(here, cell, w, h, blocked))
+            .Select(cell => (Cell: cell, Distance: _field.FootprintDistance(cell, w, h, goal, gw, gh)))
             .Where(entry => entry.Distance > now)
             .OrderByDescending(entry => entry.Distance)
             .Select(entry => (Cell?)entry.Cell)

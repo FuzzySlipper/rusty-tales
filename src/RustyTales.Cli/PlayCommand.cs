@@ -613,7 +613,7 @@ internal static class PlayCommand
             Cell? actorPos = obs?.Combatants.FirstOrDefault(m => string.Equals(m.Id, action.ActorId, StringComparison.Ordinal))?.Position;
             if (actorPos is Cell pos)
             {
-                targetCell = new Cell(pos.X + dx, pos.Y + dy);
+                targetCell = new Cell(pos.X + dx, pos.Y + dy, pos.Floor);
             }
         }
 

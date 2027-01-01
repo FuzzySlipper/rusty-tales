@@ -2744,7 +2744,8 @@ internal sealed class SceneView : IDisposable
             CameraYawDegrees: camYaw,
             CameraPitchDegrees: camPitch,
             CameraFovDegrees: _activeFieldOfView,
-            OrthoHeight: _lastPublishedOrthoHeight);
+            OrthoHeight: _lastPublishedOrthoHeight,
+            GroundAtFloor: (wx, wz, floor) => RustyTales.Core.Grids.AreaCombatProjector.SampleWalkableFloor(projected, wx, wz, GroundUnder, floor));
     }
 
     /// <summary>Computes camera-anchored enemy lineup framing over the live first-person area scene with wall clearance clamping (#13300).</summary>

@@ -209,7 +209,9 @@ public sealed partial class CombatRunner
                 member.Board,
                 _evaluator.AllLocationDefenses(member.Creature, _combat),
                 member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
-                member.ActiveTransform?.Form.QualifiedId)).ToList(),
+                member.ActiveTransform?.Form.QualifiedId,
+                member.FootprintWidth,
+                member.FootprintHeight)).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
@@ -260,7 +262,34 @@ public sealed partial class CombatRunner
                 entry.Value.BlocksMovement,
                 entry.Value.BlocksSight))
             .ToList();
-        return new CombatFieldObservation(_field.Width, _field.Height, _field.Zones, _field.Diagonal, terrain, edges);
+        List<CombatFloorLevelObservation>? floorLevels = _field.HasMultiStory
+            ? _field.FloorHeights
+                .OrderBy(entry => entry.Key.Floor)
+                .ThenBy(entry => entry.Key.Y)
+                .ThenBy(entry => entry.Key.X)
+                .Select(entry => new CombatFloorLevelObservation(entry.Key, entry.Value))
+                .ToList()
+            : null;
+        List<CombatVerticalLinkObservation>? verticalLinks = _field.VerticalLinks.Count > 0
+            ? _field.VerticalLinks
+                .OrderBy(entry => entry.Key.Floor)
+                .ThenBy(entry => entry.Key.Y)
+                .ThenBy(entry => entry.Key.X)
+                .SelectMany(entry => entry.Value.Select(to => new CombatVerticalLinkObservation(entry.Key, to)))
+                .ToList()
+            : null;
+        return new CombatFieldObservation(
+            _field.Width,
+            _field.Height,
+            _field.Zones,
+            _field.Diagonal,
+            terrain,
+            edges,
+            _field.MovementUnit,
+            _field.StrideMetres,
+            _field.StrideCells,
+            floorLevels,
+            verticalLinks);
     }
 
     public bool SetController(string actorId, CombatControlMode mode)
@@ -1700,10 +1729,16 @@ public sealed partial class CombatRunner
             return false;
         }
 
-        if (previewAllowed is decimal knownAllowed && knownAllowed <= 0)
+        if (previewAllowed is decimal knownAllowed && _field.MovementBudgetCells(knownAllowed, _cellSize) <= 0)
         {
             return false;
         }
+
+        int? previewBudget = previewAllowed is decimal budgetRaw ? _field.MovementBudgetCells(budgetRaw, _cellSize) : null;
+        int actorW = actor.FootprintWidth;
+        int actorH = actor.FootprintHeight;
+        int goalW = target.FootprintWidth;
+        int goalH = target.FootprintHeight;
 
         bool away = operation.TryGetProperty("toward", out JsonElement toward) && toward.GetString() == "away";
         if (away)
@@ -1720,20 +1755,20 @@ public sealed partial class CombatRunner
                     return false;
                 }
 
-                if (previewBeyond is decimal knownBeyond && _field.Distance(start, goalCell) >= knownBeyond)
+                if (previewBeyond is decimal knownBeyond && _field.FootprintDistance(start, actorW, actorH, goalCell, goalW, goalH) >= knownBeyond)
                 {
                     return false;
                 }
             }
 
             HashSet<Cell> awayBlocked = BlockedCells(actor);
-            Cell? awayStep = StepAway(start, goalCell, awayBlocked);
+            Cell? awayStep = StepAway(actor, start, target, awayBlocked);
             if (awayStep is not Cell step)
             {
                 return false;
             }
 
-            return previewAllowed is null || _field.Cost(step) <= previewAllowed.Value;
+            return previewBudget is null || _field.FootprintCost(step, actorW, actorH) <= previewBudget.Value;
         }
 
         decimal? previewWithin = 1m;
@@ -1755,19 +1790,20 @@ public sealed partial class CombatRunner
             return true;
         }
 
-        if (_field.Distance(start, goalCell) <= knownWithin && _field.CanSee(start, goalCell))
+        if (_field.FootprintDistance(start, actorW, actorH, goalCell, goalW, goalH) <= knownWithin
+            && _field.CanSeeFootprint(start, actorW, actorH, goalCell, goalW, goalH))
         {
             return false;
         }
 
         HashSet<Cell> blocked = BlockedCells(actor);
-        Cell? firstStep = StepToward(start, CostsToReach(actor, start, goalCell, knownWithin, blocked));
+        Cell? firstStep = StepToward(actor, start, CostsToReach(actor, start, goalCell, knownWithin, blocked, target), blocked);
         if (firstStep is not Cell towardStep)
         {
             return false;
         }
 
-        return previewAllowed is null || _field.Cost(towardStep) <= previewAllowed.Value;
+        return previewBudget is null || _field.FootprintCost(towardStep, actorW, actorH) <= previewBudget.Value;
     }
 
     private static bool ActionHasMove(Definition action) => ContainsOperation(action.Json, "move");
@@ -1881,11 +1917,18 @@ public sealed partial class CombatRunner
             return [];
         }
 
+        int budget = _field.MovementBudgetCells(knownDistance, _cellSize);
+        if (budget <= 0)
+        {
+            return [];
+        }
+
         HashSet<Cell> blocked = BlockedCells(actor);
-        Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> paths = Reachable(actor, start, (int)Math.Floor(knownDistance), blocked);
+        Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> paths = Reachable(actor, start, budget, blocked);
         return paths
             .Where(entry => entry.Key != start)
             .OrderBy(entry => entry.Value.Cost)
+            .ThenBy(entry => entry.Key.Floor)
             .ThenBy(entry => entry.Key.X)
             .ThenBy(entry => entry.Key.Y)
             .Select(entry => new CombatMoveChoice(entry.Key, entry.Value.Path, entry.Value.Cost))
@@ -1967,11 +2010,13 @@ public sealed partial class CombatRunner
             return [];
         }
 
+        int budget = _field.MovementBudgetCells(allowed, _cellSize);
         HashSet<Cell> blocked = BlockedCells(actor);
-        Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> paths = Reachable(actor, start, (int)Math.Floor(allowed), blocked);
+        Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> paths = Reachable(actor, start, budget, blocked);
         return paths
-            .Where(entry => entry.Key != start && MovementDestinationAllowed(entry.Key, goal, within, beyond, away))
+            .Where(entry => entry.Key != start && MovementDestinationAllowed(actor, entry.Key, target, within, beyond, away))
             .OrderBy(entry => entry.Value.Cost)
+            .ThenBy(entry => entry.Key.Floor)
             .ThenBy(entry => entry.Key.X)
             .ThenBy(entry => entry.Key.Y)
             .Select(entry => new CombatMoveChoice(entry.Key, entry.Value.Path, entry.Value.Cost, [target.Id]))
@@ -2057,19 +2102,21 @@ public sealed partial class CombatRunner
         return true;
     }
 
-    private bool MovementDestinationAllowed(Cell destination, Cell goal, decimal within, decimal? beyond, bool away)
+    private bool MovementDestinationAllowed(Combatant actor, Cell destination, Combatant target, decimal within, decimal? beyond, bool away)
     {
-        if (_field!.Zones)
+        Cell goal = target.Creature.Position!.Value;
+        int dist = _field!.FootprintDistance(destination, actor.FootprintWidth, actor.FootprintHeight, goal, target.FootprintWidth, target.FootprintHeight);
+        if (_field.Zones)
         {
-            return away ? beyond is not decimal far || _field.Distance(destination, goal) >= far : _field.Distance(destination, goal) <= within;
+            return away ? beyond is not decimal far || dist >= far : dist <= within;
         }
 
         if (away)
         {
-            return beyond is not decimal far || _field.Distance(destination, goal) >= far;
+            return beyond is not decimal far || dist >= far;
         }
 
-        return _field.Distance(destination, goal) <= within && _field.CanSee(destination, goal);
+        return dist <= within && _field.CanSeeFootprint(destination, actor.FootprintWidth, actor.FootprintHeight, goal, target.FootprintWidth, target.FootprintHeight);
     }
 
     private HashSet<Cell> BlockedCells(Combatant actor)
@@ -2077,22 +2124,12 @@ public sealed partial class CombatRunner
         return _field!.Zones
             ? []
             : Everyone.Where(member => member != actor && !member.Defeated && member.Creature.Position is not null)
-                .Select(member => member.Creature.Position!.Value)
+                .SelectMany(member => member.OccupiedCells())
                 .ToHashSet();
     }
 
-    private Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> Reachable(Combatant actor, Cell start, int budget, HashSet<Cell> blocked)
-    {
-        HashSet<GridCell> blockedGrid = blocked.Select(cell => (GridCell)cell).ToHashSet();
-        Dictionary<GridCell, (int Cost, IReadOnlyList<GridCell> Path)> found = GridSearch.ReachableWithin(_field!, start, budget, blockedGrid);
-        Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> paths = new(found.Count);
-        foreach ((GridCell dest, (int cost, IReadOnlyList<GridCell> steps)) in found)
-        {
-            paths[dest] = (cost, steps.Select(step => (Cell)step).ToList());
-        }
-
-        return paths;
-    }
+    private Dictionary<Cell, (int Cost, IReadOnlyList<Cell> Path)> Reachable(Combatant actor, Cell start, int budget, HashSet<Cell> blocked) =>
+        _field!.ReachableWithin(start, budget, actor.FootprintWidth, actor.FootprintHeight, blocked);
 
     private decimal PreviewMissing(Combatant combatant)
     {

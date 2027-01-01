@@ -377,6 +377,12 @@ public sealed record CombatBlockedEdgeObservation(
     bool BlocksMovement,
     bool BlocksSight);
 
+/// <summary>One walkable floor level at a multi-story combat cell (#13375 R13375-9).</summary>
+public sealed record CombatFloorLevelObservation(Cell Cell, float Height);
+
+/// <summary>One cross-story stair/ramp/ladder link between two walkable combat cells (#13375 R13375-9).</summary>
+public sealed record CombatVerticalLinkObservation(Cell From, Cell To);
+
 /// <summary>Read-only tactical field topology exposed on <see cref="CombatObservation"/> for headless CLI/agent inspection.</summary>
 public sealed record CombatFieldObservation(
     int Width,
@@ -384,7 +390,12 @@ public sealed record CombatFieldObservation(
     bool Zones,
     bool Diagonal,
     IReadOnlyList<CombatTerrainObservation> Terrain,
-    IReadOnlyList<CombatBlockedEdgeObservation> BlockedEdges);
+    IReadOnlyList<CombatBlockedEdgeObservation> BlockedEdges,
+    string MovementUnit = "cells",
+    float? Stride = null,
+    int? StrideCells = null,
+    IReadOnlyList<CombatFloorLevelObservation>? FloorLevels = null,
+    IReadOnlyList<CombatVerticalLinkObservation>? VerticalLinks = null);
 
 /// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
 public sealed record CombatClockObservation(
@@ -571,7 +582,9 @@ public sealed record CombatantObservation(
     (int X, int Y)? Board = null,
     IReadOnlyDictionary<string, decimal>? LocationDefense = null,
     int? OriginalSide = null,
-    string? FormId = null);
+    string? FormId = null,
+    int FootprintWidth = 1,
+    int FootprintHeight = 1);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand

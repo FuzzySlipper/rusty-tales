@@ -232,7 +232,7 @@ public sealed partial class CombatRunner
         List<Combatant> affected = [];
         foreach (Combatant member in Everyone)
         {
-            if (member.Defeated || member.Escaped || member.Creature.Position is not Cell pos || !cellSet.Contains(pos))
+            if (member.Defeated || member.Escaped || member.Creature.Position is null || !member.OccupiedCells().Any(cellSet.Contains))
             {
                 continue;
             }

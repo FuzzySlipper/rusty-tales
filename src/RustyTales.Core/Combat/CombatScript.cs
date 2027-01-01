@@ -270,11 +270,18 @@ public static class CombatScript
     private static bool TryCell(string text, out Cell cell)
     {
         string[] coordinates = text.Split(',', StringSplitOptions.TrimEntries);
-        if (coordinates.Length == 2
+        if (coordinates.Length is 2 or 3
             && int.TryParse(coordinates[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x)
             && int.TryParse(coordinates[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
         {
-            cell = new Cell(x, y);
+            int floor = 0;
+            if (coordinates.Length == 3 && !int.TryParse(coordinates[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out floor))
+            {
+                cell = default;
+                return false;
+            }
+
+            cell = new Cell(x, y, floor);
             return true;
         }
 
@@ -343,16 +350,24 @@ public static class CombatScript
         foreach (string point in text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             string[] coordinates = point.Split(',', StringSplitOptions.TrimEntries);
-            if (coordinates.Length != 2
+            if (coordinates.Length is not (2 or 3)
                 || !int.TryParse(coordinates[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x)
                 || !int.TryParse(coordinates[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
             {
                 path = null;
-                error = $"combat path point '{point}' must be x,y with whole-number coordinates.";
+                error = $"combat path point '{point}' must be x,y (or x,y,floor) with whole-number coordinates.";
                 return false;
             }
 
-            cells.Add(new Cell(x, y));
+            int floor = 0;
+            if (coordinates.Length == 3 && !int.TryParse(coordinates[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out floor))
+            {
+                path = null;
+                error = $"combat path point '{point}' must be x,y (or x,y,floor) with whole-number coordinates.";
+                return false;
+            }
+
+            cells.Add(new Cell(x, y, floor));
         }
 
         if (cells.Count == 0)

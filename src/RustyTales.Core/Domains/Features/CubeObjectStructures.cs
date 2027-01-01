@@ -1865,30 +1865,46 @@ public sealed class CubeObjectSampler
     }
 
     /// <summary>
-    /// Samples a vertical column at Tales world (<paramref name="wx"/>, <paramref name="wy"/>) above
-    /// <paramref name="groundZ"/> (in Tales cells): finds any step-up floor slab within <paramref name="stepHeight"/>
-    /// and checks whether headroom from the standing floor up to <paramref name="bodyHeight"/> is clear.
-    /// Returns true if the column is passable, false if obstructed by a solid wall/pillar.
+    /// Samples all distinct walkable floor elevations in the vertical column at Tales world
+    /// (<paramref name="wx"/>, <paramref name="wy"/>) starting at <paramref name="groundZ"/>:
+    /// finds the ground/step-up floor (when clear) AND any upper-story slabs (2nd/3rd floors,
+    /// balconies, ship decks) with at least <paramref name="bodyHeight"/> clear headroom above them (#13375 R13375-9).
+    /// Results are sorted ascending by elevation in Tales cells.
     /// </summary>
-    public bool SampleColumn(
+    public List<(float FloorZ, string? SurfaceId)> SampleColumnLevels(
         float wx,
         float wy,
         float groundZ,
         float stepHeight,
-        float bodyHeight,
-        out float floorZ,
-        out string? floorSurfaceId)
+        float bodyHeight)
     {
-        floorZ = groundZ;
-        floorSurfaceId = null;
+        List<(float FloorZ, string? SurfaceId)> levels = [];
         if (_bodies.Count == 0)
         {
-            return true;
+            levels.Add((groundZ, null));
+            return levels;
         }
 
         float step = Math.Max(_minStepCells, 0.04f);
+        float clearOffset = Math.Max(step, Math.Min(stepHeight * 0.6f, bodyHeight * 0.25f));
+        float requiredHeadroom = Math.Max(bodyHeight, step * 2f);
 
-        // 1. Probe upward from groundZ to groundZ + stepHeight to detect a walkable raised floor slab or stoop.
+        bool HasClearHeadroom(float floorElevation)
+        {
+            float clearBottom = floorElevation + clearOffset;
+            float clearTop = floorElevation + requiredHeadroom;
+            for (float z = clearBottom; z <= clearTop; z += step)
+            {
+                if (IsSolidAt(wx, wy, z))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        // 1. Ground level (including optional raised slab within stepHeight).
         float topFloor = groundZ;
         string? topSurface = null;
         bool inSlab = false;
@@ -1903,29 +1919,127 @@ public sealed class CubeObjectSampler
             }
             else if (inSlab)
             {
-                // Found open air right above a step-up floor slab.
                 break;
             }
         }
 
-        if (topFloor - groundZ <= stepHeight + step)
+        if (topFloor - groundZ <= stepHeight + step && HasClearHeadroom(topFloor))
         {
-            floorZ = topFloor;
-            floorSurfaceId = topSurface;
+            levels.Add((topFloor, topSurface));
         }
 
-        // 2. Check torso/head clearance above the standing floor up to bodyHeight.
-        float clearBottom = floorZ + Math.Max(step, Math.Min(stepHeight * 0.6f, bodyHeight * 0.25f));
-        float clearTop = floorZ + Math.Max(bodyHeight, step * 2f);
-        for (float z = clearBottom; z <= clearTop; z += step)
+        // 2. Scan upward through overlapping solid bodies for additional walkable stories (2nd/3rd floors, balconies, decks).
+        float maxScanZ = groundZ;
+        for (int i = 0; i < _bodies.Count; i++)
         {
-            if (IsSolidAt(wx, wy, z))
+            SampledBody b = _bodies[i];
+            if (wx >= b.AabbMin.X && wx <= b.AabbMax.X && wy >= b.AabbMin.Z && wy <= b.AabbMax.Z)
             {
-                return false;
+                if (b.AabbMax.Y > maxScanZ)
+                {
+                    maxScanZ = b.AabbMax.Y;
+                }
             }
         }
 
+        if (maxScanZ > groundZ + stepHeight)
+        {
+            float minNextZ = levels.Count > 0 ? levels[0].FloorZ + stepHeight + step : groundZ + stepHeight;
+            bool wasSolid = false;
+            string? lastSolidSurface = null;
+            float scanEnd = maxScanZ + (step * 2f);
+            for (float z = groundZ; z <= scanEnd; z += step)
+            {
+                bool solid = TrySampleSolidAt(wx, wy, z, out string? surf);
+                if (solid)
+                {
+                    wasSolid = true;
+                    lastSolidSurface = surf ?? lastSolidSurface;
+                }
+                else if (wasSolid)
+                {
+                    float candidateZ = z;
+                    wasSolid = false;
+                    if (candidateZ >= minNextZ
+                        && (levels.Count == 0 || candidateZ - levels[^1].FloorZ > stepHeight + step)
+                        && HasClearHeadroom(candidateZ))
+                    {
+                        levels.Add((candidateZ, lastSolidSurface));
+                    }
+
+                    lastSolidSurface = null;
+                }
+            }
+        }
+
+        return levels;
+    }
+
+    /// <summary>
+    /// Samples the walkable floor level in the vertical column (<paramref name="wx"/>, <paramref name="wy"/>)
+    /// closest to <paramref name="preferredZ"/> (used for multi-story pose restoration and ground queries).
+    /// </summary>
+    public bool SampleFloorNear(
+        float wx,
+        float wy,
+        float groundZ,
+        float preferredZ,
+        float stepHeight,
+        float bodyHeight,
+        out float floorZ,
+        out string? floorSurfaceId)
+    {
+        List<(float FloorZ, string? SurfaceId)> levels = SampleColumnLevels(wx, wy, groundZ, stepHeight, bodyHeight);
+        if (levels.Count == 0)
+        {
+            floorZ = groundZ;
+            floorSurfaceId = null;
+            return false;
+        }
+
+        int bestIdx = 0;
+        float bestDist = MathF.Abs(levels[0].FloorZ - preferredZ);
+        for (int i = 1; i < levels.Count; i++)
+        {
+            float dist = MathF.Abs(levels[i].FloorZ - preferredZ);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestIdx = i;
+            }
+        }
+
+        floorZ = levels[bestIdx].FloorZ;
+        floorSurfaceId = levels[bestIdx].SurfaceId;
         return true;
+    }
+
+    /// <summary>
+    /// Samples the ground-level vertical column at Tales world (<paramref name="wx"/>, <paramref name="wy"/>) above
+    /// <paramref name="groundZ"/> (in Tales cells): finds any step-up floor slab within <paramref name="stepHeight"/>
+    /// and checks whether headroom from the standing floor up to <paramref name="bodyHeight"/> is clear.
+    /// Returns true if the column is passable, false if obstructed by a solid wall/pillar.
+    /// </summary>
+    public bool SampleColumn(
+        float wx,
+        float wy,
+        float groundZ,
+        float stepHeight,
+        float bodyHeight,
+        out float floorZ,
+        out string? floorSurfaceId)
+    {
+        List<(float FloorZ, string? SurfaceId)> levels = SampleColumnLevels(wx, wy, groundZ, stepHeight, bodyHeight);
+        if (levels.Count > 0 && levels[0].FloorZ - groundZ <= stepHeight + Math.Max(_minStepCells, 0.04f))
+        {
+            floorZ = levels[0].FloorZ;
+            floorSurfaceId = levels[0].SurfaceId;
+            return true;
+        }
+
+        floorZ = groundZ;
+        floorSurfaceId = null;
+        return false;
     }
 
     /// <summary>

@@ -54,6 +54,30 @@ public sealed class Creature
     /// <summary>Where the creature stands on the combat field, in a fight that has one.</summary>
     public Combat.Cell? Position { get; set; }
 
+    /// <summary>Tactical footprint width in combat grid cells (minimum 1; defaults to 1).</summary>
+    public int FootprintWidth { get; set; } = 1;
+
+    /// <summary>Tactical footprint height in combat grid cells (minimum 1; defaults to 1).</summary>
+    public int FootprintHeight { get; set; } = 1;
+
+    /// <summary>All combat cells occupied by this creature when anchored at <paramref name="anchor"/>.</summary>
+    public IEnumerable<Combat.Cell> OccupiedCells(Combat.Cell anchor)
+    {
+        int w = Math.Max(1, FootprintWidth);
+        int h = Math.Max(1, FootprintHeight);
+        for (int dy = 0; dy < h; dy++)
+        {
+            for (int dx = 0; dx < w; dx++)
+            {
+                yield return new Combat.Cell(anchor.X + dx, anchor.Y + dy, anchor.Floor);
+            }
+        }
+    }
+
+    /// <summary>All combat cells currently occupied by this creature, or empty when unplaced.</summary>
+    public IEnumerable<Combat.Cell> OccupiedCells() =>
+        Position is Combat.Cell pos ? OccupiedCells(pos) : [];
+
     /// <summary>
     /// The line a combatant stands on in its side's board in a turn-based fight with boards,
     /// counted back from the leading line (1); read as self.row / target.row. 1 without boards.

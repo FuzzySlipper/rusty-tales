@@ -1991,10 +1991,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 height = field.Height,
                 zones = field.Zones,
                 diagonal = field.Diagonal,
+                movementUnit = field.MovementUnit,
+                stride = field.Stride,
+                strideCells = field.StrideCells,
                 terrain = field.Terrain.Select(t => new
                 {
                     x = t.Cell.X,
                     y = t.Cell.Y,
+                    floor = t.Cell.Floor,
                     key = t.Key.ToString(),
                     name = t.Name,
                     passable = t.Passable,
@@ -2003,10 +2007,22 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 }),
                 blockedEdges = field.BlockedEdges.Select(e => new
                 {
-                    from = new { x = e.From.X, y = e.From.Y },
-                    to = new { x = e.To.X, y = e.To.Y },
+                    from = new { x = e.From.X, y = e.From.Y, floor = e.From.Floor },
+                    to = new { x = e.To.X, y = e.To.Y, floor = e.To.Floor },
                     blocksMovement = e.BlocksMovement,
                     blocksSight = e.BlocksSight,
+                }),
+                floorLevels = field.FloorLevels?.Select(fl => new
+                {
+                    x = fl.Cell.X,
+                    y = fl.Cell.Y,
+                    floor = fl.Cell.Floor,
+                    height = Math.Round(fl.Height, 4),
+                }),
+                verticalLinks = field.VerticalLinks?.Select(vl => new
+                {
+                    from = new { x = vl.From.X, y = vl.From.Y, floor = vl.From.Floor },
+                    to = new { x = vl.To.X, y = vl.To.Y, floor = vl.To.Floor },
                 }),
             } : null,
             pendingDecision = observation.PendingDecision is CombatDecision decision ? DecisionJson(decision) : null,
@@ -2142,12 +2158,17 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             escaped = combatant.Escaped,
             surprisedRounds = combatant.SurprisedRounds,
             position = CellJson(combatant.Position),
+            footprint = new { width = combatant.FootprintWidth, height = combatant.FootprintHeight },
             budget = combatant.Budget,
             tracks = combatant.Tracks,
         };
     }
 
-    private static object? CellJson(Cell? cell) => cell is Cell point ? new { x = point.X, y = point.Y } : null;
+    private static object? CellJson(Cell? cell) => cell is Cell point
+        ? point.Floor != 0
+            ? new { x = point.X, y = point.Y, floor = point.Floor }
+            : (object)new { x = point.X, y = point.Y }
+        : null;
 
     /// <summary>How many of the current fight's facts a combat step has printed, so each step prints only what it added; the fight is known by its first fact.</summary>
     private int _combatFactsShown;
