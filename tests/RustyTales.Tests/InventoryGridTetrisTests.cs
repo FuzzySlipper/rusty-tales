@@ -183,6 +183,65 @@ public sealed class InventoryGridTetrisTests
     }
 
     [Fact]
+    public void SessionProjection_NonSharedPacks_ProjectsActiveMemberOccupiedAndCells()
+    {
+        using TempModules scratch = new();
+        WriteTetrisFixture(scratch, shared: false);
+        scratch.Write("tetris-camp/scripts/give.ts", """command("give-armor", () => { op({ op: "apply", creature: "tetris-camp.friend", do: { op: "give_item", item: "rules:plate_armor" } }); });""");
+        using (StringWriter valOut = new())
+        {
+            Assert.Equal(RustyTales.Cli.TalesCli.Ok, RustyTales.Cli.TalesCli.Run(["module", "validate", Path.Combine(scratch.Root, "tetris-camp")], valOut, scratch.Root));
+        }
+
+        List<string> packs = new[] { "rules", "tetris-art", "tetris-camp" }
+            .Select(dir => EngineContentTests.Pack(Path.Combine(scratch.Root, dir), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "23" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            Definition armor = session.Rules!.OfType(DefinitionTypes.Item).Single(i => i.Id == "plate_armor");
+            Assert.Equal(0, session.Runner!.State.Inventory.OccupiedCellCount());
+
+            // Hero starts with kite_shield (2x2) + gold_ring (1x1) + kite_shield (2x2) = 9 occupied cells!
+            JsonObject initialProj = SessionProjection.Build(session);
+            JsonObject initialPacks = Assert.IsType<JsonObject>(initialProj["packs"]);
+            Assert.False((bool)initialPacks["shared"]!);
+            Assert.Equal(9, (int)initialPacks["occupied"]!);
+            JsonArray initialCells = Assert.IsType<JsonArray>(initialPacks["cells"]);
+            Assert.Equal(3, initialCells.OfType<JsonObject>().Count());
+
+            // Adding plate_armor (2x3) to Hero's personal pack updates packs.occupied to 15 and packs.cells to 4 items!
+            Character hero = session.Runner.State.Party[0];
+            Assert.True(hero.Pack.AddRect(ItemCopy.Default(armor), session.Runner.Packs.Columns, session.Runner.Packs.Spaces) >= 0);
+
+            JsonObject updatedProj = SessionProjection.Build(session);
+            JsonObject updatedPacks = Assert.IsType<JsonObject>(updatedProj["packs"]);
+            Assert.Equal(15, (int)updatedPacks["occupied"]!);
+            JsonArray updatedCells = Assert.IsType<JsonArray>(updatedPacks["cells"]);
+            Assert.Equal(4, updatedCells.OfType<JsonObject>().Count());
+            Assert.Contains(updatedCells.OfType<JsonObject>(), c => (string)c["id"]! == "rules:plate_armor");
+
+            // Switching open inventory member to Friend (0-based index 1) projects Friend's pack (9 occupied cells, no plate_armor)!
+            session.ShowInventory(1);
+
+            JsonObject friendProj = SessionProjection.Build(session);
+            JsonObject friendPacks = Assert.IsType<JsonObject>(friendProj["packs"]);
+            Assert.Equal(9, (int)friendPacks["occupied"]!);
+            Assert.Equal(1, (int)friendPacks["open"]!);
+        });
+    }
+
+    [Fact]
     public void ItemSize_InvalidDimensionsFailValidation()
     {
         using TempModules scratch = new();

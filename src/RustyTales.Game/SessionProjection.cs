@@ -1020,6 +1020,17 @@ internal static partial class SessionProjection
                                 ? (invUseEl.TryGetProperty("target", out JsonElement invTargetEl) ? invTargetEl.GetString() : "ally")
                                 : null,
                         }).ToArray());
+                    Pack activePack = state.Inventory;
+                    if (!runner.Packs.Shared && state.Party.Count > 0)
+                    {
+                        int idx = session.InventoryMember is int openMember && openMember >= 0 && openMember < state.Party.Count
+                            ? openMember
+                            : state.SelectedMember is int sel && sel >= 1 && sel <= state.Party.Count
+                                ? sel - 1
+                                : 0;
+                        activePack = state.Party[idx].Pack;
+                    }
+
                     JsonObject pks = new()
                     {
                         ["shared"] = runner.Packs.Shared,
@@ -1027,8 +1038,8 @@ internal static partial class SessionProjection
                         ["columns"] = runner.Packs.Columns,
                         ["showCoords"] = runner.Packs.ShowCoords,
                         ["fillPanel"] = runner.Packs.FillPanel,
-                        ["occupied"] = state.Inventory.OccupiedCellCount(),
-                        ["cells"] = Cells(playRules, state.Inventory, imageUrl),
+                        ["occupied"] = activePack.OccupiedCellCount(),
+                        ["cells"] = Cells(playRules, activePack, imageUrl),
                         ["open"] = session.InventoryMember,
                     };
                     return (inv, pks);

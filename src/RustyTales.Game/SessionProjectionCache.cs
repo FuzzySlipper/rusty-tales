@@ -287,6 +287,14 @@ internal sealed class SessionProjectionCache
 
         partySig = HashParty(state);
         inventorySig = HashPack(state.Inventory);
+        if (!runner.Packs.Shared)
+        {
+            inventorySig = Mix(inventorySig, (ulong)(state.SelectedMember ?? 0));
+            foreach (Character member in state.Party)
+            {
+                inventorySig = Mix(inventorySig, HashPack(member.Pack));
+            }
+        }
         ulong varsAndFeaturesSig = HashVariablesAndFeatures(state);
         ulong mapLightingSig = HashMapLightingAndVision(runner, state);
         ulong scriptsSig = HashScriptState(state);
