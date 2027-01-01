@@ -168,6 +168,12 @@ public sealed class Loot(CampaignRunner runner)
             return;
         }
 
+        RollTableOnto(table, character, dice);
+    }
+
+    /// <summary>Rolls <paramref name="table"/> directly onto <paramref name="character"/>'s pack and coin balances.</summary>
+    internal void RollTableOnto(Definition table, Character character, DiceRoller dice)
+    {
         Dictionary<Definition, decimal> currencies = [];
         List<ItemCopy> copies = [];
         RollLootTableInto(table, dice, currencies, copies, depth: 0);

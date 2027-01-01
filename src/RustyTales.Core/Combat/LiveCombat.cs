@@ -355,7 +355,35 @@ public sealed record CombatObservation(
 
     /// <summary>Whether side 0 (the party) may exit this fight cleanly via <c>combat disengage</c>.</summary>
     public bool CanDisengage { get; init; }
+
+    /// <summary>Read-only tactical grid topology snapshot (cell terrain and directed edge barriers) when the combat has a field (#13375).</summary>
+    public CombatFieldObservation? Field { get; init; }
 }
+
+/// <summary>One non-open terrain cell on the active combat field.</summary>
+public sealed record CombatTerrainObservation(
+    Cell Cell,
+    char Key,
+    string Name,
+    bool Passable,
+    int Cost,
+    bool BlocksSight);
+
+/// <summary>One directed edge barrier between two adjacent cells on the active combat field.</summary>
+public sealed record CombatBlockedEdgeObservation(
+    Cell From,
+    Cell To,
+    bool BlocksMovement,
+    bool BlocksSight);
+
+/// <summary>Read-only tactical field topology exposed on <see cref="CombatObservation"/> for headless CLI/agent inspection.</summary>
+public sealed record CombatFieldObservation(
+    int Width,
+    int Height,
+    bool Zones,
+    bool Diagonal,
+    IReadOnlyList<CombatTerrainObservation> Terrain,
+    IReadOnlyList<CombatBlockedEdgeObservation> BlockedEdges);
 
 /// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
 public sealed record CombatClockObservation(

@@ -1985,6 +1985,30 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             worldOrigin = observation.WorldOrigin is Cell origin ? new { x = origin.X, y = origin.Y } : null,
             cellSize = observation.CellSize,
             canDisengage = observation.CanDisengage,
+            field = observation.Field is CombatFieldObservation field ? new
+            {
+                width = field.Width,
+                height = field.Height,
+                zones = field.Zones,
+                diagonal = field.Diagonal,
+                terrain = field.Terrain.Select(t => new
+                {
+                    x = t.Cell.X,
+                    y = t.Cell.Y,
+                    key = t.Key.ToString(),
+                    name = t.Name,
+                    passable = t.Passable,
+                    cost = t.Cost,
+                    blocksSight = t.BlocksSight,
+                }),
+                blockedEdges = field.BlockedEdges.Select(e => new
+                {
+                    from = new { x = e.From.X, y = e.From.Y },
+                    to = new { x = e.To.X, y = e.To.Y },
+                    blocksMovement = e.BlocksMovement,
+                    blocksSight = e.BlocksSight,
+                }),
+            } : null,
             pendingDecision = observation.PendingDecision is CombatDecision decision ? DecisionJson(decision) : null,
             plan = observation.Plan is RoundPlanObservation plan ? PlanJson(plan) : null,
             combatants = observation.Combatants.Select(CombatantJson),
@@ -2043,6 +2067,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 targetKind = action.TargetKind,
                 targetMode = action.TargetMode,
                 portionCount = action.PortionCount,
+                isMove = action.IsMoveAction,
                 targets = action.Targets.Select(target => new
                 {
                     id = target.Id,
@@ -2059,6 +2084,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     maximumTrack = target.MaximumTrack,
                 }),
                 moves = action.Moves.Select(move => new { destination = CellJson(move.Destination), path = move.Path.Select(point => CellJson(point)), cost = move.Cost }),
+                freeMoves = action.FreeMoves?.Select(move => new { destination = CellJson(move.Destination), path = move.Path.Select(point => CellJson(point)), cost = move.Cost }),
             }),
             moves = decision.Moves.Select(move => new { destination = CellJson(move.Destination), path = move.Path.Select(point => CellJson(point)), cost = move.Cost }),
             options = decision.Options?.Select(option => new

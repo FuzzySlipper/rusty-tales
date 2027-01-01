@@ -843,7 +843,75 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 originY = (int)Math.Floor(pose.Y);
             }
 
-            projected = AreaCombatProjector.ProjectInPlace(runner, State.Area, LiveMap(State.Area), originX, originY, width, height);
+            // Collect live world cells of all in-area `against` opponents so we can frame the combat window
+            // around both the party and live opponents without teleporting/clamping them (#13375 R13375-4).
+            CampaignContext lookupCtx = new(runner, dice, facts);
+            List<(Combatant Enemy, int WorldX, int WorldY)> opponentWorldCells = [];
+            int minX = originX;
+            int maxX = originX;
+            int minY = originY;
+            int maxY = originY;
+            foreach (Combatant enemy in standing)
+            {
+                if (Whereabouts.Of(lookupCtx, enemy.Character) is Whereabouts pos
+                    && string.Equals(pos.Area, State.Area.QualifiedId, StringComparison.Ordinal))
+                {
+                    opponentWorldCells.Add((enemy, pos.CellX, pos.CellY));
+                    int candMinX = Math.Min(minX, pos.CellX);
+                    int candMaxX = Math.Max(maxX, pos.CellX);
+                    int candMinY = Math.Min(minY, pos.CellY);
+                    int candMaxY = Math.Max(maxY, pos.CellY);
+                    if (candMaxX - candMinX < width && candMaxY - candMinY < height)
+                    {
+                        minX = candMinX;
+                        maxX = candMaxX;
+                        minY = candMinY;
+                        maxY = candMaxY;
+                    }
+                }
+            }
+
+            int? fixedOriginX = null;
+            int? fixedOriginY = null;
+            if (minX != maxX || minY != maxY)
+            {
+                int areaW = State.Area.Json.TryGetProperty("terrain", out _)
+                    ? AreaTerrain.Of(Rules, runner, State.Area).Width
+                    : AutoTiler.IsTopDownView(State.Area) && Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tm)
+                        ? tm.Width
+                        : runner.Grid.Map(State.Area).Width;
+                int areaH = State.Area.Json.TryGetProperty("terrain", out _)
+                    ? AreaTerrain.Of(Rules, runner, State.Area).Height
+                    : AutoTiler.IsTopDownView(State.Area) && Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tmH)
+                        ? tmH.Height
+                        : runner.Grid.Map(State.Area).Height;
+
+                int startX = Math.Clamp(((minX + maxX + 1) - width) / 2, maxX - width + 1, minX);
+                int startY = Math.Clamp(((minY + maxY + 1) - height) / 2, maxY - height + 1, minY);
+                if (areaW >= width)
+                {
+                    startX = Math.Clamp(startX, 0, areaW - width);
+                }
+
+                if (areaH >= height)
+                {
+                    startY = Math.Clamp(startY, 0, areaH - height);
+                }
+
+                fixedOriginX = startX;
+                fixedOriginY = startY;
+            }
+
+            projected = AreaCombatProjector.ProjectInPlace(
+                runner,
+                State.Area,
+                LiveMap(State.Area),
+                originX,
+                originY,
+                width,
+                height,
+                fixedOriginX,
+                fixedOriginY);
             areaOrigin = new CombatAreaOrigin(
                 State.Area.QualifiedId,
                 originX,
@@ -864,15 +932,13 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 combatantStarts[party[0].Id] = partyCell;
             }
 
-            CampaignContext lookupCtx = new(runner, dice, facts);
-            foreach (Combatant enemy in standing)
+            foreach ((Combatant enemy, int ex, int ey) in opponentWorldCells)
             {
-                if (Whereabouts.Of(lookupCtx, enemy.Character) is Whereabouts pos
-                    && string.Equals(pos.Area, State.Area.QualifiedId, StringComparison.Ordinal))
+                int lx = ex - projected.WorldOriginX;
+                int ly = ey - projected.WorldOriginY;
+                if (lx >= 0 && ly >= 0 && lx < width && ly < height)
                 {
-                    Cell enemyCell = new(
-                        Math.Clamp(pos.CellX - projected.WorldOriginX, 0, width - 1),
-                        Math.Clamp(pos.CellY - projected.WorldOriginY, 0, height - 1));
+                    Cell enemyCell = new(lx, ly);
                     if (!string.IsNullOrEmpty(enemy.Id))
                     {
                         combatantStarts[enemy.Id] = enemyCell;
@@ -1140,13 +1206,37 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
+        bool isInPlaceInArea = pending.AreaOrigin is { InPlace: true } inPlaceOriginForCorpses
+            && string.Equals(State.Area.QualifiedId, inPlaceOriginForCorpses.AreaId, StringComparison.Ordinal);
+
+        // In-place combat preserves felled spawned encounter enemies (non-summons) as loot-bearing world corpses at their exact final cells (#13375 R13375-2).
+        HashSet<string> inPlaceSpawnedCorpses = new(StringComparer.Ordinal);
+        if (isInPlaceInArea)
+        {
+            foreach (Combatant member in result.Sides.Skip(1).Take(1).SelectMany(side => side.Members))
+            {
+                if (member.Defeated && !member.Escaped
+                    && member.Creature.Position is not null
+                    && pending.Created.Contains(member.Character.Id)
+                    && !member.Summoned
+                    && TemporaryCharacters.Of(member.Character) is null)
+                {
+                    inPlaceSpawnedCorpses.Add(member.Character.Id);
+                }
+            }
+        }
+
         // An enemy pays as who it is, whatever shape it fell in, and once until it stands again.
         List<(Character Who, Definition Template, bool Felled)> enemies = result.Sides.Skip(1).Take(1).SelectMany(side => side.Members)
             .Where(member => member.Character.Template?.Type == DefinitionTypes.Character)
             .Select(member => (member.Character, member.Character.Template!, member.Defeated && !member.Escaped && !member.Character.Durable.SpoilsPaid))
             .ToList();
-        // Whoever was there before the fight lies where they stood, with their belongings on them.
-        List<Character> lying = [.. enemies.Where(enemy => enemy.Felled && !pending.Created.Contains(enemy.Who.Id) && Whereabouts.Of(new CampaignContext(runner, dice, facts), enemy.Who) is not null).Select(enemy => enemy.Who)];
+        // Whoever was there before the fight (or fell in an in-place fight) lies where they fell, with their belongings on them.
+        List<Character> lying = [.. enemies
+            .Where(enemy => enemy.Felled
+                && (inPlaceSpawnedCorpses.Contains(enemy.Who.Id)
+                    || (!pending.Created.Contains(enemy.Who.Id) && Whereabouts.Of(new CampaignContext(runner, dice, facts), enemy.Who) is not null)))
+            .Select(enemy => enemy.Who)];
         foreach ((Character who, _, _) in enemies.Where(enemy => enemy.Felled))
         {
             who.Durable.SpoilsPaid = true;
@@ -1193,6 +1283,17 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
             bool deferLoot = (pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean())
                 || pending.Options?.DeferLoot == true;
+            if (isInPlaceInArea && !deferLoot && lootTables.Count > 0 && lying.Count > 0)
+            {
+                // Place encounter-level loot directly on a fallen enemy corpse at its final world cell in in-place fights (#13375 R13375-2).
+                foreach (Definition encounterTable in lootTables)
+                {
+                    runner.Loot.RollTableOnto(encounterTable, lying[0], dice);
+                }
+
+                lootTables.Clear();
+            }
+
             if (deferLoot)
             {
                 State.PendingLootTables.AddRange(lootTables);
@@ -1281,7 +1382,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         if (pending.AreaOrigin is { InPlace: true } inPlaceOrigin
             && string.Equals(State.Area.QualifiedId, inPlaceOrigin.AreaId, StringComparison.Ordinal))
         {
-            SyncInPlacePositionsAfterCombat(inPlaceOrigin, pending, result, outcome, nonLethal);
+            SyncInPlacePositionsAfterCombat(inPlaceOrigin, pending, result, outcome, nonLethal, inPlaceSpawnedCorpses);
+            if (inPlaceSpawnedCorpses.Count > 0)
+            {
+                // Keep felled spawned encounter enemies in AllCharacters as lootable world corpses instead of deleting them in DropFight (#13375 R13375-2).
+                pending.Created.RemoveAll(inPlaceSpawnedCorpses.Contains);
+            }
         }
 
         DropFight();
@@ -1495,10 +1601,20 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         PendingCombatState pending,
         CombatResult result,
         FightOutcome outcome,
-        bool nonLethal)
+        bool nonLethal,
+        HashSet<string> inPlaceSpawnedCorpses)
     {
         Definition area = State.Area;
         bool isContinuous = ContinuousAreaConfig.IsContinuous(area);
+        ProjectedBattlefield? projected = ProjectedBattlefieldFor(pending);
+        int fieldWidth = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldEl) ? fieldEl.GetProperty("width").GetInt32() : 0;
+        int fieldHeight = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldElH) ? fieldElH.GetProperty("height").GetInt32() : 0;
+
+        double FloorHeightAt(int wx, int wy) => AreaCombatProjector.SampleWalkableFloor(
+            projected,
+            wx + 0.5f,
+            wy + 0.5f,
+            (x, y) => (float)runner.Grid.GroundAt(area, x, y));
 
         // 1. Move the party to the surviving/disengaged leader's final combat cell (skipping only on full lethal wipe).
         bool partyWiped = (outcome == FightOutcome.Lost || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 0)) && !nonLethal;
@@ -1531,7 +1647,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 if (ContinuousWorldDomain.IsActive(State))
                 {
                     ContinuousPoseState pose = ContinuousWorldDomain.StateOf(State.Domains);
-                    double wz = runner.Grid.GroundAt(area, wx + 0.5, wy + 0.5);
+                    double wz = FloorHeightAt(wx, wy);
                     pose.X = wx + 0.5;
                     pose.Y = wy + 0.5;
                     pose.Z = wz;
@@ -1539,18 +1655,47 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
-        // 2. Sync every persistent world opponent (survivors AND fallen corpses) to their exact final world cell.
+        // Map participant IDs to their pre-Round-1 combat cells so distant out-of-window opponents that never moved keep their exact pre-fight world cell (#13375 R13375-4).
+        Dictionary<string, Cell?> initialPositions = new(StringComparer.Ordinal);
+        for (int i = 0; i < pending.Participants.Count && i < pending.Members.Count; i++)
+        {
+            initialPositions[pending.Participants[i].Id] = pending.Members[i].Position;
+        }
+
+        CampaignContext lookupCtx = new(runner, null, []);
+
+        // 2. Sync every persistent world opponent (survivors AND fallen corpses) and felled spawned encounter corpses to their exact final world cell.
         HashSet<CharacterParty> movedParties = [];
         foreach (Combatant enemy in result.Sides.Skip(1).SelectMany(side => side.Members))
         {
-            if (pending.Created.Contains(enemy.Character.Id) || enemy.Creature.Position is not Cell enemyLocal)
+            bool isSpawnedCorpse = inPlaceSpawnedCorpses.Contains(enemy.Character.Id);
+            if ((!isSpawnedCorpse && pending.Created.Contains(enemy.Character.Id)) || enemy.Creature.Position is not Cell enemyLocal)
             {
                 continue;
             }
 
+            if (!isSpawnedCorpse
+                && !enemy.Defeated
+                && fieldWidth > 0
+                && fieldHeight > 0
+                && Whereabouts.Of(lookupCtx, enemy.Character) is Whereabouts pre
+                && string.Equals(pre.Area, area.QualifiedId, StringComparison.Ordinal))
+            {
+                bool startedOutsideWindow = pre.CellX < origin.WorldOriginX
+                    || pre.CellX >= origin.WorldOriginX + fieldWidth
+                    || pre.CellY < origin.WorldOriginY
+                    || pre.CellY >= origin.WorldOriginY + fieldHeight;
+                if (startedOutsideWindow
+                    && initialPositions.TryGetValue(enemy.Id, out Cell? initCell)
+                    && initCell == enemyLocal)
+                {
+                    continue;
+                }
+            }
+
             int ewx = origin.WorldOriginX + enemyLocal.X;
             int ewy = origin.WorldOriginY + enemyLocal.Y;
-            double ewz = runner.Grid.GroundAt(area, ewx + 0.5, ewy + 0.5);
+            double ewz = FloorHeightAt(ewx, ewy);
             SpatialVec3? worldPt = isContinuous ? new SpatialVec3(ewx + 0.5, ewy + 0.5, ewz) : null;
             CharacterPosition finalPos = new(area, ewx, ewy, State.Facing, worldPt);
 

@@ -2737,7 +2737,7 @@ internal sealed class SceneView : IDisposable
             projected.WorldOriginX,
             projected.WorldOriginY,
             projected.CellSize,
-            GroundUnder,
+            (wx, wz) => RustyTales.Core.Grids.AreaCombatProjector.SampleWalkableFloor(projected, wx, wz, GroundUnder),
             IsOrthographic: isOrtho,
             CameraTarget: _lastPublishedTarget,
             CameraPosition: camPos,

@@ -173,8 +173,7 @@ public sealed partial class CombatRunner
         if (movement.Path is IReadOnlyList<Cell> path)
         {
             next = movement.Steps < path.Count
-                && _field!.Neighbours(movement.Here).Contains(path[movement.Steps])
-                && _field.Passable(path[movement.Steps])
+                && _field!.CanStep(movement.Here, path[movement.Steps])
                 && !movement.Blocked.Contains(path[movement.Steps])
                     ? path[movement.Steps]
                     : null;
@@ -260,7 +259,7 @@ public sealed partial class CombatRunner
     {
         int now = toGoal.TryGetValue(here, out int cost) ? cost : int.MaxValue;
         return _field!.Neighbours(here)
-            .Where(cell => toGoal.ContainsKey(cell))
+            .Where(cell => _field.CanStep(here, cell) && toGoal.ContainsKey(cell))
             .Select(cell => (Cell: cell, Total: _field.Cost(cell) + toGoal[cell]))
             .Where(entry => entry.Total <= now && toGoal[entry.Cell] < now)
             .OrderBy(entry => entry.Total)
@@ -273,7 +272,7 @@ public sealed partial class CombatRunner
     {
         int now = _field!.Distance(here, goal);
         return _field.Neighbours(here)
-            .Where(cell => !blocked.Contains(cell) && _field.Passable(cell))
+            .Where(cell => !blocked.Contains(cell) && _field.CanStep(here, cell))
             .Select(cell => (Cell: cell, Distance: _field.Distance(cell, goal)))
             .Where(entry => entry.Distance > now)
             .OrderByDescending(entry => entry.Distance)

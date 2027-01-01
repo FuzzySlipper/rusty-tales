@@ -227,7 +227,40 @@ public sealed partial class CombatRunner
             WorldOrigin = _worldOrigin,
             CellSize = _cellSize,
             CanDisengage = CanSideZeroDisengage(),
+            Field = ObserveField(),
         };
+    }
+
+    private CombatFieldObservation? ObserveField()
+    {
+        if (_field is null)
+        {
+            return null;
+        }
+
+        List<CombatTerrainObservation> terrain = _field.Terrain
+            .OrderBy(entry => entry.Key.Y)
+            .ThenBy(entry => entry.Key.X)
+            .Select(entry => new CombatTerrainObservation(
+                entry.Key,
+                entry.Value.Key,
+                entry.Value.Name,
+                entry.Value.Passable,
+                entry.Value.Cost,
+                entry.Value.BlocksSight))
+            .ToList();
+        List<CombatBlockedEdgeObservation> edges = _field.BlockedEdges
+            .OrderBy(entry => entry.Key.From.Y)
+            .ThenBy(entry => entry.Key.From.X)
+            .ThenBy(entry => entry.Key.To.Y)
+            .ThenBy(entry => entry.Key.To.X)
+            .Select(entry => new CombatBlockedEdgeObservation(
+                entry.Key.From,
+                entry.Key.To,
+                entry.Value.BlocksMovement,
+                entry.Value.BlocksSight))
+            .ToList();
+        return new CombatFieldObservation(_field.Width, _field.Height, _field.Zones, _field.Diagonal, terrain, edges);
     }
 
     public bool SetController(string actorId, CombatControlMode mode)

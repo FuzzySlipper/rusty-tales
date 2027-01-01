@@ -626,7 +626,34 @@ public sealed class ContinuousWorld(CampaignRunner runner, GridWorld gridFallbac
             && (Math.Abs(point.X - pcx) > _terrainPatchHalfExtent - 2 || Math.Abs(point.Y - pcy) > _terrainPatchHalfExtent - 2)
             || runner.SpatialBackend is null))
         {
-            return AreaTerrain.Of(runner.Rules, runner, area).GroundAt(point.X, point.Y);
+            AreaTerrain terrain = AreaTerrain.Of(runner.Rules, runner, area);
+            double ground = terrain.GroundAt(point.X, point.Y);
+            if (CubeObjectStructures.HasStructures(area))
+            {
+                CubeObjectSampler sampler = CubeObjectSampler.Build(
+                    area,
+                    runner.Rules,
+                    runner,
+                    terrain,
+                    point.X - 0.5,
+                    point.X + 0.5,
+                    point.Y - 0.5,
+                    point.Y + 0.5);
+                if (sampler.HasSolidParts
+                    && sampler.SampleColumn(
+                        (float)point.X,
+                        (float)point.Y,
+                        (float)ground,
+                        (float)Math.Max(0.05, config.StepHeight),
+                        (float)Math.Max(0.25, config.BodyHeight),
+                        out float floorZ,
+                        out _))
+                {
+                    return floorZ;
+                }
+            }
+
+            return ground;
         }
 
         if (runner.SpatialBackend is not null)

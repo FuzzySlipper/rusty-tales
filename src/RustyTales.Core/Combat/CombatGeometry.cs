@@ -157,6 +157,7 @@ public static class CombatGeometry
                 double py = ux;
                 int halfWidth = Math.Max(0, (Math.Max(1, width) - 1) / 2);
                 int steps = Math.Max(1, size * 4);
+                Cell previousCenter = caster;
                 for (int s = 1; s <= steps; s++)
                 {
                     double dist = (double)s / 4.0;
@@ -178,28 +179,46 @@ public static class CombatGeometry
                         continue;
                     }
 
-                    if (blockedByWalls && (field.TraitsAt(new GridCell(center.X, center.Y)).BlocksSight || !field.Passable(center)))
+                    if (blockedByWalls
+                        && (field.TraitsAt(new GridCell(center.X, center.Y)).BlocksSight
+                            || !field.Passable(center)
+                            || (center != previousCenter && !field.CanSee(previousCenter, center))
+                            || !field.CanSee(caster, center)))
                     {
                         break;
                     }
 
+                    previousCenter = center;
                     cells.Add(center);
-                    for (int w = -halfWidth; w <= halfWidth; w++)
+                    for (int dir = -1; dir <= 1; dir += 2)
                     {
-                        if (w == 0)
+                        Cell previousSide = center;
+                        for (int offset = 1; offset <= halfWidth; offset++)
                         {
-                            continue;
-                        }
-
-                        int wx = (int)Math.Round(cx + (px * w), MidpointRounding.AwayFromZero);
-                        int wy = (int)Math.Round(cy + (py * w), MidpointRounding.AwayFromZero);
-                        if (wx >= 0 && wx < field.Width && wy >= 0 && wy < field.Height)
-                        {
-                            Cell side = new(wx, wy);
-                            if (side != caster && (!blockedByWalls || (!field.TraitsAt(new GridCell(side.X, side.Y)).BlocksSight && field.Passable(side))))
+                            int w = dir * offset;
+                            int wx = (int)Math.Round(cx + (px * w), MidpointRounding.AwayFromZero);
+                            int wy = (int)Math.Round(cy + (py * w), MidpointRounding.AwayFromZero);
+                            if (wx < 0 || wx >= field.Width || wy < 0 || wy >= field.Height)
                             {
-                                cells.Add(side);
+                                break;
                             }
+
+                            Cell side = new(wx, wy);
+                            if (side == caster)
+                            {
+                                continue;
+                            }
+
+                            if (blockedByWalls
+                                && (field.TraitsAt(new GridCell(side.X, side.Y)).BlocksSight
+                                    || !field.Passable(side)
+                                    || (side != previousSide && !field.CanSee(previousSide, side))))
+                            {
+                                break;
+                            }
+
+                            previousSide = side;
+                            cells.Add(side);
                         }
                     }
                 }

@@ -1,7 +1,9 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -648,6 +650,7 @@ public sealed class InPlaceCombatTests
             int d = fieldObj["depth"]!.GetValue<int>();
             JsonArray groundHeights = fieldObj["groundHeights"]!.AsArray();
             Assert.Equal(w * d, groundHeights.Count);
+            Assert.NotNull(fieldObj["blockedEdges"]);
 
             JsonObject camera = fight["camera"]!.AsObject();
             Assert.True(camera["inPlace"]!.GetValue<bool>());
@@ -665,5 +668,777 @@ public sealed class InPlaceCombatTests
                 Assert.Equal(oy + pos["y"]!.GetValue<int>() + 0.5, wp["z"]!.GetValue<double>(), precision: 2);
             }
         });
+    }
+
+    /// <summary>R13375-1: Headless CLI <c>combat inspect --json</c> exposes field terrain, blocked edges, and move/freeMoves.</summary>
+    [Fact]
+    public void InPlaceCombat_HeadlessCliInspect_ExposesFieldBlockedEdgesAndFreeMoves()
+    {
+        using TempModules scratch = new();
+        string voxelDir = scratch.Module(
+            "in-place-cli-voxels",
+            "campaign",
+            requires: TempModules.Require("scifi-2d6", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(voxelDir, "tex.png"), TestFiles.SolidPng(16, 16, 120, 120, 130));
+        scratch.Write("in-place-cli-voxels/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "surface_set", "id": "hull", "surfaces": { "metal": { "texture": "tex" } } },
+              { "type": "character", "id": "marine", "extends": "scifi-2d6:guard", "name": "Marine" },
+              { "type": "character", "id": "drone_tpl", "extends": "scifi-2d6:guard", "name": "Sentry Drone" },
+              {
+                "type": "combat",
+                "id": "deck_skirmish",
+                "extends": "scifi-2d6:standard",
+                "name": "Deck Skirmish",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 7, "height": 7, "metric": "chebyshev" }
+              },
+              {
+                "type": "event",
+                "id": "fight_drone",
+                "kind": "combat",
+                "combat": "deck_skirmish",
+                "against": ["in-place-cli-voxels.deck_a.sentry"]
+              },
+              {
+                "type": "area",
+                "id": "deck_a",
+                "name": "Starship Deck A",
+                "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "hull",
+                  "cell_size": 3.0,
+                  "resolution": 8,
+                  "walls": "metal",
+                  "floors": "metal",
+                  "ceilings": "metal",
+                  "profiles": { "#": { "shape": "solid" } },
+                  "cells": [
+                    ".......",
+                    ".......",
+                    "....#..",
+                    ".......",
+                    ".......",
+                    ".......",
+                    "......."
+                  ]
+                },
+                "map": [
+                  "+--+--+--+--+--+--+--+",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +--+  +  +",
+                  "|        |  |  |     |",
+                  "+  +  +  +  +--+  +  +",
+                  "|        D           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+--+--+--+--+--+--+--+"
+                ],
+                "doors": [
+                  { "id": "bulkhead", "at": [2, 3], "facing": "east", "locked": false }
+                ],
+                "triggers": [
+                  { "at": [2, 3], "event": "fight_drone", "once": false }
+                ],
+                "characters": [
+                  { "id": "sentry", "extends": "drone_tpl", "name": "Sentry Drone", "position": { "at": [4, 3] } }
+                ],
+                "entries": { "start": { "at": [1, 3], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "deck_campaign",
+                "name": "Deck CLI Campaign",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["marine"],
+                "start": { "area": "deck_a", "entry": "start" }
+              }
+            ]
+            """);
+
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        string scriptPath = Path.Combine(scratch.Root, "inspect-door.script");
+        File.WriteAllText(scriptPath, """
+            forward
+            combat inspect
+            combat disengage
+            open
+            back
+            forward
+            combat inspect
+            """);
+
+        (int code, string output) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", voxelDir,
+            "--modules", repoModules,
+            "--modules", Rules.FixturesRoot,
+            "--seed", "7",
+            "--combat-control", "manual",
+            "--script", scriptPath,
+            "--json");
+        Assert.Equal(TalesCli.Ok, code);
+
+        using JsonDocument doc = JsonDocument.Parse(output);
+        List<JsonElement> inspects = doc.RootElement.GetProperty("transcript").EnumerateArray()
+            .Where(step => step.GetProperty("command").GetString() == "combat inspect")
+            .Select(step => step.GetProperty("combat"))
+            .ToList();
+        Assert.Equal(2, inspects.Count);
+
+        static bool HasEdge(JsonElement fieldEl, int fx, int fy, int tx, int ty) =>
+            fieldEl.GetProperty("blockedEdges").EnumerateArray().Any(e =>
+                e.GetProperty("from").GetProperty("x").GetInt32() == fx
+                && e.GetProperty("from").GetProperty("y").GetInt32() == fy
+                && e.GetProperty("to").GetProperty("x").GetInt32() == tx
+                && e.GetProperty("to").GetProperty("y").GetInt32() == ty
+                && e.GetProperty("blocksMovement").GetBoolean()
+                && e.GetProperty("blocksSight").GetBoolean());
+
+        JsonElement closedField = inspects[0].GetProperty("field");
+        Assert.Equal(7, closedField.GetProperty("width").GetInt32());
+        Assert.Equal(7, closedField.GetProperty("height").GetInt32());
+        Assert.Contains(closedField.GetProperty("terrain").EnumerateArray(), t =>
+            t.GetProperty("x").GetInt32() == 4
+            && t.GetProperty("y").GetInt32() == 2
+            && !t.GetProperty("passable").GetBoolean()
+            && t.GetProperty("blocksSight").GetBoolean());
+        Assert.True(HasEdge(closedField, 2, 3, 3, 3)); // Closed door blocks movement & sight
+        Assert.True(HasEdge(closedField, 2, 2, 3, 2)); // Adjacent wall blocks movement & sight
+
+        JsonElement openedField = inspects[1].GetProperty("field");
+        Assert.False(HasEdge(openedField, 2, 3, 3, 3)); // Opened door clears the edge
+        Assert.True(HasEdge(openedField, 2, 2, 3, 2));  // Adjacent wall still blocks
+
+        // Also check classic ruleset in-place CLI JSON exposes isMove + freeMoves on pendingDecision actions.
+        string terrainDir = WriteTerrainInPlaceCampaign(scratch, "in-place-cli-terrain");
+        (ModuleSet terrainSet, RuleSet terrainRules, CampaignRunner terrainRunner) = LoadCampaign(scratch, terrainDir);
+        Definition ambush = terrainRules.Find(DefinitionTypes.Event, "in-place-cli-terrain:ambush_house", out _)!;
+        terrainRunner.RunEvent(ambush, DeterministicRandom.Shared);
+        string saveFile = Path.Combine(scratch.Root, "terrain-pending.json");
+        File.WriteAllText(saveFile, SaveFile.ToJson(terrainRunner.State, terrainSet));
+        string inspectOnly = Path.Combine(scratch.Root, "inspect-only.script");
+        File.WriteAllText(inspectOnly, "combat inspect\n");
+
+        (int tCode, string tOutput) = CampaignTests.Run(
+            scratch,
+            "play",
+            "--campaign", terrainDir,
+            "--modules", repoModules,
+            "--modules", Rules.FixturesRoot,
+            "--load", saveFile,
+            "--script", inspectOnly,
+            "--json");
+        Assert.Equal(TalesCli.Ok, tCode);
+        using JsonDocument tDoc = JsonDocument.Parse(tOutput);
+        JsonElement tCombat = tDoc.RootElement.GetProperty("transcript").EnumerateArray()
+            .Single(step => step.GetProperty("command").GetString() == "combat inspect")
+            .GetProperty("combat");
+        Assert.True(tCombat.GetProperty("field").GetProperty("terrain").GetArrayLength() > 0);
+        JsonElement actions = tCombat.GetProperty("pendingDecision").GetProperty("actions");
+        Assert.Contains(actions.EnumerateArray(), a => a.GetProperty("isMove").GetBoolean());
+        Assert.Contains(actions.EnumerateArray(), a =>
+            a.TryGetProperty("freeMoves", out JsonElement fm)
+            && fm.ValueKind == JsonValueKind.Array
+            && fm.GetArrayLength() > 0);
+    }
+
+    /// <summary>R13375-2: Ordinary spawned encounter enemies leave loot-bearing corpses at their final world cells in-place.</summary>
+    [Fact]
+    public void InPlaceCombat_SpawnedEncounterEnemies_LeaveLootBearingCorpsesAtFinalWorldCells()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-encounter-loot",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 110, 140, 100));
+        File.WriteAllBytes(Path.Combine(dir, "height.png"), TestFiles.SolidPng(16, 16, 128, 128, 128));
+        scratch.Write("in-place-encounter-loot/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
+              { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" } } },
+              {
+                "type": "item",
+                "id": "raider_token",
+                "name": "Raider Token",
+                "kind": "trinket",
+                "cost": 5,
+                "currency": "classic:gold",
+                "weight": 0.1
+              },
+              {
+                "type": "item",
+                "id": "encounter_gem",
+                "name": "Encounter Gem",
+                "kind": "trinket",
+                "cost": 25,
+                "currency": "classic:gold",
+                "weight": 0.1
+              },
+              {
+                "type": "loot-table",
+                "id": "raider_spoils",
+                "name": "Raider Spoils",
+                "entries": [
+                  { "item": "encounter_gem", "weight": 1, "count": 1 }
+                ]
+              },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Avatar",
+                "race": "classic:human",
+                "stats": { "str": 18, "dex": 16, "con": 16, "int": 12, "wis": 12, "cha": 12 },
+                "vitals": { "tracks": { "hit_points": { "current": 60, "max": 60 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 60 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "raider_tpl",
+                "name": "Meadow Raider",
+                "race": "classic:human",
+                "stats": { "str": 8, "dex": 8, "con": 8, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 2, "max": 2 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 2 }] },
+                "belongings": { "pack": ["raider_token"] }
+              },
+              {
+                "type": "encounter",
+                "id": "meadow_ambush",
+                "name": "Meadow Ambush",
+                "members": [{ "character": "raider_tpl", "count": 1 }],
+                "loot_table": "raider_spoils"
+              },
+              {
+                "type": "combat",
+                "id": "in_place_tactical",
+                "extends": "classic:standard",
+                "name": "In-Place Skirmish",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 9, "height": 9, "metric": "chebyshev" }
+              },
+              {
+                "type": "event",
+                "id": "spawn_raider",
+                "kind": "combat",
+                "combat": "in_place_tactical",
+                "encounter": "meadow_ambush"
+              },
+              {
+                "type": "area",
+                "id": "meadow",
+                "name": "Meadow",
+                "renderer": "terrain",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [16, 16, 12] } },
+                "terrain": {
+                  "size": [16, 16],
+                  "cell_size": 1.0,
+                  "surfaces": "mats",
+                  "heights": { "image": "height_img", "low": 0.0, "high": 0.0 },
+                  "grounds": [{ "id": "grass", "surface": "grass", "key": "#3ca03c" }]
+                },
+                "entries": { "start": { "at": [8, 8], "facing": "north", "pos": [8.5, 8.5, 0.0] } }
+              },
+              {
+                "type": "campaign",
+                "id": "enc_loot_demo",
+                "name": "Encounter Loot Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "start": { "area": "meadow", "entry": "start" }
+              }
+            ]
+            """);
+
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        runner.DefaultCombatControl = CombatControlMode.Automatic;
+        Definition evt = rules.Find(DefinitionTypes.Event, "in-place-encounter-loot:spawn_raider", out _)!;
+        runner.RunEvent(evt, DeterministicRandom.Shared);
+        Assert.Null(runner.State.PendingCombat);
+
+        Character? corpse = runner.State.Characters.AllCharacters.All
+            .FirstOrDefault(c => c.Name.StartsWith("Meadow Raider", StringComparison.Ordinal));
+        Assert.NotNull(corpse);
+        Assert.True(DefeatedRule.Holds(rules, corpse!));
+        Whereabouts? pos = Whereabouts.Of(new CampaignContext(runner, null, []), corpse!);
+        Assert.NotNull(pos);
+        Assert.Equal(runner.State.Area.QualifiedId, pos!.Value.Area);
+        Assert.InRange(pos.Value.CellX, 4, 12);
+        Assert.InRange(pos.Value.CellY, 4, 12);
+        Assert.Contains(corpse!.Pack.Copies, i => i.Item.Id == "raider_token");
+        Assert.Contains(corpse!.Pack.Copies, i => i.Item.Id == "encounter_gem");
+    }
+
+    /// <summary>R13375-3: Automatic combat movement detours around closed doors and steps through opened doors.</summary>
+    [Fact]
+    public void InPlaceCombat_AutoMovement_DetoursAroundClosedDoorAndStepsThroughOpenedDoor()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-automove",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 120, 120, 130));
+        scratch.Write("in-place-automove/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "surface_set", "id": "hull", "surfaces": { "metal": { "texture": "tex" } } },
+              {
+                "type": "character",
+                "id": "brawler",
+                "name": "Brawler",
+                "race": "classic:human",
+                "stats": { "str": 16, "dex": 18, "con": 14, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "foe_tpl",
+                "name": "Foe",
+                "race": "classic:human",
+                "stats": { "str": 10, "dex": 4, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "combat",
+                "id": "deck_skirmish",
+                "extends": "classic:standard",
+                "name": "Deck Skirmish",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 7, "height": 7, "metric": "manhattan" }
+              },
+              {
+                "type": "event",
+                "id": "fight_foe",
+                "kind": "combat",
+                "combat": "deck_skirmish",
+                "against": ["in-place-automove.deck_a.foe"]
+              },
+              {
+                "type": "area",
+                "id": "deck_a",
+                "name": "Deck A",
+                "renderer": "voxels",
+                "voxels": {
+                  "surfaces": "hull",
+                  "cell_size": 3.0,
+                  "resolution": 8,
+                  "walls": "metal",
+                  "floors": "metal",
+                  "ceilings": "metal"
+                },
+                "map": [
+                  "+--+--+--+--+--+--+--+",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        D           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|        |           |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+  +  +  +  +  +  +  +",
+                  "|                    |",
+                  "+--+--+--+--+--+--+--+"
+                ],
+                "characters": [
+                  { "id": "foe", "extends": "foe_tpl", "name": "Foe", "position": { "at": [4, 3] } }
+                ],
+                "entries": { "start": { "at": [2, 3], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "deck_campaign",
+                "name": "AutoMove Campaign",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["brawler"],
+                "start": { "area": "deck_a", "entry": "start" }
+              }
+            ]
+            """);
+
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        Definition evt = rules.Find(DefinitionTypes.Event, "in-place-automove:fight_foe", out _)!;
+        var rng = DeterministicRandom.Shared;
+
+        // 1. Closed door at (2,3)->(3,3): automatic actor stepping from (2,3) toward (4,3) MUST NOT cross (2,3)->(3,3).
+        runner.RunEvent(evt, rng);
+        CombatObservation obsClosed = runner.Fights.ObserveCombat(rng)!;
+        CombatantObservation brawlerClosed = obsClosed.Combatants.Single(c => c.Name == "Brawler");
+        Assert.Equal(new Cell(2, 3), brawlerClosed.Position);
+
+        CampaignCombatCommandResult stepClosed = runner.Fights.StepCombatAutomatically(brawlerClosed.Id, rng);
+        Assert.True(stepClosed.Accepted, stepClosed.Reason);
+        foreach (CombatFact fact in stepClosed.Observation.Facts)
+        {
+            if (fact is MoveFact mv && mv.Who == "Brawler")
+            {
+                bool crossedClosedDoor = (mv.From == new Cell(2, 3) && mv.To == new Cell(3, 3))
+                    || (mv.From == new Cell(3, 3) && mv.To == new Cell(2, 3));
+                Assert.False(crossedClosedDoor, $"Automatic movement crossed closed door: {mv.From} -> {mv.To}");
+            }
+        }
+
+        // 2. Disengage, open door at (2,3) east, reset brawler to (2,3), and confirm automatic movement steps directly through (2,3)->(3,3).
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng).Accepted);
+        runner.State.X = 2;
+        runner.State.Y = 3;
+        runner.State.OpenedDoors.Add(runner.State.EdgeKey(runner.State.Area, new AreaEdge(2, 3, Facing.East)));
+        Character foeChar = runner.State.Characters.AllCharacters.Find("in-place-automove.deck_a.foe")!;
+        runner.State.Characters.AllCharacters.Place(foeChar, new CharacterPosition(runner.State.Area, 4, 3, Facing.West));
+
+        runner.RunEvent(evt, rng);
+        CombatObservation obsOpen = runner.Fights.ObserveCombat(rng)!;
+        CombatantObservation brawlerOpen = obsOpen.Combatants.Single(c => c.Name == "Brawler");
+        Assert.Equal(new Cell(2, 3), brawlerOpen.Position);
+
+        CampaignCombatCommandResult stepOpen = runner.Fights.StepCombatAutomatically(brawlerOpen.Id, rng);
+        Assert.True(stepOpen.Accepted, stepOpen.Reason);
+        Assert.Contains(stepOpen.Observation.Facts.OfType<MoveFact>(), mv =>
+            mv.Who == "Brawler" && mv.From == new Cell(2, 3) && mv.To == new Cell(3, 3));
+    }
+
+    /// <summary>R13375-4: In-place combat frames distant live <c>against</c> opponents without clamping or teleporting them on disengage.</summary>
+    [Fact]
+    public void InPlaceCombat_LiveOpponentWindow_CoversDistantAgainstNpcWithoutClampingOnDisengage()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-window",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 110, 140, 100));
+        File.WriteAllBytes(Path.Combine(dir, "height.png"), TestFiles.SolidPng(32, 32, 128, 128, 128));
+        scratch.Write("in-place-window/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
+              { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" } } },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Avatar",
+                "race": "classic:human",
+                "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
+                "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "foe_tpl",
+                "name": "Scout",
+                "race": "classic:human",
+                "stats": { "str": 10, "dex": 6, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }] }
+              },
+              {
+                "type": "combat",
+                "id": "in_place_tactical",
+                "extends": "classic:standard",
+                "name": "Wide Skirmish",
+                "initiative": "self.dex",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 11, "height": 11, "metric": "chebyshev" }
+              },
+              {
+                "type": "event",
+                "id": "engage_scouts",
+                "kind": "combat",
+                "combat": "in_place_tactical",
+                "against": ["in-place-window.plains.near_foe", "in-place-window.plains.far_foe"]
+              },
+              {
+                "type": "area",
+                "id": "plains",
+                "name": "Wide Plains",
+                "renderer": "terrain",
+                "continuous": { "bounds": { "min": [0, 0, -2], "max": [32, 32, 12] } },
+                "terrain": {
+                  "size": [32, 32],
+                  "cell_size": 1.0,
+                  "surfaces": "mats",
+                  "heights": { "image": "height_img", "low": 0.0, "high": 0.0 },
+                  "grounds": [{ "id": "grass", "surface": "grass", "key": "#3ca03c" }]
+                },
+                "characters": [
+                  { "id": "near_foe", "extends": "foe_tpl", "name": "Near Scout", "position": { "at": [27, 20] } },
+                  { "id": "far_foe", "extends": "foe_tpl", "name": "Far Scout", "position": { "at": [2, 20] } }
+                ],
+                "entries": { "start": { "at": [20, 20], "facing": "east", "pos": [20.5, 20.5, 0.0] } }
+              },
+              {
+                "type": "campaign",
+                "id": "window_demo",
+                "name": "Window Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "start": { "area": "plains", "entry": "start" }
+              }
+            ]
+            """);
+
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        Definition evt = rules.Find(DefinitionTypes.Event, "in-place-window:engage_scouts", out _)!;
+        var rng = DeterministicRandom.Shared;
+
+        runner.RunEvent(evt, rng);
+        PendingCombatState pending = runner.State.PendingCombat!;
+        CombatAreaOrigin origin = pending.AreaOrigin!.Value;
+
+        // Near Scout at world (27, 20) fits in the shifted 11x11 window alongside Avatar at (20, 20) with ZERO clamping!
+        PendingFightMember avatarStart = pending.Members.Single(m => m.Name == "Avatar");
+        PendingFightMember nearStart = pending.Members.Single(m => m.Name == "Near Scout");
+        Assert.Equal(20, origin.WorldOriginX + avatarStart.Position!.Value.X);
+        Assert.Equal(20, origin.WorldOriginY + avatarStart.Position!.Value.Y);
+        Assert.Equal(27, origin.WorldOriginX + nearStart.Position!.Value.X);
+        Assert.Equal(20, origin.WorldOriginY + nearStart.Position!.Value.Y);
+
+        // Immediately disengage: neither Near Scout (27, 20) nor Far Scout (2, 20, outside window) may be teleported!
+        CampaignCombatCommandResult dis = runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng);
+        Assert.True(dis.Accepted, dis.Reason);
+
+        CampaignContext ctx = new(runner, null, []);
+        Character nearChar = runner.State.Characters.AllCharacters.Find("in-place-window.plains.near_foe")!;
+        Character farChar = runner.State.Characters.AllCharacters.Find("in-place-window.plains.far_foe")!;
+        Whereabouts nearAfter = Whereabouts.Of(ctx, nearChar)!.Value;
+        Whereabouts farAfter = Whereabouts.Of(ctx, farChar)!.Value;
+        Assert.Equal(27, nearAfter.CellX);
+        Assert.Equal(20, nearAfter.CellY);
+        Assert.Equal(2, farAfter.CellX);
+        Assert.Equal(20, farAfter.CellY);
+    }
+
+    /// <summary>R13375-5: Walkable raised <c>.cubeobject</c> floor slabs share one consistent height across projection, figures, and post-combat restore.</summary>
+    [Fact]
+    public void InPlaceCombat_RaisedCubeSlab_UsesConsistentFloorHeightAcrossProjectionFiguresAndExit()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module(
+            "in-place-slab",
+            "campaign",
+            requires: TempModules.Require("classic", "^0.1.0") + "," + TempModules.Require("test-art", "^0.1.0"));
+        File.WriteAllBytes(Path.Combine(dir, "tex.png"), TestFiles.SolidPng(16, 16, 120, 120, 120));
+        File.WriteAllBytes(Path.Combine(dir, "height.png"), TestFiles.SolidPng(16, 16, 128, 128, 128));
+        // Walkable stone dais: 5x5 cells centered at (10.5, 10.5), cellSize 0.25, sy=1 => slab top is z = 0.25 (< step_height 0.4).
+        File.WriteAllText(
+            Path.Combine(dir, "dais.cubeobject"),
+            PackCubeObject("dais", cellSize: 0.25, surfaces: ["stone"], sx: 20, sy: 1, sz: 20, cx: -10, cy: 0, cz: -10, lookAt: (_, _, _) => 1));
+
+        scratch.Write("in-place-slab/world.json", """
+            [
+              { "type": "asset", "id": "tex", "media": "image", "file": "tex.png" },
+              { "type": "asset", "id": "height_img", "media": "image", "file": "height.png" },
+              { "type": "asset", "id": "dais_mesh", "media": "cube_object", "file": "dais.cubeobject" },
+              { "type": "surface_set", "id": "mats", "surfaces": { "grass": { "texture": "tex" }, "stone": { "texture": "tex" } } },
+              {
+                "type": "character",
+                "id": "hero",
+                "name": "Avatar",
+                "race": "classic:human",
+                "stats": { "str": 16, "dex": 18, "con": 14, "int": 12, "wis": 12, "cha": 12 },
+                "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
+                "belongings": { "equipment": ["classic:long_sword"] }
+              },
+              {
+                "type": "character",
+                "id": "guard_tpl",
+                "name": "Dais Guard",
+                "race": "classic:human",
+                "stats": { "str": 10, "dex": 6, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 15, "max": 15 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 15 }] }
+              },
+              {
+                "type": "combat",
+                "id": "in_place_tactical",
+                "extends": "classic:standard",
+                "name": "Dais Skirmish",
+                "presentation": "in_place",
+                "layout": "in_place",
+                "field": { "width": 9, "height": 9, "metric": "chebyshev" }
+              },
+              {
+                "type": "event",
+                "id": "fight_guard",
+                "kind": "combat",
+                "combat": "in_place_tactical",
+                "against": ["in-place-slab.plaza.guard"]
+              },
+              {
+                "type": "area",
+                "id": "plaza",
+                "name": "Stone Plaza",
+                "renderer": "terrain",
+                "camera": { "preset": "isometric", "pitch": 55, "yaw": 45, "ortho_size": 10 },
+                "continuous": {
+                  "bounds": { "min": [0, 0, -2], "max": [16, 16, 12] },
+                  "step_height": 0.4,
+                  "body_height": 1.6,
+                  "eye_height": 1.4
+                },
+                "terrain": {
+                  "size": [16, 16],
+                  "cell_size": 1.0,
+                  "surfaces": "mats",
+                  "heights": { "image": "height_img", "low": 0.0, "high": 0.0 },
+                  "grounds": [{ "id": "grass", "surface": "grass", "key": "#3ca03c" }]
+                },
+                "cube_objects": [
+                  {
+                    "id": "dais",
+                    "pos": [10.5, 10.5, 0.0],
+                    "surfaces": "mats",
+                    "parts": [{ "id": "slab", "cube_object": "dais_mesh", "solid": true }]
+                  }
+                ],
+                "characters": [
+                  { "id": "guard", "extends": "guard_tpl", "name": "Dais Guard", "position": { "at": [10, 9] } }
+                ],
+                "entries": { "start": { "at": [10, 11], "facing": "north", "pos": [10.5, 11.5, 0.25] } }
+              },
+              {
+                "type": "campaign",
+                "id": "slab_demo",
+                "name": "Slab Demo",
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"],
+                "start": { "area": "plaza", "entry": "start" }
+              }
+            ]
+            """);
+
+        // 1. Core projection + headless continuous ground + post-combat pose restore all agree on slab top 0.25!
+        (_, RuleSet rules, CampaignRunner runner) = LoadCampaign(scratch, dir);
+        Assert.Equal(0.25, runner.Grid.GroundAt(runner.State.Area, 10.5, 11.5), precision: 2);
+        Definition evt = rules.Find(DefinitionTypes.Event, "in-place-slab:fight_guard", out _)!;
+        var rng = DeterministicRandom.Shared;
+        runner.RunEvent(evt, rng);
+
+        PendingCombatState pending = runner.State.PendingCombat!;
+        ProjectedBattlefield projected = runner.Fights.ProjectedBattlefieldFor(pending)!;
+        int lx = 10 - projected.WorldOriginX;
+        int ly = 11 - projected.WorldOriginY;
+        Assert.Equal(0.25f, projected.GroundHeights![lx, ly], precision: 2);
+        Assert.Equal(0.25f, AreaCombatProjector.SampleWalkableFloor(projected, 10.5f, 11.5f, (_, _) => 0f), precision: 2);
+
+        // Disengage on the dais: restored ContinuousPoseState.Z and guard world Z both stay at 0.25 (not bare terrain 0.0)!
+        Assert.True(runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), rng).Accepted);
+        ContinuousPoseState pose = ContinuousWorldDomain.StateOf(runner.State.Domains);
+        Assert.Equal(0.25, pose.Z, precision: 2);
+
+        // 2. Game SessionProjection emits worldPos.y = 0.25 and matching field.groundHeights = 0.25 on the dais!
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+        List<string> containers = new[]
+        {
+            Path.Combine(repoModules, "classic"),
+            Path.Combine(Rules.FixturesRoot, "test-art"),
+            dir,
+        }.Select(path => EngineContentTests.Pack(path, scratch)).ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("in-place-slab", "42").Succeeded);
+            Assert.True(debug.Event("fight_guard").Succeeded);
+
+            JsonObject projection = SessionProjection.Build(session);
+            JsonObject fight = projection["fight"]!.AsObject();
+            JsonObject fieldObj = fight["field"]!.AsObject();
+            int w = fieldObj["width"]!.GetValue<int>();
+            JsonArray heights = fieldObj["groundHeights"]!.AsArray();
+            JsonObject avatarMember = fight["members"]!.AsArray()
+                .Select(n => n!.AsObject())
+                .Single(m => m["name"]!.GetValue<string>() == "Avatar");
+            int px = avatarMember["position"]!["x"]!.GetValue<int>();
+            int py = avatarMember["position"]!["y"]!.GetValue<int>();
+            double cellHeight = heights[(py * w) + px]!.GetValue<double>();
+            double memberY = avatarMember["worldPos"]!["y"]!.GetValue<double>();
+            Assert.Equal(0.25, cellHeight, precision: 2);
+            Assert.Equal(0.25 + 0.04, memberY, precision: 2);
+        });
+    }
+
+    /// <summary>R13375-6: Wall-blocked line AoEs stop at closed door edges and thin side walls, and extend once the door opens.</summary>
+    [Fact]
+    public void InPlaceCombat_WallBlockedLineSpell_StopsAtClosedDoorAndExtendsWhenOpened()
+    {
+        Dictionary<(Cell From, Cell To), BlockedEdge> closedEdges = new()
+        {
+            [(new Cell(2, 2), new Cell(3, 2))] = new BlockedEdge(true, true),
+            [(new Cell(3, 2), new Cell(2, 2))] = new BlockedEdge(true, true),
+            [(new Cell(2, 3), new Cell(3, 3))] = new BlockedEdge(true, true), // Closed door
+            [(new Cell(3, 3), new Cell(2, 3))] = new BlockedEdge(true, true),
+            [(new Cell(2, 4), new Cell(3, 4))] = new BlockedEdge(true, true),
+            [(new Cell(3, 4), new Cell(2, 4))] = new BlockedEdge(true, true),
+            [(new Cell(2, 3), new Cell(2, 2))] = new BlockedEdge(true, true), // Side wall blocking northern lateral cell
+            [(new Cell(2, 2), new Cell(2, 3))] = new BlockedEdge(true, true),
+        };
+        RuleSet classicRules = Rules.Classic();
+        Definition combatDef = classicRules.OfType(DefinitionTypes.Combat).First();
+        CombatField closedField = CombatField.Of(classicRules, combatDef, encounter: null, baseTerrain: new Dictionary<Cell, Terrain>(), tilemapOverride: null, blockedEdges: closedEdges)!;
+
+        IReadOnlyList<Cell> closedHit = CombatGeometry.AreaCells(
+            closedField,
+            shape: "line",
+            size: 5,
+            width: 3,
+            caster: new Cell(1, 3),
+            aim: new Cell(2, 3),
+            blockedByWalls: true);
+
+        Assert.Contains(new Cell(2, 3), closedHit);
+        Assert.Contains(new Cell(2, 4), closedHit);
+        Assert.DoesNotContain(new Cell(2, 2), closedHit); // Blocked laterally by wall edge (2,3)->(2,2)
+        Assert.DoesNotContain(new Cell(3, 3), closedHit); // Blocked forward by closed door (2,3)->(3,3)
+        Assert.DoesNotContain(new Cell(4, 3), closedHit);
+
+        Dictionary<(Cell From, Cell To), BlockedEdge> openedEdges = new(closedEdges);
+        openedEdges.Remove((new Cell(2, 3), new Cell(3, 3)));
+        openedEdges.Remove((new Cell(3, 3), new Cell(2, 3)));
+        CombatField openedField = CombatField.Of(classicRules, combatDef, encounter: null, baseTerrain: new Dictionary<Cell, Terrain>(), tilemapOverride: null, blockedEdges: openedEdges)!;
+
+        IReadOnlyList<Cell> openedHit = CombatGeometry.AreaCells(
+            openedField,
+            shape: "line",
+            size: 5,
+            width: 3,
+            caster: new Cell(1, 3),
+            aim: new Cell(2, 3),
+            blockedByWalls: true);
+
+        Assert.Contains(new Cell(2, 3), openedHit);
+        Assert.Contains(new Cell(3, 3), openedHit);
+        Assert.Contains(new Cell(4, 3), openedHit);
+        Assert.Contains(new Cell(5, 3), openedHit);
+        Assert.DoesNotContain(new Cell(2, 2), openedHit); // Side wall still blocks (2,2)
     }
 }

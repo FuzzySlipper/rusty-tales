@@ -185,6 +185,30 @@ public static class AreaCombatProjector
         return ProjectVoxelsOrMapInPlace(runner, area, liveMap, originX, originY, width, height, fixedWorldOriginX, fixedWorldOriginY);
     }
 
+    /// <summary>
+    /// Samples the consistent walkable floor elevation (in Tales cells) at world (<paramref name="wx"/>, <paramref name="wz"/>)
+    /// using <paramref name="projected"/>'s <see cref="ProjectedBattlefield.GroundHeights"/> (which includes raised walkable
+    /// <c>.cubeobject</c> slabs) when in bounds, falling back to <paramref name="fallback"/> otherwise (#13375 R13375-5).
+    /// </summary>
+    public static float SampleWalkableFloor(
+        ProjectedBattlefield? projected,
+        float wx,
+        float wz,
+        Func<float, float, float> fallback)
+    {
+        if (projected is { InPlace: true, GroundHeights: float[,] heights })
+        {
+            int lx = (int)MathF.Floor(wx) - projected.WorldOriginX;
+            int ly = (int)MathF.Floor(wz) - projected.WorldOriginY;
+            if (lx >= 0 && ly >= 0 && lx < heights.GetLength(0) && ly < heights.GetLength(1))
+            {
+                return heights[lx, ly];
+            }
+        }
+
+        return fallback(wx, wz);
+    }
+
     private static int ComputeWindowStart(int origin, int windowSize, int areaExtent)
     {
         if (areaExtent >= windowSize)

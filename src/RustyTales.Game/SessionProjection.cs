@@ -1381,23 +1381,10 @@ internal static partial class SessionProjection
         Func<float, float, float>? inPlaceGroundAt = null;
         if (inPlace)
         {
-            if (inPlaceFrame is not null)
-            {
-                inPlaceGroundAt = inPlaceFrame.GroundAt;
-            }
-            else if (projected!.GroundHeights is float[,] heights)
-            {
-                int ox = projected.WorldOriginX;
-                int oy = projected.WorldOriginY;
-                int gw = heights.GetLength(0);
-                int gh = heights.GetLength(1);
-                inPlaceGroundAt = (wx, wz) =>
-                {
-                    int lx = Math.Clamp((int)MathF.Floor(wx) - ox, 0, gw - 1);
-                    int ly = Math.Clamp((int)MathF.Floor(wz) - oy, 0, gh - 1);
-                    return heights[lx, ly];
-                };
-            }
+            Func<float, float, float> fallbackGround = inPlaceFrame is not null
+                ? inPlaceFrame.GroundAt
+                : (wx, wz) => (float)runner.Grid.GroundAt(runner.State.Area, wx, wz);
+            inPlaceGroundAt = (wx, wz) => RustyTales.Core.Grids.AreaCombatProjector.SampleWalkableFloor(projected, wx, wz, fallbackGround);
         }
 
         Dictionary<string, System.Numerics.Vector3> worldSpots = inPlace
@@ -1432,6 +1419,18 @@ internal static partial class SessionProjection
                     ["passable"] = entry.Value.Passable,
                     ["blocksSight"] = entry.Value.BlocksSight,
                     ["cost"] = entry.Value.Cost,
+                }).ToArray()),
+            ["blockedEdges"] = new JsonArray((field?.BlockedEdges ?? new Dictionary<(Cell From, Cell To), RustyTales.Core.Grids.BlockedEdge>())
+                .OrderBy(entry => entry.Key.From.Y)
+                .ThenBy(entry => entry.Key.From.X)
+                .ThenBy(entry => entry.Key.To.Y)
+                .ThenBy(entry => entry.Key.To.X)
+                .Select(entry => (JsonNode)new JsonObject
+                {
+                    ["from"] = new JsonObject { ["x"] = entry.Key.From.X, ["y"] = entry.Key.From.Y },
+                    ["to"] = new JsonObject { ["x"] = entry.Key.To.X, ["y"] = entry.Key.To.Y },
+                    ["blocksMovement"] = entry.Value.BlocksMovement,
+                    ["blocksSight"] = entry.Value.BlocksSight,
                 }).ToArray()),
             ["triggers"] = CombatFieldTriggers(pending),
             ["effects"] = new JsonArray(observation.ActiveFields.Select(effect => (JsonNode)new JsonObject
