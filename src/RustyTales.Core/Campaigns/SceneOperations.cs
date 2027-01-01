@@ -2155,7 +2155,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                         && runner.Fights.AlterStat(affectedCharacter, stat, null, delta, out decimal changed, out decimal after))
                     {
                         RefreshSheets();
-                        facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, changed, after)
+                        bool silentStat = operation.TryGetProperty("silent", out JsonElement silentStatEl) && silentStatEl.ValueKind == JsonValueKind.True;
+                        facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, changed, after, Silent: silentStat)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
                         });
@@ -2184,7 +2185,8 @@ public sealed class SceneOperations(CampaignRunner runner)
                         RefreshSheets();
                         if (delta != 0)
                         {
-                            facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
+                            bool silentStat = operation.TryGetProperty("silent", out JsonElement silentStatEl) && silentStatEl.ValueKind == JsonValueKind.True;
+                            facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after, Silent: silentStat)
                             {
                                 Rolls = dice.Rolls.Skip(before).ToList(),
                             });

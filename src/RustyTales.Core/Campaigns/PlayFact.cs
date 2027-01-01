@@ -159,9 +159,11 @@ public sealed record SceneHealFact(int Member, string Who, Definition Track, dec
 }
 
 /// <summary>A condition applied or removed by an authored noncombat effect.</summary>
-public sealed record SceneConditionFact(int Member, string Who, string Condition, bool Applied) : PlayFact
+public sealed record SceneConditionFact(int Member, string Who, string Condition, bool Applied, bool Silent = false) : PlayFact
 {
     public override string Kind => Applied ? "condition_applied" : "condition_ended";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Applied
         ? $"{Who} is {Condition}."
@@ -169,9 +171,11 @@ public sealed record SceneConditionFact(int Member, string Who, string Condition
 }
 
 /// <summary>A set_palette operation repainted a party member's figure: the colours its look now paints, by zone.</summary>
-public sealed record ScenePaletteSetFact(int Member, string Who, IReadOnlyDictionary<string, string> Palette) : PlayFact
+public sealed record ScenePaletteSetFact(int Member, string Who, IReadOnlyDictionary<string, string> Palette, bool Silent = false) : PlayFact
 {
     public override string Kind => "palette_set";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Palette.Count == 0
         ? $"{Who} wears the figure's own colours."
@@ -179,18 +183,22 @@ public sealed record ScenePaletteSetFact(int Member, string Who, IReadOnlyDictio
 }
 
 /// <summary>A permanent stat, attribute, track maximum or age mutation applied outside combat.</summary>
-public sealed record SceneStatAlteredFact(int Member, string Who, string Stat, decimal Delta, decimal After) : PlayFact
+public sealed record SceneStatAlteredFact(int Member, string Who, string Stat, decimal Delta, decimal After, bool Silent = false) : PlayFact
 {
     public override string Kind => "stat_altered";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() =>
         $"{Who}'s {Stat} changes by {(Delta >= 0 ? "+" : "")}{N(Delta)} (now {N(After)}).";
 }
 
 /// <summary>An immediate practice-based skill improvement earned during exploration.</summary>
-public sealed record SkillImprovedFact(int Member, string Who, string Skill, decimal Amount, decimal Total) : PlayFact
+public sealed record SkillImprovedFact(int Member, string Who, string Skill, decimal Amount, decimal Total, bool Silent = false) : PlayFact
 {
     public override string Kind => "skill_improved";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() =>
         $"{Who}'s {Skill} improves by +{N(Amount)} (now {N(Total)})!";
@@ -207,9 +215,11 @@ public sealed record SceneDeathFact(int Member, string Who, bool Revived, bool S
 }
 
 /// <summary>A permanent level change (such as level drain) applied outside combat.</summary>
-public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, int NewLevel) : PlayFact
+public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, int NewLevel, bool Silent = false) : PlayFact
 {
     public override string Kind => "level_altered";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => Delta < 0
         ? $"{Who} loses {-Delta} level{(-Delta == 1 ? "" : "s")} (now level {NewLevel})."
@@ -387,9 +397,11 @@ public sealed record ItemUncursedFact(string Who, Definition Item, string? Displ
 }
 
 /// <summary>An item copy's state changed through set_item_state.</summary>
-public sealed record ItemStateFact(string Who, string Item, string State, Value Value) : PlayFact
+public sealed record ItemStateFact(string Who, string Item, string State, Value Value, bool Silent = false) : PlayFact
 {
     public override string Kind => "item_state";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => $"{Who}'s {Item}: {State} is now {Value}.";
 

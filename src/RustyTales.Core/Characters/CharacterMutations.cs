@@ -70,9 +70,10 @@ public static class CharacterMutations
             decimal min = json.GetProperty("min").GetDecimal();
             decimal start = json.TryGetProperty("default", out JsonElement given) ? given.GetDecimal() : min;
             decimal score = holder.Attributes.GetValueOrDefault(stat, start);
-            after = Math.Clamp(set ?? score + by, min, json.GetProperty("max").GetDecimal());
-            holder.Attributes[stat] = after;
-            delta = after - score;
+            decimal next = Math.Clamp(set ?? score + by, min, json.GetProperty("max").GetDecimal());
+            holder.Attributes[stat] = next;
+            delta = next - score;
+            after = new Evaluator(rules, null).Stat(holder.Creature(), stat).Number;
             return true;
         }
 

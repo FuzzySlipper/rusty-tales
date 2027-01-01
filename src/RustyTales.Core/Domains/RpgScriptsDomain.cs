@@ -867,6 +867,12 @@ public sealed class RpgScriptsDomain : ITalesDomain
                     SceneDamageFact dmg => dmg with { Silent = true },
                     SceneHealFact heal => heal with { Silent = true },
                     SceneDeathFact death => death with { Silent = true },
+                    SceneStatAlteredFact statAltered => statAltered with { Silent = true },
+                    SceneConditionFact cond => cond with { Silent = true },
+                    ScenePaletteSetFact palette => palette with { Silent = true },
+                    SceneLevelAlteredFact levelAltered => levelAltered with { Silent = true },
+                    SkillImprovedFact skillImproved => skillImproved with { Silent = true },
+                    ItemStateFact itemState => itemState with { Silent = true },
                     _ => campaign.FactSink[i],
                 };
             }

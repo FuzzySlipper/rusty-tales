@@ -250,6 +250,7 @@ public static class OperationTypes
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount added to the stat; negative values lower it."),
             TargetMember,
             To,
+            SilentOp,
         ],
         """{ "op": "alter_stat", "stat": "vit", "amount": "-1", "to": "self" }""");
 
@@ -990,6 +991,7 @@ public static class OperationTypes
             new("value", new ExpressionKind(ExprType.Number, ActionRoots), true, "Target numeric value expression."),
             TargetMember,
             To,
+            SilentOp,
         ],
         """{ "op": "set_stat", "stat": "attack", "value": "4" }""");
 

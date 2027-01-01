@@ -1782,8 +1782,8 @@ type InlineOp = { op: "damage"; amount: string; damage_type?: string; track?: ne
     | { op: "uncurse"; member?: string; to?: "target" | "self"; }
     | { op: "set_item_state"; state: string; value: string; place?: string; slot?: string; pack_index?: number; item?: Ids["item"]; to?: "target" | "self"; }
     | { op: "summon"; character: Ids["character"]; count?: string; chance?: string; group?: "same" | "new"; row?: number; lasts_ms?: string; items?: "drop" | "vanish"; }
-    | { op: "alter_stat"; stat: string; amount: string; member?: string; to?: "target" | "self"; }
-    | { op: "set_stat"; stat: string; value: string; member?: string; to?: "target" | "self"; }
+    | { op: "alter_stat"; stat: string; amount: string; member?: string; to?: "target" | "self"; silent?: boolean; }
+    | { op: "set_stat"; stat: string; value: string; member?: string; to?: "target" | "self"; silent?: boolean; }
     | { op: "alter_level"; amount: string; member?: string; to?: "target" | "self"; }
     | { op: "advance_time"; minutes?: string; hours?: string; days?: string; reason?: string; }
     | { op: "journal_entry"; text: string; category?: string; title?: string; }
