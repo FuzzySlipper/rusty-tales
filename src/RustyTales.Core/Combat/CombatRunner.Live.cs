@@ -223,6 +223,10 @@ public sealed partial class CombatRunner
             TimedEffects = ObserveTimedEffects(),
             Plan = ObservePlan(),
             SurrenderedSide = _surrenderedSide,
+            InPlace = _inPlace,
+            WorldOrigin = _worldOrigin,
+            CellSize = _cellSize,
+            CanDisengage = CanSideZeroDisengage(),
         };
     }
 
@@ -410,6 +414,26 @@ public sealed partial class CombatRunner
             if (!SurrenderSide(surrender.Side))
             {
                 return CombatCommandResult.Refused($"Side {surrender.Side} cannot surrender.", Observe());
+            }
+
+            return CombatCommandResult.AcceptedResult(Observe());
+        }
+
+        if (command is CombatCommand.Disengage disengage)
+        {
+            if (_phase is CombatPhase.Ended)
+            {
+                return CombatCommandResult.Refused("Combat has already ended.", Observe());
+            }
+
+            if (disengage.Side == 0 && !CanSideZeroDisengage())
+            {
+                return CombatCommandResult.Refused("Disengaging is not permitted in this fight.", Observe());
+            }
+
+            if (!DisengageSide(disengage.Side))
+            {
+                return CombatCommandResult.Refused($"Side {disengage.Side} cannot disengage.", Observe());
             }
 
             return CombatCommandResult.AcceptedResult(Observe());

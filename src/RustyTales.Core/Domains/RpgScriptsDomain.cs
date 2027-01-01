@@ -482,7 +482,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
             new("enemies_start", new ListKind(new IntegerKind(), 2), false, "Optional enemies starting cell [x, y] on a combat field."),
             new("flee_on_draw", new BooleanKind(), false, "If true, treat an undecided draw at the round limit as a flee outcome."),
             new("terrain", new ListKind(new TextKind()), false, "Optional inline terrain grid rows when composing groups dynamically."),
-            new("layout", new EnumKind(["open", "from_area"]), false, "Optional battlefield layout source (\"open\" or \"from_area\") when composing groups dynamically."),
+            new("layout", new EnumKind(["open", "from_area", "in_place"]), false, "Optional battlefield layout source (\"open\", \"from_area\", or \"in_place\") when composing groups dynamically."),
             new("member", new TextKind(), false, "Optional single party member (1-based slot, \"selected\", or character ID) fighting alone on side 0 (for solo duels)."),
             new("party_members", new ListKind(new TextKind()), false, "Optional subset of party members (1-based slots or character IDs) participating on side 0."),
             new("include_companions", new BooleanKind(), false, "Whether temporary companions join side 0 (defaults to true for full-party fights and false for solo/subset duels)."),

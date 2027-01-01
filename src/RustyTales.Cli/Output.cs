@@ -1981,6 +1981,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             activeActorId = observation.ActiveActorId,
             winner = observation.Winner,
             fledSide = observation.FledSide,
+            inPlace = observation.InPlace,
+            worldOrigin = observation.WorldOrigin is Cell origin ? new { x = origin.X, y = origin.Y } : null,
+            cellSize = observation.CellSize,
+            canDisengage = observation.CanDisengage,
             pendingDecision = observation.PendingDecision is CombatDecision decision ? DecisionJson(decision) : null,
             plan = observation.Plan is RoundPlanObservation plan ? PlanJson(plan) : null,
             combatants = observation.Combatants.Select(CombatantJson),
@@ -2140,6 +2144,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
         _combatFactsShown = observation.Facts.Count;
         string state = $"combat {observation.Phase} round {observation.Round}";
+        if (observation.InPlace && observation.WorldOrigin is Cell originCell)
+        {
+            state += $" in-place origin {originCell.X},{originCell.Y}";
+        }
         if (observation.ActiveActorId is string actor)
         {
             state += $" active {actor}";

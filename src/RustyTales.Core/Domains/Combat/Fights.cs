@@ -469,7 +469,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         _combatDice = new DiceRoller(random, State.Seed, scope, pending.Continuation.NextRandomKey);
         (List<CombatSide> sides, _) = RestoreSides(pending);
         ProjectedBattlefield? projected = ProjectedBattlefieldFor(pending);
-        _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event, pending.Options), projected);
+        _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event, pending.Options, allowDisengage: pending.AreaOrigin?.InPlace == true), projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
         _combat.HookContext = hookFacts => new CampaignContext(runner, _combatDice, hookFacts);
@@ -478,7 +478,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
     /// <summary>
     /// Computes the deterministic area-projected battlefield for <paramref name="pending"/> when
-    /// the fight opted into <c>"layout": "from_area"</c>, or null for standard encounter layouts.
+    /// the fight opted into <c>"layout": "from_area"</c> or <c>"in_place"</c>, or null for standard encounter layouts.
     /// </summary>
     public ProjectedBattlefield? ProjectedBattlefieldFor(PendingCombatState pending)
     {
@@ -500,7 +500,48 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         int width = fieldEl.GetProperty("width").GetInt32();
         int height = fieldEl.GetProperty("height").GetInt32();
+        if (origin.InPlace)
+        {
+            return AreaCombatProjector.ProjectInPlace(
+                runner,
+                area,
+                LiveMap(area),
+                origin.X,
+                origin.Y,
+                width,
+                height,
+                origin.WorldOriginX,
+                origin.WorldOriginY);
+        }
+
         return AreaCombatProjector.Project(Rules, area, StructuralMap(area), origin.X, origin.Y, origin.Facing, width, height, State.TileOverridesIn(area));
+    }
+
+    /// <summary>Returns an area's live map for in-place combat: opened and broken doors become open passages.</summary>
+    private AreaMap LiveMap(Definition area)
+    {
+        AreaMap map = runner.Grid.Map(area);
+        return map.WithEdges((x, y, facing, edge) =>
+        {
+            string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
+            bool opened = State.OpenedDoors.Contains(key) || State.Features.BrokenDoors.Contains(key);
+            if (edge == Edge.Door && opened)
+            {
+                return Edge.Open;
+            }
+
+            if (edge == Edge.Secret && State.FoundSecrets.Contains(key))
+            {
+                return opened ? Edge.Open : Edge.Door;
+            }
+
+            if (edge == Edge.Illusory && State.FoundIllusions.Contains(key))
+            {
+                return Edge.Open;
+            }
+
+            return edge;
+        });
     }
 
     /// <summary>Returns an area's structural map: discovered secrets become doorways while opened doors remain doorways.</summary>
@@ -782,22 +823,93 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         List<string> created = [];
         List<CombatSide> sides;
         DynamicCombatOptions? normalizedOptions = options is { IsEmpty: false } ? options : null;
-        CombatSetup? setup = Setup(evt, normalizedOptions);
-        CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter)
-            ? new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing)
-            : null;
-        ProjectedBattlefield? projected = areaOrigin is CombatAreaOrigin origin && combat.Json.TryGetProperty("field", out JsonElement fieldEl)
-            ? AreaCombatProjector.Project(
-                Rules,
-                State.Area,
-                StructuralMap(State.Area),
-                origin.X,
-                origin.Y,
-                origin.Facing,
-                fieldEl.GetProperty("width").GetInt32(),
-                fieldEl.GetProperty("height").GetInt32(),
-                State.TileOverridesIn(State.Area))
-            : null;
+        bool inPlace = AreaCombatProjector.UsesInPlaceLayout(State.Campaign, combat, encounter, normalizedOptions);
+        CombatAreaOrigin? areaOrigin = null;
+        ProjectedBattlefield? projected = null;
+        Dictionary<string, Cell>? combatantStarts = null;
+        Cell? inPlacePartyAnchor = null;
+        Cell? inPlaceEnemyAnchor = null;
+
+        if (inPlace && combat.Json.TryGetProperty("field", out JsonElement inPlaceFieldEl))
+        {
+            int width = inPlaceFieldEl.GetProperty("width").GetInt32();
+            int height = inPlaceFieldEl.GetProperty("height").GetInt32();
+            int originX = State.X;
+            int originY = State.Y;
+            if (ContinuousWorldDomain.IsActive(State))
+            {
+                ContinuousPoseState pose = ContinuousWorldDomain.StateOf(State.Domains);
+                originX = (int)Math.Floor(pose.X);
+                originY = (int)Math.Floor(pose.Y);
+            }
+
+            projected = AreaCombatProjector.ProjectInPlace(runner, State.Area, LiveMap(State.Area), originX, originY, width, height);
+            areaOrigin = new CombatAreaOrigin(
+                State.Area.QualifiedId,
+                originX,
+                originY,
+                State.Facing,
+                projected.WorldOriginX,
+                projected.WorldOriginY,
+                InPlace: true,
+                CellSize: projected.CellSize);
+
+            combatantStarts = new Dictionary<string, Cell>(StringComparer.Ordinal);
+            Cell partyCell = new(
+                Math.Clamp(originX - projected.WorldOriginX, 0, width - 1),
+                Math.Clamp(originY - projected.WorldOriginY, 0, height - 1));
+            inPlacePartyAnchor = partyCell;
+            if (party.Count > 0 && !string.IsNullOrEmpty(party[0].Id))
+            {
+                combatantStarts[party[0].Id] = partyCell;
+            }
+
+            CampaignContext lookupCtx = new(runner, dice, facts);
+            foreach (Combatant enemy in standing)
+            {
+                if (Whereabouts.Of(lookupCtx, enemy.Character) is Whereabouts pos
+                    && string.Equals(pos.Area, State.Area.QualifiedId, StringComparison.Ordinal))
+                {
+                    Cell enemyCell = new(
+                        Math.Clamp(pos.CellX - projected.WorldOriginX, 0, width - 1),
+                        Math.Clamp(pos.CellY - projected.WorldOriginY, 0, height - 1));
+                    if (!string.IsNullOrEmpty(enemy.Id))
+                    {
+                        combatantStarts[enemy.Id] = enemyCell;
+                    }
+
+                    inPlaceEnemyAnchor ??= enemyCell;
+                }
+            }
+
+            if (inPlaceEnemyAnchor is null)
+            {
+                (int fx, int fy) = Facings.Step(State.Facing);
+                int stepDist = Math.Min(3, Math.Max(1, Math.Min(width, height) / 3));
+                inPlaceEnemyAnchor = new Cell(
+                    Math.Clamp(partyCell.X + (fx * stepDist), 0, width - 1),
+                    Math.Clamp(partyCell.Y + (fy * stepDist), 0, height - 1));
+            }
+        }
+        else if (AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter, normalizedOptions))
+        {
+            areaOrigin = new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing);
+            if (combat.Json.TryGetProperty("field", out JsonElement fieldEl))
+            {
+                projected = AreaCombatProjector.Project(
+                    Rules,
+                    State.Area,
+                    StructuralMap(State.Area),
+                    areaOrigin.Value.X,
+                    areaOrigin.Value.Y,
+                    areaOrigin.Value.Facing,
+                    fieldEl.GetProperty("width").GetInt32(),
+                    fieldEl.GetProperty("height").GetInt32(),
+                    State.TileOverridesIn(State.Area));
+            }
+        }
+
+        CombatSetup? setup = Setup(evt, normalizedOptions, combatantStarts, inPlacePartyAnchor, inPlaceEnemyAnchor, allowDisengage: inPlace);
         _combatDice = combatDice;
         try
         {
@@ -1166,6 +1278,12 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             }
         }
 
+        if (pending.AreaOrigin is { InPlace: true } inPlaceOrigin
+            && string.Equals(State.Area.QualifiedId, inPlaceOrigin.AreaId, StringComparison.Ordinal))
+        {
+            SyncInPlacePositionsAfterCombat(inPlaceOrigin, pending, result, outcome, nonLethal);
+        }
+
         DropFight();
 
         // The fight's turns ran its fighters' conditions; from here the clock does.
@@ -1368,7 +1486,90 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         return new FightMember(member.Name, member.Side, template, characterClass, member.Start, member.Max, member.Position, id);
     }
 
-    private CombatSetup Setup(Definition? evt, DynamicCombatOptions? options = null)
+    /// <summary>
+    /// Syncs the party's live exploration position and every persistent world NPC's coordinates (including
+    /// fallen corpses &amp; loot) back onto the live world grid at the exact cells where an in-place fight ended (#13375).
+    /// </summary>
+    private void SyncInPlacePositionsAfterCombat(
+        CombatAreaOrigin origin,
+        PendingCombatState pending,
+        CombatResult result,
+        FightOutcome outcome,
+        bool nonLethal)
+    {
+        Definition area = State.Area;
+        bool isContinuous = ContinuousAreaConfig.IsContinuous(area);
+
+        // 1. Move the party to the surviving/disengaged leader's final combat cell (skipping only on full lethal wipe).
+        bool partyWiped = (outcome == FightOutcome.Lost || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 0)) && !nonLethal;
+        if (!partyWiped && result.Sides.Count > 0)
+        {
+            Combatant? leader = result.Sides[0].Members.FirstOrDefault(m => (!m.Defeated || m.Escaped) && m.Creature.Position is not null)
+                ?? result.Sides[0].Members.FirstOrDefault(m => m.Creature.Position is not null);
+            if (leader?.Creature.Position is Cell localCell)
+            {
+                int wx = origin.WorldOriginX + localCell.X;
+                int wy = origin.WorldOriginY + localCell.Y;
+                if (area.Json.TryGetProperty("terrain", out _))
+                {
+                    AreaTerrain terrain = AreaTerrain.Of(Rules, runner, area);
+                    wx = Math.Clamp(wx, 0, Math.Max(0, terrain.Width - 1));
+                    wy = Math.Clamp(wy, 0, Math.Max(0, terrain.Height - 1));
+                }
+                else
+                {
+                    AreaMap map = runner.Grid.Map(area);
+                    if (map.Width > 0 && map.Height > 0)
+                    {
+                        wx = Math.Clamp(wx, 0, map.Width - 1);
+                        wy = Math.Clamp(wy, 0, map.Height - 1);
+                    }
+                }
+
+                State.X = wx;
+                State.Y = wy;
+                if (ContinuousWorldDomain.IsActive(State))
+                {
+                    ContinuousPoseState pose = ContinuousWorldDomain.StateOf(State.Domains);
+                    double wz = runner.Grid.GroundAt(area, wx + 0.5, wy + 0.5);
+                    pose.X = wx + 0.5;
+                    pose.Y = wy + 0.5;
+                    pose.Z = wz;
+                }
+            }
+        }
+
+        // 2. Sync every persistent world opponent (survivors AND fallen corpses) to their exact final world cell.
+        HashSet<CharacterParty> movedParties = [];
+        foreach (Combatant enemy in result.Sides.Skip(1).SelectMany(side => side.Members))
+        {
+            if (pending.Created.Contains(enemy.Character.Id) || enemy.Creature.Position is not Cell enemyLocal)
+            {
+                continue;
+            }
+
+            int ewx = origin.WorldOriginX + enemyLocal.X;
+            int ewy = origin.WorldOriginY + enemyLocal.Y;
+            double ewz = runner.Grid.GroundAt(area, ewx + 0.5, ewy + 0.5);
+            SpatialVec3? worldPt = isContinuous ? new SpatialVec3(ewx + 0.5, ewy + 0.5, ewz) : null;
+            CharacterPosition finalPos = new(area, ewx, ewy, State.Facing, worldPt);
+
+            if (!enemy.Defeated && enemy.Character.Party is { Together: true } group && movedParties.Add(group))
+            {
+                runner.Parties.Place(group, finalPos);
+            }
+
+            Whereabouts.Set(runner, enemy.Character, finalPos);
+        }
+    }
+
+    private CombatSetup Setup(
+        Definition? evt,
+        DynamicCombatOptions? options = null,
+        IReadOnlyDictionary<string, Cell>? combatantStarts = null,
+        Cell? defaultPartyAnchor = null,
+        Cell? defaultEnemiesAnchor = null,
+        bool allowDisengage = false)
     {
         bool antiMagic = runner.Grid.IsAntiMagicAtParty();
         Scope campaignScope = runner.Operations.Scope();
@@ -1377,25 +1578,27 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         if (evt is null)
         {
             List<Cell?> optStarts = [];
-            if (options?.PartyStart is not null || options?.EnemiesStart is not null)
+            Cell? pStart = options?.PartyStart ?? defaultPartyAnchor;
+            Cell? eStart = options?.EnemiesStart ?? defaultEnemiesAnchor;
+            if (pStart is not null || eStart is not null)
             {
-                optStarts.Add(options.PartyStart);
-                optStarts.Add(options.EnemiesStart);
+                optStarts.Add(pStart);
+                optStarts.Add(eStart);
             }
 
             if (options?.Surprise is string optSurprise)
             {
                 int optSide = optSurprise == "party" ? 0 : 1;
                 decimal optRounds = Math.Max(1, options.SurpriseRounds ?? 1);
-                return new CombatSetup(optStarts, optSide, optRounds, antiMagic, campaignScope, allowSurrender);
+                return new CombatSetup(optStarts, optSide, optRounds, antiMagic, campaignScope, allowSurrender, combatantStarts, allowDisengage);
             }
 
-            return new CombatSetup(optStarts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender);
+            return new CombatSetup(optStarts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender, CombatantStarts: combatantStarts, AllowDisengage: allowDisengage);
         }
 
         List<Cell?> starts = [];
-        Cell? party = GridExploration.Coordinate(evt, "$.party_start");
-        Cell? enemies = GridExploration.Coordinate(evt, "$.enemies_start");
+        Cell? party = GridExploration.Coordinate(evt, "$.party_start") ?? defaultPartyAnchor;
+        Cell? enemies = GridExploration.Coordinate(evt, "$.enemies_start") ?? defaultEnemiesAnchor;
         if (party is not null || enemies is not null)
         {
             starts.Add(party);
@@ -1404,11 +1607,11 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
 
         if (!evt.Json.TryGetProperty("surprise", out JsonElement surprise))
         {
-            return new CombatSetup(starts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender);
+            return new CombatSetup(starts, AntiMagic: antiMagic, CampaignScope: campaignScope, AllowSurrender: allowSurrender, CombatantStarts: combatantStarts, AllowDisengage: allowDisengage);
         }
 
         int side = surprise.GetString() == "party" ? 0 : 1;
         decimal rounds = evt.Json.TryGetProperty("surprise_rounds", out JsonElement count) ? count.GetInt32() : 1;
-        return new CombatSetup(starts, side, rounds, antiMagic, campaignScope, allowSurrender);
+        return new CombatSetup(starts, side, rounds, antiMagic, campaignScope, allowSurrender, combatantStarts, allowDisengage);
     }
 }

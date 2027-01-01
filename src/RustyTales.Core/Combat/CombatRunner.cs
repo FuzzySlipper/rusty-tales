@@ -36,7 +36,9 @@ public sealed record CombatSetup(
     decimal SurpriseRounds = 1,
     bool AntiMagic = false,
     Scope? CampaignScope = null,
-    bool AllowSurrender = false);
+    bool AllowSurrender = false,
+    IReadOnlyDictionary<string, Cell>? CombatantStarts = null,
+    bool AllowDisengage = false);
 
 /// <summary>
 /// The fixed combat loop. Each round: initiative (every round or once, as the
@@ -63,6 +65,9 @@ public sealed partial class CombatRunner
     private readonly List<CombatFact> _facts = [];
     private readonly Definition _track;
     private readonly CombatField? _field;
+    private readonly bool _inPlace;
+    private readonly Cell? _worldOrigin;
+    private readonly float _cellSize;
     private readonly HashSet<int> _firedTriggers = [];
     private readonly List<Cell> _openedCells = [];
     private readonly List<CombatTriggerVariable> _triggerVariableChanges = [];
@@ -84,7 +89,11 @@ public sealed partial class CombatRunner
         _previewEvaluator = new Evaluator(rules, null);
         _track = rules.Reference(combat, "$.track");
         _sides = sides.ToList();
-        _field = CombatField.Of(rules, combat, encounter, projected?.Terrain, projected?.Tilemap);
+        _inPlace = projected?.InPlace == true;
+        _worldOrigin = _inPlace ? new Cell(projected!.WorldOriginX, projected.WorldOriginY) : null;
+        _cellSize = _inPlace && projected!.CellSize > 0f ? projected.CellSize : 1f;
+        _field = CombatField.Of(rules, combat, encounter, projected?.Terrain, projected?.Tilemap, projected?.BlockedEdges);
+        AssignStableIds();
         if (initialize)
         {
             InitializeMembers();
@@ -94,13 +103,66 @@ public sealed partial class CombatRunner
             EnsureCommonActions();
         }
 
-        AssignStableIds();
         InitializeBehaviorController();
     }
 
     private void InitializeMembers()
     {
         HashSet<Cell> occupied = [];
+        IReadOnlyDictionary<string, Cell>? explicitStarts = _setup?.CombatantStarts;
+
+        // First pass: initialize tracks/uses/sides and reserve explicit per-combatant live world cells (in-place combat).
+        if (_field is not null && explicitStarts is { Count: > 0 })
+        {
+            for (int side = 0; side < _sides.Count; side++)
+            {
+                for (int index = 0; index < _sides[side].Members.Count; index++)
+                {
+                    Combatant member = _sides[side].Members[index];
+                    StartCombatTracks(member);
+                    member.RefreshUsesAndReactions(_rules, _combat);
+                    member.Side = side;
+                    if (!string.IsNullOrEmpty(member.Id) && explicitStarts.TryGetValue(member.Id, out Cell wanted))
+                    {
+                        if (_field.Contains(wanted) && _field.Passable(wanted) && (_field.Zones || !occupied.Contains(wanted)))
+                        {
+                            member.Creature.Position = wanted;
+                            if (!_field.Zones)
+                            {
+                                occupied.Add(wanted);
+                            }
+                        }
+                        else
+                        {
+                            member.Creature.Position = _field.Deploy(side, 1, wanted, occupied)[0];
+                        }
+                    }
+                }
+            }
+
+            // Second pass: deploy any remaining members (party followers or freshly spawned encounter enemies) near their side anchor.
+            for (int side = 0; side < _sides.Count; side++)
+            {
+                List<Combatant> unplaced = _sides[side].Members
+                    .Where(member => member.Creature.Position is null)
+                    .ToList();
+                if (unplaced.Count == 0)
+                {
+                    continue;
+                }
+
+                Cell? anchor = _setup is not null && _setup.Starts.Count > side ? _setup.Starts[side] : null;
+                IReadOnlyList<Cell> cells = _field.Deploy(side, unplaced.Count, anchor, occupied);
+                for (int i = 0; i < unplaced.Count; i++)
+                {
+                    unplaced[i].Creature.Position = cells[i];
+                }
+            }
+
+            LayOutBoards();
+            return;
+        }
+
         for (int side = 0; side < _sides.Count; side++)
         {
             Cell? anchor = _setup is not null && _setup.Starts.Count > side ? _setup.Starts[side] : null;

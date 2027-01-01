@@ -343,6 +343,18 @@ public sealed record CombatObservation(
 
     /// <summary>Side index that surrendered (0 = party, 1 = enemies), or null.</summary>
     public int? SurrenderedSide { get; init; }
+
+    /// <summary>Whether this fight runs in-place directly on the live exploration world (#13375).</summary>
+    public bool InPlace { get; init; }
+
+    /// <summary>World-grid origin cell corresponding to combat cell (0, 0) for in-place fights, or null.</summary>
+    public Cell? WorldOrigin { get; init; }
+
+    /// <summary>Metres per cell on the live exploration grid for in-place fights (default 1.0).</summary>
+    public float CellSize { get; init; } = 1f;
+
+    /// <summary>Whether side 0 (the party) may exit this fight cleanly via <c>combat disengage</c>.</summary>
+    public bool CanDisengage { get; init; }
 }
 
 /// <summary>Read-only combat clock snapshot for schedule-driven combat rounds.</summary>
@@ -551,6 +563,9 @@ public abstract record CombatCommand
 
     /// <summary>Voluntarily surrender the given side (default 0 = party), ending the fight.</summary>
     public sealed record Surrender(int Side = 0) : CombatCommand;
+
+    /// <summary>Cleanly disengage the given side (default 0 = party) from an in-place or disengageable fight, ending it as a flee without loss.</summary>
+    public sealed record Disengage(int Side = 0) : CombatCommand;
 
     /// <summary>Finish the active actor's turn, even when some budget remains. In simultaneous turns, the actor has given all its orders.</summary>
     public sealed record EndTurn(string ActorId) : CombatCommand;

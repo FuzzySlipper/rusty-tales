@@ -690,6 +690,9 @@ internal static class GameCommands
                 case "combat-surrender":
                     session.CombatSurrender(engine);
                     break;
+                case "combat-disengage":
+                    session.CombatDisengage(engine);
+                    break;
                 case "combat-continue":
                     session.CombatContinue();
                     break;

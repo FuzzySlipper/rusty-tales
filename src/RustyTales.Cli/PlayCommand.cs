@@ -597,6 +597,7 @@ internal static class PlayCommand
             CombatTakeBackCommand takeBack => runner.Fights.SubmitCombat(new CombatCommand.TakeBack(takeBack.ActorId), random),
             CombatReadyCommand => runner.Fights.SubmitCombat(new CombatCommand.Ready(), random),
             CombatSurrenderCommand => runner.Fights.SubmitCombat(new CombatCommand.Surrender(0), random),
+            CombatDisengageCommand => runner.Fights.SubmitCombat(new CombatCommand.Disengage(0), random),
             CombatDecisionCommand decision => runner.Fights.SubmitCombat(new CombatCommand.Decide(decision.DecisionId, decision.OptionId), random),
             _ => new CampaignCombatCommandResult(false, "The combat script command is not supported.", CombatScript.EmptyObservation(), []),
         };

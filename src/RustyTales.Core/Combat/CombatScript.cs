@@ -10,7 +10,7 @@ namespace RustyTales.Core.Combat;
 /// </summary>
 public static class CombatScript
 {
-    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] [--else <action-id> [target-id...]] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat take-back <actor-id> | combat ready | combat decide <decision-id> [option-id] | combat auto-step | combat continue";
+    public const string Usage = "combat inspect | combat control <actor-id> auto|manual | combat action <actor-id> <action-id> [target-id...] [--target <id>]... [--targets <id>,...] [--path <x,y;x,y>] [--power <n>] [--else <action-id> [target-id...]] | combat move <actor-id> <action-id> <target-id> <x,y;x,y> | combat end-turn <actor-id> | combat take-back <actor-id> | combat ready | combat surrender | combat disengage | combat decide <decision-id> [option-id] | combat auto-step | combat continue";
 
     public static bool IsCombatCommand(string text) => text.Equals("combat", StringComparison.OrdinalIgnoreCase)
         || text.StartsWith("combat ", StringComparison.OrdinalIgnoreCase);
@@ -50,6 +50,7 @@ public static class CombatScript
                 : (null, Usage),
             "ready" => Exact(words, 2, new CombatReadyCommand()),
             "surrender" => Exact(words, 2, new CombatSurrenderCommand()),
+            "disengage" => Exact(words, 2, new CombatDisengageCommand()),
             "decide" => ParseDecision(words),
             _ => (null, $"Unknown combat script command '{words[1]}'. Use: {Usage}"),
         };
@@ -383,4 +384,5 @@ public sealed record CombatEndTurnCommand(string ActorId) : CombatScriptCommand;
 public sealed record CombatTakeBackCommand(string ActorId) : CombatScriptCommand;
 public sealed record CombatReadyCommand : CombatScriptCommand;
 public sealed record CombatSurrenderCommand : CombatScriptCommand;
+public sealed record CombatDisengageCommand : CombatScriptCommand;
 public sealed record CombatDecisionCommand(string DecisionId, string? OptionId) : CombatScriptCommand;

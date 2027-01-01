@@ -33,10 +33,20 @@ public sealed class CombatField : IGridTopology
     public const char Open = '.';
 
     private readonly Dictionary<Cell, Terrain> _terrain;
+    private readonly Dictionary<(Cell From, Cell To), BlockedEdge> _blockedEdges;
     private readonly HashSet<Cell> _fieldBlockedCells = [];
     private readonly HashSet<Cell> _fieldOpaqueCells = [];
 
-    private CombatField(Definition combat, Definition? encounter, int width, int height, bool zones, bool diagonal, Dictionary<Cell, Terrain> terrain, float figureScale)
+    private CombatField(
+        Definition combat,
+        Definition? encounter,
+        int width,
+        int height,
+        bool zones,
+        bool diagonal,
+        Dictionary<Cell, Terrain> terrain,
+        float figureScale,
+        Dictionary<(Cell From, Cell To), BlockedEdge>? blockedEdges = null)
     {
         Combat = combat;
         Encounter = encounter;
@@ -46,6 +56,7 @@ public sealed class CombatField : IGridTopology
         Diagonal = diagonal;
         _terrain = terrain;
         FigureScale = figureScale;
+        _blockedEdges = blockedEdges ?? [];
     }
 
     /// <summary>The combat definition the field belongs to.</summary>
@@ -70,6 +81,9 @@ public sealed class CombatField : IGridTopology
     /// <summary>The cells that aren't open ground, and what is on them.</summary>
     public IReadOnlyDictionary<Cell, Terrain> Terrain => _terrain;
 
+    /// <summary>Directed edge barriers between adjacent cells (thin walls, closed doors, steep cliffs).</summary>
+    public IReadOnlyDictionary<(Cell From, Cell To), BlockedEdge> BlockedEdges => _blockedEdges;
+
     /// <summary>Clears any terrain obstacle on <paramref name="cell"/>, turning it into open ground.</summary>
     public bool OpenCell(Cell cell) => _terrain.Remove(cell);
 
@@ -82,7 +96,7 @@ public sealed class CombatField : IGridTopology
         PendingCombatState pending,
         ProjectedBattlefield? projected = null)
     {
-        CombatField? field = Of(rules, pending.Combat, pending.Encounter, projected?.Terrain, projected?.Tilemap);
+        CombatField? field = Of(rules, pending.Combat, pending.Encounter, projected?.Terrain, projected?.Tilemap, projected?.BlockedEdges);
         if (field is not null && pending.Continuation?.OpenedCells is { Count: > 0 } openedCells)
         {
             foreach (Cell cell in openedCells)
@@ -110,7 +124,8 @@ public sealed class CombatField : IGridTopology
         Definition combat,
         Definition? encounter = null,
         IReadOnlyDictionary<Cell, Terrain>? baseTerrain = null,
-        ResolvedTilemap? tilemapOverride = null)
+        ResolvedTilemap? tilemapOverride = null,
+        IReadOnlyDictionary<(Cell From, Cell To), BlockedEdge>? blockedEdges = null)
     {
         ResolvedTilemap? tilemap = tilemapOverride;
         if (tilemap is null && encounter is not null && rules.EncounterTilemaps.TryGetValue(encounter, out ResolvedTilemap? encTm))
@@ -118,7 +133,7 @@ public sealed class CombatField : IGridTopology
             tilemap = encTm;
         }
 
-        return Of(combat, encounter, tilemap, baseTerrain);
+        return Of(combat, encounter, tilemap, baseTerrain, blockedEdges);
     }
 
     /// <summary>
@@ -130,7 +145,8 @@ public sealed class CombatField : IGridTopology
         Definition combat,
         Definition? encounter = null,
         ResolvedTilemap? tilemap = null,
-        IReadOnlyDictionary<Cell, Terrain>? baseTerrain = null)
+        IReadOnlyDictionary<Cell, Terrain>? baseTerrain = null,
+        IReadOnlyDictionary<(Cell From, Cell To), BlockedEdge>? blockedEdges = null)
     {
         if (!combat.Json.TryGetProperty("field", out JsonElement field))
         {
@@ -207,7 +223,21 @@ public sealed class CombatField : IGridTopology
             }
         }
 
-        return new CombatField(combat, encounter, width, height, zones, diagonal, terrain, figureScale);
+        Dictionary<(Cell From, Cell To), BlockedEdge>? edges = null;
+        if (blockedEdges is { Count: > 0 })
+        {
+            edges = new Dictionary<(Cell From, Cell To), BlockedEdge>(blockedEdges.Count);
+            foreach (((Cell from, Cell to), BlockedEdge edge) in blockedEdges)
+            {
+                if (from.X >= 0 && from.Y >= 0 && from.X < width && from.Y < height
+                    && to.X >= 0 && to.Y >= 0 && to.X < width && to.Y < height)
+                {
+                    edges[(from, to)] = edge;
+                }
+            }
+        }
+
+        return new CombatField(combat, encounter, width, height, zones, diagonal, terrain, figureScale, edges);
     }
 
     private static char TopGlyphAt(ResolvedTilemap tilemap, int x, int y)
@@ -312,10 +342,43 @@ public sealed class CombatField : IGridTopology
             return false;
         }
 
-        return Diagonal ? dx <= 1 && dy <= 1 : dx + dy == 1;
+        if (dx + dy == 1)
+        {
+            return !IsMovementBlockedBetween((Cell)from, (Cell)to);
+        }
+
+        if (!Diagonal || dx > 1 || dy > 1)
+        {
+            return false;
+        }
+
+        // Prevent cutting diagonally across an edge-blocked wall corner.
+        if (_blockedEdges.Count > 0)
+        {
+            Cell start = (Cell)from;
+            Cell end = (Cell)to;
+            Cell cornerA = new(end.X, start.Y);
+            Cell cornerB = new(start.X, end.Y);
+            bool viaA = Contains(cornerA) && Passable(cornerA)
+                && !IsMovementBlockedBetween(start, cornerA)
+                && !IsMovementBlockedBetween(cornerA, end);
+            bool viaB = Contains(cornerB) && Passable(cornerB)
+                && !IsMovementBlockedBetween(start, cornerB)
+                && !IsMovementBlockedBetween(cornerB, end);
+            if (!viaA && !viaB)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
-    public bool BlocksSightBetween(GridCell from, GridCell to) => false;
+    private bool IsMovementBlockedBetween(Cell from, Cell to) =>
+        _blockedEdges.TryGetValue((from, to), out BlockedEdge edge) && edge.BlocksMovement;
+
+    public bool BlocksSightBetween(GridCell from, GridCell to) =>
+        _blockedEdges.TryGetValue(((Cell)from, (Cell)to), out BlockedEdge edge) && edge.BlocksSight;
 
     /// <summary>The cells one step from <paramref name="cell"/>, straight steps first.</summary>
     public IEnumerable<Cell> Neighbours(Cell cell) => GridSearch.Neighbours(this, cell).Select(next => (Cell)next);
@@ -328,7 +391,9 @@ public sealed class CombatField : IGridTopology
     /// </summary>
     public bool CanSee(Cell from, Cell to)
     {
-        if (_fieldOpaqueCells.Count == 0 && !_terrain.Values.Any(terrain => terrain.BlocksSight))
+        if (_fieldOpaqueCells.Count == 0
+            && _blockedEdges.Count == 0
+            && !_terrain.Values.Any(terrain => terrain.BlocksSight))
         {
             return true;
         }

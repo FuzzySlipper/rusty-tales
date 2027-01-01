@@ -100,7 +100,8 @@ export function createControls(send, ui) {
       selectedPower = action.powerDefault ?? action.powerMin;
     }
     const unavailable = unavailableActions.find((choice) => choice.id === selectedUnavailable) ?? null;
-    const isTacticalMove = Boolean(action?.isMove && fight.presentation === 'tactical' && fight.field?.hasGrid);
+    const isTacticalStyle = fight.presentation === 'tactical' || fight.presentation === 'in_place' || Boolean(fight.inPlace);
+    const isTacticalMove = Boolean(action?.isMove && isTacticalStyle && fight.field?.hasGrid);
     if (!isTacticalMove) {
       previewMove = null;
     } else if (previewMove && !(action.freeMoves ?? []).some((mv) => mv.destination.x === previewMove.destination.x && mv.destination.y === previewMove.destination.y)) {
@@ -147,8 +148,8 @@ export function createControls(send, ui) {
       }), { 'data-focus-key': `combat:control:${actor.id}` })
       : null;
 
-    // Sort Move actions cleanly first in tactical mode so "Move" feels like a first-class contemporary action.
-    const orderedActions = fight.presentation === 'tactical'
+    // Sort Move actions cleanly first in tactical/in-place mode so "Move" feels like a first-class contemporary action.
+    const orderedActions = isTacticalStyle
       ? [...actions.filter((c) => c.isMove), ...actions.filter((c) => !c.isMove)]
       : actions;
     const iconNode = (pic, alt) => {
@@ -329,6 +330,9 @@ export function createControls(send, ui) {
     const end = decision?.canEndTurn && actorId
       ? [button('End turn', () => send({ action: 'combat-end-turn', actor: actorId }), { 'data-focus-key': `combat:end:${actorId}` })]
       : [];
+    const disengage = fight.canDisengage && !fight.done
+      ? [button('Disengage', () => send({ action: 'combat-disengage' }), { 'data-focus-key': 'combat:disengage' })]
+      : [];
     const skip = fight.done
       ? button('Continue', () => send({ action: 'continue' }), { 'data-focus-key': 'combat:continue' })
       : fight.stopped
@@ -364,6 +368,7 @@ export function createControls(send, ui) {
       ...(moves.length && !isTacticalMove ? [element('span', { class: 'gb-combat-label' }, 'Movement'), ...moves] : []),
       ...(options.length ? [element('span', { class: 'gb-combat-label' }, 'Choices'), ...options, ...decline] : []),
       ...end,
+      ...disengage,
       skip];
     const active = document.activeElement;
     const focusKey = commands.contains(active) ? active?.getAttribute('data-focus-key') : null;

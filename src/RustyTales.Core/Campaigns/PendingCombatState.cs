@@ -92,7 +92,8 @@ public sealed record DynamicCombatOptions(
     IReadOnlyList<string>? PartyMemberIds = null,
     bool? IncludeCompanions = null,
     bool NonLethal = false,
-    bool Mirror = false)
+    bool Mirror = false,
+    string? Layout = null)
 {
     public bool IsEmpty =>
         Surprise is null
@@ -111,5 +112,6 @@ public sealed record DynamicCombatOptions(
         && (PartyMemberIds is null || PartyMemberIds.Count == 0)
         && IncludeCompanions is null
         && !NonLethal
-        && !Mirror;
+        && !Mirror
+        && Layout is null;
 }

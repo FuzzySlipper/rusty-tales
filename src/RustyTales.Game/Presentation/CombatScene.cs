@@ -53,6 +53,7 @@ public sealed class CombatScene : IDisposable
     private string _presentation = "tactical";
     private float _figureScale = 1f;
     private CombatAreaBackdrop? _areaBackdrop;
+    private CombatInPlaceFrame? _inPlaceFrame;
     private MeshResource? _floorMesh;
     private Appearance? _floor;
     private Transform _floorPlacement = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
@@ -92,8 +93,8 @@ public sealed class CombatScene : IDisposable
     /// <summary>The ID the stage backdrop wall is published under.</summary>
     internal ulong BackdropObjectId => _backdropObject;
 
-    /// <summary>Whether the active fight is rendering directly over the live exploration area scene (#13300).</summary>
-    internal bool UsesAreaBackdrop => _areaBackdrop is not null;
+    /// <summary>Whether the active fight is rendering directly over the live exploration area scene (#13300, #13375).</summary>
+    internal bool UsesAreaBackdrop => _areaBackdrop is not null || _inPlaceFrame is not null;
 
     /// <summary>Current stage world spots for active combatants (diagnostics &amp; tests).</summary>
     internal IReadOnlyDictionary<string, Vector3> StageSpots => _stageSpots;
@@ -146,20 +147,24 @@ public sealed class CombatScene : IDisposable
     }
 
     /// <summary>Whether the active combat presentation uses an orthographic top-down camera.</summary>
-    public bool IsOrthographic => _presentation == "tactical";
+    public bool IsOrthographic => _inPlaceFrame is CombatInPlaceFrame ip
+        ? ip.IsOrthographic
+        : _presentation == "tactical";
 
     /// <summary>The tactical combat camera's downward pitch, in degrees (Gold Box / SKALD 3/4 top-down).</summary>
     public const double TacticalPitch = 60;
 
     /// <summary>The active camera vertical field of view for perspective combat presentations.</summary>
-    public double ActiveFieldOfView => _areaBackdrop is CombatAreaBackdrop ab
-        ? ab.CameraFovDegrees
-        : _presentation switch
-        {
-            "first_person" => 36,
-            "side_view" => 34,
-            _ => 36,
-        };
+    public double ActiveFieldOfView => _inPlaceFrame is CombatInPlaceFrame ip
+        ? ip.CameraFovDegrees
+        : _areaBackdrop is CombatAreaBackdrop ab
+            ? ab.CameraFovDegrees
+            : _presentation switch
+            {
+                "first_person" => 36,
+                "side_view" => 34,
+                _ => 36,
+            };
 
     /// <summary>How much of the viewport the tactical orthographic room fills, leaving a slim margin on every side.</summary>
     public const double Fill = 0.94;
@@ -355,18 +360,59 @@ public sealed class CombatScene : IDisposable
         return spots;
     }
 
-    /// <summary>Where the camera stands for the current fight in a view of the given width-to-height <paramref name="aspect"/>.</summary>
-    public CameraPose PoseIn(double aspect) => _areaBackdrop is CombatAreaBackdrop ab
-        ? new CameraPose(ab.CameraPosition, ab.CameraPitchDegrees, ab.CameraYawDegrees)
-        : _presentation switch
+    /// <summary>
+    /// Computes combatant world positions directly on the live exploration grid for Ultima VI-style
+    /// in-place combat (#13375).
+    /// </summary>
+    public static Dictionary<string, Vector3> WorldSpotsForInPlace(
+        CombatObservation observation,
+        int worldOriginX,
+        int worldOriginY,
+        Func<float, float, float>? groundAt = null)
+    {
+        Dictionary<string, Vector3> spots = new(StringComparer.Ordinal);
+        foreach (CombatantObservation member in observation.Combatants)
         {
-            "first_person" => PoseForFirstPerson(_width, _depth, aspect),
-            "side_view" => PoseForSideView(_width, _depth, aspect),
-            _ => PoseFor(_width, _depth, aspect),
-        };
+            if (member.Position is Cell cell)
+            {
+                float wx = worldOriginX + cell.X + 0.5f;
+                float wz = worldOriginY + cell.Y + 0.5f;
+                float wy = (groundAt is not null ? groundAt(wx, wz) : 0f) + 0.04f;
+                spots[member.Id] = new Vector3(wx, wy, wz);
+            }
+        }
+
+        return spots;
+    }
+
+    public static Dictionary<string, Vector3> WorldSpotsForInPlace(CombatObservation observation, CombatInPlaceFrame frame) =>
+        WorldSpotsForInPlace(observation, frame.WorldOriginX, frame.WorldOriginY, frame.GroundAt);
+
+    private Vector3 InPlaceSpot(Cell cell)
+    {
+        CombatInPlaceFrame frame = _inPlaceFrame!;
+        float wx = frame.WorldOriginX + cell.X + 0.5f;
+        float wz = frame.WorldOriginY + cell.Y + 0.5f;
+        float wy = frame.GroundAt(wx, wz) + 0.04f;
+        return new Vector3(wx, wy, wz);
+    }
+
+    /// <summary>Where the camera stands for the current fight in a view of the given width-to-height <paramref name="aspect"/>.</summary>
+    public CameraPose PoseIn(double aspect) => _inPlaceFrame is CombatInPlaceFrame ip
+        ? new CameraPose(ip.CameraPosition, ip.CameraPitchDegrees, ip.CameraYawDegrees)
+        : _areaBackdrop is CombatAreaBackdrop ab
+            ? new CameraPose(ab.CameraPosition, ab.CameraPitchDegrees, ab.CameraYawDegrees)
+            : _presentation switch
+            {
+                "first_person" => PoseForFirstPerson(_width, _depth, aspect),
+                "side_view" => PoseForSideView(_width, _depth, aspect),
+                _ => PoseFor(_width, _depth, aspect),
+            };
 
     /// <summary>Orthographic vertical world size framing the current tactical room cleanly in <paramref name="aspect"/>.</summary>
-    public double OrthographicHeightIn(double aspect) => OrthographicHeightFor(_width, _depth, aspect);
+    public double OrthographicHeightIn(double aspect) => _inPlaceFrame is CombatInPlaceFrame ip && ip.OrthoHeight > 0
+        ? ip.OrthoHeight
+        : OrthographicHeightFor(_width, _depth, aspect);
 
     /// <summary>
     /// Gold Box / SKALD-style orthographic top-down camera (60 degrees down):
@@ -481,19 +527,26 @@ public sealed class CombatScene : IDisposable
         List<MeshJointAttachment>? jointAttachments = null,
         RuleSet? rules = null,
         ModuleSet? set = null,
-        CombatAreaBackdrop? areaBackdrop = null)
+        CombatAreaBackdrop? areaBackdrop = null,
+        CombatInPlaceFrame? inPlaceFrame = null)
     {
-        CombatAreaBackdrop? effectiveBackdrop = presentation == "first_person" ? areaBackdrop : null;
-        string backdropSignature = effectiveBackdrop is CombatAreaBackdrop ab
-            ? $"area:{ab.CameraPosition.X:F2},{ab.CameraPosition.Y:F2},{ab.CameraPosition.Z:F2},{ab.CameraYawDegrees:F1},{ab.GroundY:F2},{ab.FrontDistance:F2},{ab.Scale:F2},{ab.MaxHalfWidth:F2}"
-            : "stage";
+        CombatAreaBackdrop? effectiveBackdrop = inPlaceFrame is null && presentation == "first_person" ? areaBackdrop : null;
+        string backdropSignature = inPlaceFrame is CombatInPlaceFrame ip
+            ? $"in_place:{ip.WorldOriginX},{ip.WorldOriginY}"
+            : effectiveBackdrop is CombatAreaBackdrop ab
+                ? $"area:{ab.CameraPosition.X:F2},{ab.CameraPosition.Y:F2},{ab.CameraPosition.Z:F2},{ab.CameraYawDegrees:F1},{ab.GroundY:F2},{ab.FrontDistance:F2},{ab.Scale:F2},{ab.MaxHalfWidth:F2}"
+                : "stage";
         float fieldFigureScale = field?.FigureScale ?? 1f;
         string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}:{member.Side}:{member.DefinitionId ?? ""}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
         string sceneKey = $"{fightKey}@{presentation}@{backdropSignature}@{fieldFigureScale:F3}#{rosterSignature}@{openedSignature}";
         if (sceneKey != _fightKey)
         {
-            Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor, effectiveBackdrop);
+            Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor, effectiveBackdrop, inPlaceFrame);
+        }
+        else if (inPlaceFrame is not null)
+        {
+            _inPlaceFrame = inPlaceFrame;
         }
 
         HashSet<string> actingSubjects = [];
@@ -549,7 +602,11 @@ public sealed class CombatScene : IDisposable
                     _defeatedPlayed.Remove(key);
                 }
 
-                if (_presentation == "tactical" && member.Position is Cell cell)
+                if (_inPlaceFrame is not null && member.Position is Cell inPlaceCell)
+                {
+                    figure.StandOn(InPlaceSpot(inPlaceCell));
+                }
+                else if (_presentation == "tactical" && member.Position is Cell cell)
                 {
                     figure.StandOn(new Vector3(cell.X + 0.5f, 0, cell.Y + 0.5f));
                 }
@@ -618,7 +675,7 @@ public sealed class CombatScene : IDisposable
     /// <summary>Rebuilds the active combat scene's appearance facts (used when choreography beats advance on Tick).</summary>
     public void RebuildFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
-        if (_floor is null && _areaBackdrop is null)
+        if (_floor is null && _areaBackdrop is null && _inPlaceFrame is null)
         {
             return;
         }
@@ -730,7 +787,14 @@ public sealed class CombatScene : IDisposable
                 continue;
             }
 
-            if (_presentation == "tactical")
+            if (_inPlaceFrame is not null)
+            {
+                if (state.Position is Cell inPlaceCell)
+                {
+                    figure.StandOn(InPlaceSpot(inPlaceCell));
+                }
+            }
+            else if (_presentation == "tactical")
             {
                 if (state.Position is Cell cell)
                 {
@@ -840,19 +904,21 @@ public sealed class CombatScene : IDisposable
         (Material Material, UvRect Frame, bool Tile)? backdrop,
         (Material Material, UvRect Wall, UvRect? Cap)? roomWalls,
         (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null,
-        CombatAreaBackdrop? areaBackdrop = null)
+        CombatAreaBackdrop? areaBackdrop = null,
+        CombatInPlaceFrame? inPlaceFrame = null)
     {
         Retire();
         _fightKey = sceneKey;
         _presentation = presentation;
         _figureScale = field?.FigureScale ?? 1f;
-        _areaBackdrop = presentation == "first_person" ? areaBackdrop : null;
+        _areaBackdrop = inPlaceFrame is null && presentation == "first_person" ? areaBackdrop : null;
+        _inPlaceFrame = inPlaceFrame;
         _acted = 0;
 
         (int width, int depth) = presentation switch
         {
-            "first_person" => (FirstPersonWidth, FirstPersonDepth),
-            "side_view" => (SideViewWidth, SideViewDepth),
+            "first_person" when inPlaceFrame is null => (FirstPersonWidth, FirstPersonDepth),
+            "side_view" when inPlaceFrame is null => (SideViewWidth, SideViewDepth),
             _ => field is not null
                 ? (field.Width, field.Height)
                 : FallbackSize(observation.Combatants.Select(member => member.Side).ToList()),
@@ -861,7 +927,7 @@ public sealed class CombatScene : IDisposable
         _depth = depth;
 
         HashSet<Cell> wallMeshCells = [];
-        if (_areaBackdrop is null)
+        if (_areaBackdrop is null && _inPlaceFrame is null)
         {
             bool stageMode = presentation is "first_person" or "side_view";
             bool useTiledFloor = !stageMode && tiledFloor is not null;
@@ -933,7 +999,11 @@ public sealed class CombatScene : IDisposable
             }
         }
 
-        if (presentation == "first_person")
+        if (_inPlaceFrame is not null)
+        {
+            BuildInPlaceFigures(observation, lookFor);
+        }
+        else if (presentation == "first_person")
         {
             BuildFirstPersonFigures(observation, lookFor);
         }
@@ -949,6 +1019,17 @@ public sealed class CombatScene : IDisposable
         foreach (Figure figure in _figures.Values)
         {
             PlayResolvedAnimation(figure, "idle");
+        }
+    }
+
+    private void BuildInPlaceFigures(CombatObservation observation, Func<string, CombatLook?> lookFor)
+    {
+        foreach (CombatantObservation member in observation.Combatants)
+        {
+            Vector3 spot = member.Position is Cell cell
+                ? InPlaceSpot(cell)
+                : new Vector3(_inPlaceFrame!.WorldOriginX + 0.5f, _inPlaceFrame.GroundAt(_inPlaceFrame.WorldOriginX + 0.5f, _inPlaceFrame.WorldOriginY + 0.5f) + 0.04f, _inPlaceFrame.WorldOriginY + 0.5f);
+            AddFigure(member, spot, faceRight: member.Side == 0, lookFor);
         }
     }
 
@@ -1175,6 +1256,7 @@ public sealed class CombatScene : IDisposable
         _backdrop = null;
         _backdropMesh = null;
         _areaBackdrop = null;
+        _inPlaceFrame = null;
         _figureScale = 1f;
         _fightKey = null;
     }
@@ -1254,6 +1336,20 @@ public sealed record CombatAreaBackdrop(
     float BackDistance,
     float Scale,
     float MaxHalfWidth);
+
+/// <summary>Live world grid &amp; camera frame used when Ultima VI-style in-place combat renders directly on the live exploration world (#13375).</summary>
+public sealed record CombatInPlaceFrame(
+    int WorldOriginX,
+    int WorldOriginY,
+    float CellSize,
+    Func<float, float, float> GroundAt,
+    bool IsOrthographic,
+    Vector3 CameraTarget,
+    Vector3 CameraPosition,
+    double CameraYawDegrees,
+    double CameraPitchDegrees,
+    double CameraFovDegrees,
+    double OrthoHeight);
 
 /// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, what it holds on its sockets, the palette colours it paints over the asset's own, and optional combat scale.</summary>
 public sealed record CombatLook(

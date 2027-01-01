@@ -466,6 +466,17 @@ public sealed class Wandering(CampaignRunner runner)
             : null;
         bool nonLethal = json.TryGetProperty("non_lethal", out JsonElement nlEl) && nlEl.ValueKind == JsonValueKind.True;
         bool mirror = json.TryGetProperty("mirror", out JsonElement mirEl) && mirEl.ValueKind == JsonValueKind.True;
+        string? layout = null;
+        if (json.TryGetProperty("layout", out JsonElement layoutEl) && layoutEl.ValueKind != JsonValueKind.Null)
+        {
+            if (layoutEl.ValueKind != JsonValueKind.String || layoutEl.GetString() is not ("open" or "from_area" or "in_place"))
+            {
+                error = $"{caller}: layout must be \"open\", \"from_area\", or \"in_place\".";
+                return false;
+            }
+
+            layout = layoutEl.GetString();
+        }
 
         List<string>? partyMemberIds = null;
         if (json.TryGetProperty("member", out JsonElement memEl) && memEl.ValueKind != JsonValueKind.Null)
@@ -490,7 +501,7 @@ public sealed class Wandering(CampaignRunner runner)
 
         DynamicCombatOptions parsed = new(
             surprise, surpriseRounds, deferLoot, onWin, onLose, onFlee, onDraw, tag, onSurrender,
-            lootTable, partyStart, enemiesStart, fleeOnDraw, partyMemberIds, includeCompanions, nonLethal, mirror);
+            lootTable, partyStart, enemiesStart, fleeOnDraw, partyMemberIds, includeCompanions, nonLethal, mirror, layout);
         options = parsed.IsEmpty ? null : parsed;
         return true;
     }

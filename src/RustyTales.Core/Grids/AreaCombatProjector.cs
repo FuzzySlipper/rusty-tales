@@ -2,35 +2,114 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Grids;
 
 namespace RustyTales.Core.Grids;
 
-/// <summary>Where in a campaign area a contextual combat fight broke out.</summary>
-public readonly record struct CombatAreaOrigin(string AreaId, int X, int Y, Facing Facing);
+/// <summary>Where in a campaign area a contextual or in-place combat fight broke out.</summary>
+public readonly record struct CombatAreaOrigin(
+    string AreaId,
+    int X,
+    int Y,
+    Facing Facing,
+    int WorldOriginX = 0,
+    int WorldOriginY = 0,
+    bool InPlace = false,
+    float CellSize = 1f);
+
+/// <summary>An edge barrier between two adjacent tactical cells (thin wall, closed door, steep cliff, or one-way passage).</summary>
+public readonly record struct BlockedEdge(bool BlocksMovement, bool BlocksSight);
 
 /// <summary>Result of projecting a campaign area neighborhood onto a tactical combat field.</summary>
 public sealed record ProjectedBattlefield(
     IReadOnlyDictionary<Cell, Terrain> Terrain,
-    ResolvedTilemap? Tilemap);
+    ResolvedTilemap? Tilemap,
+    IReadOnlyDictionary<(Cell From, Cell To), BlockedEdge>? BlockedEdges = null,
+    int WorldOriginX = 0,
+    int WorldOriginY = 0,
+    bool InPlace = false,
+    float CellSize = 1f,
+    float[,]? GroundHeights = null);
 
 /// <summary>
-/// Ultima IV-style contextual battlefield projector: translates the local neighborhood
-/// of any campaign area (either a 3D edge-wall <see cref="AreaMap"/> or a 2D overhead
+/// Ultima IV-style contextual and Ultima VI-style in-place battlefield projector: translates the
+/// local neighborhood of any campaign area (terrain heightfields + <c>continuous.surfaces</c> +
+/// <c>.cubeobject</c> structures, 3D edge-wall / voxel <see cref="AreaMap"/>, or 2D overhead
 /// <see cref="ResolvedTilemap"/>) onto a tactical <see cref="CombatField"/> while preserving
-/// corridors, rooms, doorway chokepoints, and overhead terrain features.
+/// corridors, rooms, doorways, walls, water, rough ground, and elevation.
 /// </summary>
 public static class AreaCombatProjector
 {
     public const string FromAreaLayout = "from_area";
+    public const string InPlaceLayout = "in_place";
+
+    /// <summary>
+    /// Resolves whether a fight should run in-place directly on the live exploration world
+    /// (Ultima VI style). Precedence: <c>options.layout</c> -> <c>encounter.layout</c> ->
+    /// <c>campaign.combat_layout</c> / <c>campaign.combat_presentation</c> ->
+    /// <c>combat.layout</c> / <c>combat.presentation</c>.
+    /// </summary>
+    public static bool UsesInPlaceLayout(
+        Definition? campaign,
+        Definition combat,
+        Definition encounter,
+        DynamicCombatOptions? options = null)
+    {
+        if (options?.Layout is string optLayout)
+        {
+            return optLayout == InPlaceLayout;
+        }
+
+        if (TryString(encounter.Json, "layout") is string encounterLayout)
+        {
+            return encounterLayout == InPlaceLayout;
+        }
+
+        // An encounter that explicitly authors its own terrain or tilemap keeps it unless it opts into in_place.
+        if (encounter.Json.TryGetProperty("tilemap", out _) || encounter.Json.TryGetProperty("terrain", out _))
+        {
+            return false;
+        }
+
+        if (campaign is not null)
+        {
+            if (TryString(campaign.Json, "combat_layout") is string campaignLayout)
+            {
+                return campaignLayout == InPlaceLayout;
+            }
+
+            if (TryString(campaign.Json, "combat_presentation") == InPlaceLayout)
+            {
+                return true;
+            }
+        }
+
+        if (TryString(combat.Json, "layout") is string combatLayout)
+        {
+            return combatLayout == InPlaceLayout;
+        }
+
+        return TryString(combat.Json, "presentation") == InPlaceLayout;
+    }
 
     /// <summary>
     /// Resolves whether a fight should project its battlefield layout from the surrounding
-    /// campaign area. Precedence: <c>encounter.layout</c> -> <c>campaign.combat_layout</c> -> <c>combat.layout</c> -> <c>"open"</c>.
+    /// campaign area. Precedence: <c>options.layout</c> -> <c>encounter.layout</c> ->
+    /// <c>campaign.combat_layout</c> -> <c>combat.layout</c> -> <c>"open"</c>.
     /// </summary>
-    public static bool UsesAreaLayout(Definition? campaign, Definition combat, Definition encounter)
+    public static bool UsesAreaLayout(
+        Definition? campaign,
+        Definition combat,
+        Definition encounter,
+        DynamicCombatOptions? options = null)
     {
+        if (options?.Layout is string optLayout)
+        {
+            return optLayout == FromAreaLayout;
+        }
+
         if (TryString(encounter.Json, "layout") is string encounterLayout)
         {
             return encounterLayout == FromAreaLayout;
@@ -48,6 +127,636 @@ public static class AreaCombatProjector
         }
 
         return TryString(combat.Json, "layout") == FromAreaLayout;
+    }
+
+    /// <summary>
+    /// Projects a <paramref name="width"/> by <paramref name="height"/> live world window centered
+    /// on (<paramref name="originX"/>, <paramref name="originY"/>) for Ultima VI-style in-place combat
+    /// (#13375). Works identically in live Engine sessions and headless pure-C# CLI/test runs across
+    /// terrain + <c>continuous.surfaces</c> + <c>.cubeobject</c> areas, voxel / edge-wall areas, and
+    /// 2D tilemaps.
+    /// </summary>
+    public static ProjectedBattlefield ProjectInPlace(
+        CampaignRunner runner,
+        Definition area,
+        AreaMap liveMap,
+        int originX,
+        int originY,
+        int width,
+        int height,
+        int? fixedWorldOriginX = null,
+        int? fixedWorldOriginY = null)
+    {
+        RuleSet rules = runner.Rules;
+
+        // 1. 2D top-down tilemap areas.
+        if (AutoTiler.IsTopDownView(area) && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? areaTilemap))
+        {
+            int tmStartX = fixedWorldOriginX ?? ComputeWindowStart(originX, width, areaTilemap.Width);
+            int tmStartY = fixedWorldOriginY ?? ComputeWindowStart(originY, height, areaTilemap.Height);
+            ProjectedBattlefield sliced = ProjectTilemapSlice(
+                areaTilemap,
+                originX,
+                originY,
+                width,
+                height,
+                runner.State.TileOverridesIn(area),
+                tmStartX,
+                tmStartY);
+            Dictionary<Cell, Terrain> tmTerrain = new(sliced.Terrain);
+            ApplyBlockingBoardObjects(runner, area, tmStartX, tmStartY, width, height, tmTerrain);
+            return sliced with
+            {
+                Terrain = tmTerrain,
+                WorldOriginX = tmStartX,
+                WorldOriginY = tmStartY,
+                InPlace = true,
+                CellSize = 1f,
+            };
+        }
+
+        // 2. Terrain heightfield areas (with continuous.surfaces + area.cube_objects[]).
+        if (area.Json.TryGetProperty("terrain", out _))
+        {
+            return ProjectTerrainInPlace(runner, area, liveMap, originX, originY, width, height, fixedWorldOriginX, fixedWorldOriginY);
+        }
+
+        // 3. Voxel / 3D edge-wall dungeon areas (and plain grid areas).
+        return ProjectVoxelsOrMapInPlace(runner, area, liveMap, originX, originY, width, height, fixedWorldOriginX, fixedWorldOriginY);
+    }
+
+    private static int ComputeWindowStart(int origin, int windowSize, int areaExtent)
+    {
+        if (areaExtent >= windowSize)
+        {
+            return Math.Clamp(origin - (windowSize / 2), 0, areaExtent - windowSize);
+        }
+
+        return origin - (windowSize / 2);
+    }
+
+    private static ProjectedBattlefield ProjectTerrainInPlace(
+        CampaignRunner runner,
+        Definition area,
+        AreaMap liveMap,
+        int originX,
+        int originY,
+        int width,
+        int height,
+        int? fixedWorldOriginX,
+        int? fixedWorldOriginY)
+    {
+        RuleSet rules = runner.Rules;
+        AreaTerrain terrain = AreaTerrain.Of(rules, runner, area);
+        float cellSize = (float)Math.Max(0.1, terrain.CellSize);
+        int worldOriginX = fixedWorldOriginX ?? ComputeWindowStart(originX, width, terrain.Width);
+        int worldOriginY = fixedWorldOriginY ?? ComputeWindowStart(originY, height, terrain.Height);
+
+        ContinuousAreaConfig? continuous = ContinuousAreaConfig.IsContinuous(area)
+            ? runner.Continuous.ConfigOf(area)
+            : null;
+        float stepHeight = continuous is not null ? (float)Math.Max(0.05, continuous.StepHeight) : 0.35f;
+        float bodyHeight = continuous is not null ? (float)Math.Max(0.25, continuous.BodyHeight) : (float)(1.6 / cellSize);
+        float eyeHeight = continuous is not null ? (float)Math.Max(0.2, continuous.EyeHeight) : Math.Min(bodyHeight * 0.85f, (float)(1.4 / cellSize));
+        double maxSlopeDeg = continuous is not null ? Math.Clamp(continuous.MaxSlopeDegrees, 10.0, 85.0) : 50.0;
+        float maxEdgeRise = (float)Math.Max(stepHeight, Math.Tan(maxSlopeDeg * (Math.PI / 180.0)));
+
+        CubeObjectSampler cubeSampler = CubeObjectSampler.Build(
+            area,
+            rules,
+            runner,
+            terrain,
+            worldOriginX,
+            worldOriginX + width,
+            worldOriginY,
+            worldOriginY + height);
+
+        Dictionary<Cell, Terrain> cells = [];
+        Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges = [];
+        float[,] groundHeights = new float[width, height];
+        Terrain borderWall = new('#', "Area Border", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+        Terrain structureWall = new('#', "Structure", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+
+        for (int ly = 0; ly < height; ly++)
+        {
+            int wyCell = worldOriginY + ly;
+            float wyCenter = wyCell + 0.5f;
+            for (int lx = 0; lx < width; lx++)
+            {
+                int wxCell = worldOriginX + lx;
+                float wxCenter = wxCell + 0.5f;
+                Cell local = new(lx, ly);
+
+                if (wxCell < 0 || wyCell < 0 || wxCell >= terrain.Width || wyCell >= terrain.Height)
+                {
+                    groundHeights[lx, ly] = 0f;
+                    cells[local] = borderWall;
+                    continue;
+                }
+
+                float groundZ = (float)terrain.GroundAt(wxCenter, wyCenter);
+                float floorZ = groundZ;
+                string? floorSurface = null;
+                bool cubePassable = true;
+
+                if (cubeSampler.HasSolidParts)
+                {
+                    cubePassable = cubeSampler.SampleColumn(
+                        wxCenter,
+                        wyCenter,
+                        groundZ,
+                        stepHeight,
+                        bodyHeight,
+                        out floorZ,
+                        out floorSurface);
+                }
+
+                groundHeights[lx, ly] = floorZ;
+                if (!cubePassable)
+                {
+                    cells[local] = structureWall;
+                    continue;
+                }
+
+                if (continuous is not null)
+                {
+                    int gIdx = terrain.GroundIndexAt(wxCenter * terrain.CellSize, wyCenter * terrain.CellSize);
+                    string? groundId = gIdx >= 0 && gIdx < terrain.Grounds.Count ? terrain.Grounds[gIdx].Id : null;
+                    string? hitSurface = floorSurface ?? groundId;
+                    ContinuousSurfaceRule? rule = continuous.ClassifySurface(
+                        wxCenter,
+                        wyCenter,
+                        floorZ,
+                        hitSurface,
+                        r => ContinuousWorldDomain.SurfaceMatches(runner, area, r));
+
+                    if (rule is not null)
+                    {
+                        if (!ContinuousWorldDomain.IsSurfacePassable(runner, area, rule))
+                        {
+                            cells[local] = new Terrain('~', rule.Id, Passable: false, Cost: 1, BlocksSight: false, FromTilemap: false);
+                            continue;
+                        }
+
+                        double speedScale = ContinuousWorldDomain.ResolveSurfaceSpeedScale(runner, area, rule);
+                        if (speedScale > 0.0 && speedScale < 0.95)
+                        {
+                            int cost = Math.Clamp((int)Math.Round(1.0 / Math.Max(0.1, speedScale)), 2, 6);
+                            cells[local] = new Terrain(',', rule.Id, Passable: true, Cost: cost, BlocksSight: false, FromTilemap: false);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check edge blockers between orthogonal neighbors: map edges (when authored), terrain slope/cliffs, and thin cubeobject walls.
+        float midClearOffset = Math.Max(stepHeight * 0.75f, 0.12f);
+        float highClearOffset = Math.Min(Math.Max(midClearOffset + 0.05f, bodyHeight * 0.7f), eyeHeight);
+        for (int ly = 0; ly < height; ly++)
+        {
+            for (int lx = 0; lx < width; lx++)
+            {
+                Cell a = new(lx, ly);
+                int wxA = worldOriginX + lx;
+                int wyA = worldOriginY + ly;
+                float hA = groundHeights[lx, ly];
+
+                if (lx + 1 < width)
+                {
+                    Cell b = new(lx + 1, ly);
+                    CheckTerrainEdge(
+                        liveMap,
+                        cubeSampler,
+                        wxA,
+                        wyA,
+                        Facing.East,
+                        a,
+                        b,
+                        hA,
+                        groundHeights[lx + 1, ly],
+                        maxEdgeRise,
+                        midClearOffset,
+                        highClearOffset,
+                        eyeHeight,
+                        blockedEdges);
+                }
+
+                if (ly + 1 < height)
+                {
+                    Cell b = new(lx, ly + 1);
+                    CheckTerrainEdge(
+                        liveMap,
+                        cubeSampler,
+                        wxA,
+                        wyA,
+                        Facing.South,
+                        a,
+                        b,
+                        hA,
+                        groundHeights[lx, ly + 1],
+                        maxEdgeRise,
+                        midClearOffset,
+                        highClearOffset,
+                        eyeHeight,
+                        blockedEdges);
+                }
+            }
+        }
+
+        ApplyBlockingBoardObjects(runner, area, worldOriginX, worldOriginY, width, height, cells);
+
+        return new ProjectedBattlefield(
+            cells,
+            Tilemap: null,
+            BlockedEdges: blockedEdges.Count > 0 ? blockedEdges : null,
+            WorldOriginX: worldOriginX,
+            WorldOriginY: worldOriginY,
+            InPlace: true,
+            CellSize: cellSize,
+            GroundHeights: groundHeights);
+    }
+
+    private static void CheckTerrainEdge(
+        AreaMap liveMap,
+        CubeObjectSampler cubeSampler,
+        int wxA,
+        int wyA,
+        Facing dirFromA,
+        Cell a,
+        Cell b,
+        float hA,
+        float hB,
+        float maxEdgeRise,
+        float midClearOffset,
+        float highClearOffset,
+        float eyeHeight,
+        Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges)
+    {
+        bool blocksMoveAB = false;
+        bool blocksMoveBA = false;
+        bool blocksSight = false;
+
+        if (liveMap.Contains(wxA, wyA))
+        {
+            Edge edge = liveMap.EdgeOf(wxA, wyA, dirFromA);
+            ApplyMapEdge(edge, dirFromA, ref blocksMoveAB, ref blocksMoveBA, ref blocksSight);
+        }
+
+        float dz = MathF.Abs(hB - hA);
+        if (dz > maxEdgeRise)
+        {
+            blocksMoveAB = true;
+            blocksMoveBA = true;
+            if (dz > eyeHeight)
+            {
+                blocksSight = true;
+            }
+        }
+
+        if (cubeSampler.HasSolidParts)
+        {
+            float ax = wxA + 0.5f;
+            float ay = wyA + 0.5f;
+            (int dx, int dy) = Facings.Step(dirFromA);
+            float bx = ax + dx;
+            float by = ay + dy;
+            float baseH = MathF.Max(hA, hB);
+            if (!blocksMoveAB || !blocksMoveBA)
+            {
+                if (cubeSampler.BlocksSegment(ax, ay, baseH + midClearOffset, bx, by, baseH + midClearOffset)
+                    || cubeSampler.BlocksSegment(ax, ay, baseH + highClearOffset, bx, by, baseH + highClearOffset))
+                {
+                    blocksMoveAB = true;
+                    blocksMoveBA = true;
+                }
+            }
+
+            if (!blocksSight && cubeSampler.BlocksSegment(ax, ay, hA + eyeHeight, bx, by, hB + eyeHeight))
+            {
+                blocksSight = true;
+            }
+        }
+
+        RecordBlockedEdge(blockedEdges, a, b, blocksMoveAB, blocksMoveBA, blocksSight);
+    }
+
+    private static ProjectedBattlefield ProjectVoxelsOrMapInPlace(
+        CampaignRunner runner,
+        Definition area,
+        AreaMap liveMap,
+        int originX,
+        int originY,
+        int width,
+        int height,
+        int? fixedWorldOriginX,
+        int? fixedWorldOriginY)
+    {
+        RuleSet rules = runner.Rules;
+        bool hasVoxels = area.Json.TryGetProperty("voxels", out _);
+        AreaVoxels? voxels = hasVoxels ? AreaVoxels.Read(rules, area, liveMap.Width, liveMap.Height) : null;
+        float cellSize = voxels is not null ? (float)Math.Max(0.1, voxels.CellSize) : 1f;
+        int worldOriginX = fixedWorldOriginX ?? ComputeWindowStart(originX, width, liveMap.Width);
+        int worldOriginY = fixedWorldOriginY ?? ComputeWindowStart(originY, height, liveMap.Height);
+
+        ContinuousAreaConfig? continuous = ContinuousAreaConfig.IsContinuous(area)
+            ? runner.Continuous.ConfigOf(area)
+            : null;
+        float stepHeight = continuous is not null ? (float)Math.Max(0.05, continuous.StepHeight) : 0.45f;
+        float bodyHeight = continuous is not null ? (float)Math.Max(0.25, continuous.BodyHeight) : (float)(1.6 / cellSize);
+        float eyeHeight = continuous is not null ? (float)Math.Max(0.2, continuous.EyeHeight) : Math.Min(bodyHeight * 0.85f, (float)(1.4 / cellSize));
+
+        CubeObjectSampler cubeSampler = CubeObjectStructures.HasStructures(area)
+            ? CubeObjectSampler.Build(area, rules, runner, null, worldOriginX, worldOriginX + width, worldOriginY, worldOriginY + height)
+            : CubeObjectSampler.Build(area, rules, runner, null, 0, -1, 0, -1);
+
+        Dictionary<Cell, Terrain> cells = [];
+        Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges = [];
+        float[,] groundHeights = new float[width, height];
+        Terrain borderWall = new('#', "Area Border", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+        Terrain solidVoxel = new('#', "Solid Wall", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+        Terrain structureWall = new('#', "Structure", Passable: false, Cost: 1, BlocksSight: true, FromTilemap: false);
+
+        for (int ly = 0; ly < height; ly++)
+        {
+            int wy = worldOriginY + ly;
+            for (int lx = 0; lx < width; lx++)
+            {
+                int wx = worldOriginX + lx;
+                Cell local = new(lx, ly);
+
+                if (!liveMap.Contains(wx, wy))
+                {
+                    groundHeights[lx, ly] = 0f;
+                    cells[local] = borderWall;
+                    continue;
+                }
+
+                float floorZ = voxels is not null ? voxels.GroundAt(wx + 0.5f, wy + 0.5f) : 0f;
+                groundHeights[lx, ly] = floorZ;
+
+                if (voxels is not null && voxels.At(wx, wy).Shape == VoxelShape.Solid)
+                {
+                    cells[local] = solidVoxel;
+                    continue;
+                }
+
+                if (cubeSampler.HasSolidParts)
+                {
+                    if (!cubeSampler.SampleColumn(wx + 0.5f, wy + 0.5f, floorZ, stepHeight, bodyHeight, out float sampledZ, out _))
+                    {
+                        cells[local] = structureWall;
+                        continue;
+                    }
+
+                    groundHeights[lx, ly] = sampledZ;
+                }
+            }
+        }
+
+        // Solid non-hanging voxel meshes in this window block their occupied cells.
+        if (voxels is not null && voxels.Meshes.Count > 0)
+        {
+            foreach (VoxelPlacedMesh mesh in voxels.Meshes)
+            {
+                if (!mesh.Solid || mesh.Hangs)
+                {
+                    continue;
+                }
+
+                int mx = mesh.CellX ?? (mesh.Pos is (double px, _, _) ? (int)Math.Floor(px) : -1);
+                int my = mesh.CellY ?? (mesh.Pos is (_, double py, _) ? (int)Math.Floor(py) : -1);
+                int lx = mx - worldOriginX;
+                int ly = my - worldOriginY;
+                if (lx >= 0 && ly >= 0 && lx < width && ly < height)
+                {
+                    Cell local = new(lx, ly);
+                    if (!cells.ContainsKey(local))
+                    {
+                        bool blocksSight = mesh.Collider.H >= 1.2;
+                        cells[local] = new Terrain('#', mesh.Id, Passable: false, Cost: 1, BlocksSight: blocksSight, FromTilemap: false);
+                    }
+                }
+            }
+        }
+
+        // Map edge blockers (walls, closed doors, secret doors, one-way edges), voxel height drops, and cubeobject wall edges.
+        float midClearOffset = Math.Max(stepHeight * 0.75f, 0.12f);
+        float highClearOffset = Math.Min(Math.Max(midClearOffset + 0.05f, bodyHeight * 0.7f), eyeHeight);
+        for (int ly = 0; ly < height; ly++)
+        {
+            int wy = worldOriginY + ly;
+            for (int lx = 0; lx < width; lx++)
+            {
+                int wx = worldOriginX + lx;
+                if (!liveMap.Contains(wx, wy))
+                {
+                    continue;
+                }
+
+                Cell a = new(lx, ly);
+                float hA = groundHeights[lx, ly];
+
+                if (lx + 1 < width && liveMap.Contains(wx + 1, wy))
+                {
+                    Cell b = new(lx + 1, ly);
+                    CheckVoxelOrMapEdge(liveMap, voxels, cubeSampler, wx, wy, Facing.East, a, b, hA, groundHeights[lx + 1, ly], stepHeight, midClearOffset, highClearOffset, eyeHeight, blockedEdges);
+                }
+
+                if (ly + 1 < height && liveMap.Contains(wx, wy + 1))
+                {
+                    Cell b = new(lx, ly + 1);
+                    CheckVoxelOrMapEdge(liveMap, voxels, cubeSampler, wx, wy, Facing.South, a, b, hA, groundHeights[lx, ly + 1], stepHeight, midClearOffset, highClearOffset, eyeHeight, blockedEdges);
+                }
+            }
+        }
+
+        ApplyBlockingBoardObjects(runner, area, worldOriginX, worldOriginY, width, height, cells);
+
+        return new ProjectedBattlefield(
+            cells,
+            Tilemap: null,
+            BlockedEdges: blockedEdges.Count > 0 ? blockedEdges : null,
+            WorldOriginX: worldOriginX,
+            WorldOriginY: worldOriginY,
+            InPlace: true,
+            CellSize: cellSize,
+            GroundHeights: groundHeights);
+    }
+
+    private static void CheckVoxelOrMapEdge(
+        AreaMap liveMap,
+        AreaVoxels? voxels,
+        CubeObjectSampler cubeSampler,
+        int wxA,
+        int wyA,
+        Facing dirFromA,
+        Cell a,
+        Cell b,
+        float hA,
+        float hB,
+        float stepHeight,
+        float midClearOffset,
+        float highClearOffset,
+        float eyeHeight,
+        Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges)
+    {
+        bool blocksMoveAB = false;
+        bool blocksMoveBA = false;
+        bool blocksSight = false;
+
+        Edge edge = liveMap.EdgeOf(wxA, wyA, dirFromA);
+        ApplyMapEdge(edge, dirFromA, ref blocksMoveAB, ref blocksMoveBA, ref blocksSight);
+
+        (int dx, int dy) = Facings.Step(dirFromA);
+        if (voxels is not null && !blocksMoveAB && !blocksMoveBA)
+        {
+            VoxelProfile profA = voxels.At(wxA, wyA);
+            VoxelProfile profB = voxels.At(wxA + dx, wyA + dy);
+            // Measure height discontinuity right across the shared boundary so slopes seamlessly connect adjacent elevations.
+            float edgeA = dirFromA == Facing.East
+                ? (float)(profA.FloorAt(1.0, 0.5) / voxels.Resolution)
+                : (float)(profA.FloorAt(0.5, 1.0) / voxels.Resolution);
+            float edgeB = dirFromA == Facing.East
+                ? (float)(profB.FloorAt(0.0, 0.5) / voxels.Resolution)
+                : (float)(profB.FloorAt(0.5, 0.0) / voxels.Resolution);
+            float edgeDiff = MathF.Abs(edgeB - edgeA);
+            if (edgeDiff > stepHeight + 0.05f)
+            {
+                blocksMoveAB = true;
+                blocksMoveBA = true;
+                if (edgeDiff > eyeHeight)
+                {
+                    blocksSight = true;
+                }
+            }
+        }
+
+        if (cubeSampler.HasSolidParts)
+        {
+            float ax = wxA + 0.5f;
+            float ay = wyA + 0.5f;
+            float bx = ax + dx;
+            float by = ay + dy;
+            float baseH = MathF.Max(hA, hB);
+            if (!blocksMoveAB || !blocksMoveBA)
+            {
+                if (cubeSampler.BlocksSegment(ax, ay, baseH + midClearOffset, bx, by, baseH + midClearOffset)
+                    || cubeSampler.BlocksSegment(ax, ay, baseH + highClearOffset, bx, by, baseH + highClearOffset))
+                {
+                    blocksMoveAB = true;
+                    blocksMoveBA = true;
+                }
+            }
+
+            if (!blocksSight && cubeSampler.BlocksSegment(ax, ay, hA + eyeHeight, bx, by, hB + eyeHeight))
+            {
+                blocksSight = true;
+            }
+        }
+
+        RecordBlockedEdge(blockedEdges, a, b, blocksMoveAB, blocksMoveBA, blocksSight);
+    }
+
+    private static void ApplyMapEdge(
+        Edge edge,
+        Facing dirFromA,
+        ref bool blocksMoveAB,
+        ref bool blocksMoveBA,
+        ref bool blocksSight)
+    {
+        switch (edge)
+        {
+            case Edge.Open:
+                return;
+            case Edge.Wall:
+            case Edge.Door:
+            case Edge.Secret:
+                blocksMoveAB = true;
+                blocksMoveBA = true;
+                blocksSight = true;
+                return;
+            case Edge.Illusory:
+                blocksSight = true;
+                return;
+            case Edge.OneWayNorth:
+                blocksMoveAB = dirFromA != Facing.North;
+                blocksMoveBA = Facings.Turn(dirFromA, 2) != Facing.North;
+                blocksSight = true;
+                return;
+            case Edge.OneWaySouth:
+                blocksMoveAB = dirFromA != Facing.South;
+                blocksMoveBA = Facings.Turn(dirFromA, 2) != Facing.South;
+                blocksSight = true;
+                return;
+            case Edge.OneWayEast:
+                blocksMoveAB = dirFromA != Facing.East;
+                blocksMoveBA = Facings.Turn(dirFromA, 2) != Facing.East;
+                blocksSight = true;
+                return;
+            case Edge.OneWayWest:
+                blocksMoveAB = dirFromA != Facing.West;
+                blocksMoveBA = Facings.Turn(dirFromA, 2) != Facing.West;
+                blocksSight = true;
+                return;
+        }
+    }
+
+    private static void RecordBlockedEdge(
+        Dictionary<(Cell From, Cell To), BlockedEdge> blockedEdges,
+        Cell a,
+        Cell b,
+        bool blocksMoveAB,
+        bool blocksMoveBA,
+        bool blocksSight)
+    {
+        if (blocksMoveAB || blocksSight)
+        {
+            blockedEdges[(a, b)] = new BlockedEdge(blocksMoveAB, blocksSight);
+        }
+
+        if (blocksMoveBA || blocksSight)
+        {
+            blockedEdges[(b, a)] = new BlockedEdge(blocksMoveBA, blocksSight);
+        }
+    }
+
+    private static void ApplyBlockingBoardObjects(
+        CampaignRunner runner,
+        Definition area,
+        int worldOriginX,
+        int worldOriginY,
+        int width,
+        int height,
+        Dictionary<Cell, Terrain> cells)
+    {
+        foreach (BoardObject obj in runner.Board.AllInArea(area))
+        {
+            if (!obj.Blocking)
+            {
+                continue;
+            }
+
+            int objW = Math.Max(1, obj.Width);
+            int objH = Math.Max(1, obj.Height);
+            for (int dy = 0; dy < objH; dy++)
+            {
+                for (int dx = 0; dx < objW; dx++)
+                {
+                    int lx = obj.X + dx - worldOriginX;
+                    int ly = obj.Y + dy - worldOriginY;
+                    if (lx < 0 || ly < 0 || lx >= width || ly >= height)
+                    {
+                        continue;
+                    }
+
+                    Cell local = new(lx, ly);
+                    if (!cells.ContainsKey(local))
+                    {
+                        cells[local] = new Terrain('#', obj.Name, Passable: false, Cost: 1, BlocksSight: false, FromTilemap: false);
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -79,14 +788,16 @@ public static class AreaCombatProjector
         int originY,
         int width,
         int height,
-        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null)
+        IReadOnlyDictionary<(int X, int Y), char>? tileOverrides = null,
+        int? fixedStartX = null,
+        int? fixedStartY = null)
     {
-        int startX = source.Width >= width
+        int startX = fixedStartX ?? (source.Width >= width
             ? Math.Clamp(originX - (width / 2), 0, source.Width - width)
-            : originX - (width / 2);
-        int startY = source.Height >= height
+            : originX - (width / 2));
+        int startY = fixedStartY ?? (source.Height >= height
             ? Math.Clamp(originY - (height / 2), 0, source.Height - height)
-            : originY - (height / 2);
+            : originY - (height / 2));
 
         List<ResolvedTileLayer> layers = new(source.Layers.Count);
         Dictionary<Cell, Terrain> outOfBoundsTerrain = [];

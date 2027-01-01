@@ -84,7 +84,19 @@ public sealed partial class RuleSetBuilder
             }
 
             List<string> lines = rows.EnumerateArray().Select(row => row.GetString()!).ToList();
-            foreach (Definition combat in fielded)
+            List<Definition> applicableCombats = fielded
+                .Where(c => !string.Equals(c.Module, encounter.Module, StringComparison.Ordinal)
+                    && ((c.Json.TryGetProperty("layout", out JsonElement layEl) && layEl.GetString() == Grids.AreaCombatProjector.InPlaceLayout)
+                        || (c.Json.TryGetProperty("presentation", out JsonElement presEl) && presEl.GetString() == Grids.AreaCombatProjector.InPlaceLayout))
+                    ? false
+                    : true)
+                .ToList();
+            if (applicableCombats.Count == 0)
+            {
+                applicableCombats = fielded;
+            }
+
+            foreach (Definition combat in applicableCombats)
             {
                 JsonElement field = combat.Json.GetProperty("field");
                 int width = field.GetProperty("width").GetInt32();

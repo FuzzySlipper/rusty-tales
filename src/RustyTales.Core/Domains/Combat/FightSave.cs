@@ -79,6 +79,14 @@ internal sealed class FightSave(StateReadContext context)
             writer.WriteNumber("x", origin.X);
             writer.WriteNumber("y", origin.Y);
             writer.WriteString("facing", Facings.Name(origin.Facing));
+            if (origin.InPlace)
+            {
+                writer.WriteBoolean("in_place", true);
+                writer.WriteNumber("world_origin_x", origin.WorldOriginX);
+                writer.WriteNumber("world_origin_y", origin.WorldOriginY);
+                writer.WriteNumber("cell_size", origin.CellSize);
+            }
+
             writer.WriteEndObject();
         }
         if (pending.Options is DynamicCombatOptions options && !options.IsEmpty)
@@ -179,6 +187,11 @@ internal sealed class FightSave(StateReadContext context)
             if (options.Mirror)
             {
                 writer.WriteBoolean("mirror", true);
+            }
+
+            if (options.Layout is not null)
+            {
+                writer.WriteString("layout", options.Layout);
             }
 
             writer.WriteEndObject();
@@ -344,7 +357,16 @@ internal sealed class FightSave(StateReadContext context)
                 if (originArea is not null && ox >= 0 && oy >= 0 && hasFacing)
                 {
                     Facings.TryParse(originData.GetProperty("facing").GetString()!, out Facing originFacing);
-                    areaOrigin = new CombatAreaOrigin(originArea.QualifiedId, ox, oy, originFacing);
+                    bool inPlace = originData.TryGetProperty("in_place", out JsonElement ipEl) && ipEl.ValueKind == JsonValueKind.True;
+                    int worldOriginX = originData.TryGetProperty("world_origin_x", out JsonElement woxEl) && woxEl.TryGetInt32(out int woxVal) ? woxVal : 0;
+                    int worldOriginY = originData.TryGetProperty("world_origin_y", out JsonElement woyEl) && woyEl.TryGetInt32(out int woyVal) ? woyVal : 0;
+                    float cellSize = originData.TryGetProperty("cell_size", out JsonElement csEl) && csEl.ValueKind == JsonValueKind.Number ? (float)csEl.GetDouble() : 1f;
+                    if (!float.IsFinite(cellSize) || cellSize <= 0f)
+                    {
+                        cellSize = 1f;
+                    }
+
+                    areaOrigin = new CombatAreaOrigin(originArea.QualifiedId, ox, oy, originFacing, worldOriginX, worldOriginY, inPlace, cellSize);
                 }
                 else
                 {
@@ -437,10 +459,13 @@ internal sealed class FightSave(StateReadContext context)
                     : null;
                 bool optNonLethal = optionsData.TryGetProperty("non_lethal", out JsonElement nlEl) && nlEl.ValueKind == JsonValueKind.True;
                 bool optMirror = optionsData.TryGetProperty("mirror", out JsonElement mirEl) && mirEl.ValueKind == JsonValueKind.True;
+                string? optLayout = optionsData.TryGetProperty("layout", out JsonElement layEl) && layEl.ValueKind == JsonValueKind.String
+                    ? layEl.GetString()
+                    : null;
 
                 DynamicCombatOptions parsed = new(
                     optSurprise, optSurpriseRounds, optDeferLoot, optOnWin, optOnLose, optOnFlee, optOnDraw, optTag, optOnSurrender,
-                    optLootTable, optPartyStart, optEnemiesStart, optFleeOnDraw, optPartyMemberIds, optIncludeCompanions, optNonLethal, optMirror);
+                    optLootTable, optPartyStart, optEnemiesStart, optFleeOnDraw, optPartyMemberIds, optIncludeCompanions, optNonLethal, optMirror, optLayout);
                 if (!parsed.IsEmpty)
                 {
                     options = parsed;

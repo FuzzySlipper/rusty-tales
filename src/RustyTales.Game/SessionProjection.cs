@@ -1365,16 +1365,46 @@ internal static partial class SessionProjection
 
         string presentation = session.CombatPresentation(pending.Combat);
         string backdropMode = session.CombatFirstPersonBackdrop(pending.Combat);
-        RustyTales.Presentation.CombatAreaBackdrop? areaBackdrop = string.Equals(presentation, "first_person", StringComparison.Ordinal)
+        RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
+        bool inPlace = pending.AreaOrigin is { InPlace: true } && projected is not null;
+        RustyTales.Presentation.CombatInPlaceFrame? inPlaceFrame = inPlace ? session.ActiveCombatInPlaceFrame : null;
+        RustyTales.Presentation.CombatAreaBackdrop? areaBackdrop = !inPlace
+            && string.Equals(presentation, "first_person", StringComparison.Ordinal)
             && string.Equals(backdropMode, "area", StringComparison.Ordinal)
             ? session.ActiveCombatAreaBackdrop
             : null;
-        RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
         CombatField? field = CombatField.ForPending(rules, pending, projected);
-        (int fieldWidth, int fieldDepth) = RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
-        Dictionary<string, System.Numerics.Vector3> worldSpots = areaBackdrop is not null
-            ? RustyTales.Presentation.CombatScene.WorldSpotsForAreaBackdrop(observation, areaBackdrop)
-            : RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
+        (int fieldWidth, int fieldDepth) = inPlace && field is not null
+            ? (field.Width, field.Height)
+            : RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
+
+        Func<float, float, float>? inPlaceGroundAt = null;
+        if (inPlace)
+        {
+            if (inPlaceFrame is not null)
+            {
+                inPlaceGroundAt = inPlaceFrame.GroundAt;
+            }
+            else if (projected!.GroundHeights is float[,] heights)
+            {
+                int ox = projected.WorldOriginX;
+                int oy = projected.WorldOriginY;
+                int gw = heights.GetLength(0);
+                int gh = heights.GetLength(1);
+                inPlaceGroundAt = (wx, wz) =>
+                {
+                    int lx = Math.Clamp((int)MathF.Floor(wx) - ox, 0, gw - 1);
+                    int ly = Math.Clamp((int)MathF.Floor(wz) - oy, 0, gh - 1);
+                    return heights[lx, ly];
+                };
+            }
+        }
+
+        Dictionary<string, System.Numerics.Vector3> worldSpots = inPlace
+            ? RustyTales.Presentation.CombatScene.WorldSpotsForInPlace(observation, projected!.WorldOriginX, projected.WorldOriginY, inPlaceGroundAt)
+            : areaBackdrop is not null
+                ? RustyTales.Presentation.CombatScene.WorldSpotsForAreaBackdrop(observation, areaBackdrop)
+                : RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
         string fieldMetric = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldJson)
             && fieldJson.TryGetProperty("metric", out JsonElement metricEl)
             && metricEl.GetString() is string metricName
@@ -1384,72 +1414,192 @@ internal static partial class SessionProjection
         string? turnActorId = observation.ActiveActorId;
         string? highlightedActorId = decisionActorId ?? turnActorId;
         JsonArray members = new(observation.Combatants.Select(member => LiveMember(session, observation, member, highlightedActorId, track, metadata, imageUrl, worldSpots)).ToArray());
+
+        JsonObject fieldObj = new()
+        {
+            ["width"] = fieldWidth,
+            ["depth"] = fieldDepth,
+            ["hasGrid"] = field is not null,
+            ["mode"] = field?.Zones == true ? "zones" : "grid",
+            ["metric"] = fieldMetric,
+            ["terrain"] = new JsonArray((field?.Terrain ?? new Dictionary<Cell, Terrain>())
+                .Select(entry => (JsonNode)new JsonObject
+                {
+                    ["x"] = entry.Key.X,
+                    ["y"] = entry.Key.Y,
+                    ["key"] = entry.Value.Key.ToString(),
+                    ["name"] = entry.Value.Name,
+                    ["passable"] = entry.Value.Passable,
+                    ["blocksSight"] = entry.Value.BlocksSight,
+                    ["cost"] = entry.Value.Cost,
+                }).ToArray()),
+            ["triggers"] = CombatFieldTriggers(pending),
+            ["effects"] = new JsonArray(observation.ActiveFields.Select(effect => (JsonNode)new JsonObject
+            {
+                ["id"] = effect.Id,
+                ["kind"] = effect.Kind,
+                ["name"] = effect.Name,
+                ["ownerId"] = effect.OwnerId,
+                ["ownerSide"] = effect.OwnerSide,
+                ["remainingRounds"] = effect.RemainingRounds,
+                ["blocksMovement"] = effect.BlocksMovement,
+                ["blocksSight"] = effect.BlocksSight,
+                ["affects"] = effect.Affects,
+                ["color"] = effect.Color,
+                ["fx"] = effect.Fx,
+                ["cells"] = new JsonArray(effect.Cells.Select(cell => (JsonNode)new JsonObject
+                {
+                    ["x"] = cell.X,
+                    ["y"] = cell.Y,
+                }).ToArray()),
+            }).ToArray()),
+        };
+
+        if (inPlace && projected!.GroundHeights is float[,] groundHeights)
+        {
+            JsonArray heightsArray = [];
+            int ghW = groundHeights.GetLength(0);
+            int ghH = groundHeights.GetLength(1);
+            for (int y = 0; y < ghH; y++)
+            {
+                for (int x = 0; x < ghW; x++)
+                {
+                    heightsArray.Add(Math.Round(groundHeights[x, y], 4));
+                }
+            }
+
+            fieldObj["groundHeights"] = heightsArray;
+        }
+
+        JsonObject cameraObj;
+        if (inPlace)
+        {
+            WorldCameraSpec camSpec = WorldCameraDomain.ResolveFor(runner);
+            bool camOrtho = inPlaceFrame?.IsOrthographic ?? camSpec.IsOrthographic;
+            double camYaw = inPlaceFrame?.CameraYawDegrees ?? camSpec.Yaw;
+            double camPitch = inPlaceFrame?.CameraPitchDegrees ?? camSpec.Pitch;
+            double camFov = inPlaceFrame?.CameraFovDegrees ?? ContinuousAreaConfig.ResolveFov(runner.State.Area, runner.State.Campaign);
+            double orthoHeight = inPlaceFrame?.OrthoHeight ?? 0.0;
+            System.Numerics.Vector3 camTarget;
+            System.Numerics.Vector3 camPos;
+
+            if (inPlaceFrame is not null)
+            {
+                camTarget = inPlaceFrame.CameraTarget;
+                camPos = inPlaceFrame.CameraPosition;
+            }
+            else if (camOrtho)
+            {
+                int areaW = runner.State.Area.Json.TryGetProperty("terrain", out _)
+                    ? AreaTerrain.Of(rules, runner, runner.State.Area).Width
+                    : Math.Max(fieldWidth, runner.Grid.Map(runner.State.Area).Width);
+                int areaH = runner.State.Area.Json.TryGetProperty("terrain", out _)
+                    ? AreaTerrain.Of(rules, runner, runner.State.Area).Height
+                    : Math.Max(fieldDepth, runner.Grid.Map(runner.State.Area).Height);
+                float fx = pending.AreaOrigin!.Value.X + 0.5f;
+                float fz = pending.AreaOrigin.Value.Y + 0.5f;
+                float fy = inPlaceGroundAt is not null ? inPlaceGroundAt(fx, fz) : 0f;
+                var layout = new RustyTales.Presentation.Scene.AreaLayout(1f, 0.5f, areaW, areaH, null, SmoothGround: true);
+                var orthoParams = new RustyTales.Presentation.Scene.OrthographicWorldCameraParams(
+                    YawDegrees: camSpec.Yaw,
+                    PitchDegrees: camSpec.Pitch,
+                    ExplicitOrthoSize: camSpec.OrthoSize,
+                    Zoom: camSpec.Zoom,
+                    Distance: camSpec.Distance,
+                    ClampBounds: camSpec.ClampBounds,
+                    PanX: camSpec.PanX,
+                    PanZ: camSpec.PanZ,
+                    TargetOverride: camSpec.TargetOverride is { } t ? new System.Numerics.Vector3((float)t.X, (float)t.Y, (float)t.Z) : null,
+                    IsClassicOverhead: camSpec.IsClassicOverhead);
+                var orthoFrame = RustyTales.Presentation.Scene.WorldCamera.BuildOrthographicFrame(
+                    layout,
+                    new System.Numerics.Vector3(fx, fy, fz),
+                    orthoParams,
+                    16.0 / 9.0,
+                    camSpec.IsClassicOverhead ? null : inPlaceGroundAt);
+                camTarget = orthoFrame.Target;
+                camPos = orthoFrame.Pose.Position;
+                orthoHeight = orthoFrame.OrthoHeight;
+            }
+            else
+            {
+                float fx = pending.AreaOrigin!.Value.X + 0.5f;
+                float fz = pending.AreaOrigin.Value.Y + 0.5f;
+                float fy = (inPlaceGroundAt is not null ? inPlaceGroundAt(fx, fz) : 0f) + 0.5f;
+                camTarget = new System.Numerics.Vector3(fx, fy, fz);
+                camPos = camTarget;
+            }
+
+            cameraObj = new JsonObject
+            {
+                ["inPlace"] = true,
+                ["orthographic"] = camOrtho,
+                ["pitch"] = Math.Round(camPitch, 4),
+                ["yaw"] = Math.Round(camYaw, 4),
+                ["fov"] = Math.Round(camFov, 4),
+                ["orthoHeight"] = Math.Round(orthoHeight, 4),
+                ["target"] = new JsonArray(
+                    Math.Round(camTarget.X, 4),
+                    Math.Round(camTarget.Y, 4),
+                    Math.Round(camTarget.Z, 4)),
+                ["position"] = new JsonArray(
+                    Math.Round(camPos.X, 4),
+                    Math.Round(camPos.Y, 4),
+                    Math.Round(camPos.Z, 4)),
+                ["worldOrigin"] = new JsonObject
+                {
+                    ["x"] = projected!.WorldOriginX,
+                    ["y"] = projected.WorldOriginY,
+                },
+                ["cellSize"] = Math.Round(projected.CellSize, 4),
+                ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+            };
+        }
+        else if (areaBackdrop is not null)
+        {
+            cameraObj = new JsonObject
+            {
+                ["orthographic"] = false,
+                ["pitch"] = Math.Round(areaBackdrop.CameraPitchDegrees, 4),
+                ["yaw"] = Math.Round(areaBackdrop.CameraYawDegrees, 4),
+                ["fov"] = Math.Round(areaBackdrop.CameraFovDegrees, 4),
+                ["figureScale"] = Math.Round(areaBackdrop.Scale, 4),
+                ["position"] = new JsonArray(
+                    Math.Round(areaBackdrop.CameraPosition.X, 4),
+                    Math.Round(areaBackdrop.CameraPosition.Y, 4),
+                    Math.Round(areaBackdrop.CameraPosition.Z, 4)),
+                ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+            };
+        }
+        else
+        {
+            cameraObj = new JsonObject
+            {
+                ["orthographic"] = presentation == "tactical",
+                ["pitch"] = presentation == "tactical" ? RustyTales.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
+                ["fov"] = presentation == "first_person" ? 36.0 : presentation == "side_view" ? 34.0 : 36.0,
+                ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+            };
+        }
+
         JsonObject fight = new()
         {
             ["encounter"] = pending.Encounter.Name,
             ["presentation"] = presentation,
-            ["firstPersonBackdrop"] = backdropMode,
-            ["boardWidth"] = CombatRunner.BoardWidth(pending.Combat),
-            ["field"] = new JsonObject
-            {
-                ["width"] = fieldWidth,
-                ["depth"] = fieldDepth,
-                ["hasGrid"] = field is not null,
-                ["mode"] = field?.Zones == true ? "zones" : "grid",
-                ["metric"] = fieldMetric,
-                ["terrain"] = new JsonArray((field?.Terrain ?? new Dictionary<Cell, Terrain>())
-                    .Select(entry => (JsonNode)new JsonObject
-                    {
-                        ["x"] = entry.Key.X,
-                        ["y"] = entry.Key.Y,
-                        ["key"] = entry.Value.Key.ToString(),
-                        ["name"] = entry.Value.Name,
-                        ["passable"] = entry.Value.Passable,
-                        ["blocksSight"] = entry.Value.BlocksSight,
-                        ["cost"] = entry.Value.Cost,
-                    }).ToArray()),
-                ["triggers"] = CombatFieldTriggers(pending),
-                ["effects"] = new JsonArray(observation.ActiveFields.Select(effect => (JsonNode)new JsonObject
-                {
-                    ["id"] = effect.Id,
-                    ["kind"] = effect.Kind,
-                    ["name"] = effect.Name,
-                    ["ownerId"] = effect.OwnerId,
-                    ["ownerSide"] = effect.OwnerSide,
-                    ["remainingRounds"] = effect.RemainingRounds,
-                    ["blocksMovement"] = effect.BlocksMovement,
-                    ["blocksSight"] = effect.BlocksSight,
-                    ["affects"] = effect.Affects,
-                    ["color"] = effect.Color,
-                    ["fx"] = effect.Fx,
-                    ["cells"] = new JsonArray(effect.Cells.Select(cell => (JsonNode)new JsonObject
-                    {
-                        ["x"] = cell.X,
-                        ["y"] = cell.Y,
-                    }).ToArray()),
-                }).ToArray()),
-            },
-            ["camera"] = areaBackdrop is not null
+            ["inPlace"] = inPlace,
+            ["canDisengage"] = observation.CanDisengage,
+            ["worldOrigin"] = inPlace
                 ? new JsonObject
                 {
-                    ["orthographic"] = false,
-                    ["pitch"] = Math.Round(areaBackdrop.CameraPitchDegrees, 4),
-                    ["yaw"] = Math.Round(areaBackdrop.CameraYawDegrees, 4),
-                    ["fov"] = Math.Round(areaBackdrop.CameraFovDegrees, 4),
-                    ["figureScale"] = Math.Round(areaBackdrop.Scale, 4),
-                    ["position"] = new JsonArray(
-                        Math.Round(areaBackdrop.CameraPosition.X, 4),
-                        Math.Round(areaBackdrop.CameraPosition.Y, 4),
-                        Math.Round(areaBackdrop.CameraPosition.Z, 4)),
-                    ["fill"] = RustyTales.Presentation.CombatScene.Fill,
+                    ["x"] = projected!.WorldOriginX,
+                    ["y"] = projected.WorldOriginY,
                 }
-                : new JsonObject
-                {
-                    ["orthographic"] = presentation == "tactical",
-                    ["pitch"] = presentation == "tactical" ? RustyTales.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
-                    ["fov"] = presentation == "first_person" ? 36.0 : presentation == "side_view" ? 34.0 : 36.0,
-                    ["fill"] = RustyTales.Presentation.CombatScene.Fill,
-                },
+                : null,
+            ["cellSize"] = inPlace ? Math.Round(projected!.CellSize, 4) : 1.0,
+            ["firstPersonBackdrop"] = backdropMode,
+            ["boardWidth"] = CombatRunner.BoardWidth(pending.Combat),
+            ["field"] = fieldObj,
+            ["camera"] = cameraObj,
             ["track"] = track.Name,
             ["trackId"] = track.QualifiedId,
             ["phase"] = observation.Phase.ToString().ToLowerInvariant(),

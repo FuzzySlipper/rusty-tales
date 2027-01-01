@@ -1042,6 +1042,12 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Active live-area backdrop framing populated by SceneView during first-person "area" backdrop combat (#13300).</summary>
     internal RustyTales.Presentation.CombatAreaBackdrop? ActiveCombatAreaBackdrop { get; set; }
 
+    /// <summary>Active live world framing populated by SceneView during Ultima VI-style in-place combat (#13375).</summary>
+    internal RustyTales.Presentation.CombatInPlaceFrame? ActiveCombatInPlaceFrame { get; set; }
+
+    /// <summary>Whether <paramref name="pending"/> runs in-place directly on the live exploration world (#13375).</summary>
+    public bool IsInPlaceCombat(PendingCombatState? pending) => pending?.AreaOrigin?.InPlace == true;
+
     internal sealed record QueuedSound(
         Definition Sound,
         ModuleSet SourceSet,
@@ -2330,6 +2336,12 @@ internal sealed class GameSession(ModuleLibrary library)
     public void CombatSurrender(IEngineContext engine)
     {
         SubmitCombat(engine, new CombatCommand.Surrender(0));
+    }
+
+    /// <summary>Cleanly disengages the party from an in-place or disengageable fight.</summary>
+    public void CombatDisengage(IEngineContext engine)
+    {
+        SubmitCombat(engine, new CombatCommand.Disengage(0));
     }
 
     /// <summary>Ends the active actor's turn without spending a future action.</summary>

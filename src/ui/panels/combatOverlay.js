@@ -27,7 +27,32 @@ export function projectWorld(px, py, pz, fight, aspect) {
   const presentation = fight?.presentation ?? 'tactical';
   const safeAspect = Math.max(0.25, aspect || 1.6);
 
-  if (presentation === 'tactical') {
+  // Live in-place orthographic/isometric camera matching WorldCamera.BuildOrthographicFrame (#13375).
+  if (fight?.camera?.inPlace && fight?.camera?.orthographic && Array.isArray(fight.camera.target) && fight.camera.target.length === 3) {
+    const [tx, ty, tz] = fight.camera.target;
+    const yawRad = ((fight.camera.yaw ?? 0) * Math.PI) / 180;
+    const pitchRad = (Math.abs(fight.camera.pitch ?? 60) * Math.PI) / 180;
+    const sinY = Math.sin(yawRad);
+    const cosY = Math.cos(yawRad);
+    const sinP = Math.sin(pitchRad);
+    const cosP = Math.cos(pitchRad);
+
+    const rx = px - tx;
+    const ry = py - ty;
+    const rz = pz - tz;
+    // Matches WorldCamera.BuildOrthographicFrame: right = (cosY, 0, sinY), up = (sinY*sinP, cosP, -cosY*sinP)
+    const vx = rx * cosY + rz * sinY;
+    const vy = rx * (sinY * sinP) + ry * cosP + rz * (-cosY * sinP);
+    const orthoH = Math.max(0.5, fight.camera.orthoHeight || 8);
+    const orthoW = orthoH * safeAspect;
+
+    return {
+      u: 0.5 + vx / orthoW,
+      v: 0.5 - vy / orthoH,
+    };
+  }
+
+  if (presentation === 'tactical' && !fight?.camera?.inPlace) {
     const pitchDeg = fight?.camera?.pitch ?? 60;
     const fill = fight?.camera?.fill ?? 0.94;
     const pitch = (pitchDeg * Math.PI) / 180;
@@ -210,9 +235,10 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const h = surface.clientHeight;
     if (w < 10 || h < 10) return false;
 
-    const isLiveAreaCamera = Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
+    const isLiveAreaCamera = !fight?.camera?.orthographic && Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
+    const isTacticalStyle = fight.presentation === 'tactical' || fight.presentation === 'in_place' || Boolean(fight.inPlace);
     const unitScale = isLiveAreaCamera ? (fight.camera.figureScale ?? 1) : 1;
-    const headY = (fight.presentation === 'tactical' ? 1.05 : 0.92) * unitScale;
+    const headY = (isTacticalStyle ? 1.05 : 0.92) * unitScale;
     const pt = projectWorld(member.worldPos.x, member.worldPos.y + headY, member.worldPos.z, fight, w / h);
     if (!pt) return false;
     const x = Math.max(36, Math.min(w - 36, pt.u * w));
@@ -278,7 +304,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         spawnOnMember(member.id, ev.text, kind, stagger);
       } else {
         onPortraitFloat?.(member.id, ev.text, kind, stagger);
-        if (fight.presentation === 'tactical' || fight.presentation === 'side_view') {
+        if (fight.presentation === 'tactical' || fight.presentation === 'in_place' || fight.inPlace || fight.presentation === 'side_view') {
           spawnOnMember(member.id, ev.text, kind, stagger);
         }
       }
@@ -382,7 +408,8 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const selection = controls.getSelection();
     const activeAction = selection.action;
     const unavailableAction = selection.unavailableAction;
-    const isMoveMode = Boolean(activeAction?.isMove && fight.presentation === 'tactical' && fight.field?.hasGrid);
+    const isTacticalStyle = fight.presentation === 'tactical' || fight.presentation === 'in_place' || Boolean(fight.inPlace);
+    const isMoveMode = Boolean(activeAction?.isMove && isTacticalStyle && fight.field?.hasGrid);
     const isTargetingMode = Boolean(decision && !fight.done && ((activeAction && !activeAction.isMove) || unavailableAction));
 
     // Mode banner at top of viewport
@@ -426,8 +453,8 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       }
     }
 
-    // 1. Tactical overhead grid layer (projected 3D floor quads!)
-    if (fight.presentation === 'tactical' && field?.hasGrid) {
+    // 1. Tactical overhead / live in-place grid layer (projected 3D floor quads!)
+    if (isTacticalStyle && field?.hasGrid) {
       const freeMoveMap = new Map();
       if (isMoveMode) {
         for (const mv of activeAction.freeMoves ?? []) {
@@ -435,11 +462,22 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         }
       }
 
+      const inPlaceOriginX = fight.inPlace ? (fight.worldOrigin?.x ?? 0) : 0;
+      const inPlaceOriginY = fight.inPlace ? (fight.worldOrigin?.y ?? 0) : 0;
+      const groundAtCell = (cx, cy) => {
+        if (!fight.inPlace || !Array.isArray(field.groundHeights)) return 0;
+        const idx = cy * field.width + cx;
+        return typeof field.groundHeights[idx] === 'number' ? field.groundHeights[idx] : 0;
+      };
+
       const cellPolygonPoints = (cx, cy) => {
-        const c0 = projectWorld(cx, 0.01, cy, fight, aspect);
-        const c1 = projectWorld(cx + 1, 0.01, cy, fight, aspect);
-        const c2 = projectWorld(cx + 1, 0.01, cy + 1, fight, aspect);
-        const c3 = projectWorld(cx, 0.01, cy + 1, fight, aspect);
+        const wx = inPlaceOriginX + cx;
+        const wz = inPlaceOriginY + cy;
+        const gy = groundAtCell(cx, cy) + (fight.inPlace ? 0.03 : 0.01);
+        const c0 = projectWorld(wx, gy, wz, fight, aspect);
+        const c1 = projectWorld(wx + 1, gy, wz, fight, aspect);
+        const c2 = projectWorld(wx + 1, gy, wz + 1, fight, aspect);
+        const c3 = projectWorld(wx, gy, wz + 1, fight, aspect);
         if (!c0 || !c1 || !c2 || !c3) return null;
         return `${(c0.u * w).toFixed(1)},${(c0.v * h).toFixed(1)} ${(c1.u * w).toFixed(1)},${(c1.v * h).toFixed(1)} ${(c2.u * w).toFixed(1)},${(c2.v * h).toFixed(1)} ${(c3.u * w).toFixed(1)},${(c3.v * h).toFixed(1)}`;
       };
@@ -451,7 +489,13 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         if (!move || !actor?.position || !move.path?.length) return;
         const steps = [actor.position, ...move.path];
         const coords = steps
-          .map((cell) => projectWorld(cell.x + 0.5, 0.04, cell.y + 0.5, fight, aspect))
+          .map((cell) => projectWorld(
+            inPlaceOriginX + cell.x + 0.5,
+            groundAtCell(cell.x, cell.y) + (fight.inPlace ? 0.06 : 0.04),
+            inPlaceOriginY + cell.y + 0.5,
+            fight,
+            aspect,
+          ))
           .filter(Boolean)
           .map((p) => [p.u * w, p.v * h]);
         if (coords.length < 2) return;
@@ -606,7 +650,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
     const legalTargetIds = new Set((activeAction?.targets ?? []).map((t) => t.id));
     const selectedTargetIds = new Set(selection.selectedTargets ?? []);
     const unitGroup = svgEl('g', { class: 'gb-unit-layer' });
-    const isLiveAreaCamera = Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
+    const isLiveAreaCamera = !fight?.camera?.orthographic && Array.isArray(fight?.camera?.position) && fight.camera.position.length === 3;
     const unitScale = isLiveAreaCamera ? (fight.camera.figureScale ?? 1) : 1;
     const camPos = isLiveAreaCamera ? fight.camera.position : null;
     const camYawRad = isLiveAreaCamera ? ((fight.camera.yaw ?? 0) * Math.PI) / 180 : 0;
@@ -616,8 +660,8 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
 
     for (const member of members) {
       if (member.defeated || member.escaped || !member.worldPos) continue;
-      // In first-person mode, only enemies stand in the 3D view.
-      if (fight.presentation === 'first_person' && member.side === 0) continue;
+      // In first-person stage/backdrop mode (non-in-place), only enemies stand in the 3D view.
+      if (!fight.inPlace && fight.presentation === 'first_person' && member.side === 0) continue;
 
       const basePt = projectWorld(member.worldPos.x, member.worldPos.y + 0.04 * unitScale, member.worldPos.z, fight, aspect);
       const midPt = projectWorld(member.worldPos.x, member.worldPos.y + 0.52 * unitScale, member.worldPos.z, fight, aspect);
@@ -629,7 +673,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
       const bx = basePt.u * w;
       const by = basePt.v * h;
       const hitH = Math.max(36, Math.abs(by - headPt.v * h) * 1.15);
-      const hitW = fight.presentation === 'tactical' ? Math.max(30, hitH * 0.72) : Math.max(54, hitH * 0.65);
+      const hitW = isTacticalStyle ? Math.max(30, hitH * 0.72) : Math.max(54, hitH * 0.65);
       const depthXZ = camPos
         ? (member.worldPos.x - camPos[0]) * camSinY - (member.worldPos.z - camPos[2]) * camCosY
         : 0;
@@ -668,7 +712,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
 
       // Subtle ground ring for active unit or legal target, plus optional skin reticle graphic
       if (isActing || isLegal || isSelected) {
-        const ringR = fight.presentation === 'tactical' ? Math.max(14, hitW * 0.44) : Math.max(22, hitW * 0.42);
+        const ringR = isTacticalStyle ? Math.max(14, hitW * 0.44) : Math.max(22, hitW * 0.42);
         g.append(svgEl('ellipse', {
           cx: bx.toFixed(1),
           cy: by.toFixed(1),

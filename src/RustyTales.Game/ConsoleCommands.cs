@@ -759,6 +759,9 @@ internal static class ConsoleCommands
             case CombatSurrenderCommand:
                 payload = new JsonObject { ["action"] = "combat-surrender" };
                 return true;
+            case CombatDisengageCommand:
+                payload = new JsonObject { ["action"] = "combat-disengage" };
+                return true;
             case CombatUseActionCommand useAction:
                 payload = ActionPayload(session, combat, decision, useAction, out notice);
                 return payload is not null;

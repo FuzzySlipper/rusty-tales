@@ -1712,3 +1712,322 @@ public static class CubeObjectStructures
         double SkirtDepthMetres,
         string? SkirtSurface);
 }
+
+/// <summary>
+/// Pure-C# headless voxel occupancy sampler over active solid <c>area.cube_objects[]</c> parts
+/// within a spatial window. Used by <see cref="Grids.AreaCombatProjector"/> to derive exact
+/// walkability, step-up floors, wall edges, and line of sight across <c>.cubeobject</c> buildings
+/// identically in live Engine sessions and headless CLI/test runs (#13375).
+/// </summary>
+public sealed class CubeObjectSampler
+{
+    private readonly List<SampledBody> _bodies;
+    private readonly float _minStepCells;
+
+    private CubeObjectSampler(List<SampledBody> bodies, float minStepCells)
+    {
+        _bodies = bodies;
+        _minStepCells = minStepCells;
+    }
+
+    public bool HasSolidParts => _bodies.Count > 0;
+
+    /// <summary>
+    /// Builds a sampler over solid <c>area.cube_objects[]</c> parts overlapping the Tales cell rectangle
+    /// [<paramref name="minWorldX"/>, <paramref name="maxWorldX"/>] x [<paramref name="minWorldY"/>, <paramref name="maxWorldY"/>].
+    /// </summary>
+    public static CubeObjectSampler Build(
+        Definition area,
+        RuleSet rules,
+        CampaignRunner? runner,
+        AreaTerrain? terrain,
+        double minWorldX,
+        double maxWorldX,
+        double minWorldY,
+        double maxWorldY)
+    {
+        IReadOnlyList<ResolvedCubeStructure> structures = CubeObjectStructures.Resolve(area, rules, runner, terrain);
+        if (structures.Count == 0)
+        {
+            return new CubeObjectSampler([], 0.125f);
+        }
+
+        List<SampledBody> bodies = [];
+        float minCube = float.PositiveInfinity;
+        const double margin = 1.0;
+
+        foreach (ResolvedCubeStructure structure in structures)
+        {
+            if (structure.MaxWorldX < minWorldX - margin || structure.MinWorldX > maxWorldX + margin
+                || structure.MaxWorldY < minWorldY - margin || structure.MinWorldY > maxWorldY + margin)
+            {
+                continue;
+            }
+
+            foreach (ResolvedCubeStructurePart part in structure.Parts)
+            {
+                if (!part.Solid || part.Model is null || part.CubeSizeInCells <= 0.0)
+                {
+                    continue;
+                }
+
+                // Cutaway roofs and front-wall stubs are non-walkable overhead/decorative geometry.
+                if (part.CutawayRole is "roof" or "front_wall_stub")
+                {
+                    continue;
+                }
+
+                float cubeSize = (float)part.CubeSizeInCells;
+                if (cubeSize < minCube)
+                {
+                    minCube = cubeSize;
+                }
+
+                Quaternion invRot = Quaternion.Inverse(part.WorldRotation);
+                float invCubeSize = 1f / cubeSize;
+
+                foreach (CubeObjectBodyData body in part.Model.Bodies)
+                {
+                    int sx = (int)body.SizeX;
+                    int sy = (int)body.SizeY;
+                    int sz = (int)body.SizeZ;
+                    if (sx <= 0 || sy <= 0 || sz <= 0)
+                    {
+                        continue;
+                    }
+
+                    bool[] occupied = ExpandBodyOccupancy(body, out int solidCount);
+                    if (solidCount == 0)
+                    {
+                        continue;
+                    }
+
+                    ComputeBodyWorldAabb(body, cubeSize, part.WorldOriginEngine, part.WorldRotation, out Vector3 aabbMin, out Vector3 aabbMax);
+                    if (aabbMax.X < minWorldX - margin || aabbMin.X > maxWorldX + margin
+                        || aabbMax.Z < minWorldY - margin || aabbMin.Z > maxWorldY + margin)
+                    {
+                        continue;
+                    }
+
+                    bodies.Add(new SampledBody(
+                        part.WorldOriginEngine,
+                        invRot,
+                        cubeSize,
+                        invCubeSize,
+                        body.CornerX,
+                        body.CornerY,
+                        body.CornerZ,
+                        sx,
+                        sy,
+                        sz,
+                        occupied,
+                        aabbMin,
+                        aabbMax,
+                        part.SurfaceId));
+                }
+            }
+        }
+
+        float step = float.IsFinite(minCube) ? Math.Clamp(minCube * 0.5f, 0.03f, 0.125f) : 0.125f;
+        return new CubeObjectSampler(bodies, step);
+    }
+
+    /// <summary>Returns true if the Tales world point (<paramref name="wx"/>, <paramref name="wy"/>, <paramref name="wz"/>) lies inside any solid voxel.</summary>
+    public bool IsSolidAt(float wx, float wy, float wz) => TrySampleSolidAt(wx, wy, wz, out _);
+
+    /// <summary>Returns true and the part's surface ID (if any) when the Tales world point lies inside a solid voxel.</summary>
+    public bool TrySampleSolidAt(float wx, float wy, float wz, out string? surfaceId)
+    {
+        for (int i = 0; i < _bodies.Count; i++)
+        {
+            SampledBody b = _bodies[i];
+            if (wx < b.AabbMin.X || wx > b.AabbMax.X
+                || wz < b.AabbMin.Y || wz > b.AabbMax.Y
+                || wy < b.AabbMin.Z || wy > b.AabbMax.Z)
+            {
+                continue;
+            }
+
+            Vector3 local = Vector3.Transform(new Vector3(wx, wz, wy) - b.WorldOriginEngine, b.InvRotation);
+            int gx = (int)MathF.Floor(local.X * b.InvCubeSize) - b.CornerX;
+            int gy = (int)MathF.Floor(local.Y * b.InvCubeSize) - b.CornerY;
+            int gz = (int)MathF.Floor(local.Z * b.InvCubeSize) - b.CornerZ;
+            if ((uint)gx < (uint)b.SizeX && (uint)gy < (uint)b.SizeY && (uint)gz < (uint)b.SizeZ
+                && b.Occupied[gx + (gy * b.SizeX) + (gz * b.SizeX * b.SizeY)])
+            {
+                surfaceId = b.SurfaceId;
+                return true;
+            }
+        }
+
+        surfaceId = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Samples a vertical column at Tales world (<paramref name="wx"/>, <paramref name="wy"/>) above
+    /// <paramref name="groundZ"/> (in Tales cells): finds any step-up floor slab within <paramref name="stepHeight"/>
+    /// and checks whether headroom from the standing floor up to <paramref name="bodyHeight"/> is clear.
+    /// Returns true if the column is passable, false if obstructed by a solid wall/pillar.
+    /// </summary>
+    public bool SampleColumn(
+        float wx,
+        float wy,
+        float groundZ,
+        float stepHeight,
+        float bodyHeight,
+        out float floorZ,
+        out string? floorSurfaceId)
+    {
+        floorZ = groundZ;
+        floorSurfaceId = null;
+        if (_bodies.Count == 0)
+        {
+            return true;
+        }
+
+        float step = Math.Max(_minStepCells, 0.04f);
+
+        // 1. Probe upward from groundZ to groundZ + stepHeight to detect a walkable raised floor slab or stoop.
+        float topFloor = groundZ;
+        string? topSurface = null;
+        bool inSlab = false;
+        float probeEnd = groundZ + stepHeight;
+        for (float z = groundZ; z <= probeEnd + (step * 0.5f); z += step)
+        {
+            if (TrySampleSolidAt(wx, wy, z, out string? hitSurface))
+            {
+                inSlab = true;
+                topFloor = z + step;
+                topSurface = hitSurface ?? topSurface;
+            }
+            else if (inSlab)
+            {
+                // Found open air right above a step-up floor slab.
+                break;
+            }
+        }
+
+        if (topFloor - groundZ <= stepHeight + step)
+        {
+            floorZ = topFloor;
+            floorSurfaceId = topSurface;
+        }
+
+        // 2. Check torso/head clearance above the standing floor up to bodyHeight.
+        float clearBottom = floorZ + Math.Max(step, Math.Min(stepHeight * 0.6f, bodyHeight * 0.25f));
+        float clearTop = floorZ + Math.Max(bodyHeight, step * 2f);
+        for (float z = clearBottom; z <= clearTop; z += step)
+        {
+            if (IsSolidAt(wx, wy, z))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Returns true if the straight 3D segment between two Tales world points intersects any solid voxel.
+    /// </summary>
+    public bool BlocksSegment(float x0, float y0, float z0, float x1, float y1, float z1)
+    {
+        if (_bodies.Count == 0)
+        {
+            return false;
+        }
+
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        float dz = z1 - z0;
+        float dist = MathF.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
+        if (dist <= 1e-5f)
+        {
+            return IsSolidAt(x0, y0, z0);
+        }
+
+        int steps = Math.Clamp((int)MathF.Ceiling(dist / _minStepCells), 2, 128);
+        for (int s = 1; s < steps; s++)
+        {
+            float t = (float)s / steps;
+            if (IsSolidAt(x0 + (dx * t), y0 + (dy * t), z0 + (dz * t)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool[] ExpandBodyOccupancy(CubeObjectBodyData body, out int solidCount)
+    {
+        int total = (int)(body.SizeX * body.SizeY * body.SizeZ);
+        bool[] occupied = new bool[total];
+        solidCount = 0;
+        int cursor = 0;
+        foreach ((uint count, uint look) in body.Runs)
+        {
+            int n = (int)count;
+            if (look != 0)
+            {
+                occupied.AsSpan(cursor, n).Fill(true);
+                solidCount += n;
+            }
+
+            cursor += n;
+        }
+
+        return occupied;
+    }
+
+    private static void ComputeBodyWorldAabb(
+        CubeObjectBodyData body,
+        float cubeSize,
+        Vector3 worldOrigin,
+        Quaternion worldRot,
+        out Vector3 min,
+        out Vector3 max)
+    {
+        float x0 = body.CornerX * cubeSize;
+        float x1 = (body.CornerX + body.SizeX) * cubeSize;
+        float y0 = body.CornerY * cubeSize;
+        float y1 = (body.CornerY + body.SizeY) * cubeSize;
+        float z0 = body.CornerZ * cubeSize;
+        float z1 = (body.CornerZ + body.SizeZ) * cubeSize;
+
+        min = new Vector3(float.PositiveInfinity);
+        max = new Vector3(float.NegativeInfinity);
+        for (int ix = 0; ix < 2; ix++)
+        {
+            float lx = ix == 0 ? x0 : x1;
+            for (int iy = 0; iy < 2; iy++)
+            {
+                float ly = iy == 0 ? y0 : y1;
+                for (int iz = 0; iz < 2; iz++)
+                {
+                    float lz = iz == 0 ? z0 : z1;
+                    Vector3 w = worldOrigin + Vector3.Transform(new Vector3(lx, ly, lz), worldRot);
+                    min = Vector3.Min(min, w);
+                    max = Vector3.Max(max, w);
+                }
+            }
+        }
+    }
+
+    private sealed record SampledBody(
+        Vector3 WorldOriginEngine,
+        Quaternion InvRotation,
+        float CubeSize,
+        float InvCubeSize,
+        int CornerX,
+        int CornerY,
+        int CornerZ,
+        int SizeX,
+        int SizeY,
+        int SizeZ,
+        bool[] Occupied,
+        Vector3 AabbMin,
+        Vector3 AabbMax,
+        string? SurfaceId);
+}

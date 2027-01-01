@@ -325,6 +325,17 @@ public sealed partial class CombatRunner
         return _rules.Domains.HasHookHandlers(Sdk.RpgHooks.CombatMorale, _rules.Scripts);
     }
 
+    private bool CanSideZeroDisengage()
+    {
+        if (_combat.Json.TryGetProperty("allow_disengage", out JsonElement allowEl)
+            && allowEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return allowEl.GetBoolean();
+        }
+
+        return _setup?.AllowDisengage == true;
+    }
+
     private bool QueueDelayedCast(
         Combatant actor,
         UseOption use,
@@ -612,6 +623,17 @@ public sealed partial class CombatRunner
         int? winner = _sides.Count == 2 ? 1 - side : null;
         EndCombat(winner);
         return true;
+    }
+
+    /// <summary>Cleanly disengages <paramref name="side"/> from the fight, ending it as a flee while preserving positions.</summary>
+    internal bool DisengageSide(int side)
+    {
+        if (side < 0 || side >= _sides.Count || _phase == CombatPhase.Ended)
+        {
+            return false;
+        }
+
+        return RoutSide(side);
     }
 
     /// <summary>Evaluates side-scoped <c>combat.morale</c> rules and the <c>combat.morale</c> script hook at round start.</summary>

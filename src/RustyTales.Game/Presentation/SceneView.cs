@@ -649,6 +649,7 @@ internal sealed class SceneView : IDisposable
         _renderingView2D = false;
         CombatLightingState? combatLighting = null;
         session.ActiveCombatAreaBackdrop = null;
+        session.ActiveCombatInPlaceFrame = null;
         if (!_fxPreview.IsActive && session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
@@ -657,7 +658,10 @@ internal sealed class SceneView : IDisposable
                 string presentation = session.CombatPresentation(pending.Combat);
                 string backdropMode = session.CombatFirstPersonBackdrop(pending.Combat);
                 WorldCameraSpec combatAreaCamera = WorldCameraDomain.ResolveFor(runner);
-                bool canUseAreaBackdrop = string.Equals(presentation, "first_person", StringComparison.Ordinal)
+                bool inPlaceCombat = session.IsInPlaceCombat(pending)
+                    && AreaView2D.ResolveForParty(runner) is null;
+                bool canUseAreaBackdrop = !inPlaceCombat
+                    && string.Equals(presentation, "first_person", StringComparison.Ordinal)
                     && string.Equals(backdropMode, "area", StringComparison.Ordinal)
                     && !combatAreaCamera.IsOrthographic
                     && AreaView2D.ResolveForParty(runner) is null;
@@ -666,7 +670,46 @@ internal sealed class SceneView : IDisposable
                 CombatField? field = CombatField.ForPending(rules, pending, projected);
                 CombatAreaBackdrop? areaBackdrop = null;
 
-                if (canUseAreaBackdrop)
+                if (inPlaceCombat && projected is not null)
+                {
+                    HashSet<string> participantIds = pending.Participants.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+                    ShowLiveArea(
+                        session,
+                        runner,
+                        rules,
+                        state,
+                        news,
+                        facts,
+                        jointAttachments,
+                        forCombatBackdrop: true,
+                        out _,
+                        keepOverheadCamera: true,
+                        excludedActorIds: participantIds);
+                    PublishAreaCamera();
+                    CombatInPlaceFrame inPlaceFrame = ComputeCombatInPlaceFrame(projected, combatAreaCamera);
+                    _showingCombat = true;
+                    _combatUsesAreaBackdrop = true;
+                    session.ActiveCombatInPlaceFrame = inPlaceFrame;
+                    _combatFrom = (facts.Count, jointAttachments.Count);
+                    _combat.Show(
+                        pending.Continuation.RandomScope!,
+                        presentation,
+                        live,
+                        id => LiveLook(rules, session.Set, state, pending, live, id),
+                        key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? new CombatLook(rules, session.Set, sprite!, NoWardrobe) : null,
+                        field,
+                        floor: null,
+                        backdrop: null,
+                        roomWalls: null,
+                        facts,
+                        tiledFloor: null,
+                        jointAttachments,
+                        rules,
+                        session.Set,
+                        areaBackdrop: null,
+                        inPlaceFrame: inPlaceFrame);
+                }
+                else if (canUseAreaBackdrop)
                 {
                     ShowLiveArea(session, runner, rules, state, news, facts, jointAttachments, forCombatBackdrop: true, out _);
                     areaBackdrop = ComputeCombatAreaBackdrop(runner, state, _layout);
@@ -2311,7 +2354,7 @@ internal sealed class SceneView : IDisposable
         return delta;
     }
 
-    /// <summary>Renders the live exploration area scene — either for play or as a live first-person combat backdrop (#13300).</summary>
+    /// <summary>Renders the live exploration area scene — either for play, live first-person backdrop (#13300), or in-place combat (#13375).</summary>
     private void ShowLiveArea(
         GameSession session,
         CampaignRunner runner,
@@ -2321,7 +2364,9 @@ internal sealed class SceneView : IDisposable
         List<AppearanceFact> facts,
         List<MeshJointAttachment> jointAttachments,
         bool forCombatBackdrop,
-        out bool paperdoll)
+        out bool paperdoll,
+        bool keepOverheadCamera = false,
+        IReadOnlySet<string>? excludedActorIds = null)
     {
         paperdoll = false;
         _showingArea = true;
@@ -2342,8 +2387,8 @@ internal sealed class SceneView : IDisposable
         _cueRevision = cueRevision;
         _cueArea = state.Area.QualifiedId;
         WorldCameraSpec cameraSpec = WorldCameraDomain.ResolveFor(runner);
-        bool isOverhead = !forCombatBackdrop && cameraSpec.IsOrthographic;
-        bool isClassicOverhead = !forCombatBackdrop && cameraSpec.IsClassicOverhead;
+        bool isOverhead = (!forCombatBackdrop || keepOverheadCamera) && cameraSpec.IsOrthographic;
+        bool isClassicOverhead = (!forCombatBackdrop || keepOverheadCamera) && cameraSpec.IsClassicOverhead;
         bool isTilemap = AreaPresentation.EffectiveTilemap(rules, state, state.Area) is not null;
         AreaViewMode areaViewMode = !isOverhead
             ? AreaViewMode.FirstPerson
@@ -2418,7 +2463,7 @@ internal sealed class SceneView : IDisposable
             ShowPlates(runner, state.Area, facts, dark, isClassicOverhead, lighting);
             ShowFloorItems(rules, session.Set!, runner, state.Area, facts, dark, isClassicOverhead, isOverhead, lighting);
             ShowInteractables(rules, session.Set!, runner, state.Area, scene, dark, isOverhead);
-            ShowActors(rules, session.Set!, runner, state, scene, dark, lighting, focusX, focusY);
+            ShowActors(rules, session.Set!, runner, state, scene, dark, lighting, focusX, focusY, excludedActorIds);
         }
 
         WorldPose? continuousPose = ContinuousWorldDomain.ActivePose(state);
@@ -2437,7 +2482,27 @@ internal sealed class SceneView : IDisposable
             _vignetteFrom = 0;
             _vignetteCount = 0;
             SyncActiveVignette(session);
-            if (continuousPose is WorldPose cPoseCombat)
+            if (isOverhead)
+            {
+                _eyeOverGround = null;
+                Vector3 partySpot = continuousPose is WorldPose isoContPose
+                    ? new Vector3((float)isoContPose.Point.X, (float)isoContPose.Point.Z, (float)isoContPose.Point.Y)
+                    : new Vector3(state.X + 0.5f, isClassicOverhead ? 0f : Floor(state.X, state.Y), state.Y + 0.5f);
+                Vector3 focus;
+                if (cameraSpec.ActiveRoom is { } activeRoom && cameraSpec.TargetOverride is null)
+                {
+                    float rx = (activeRoom.X + (activeRoom.Width * 0.5f)) * layout.CellSize;
+                    float rz = (activeRoom.Y + (activeRoom.Height * 0.5f)) * layout.CellSize;
+                    focus = new Vector3(rx, isClassicOverhead ? 0f : GroundUnder(rx, rz), rz);
+                }
+                else
+                {
+                    focus = partySpot;
+                }
+
+                SetOverheadCamera(state.Area.QualifiedId, focus, partySpot, state.Facing, null, cameraSpec);
+            }
+            else if (continuousPose is WorldPose cPoseCombat)
             {
                 _eyeOverGround = null;
                 float eyeHeight = (float)ContinuousAreaConfig.Read(state.Area).EyeHeight;
@@ -2459,7 +2524,7 @@ internal sealed class SceneView : IDisposable
                 _glide = new CameraGlide(eye, eye, yaw, yaw, 0, 0, _worldSeconds, 0, false, null);
             }
 
-            _fx.Show(rules, session.Set!, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set!, runner, state.Area), _art.TextureFor, dark, lighting, facts, Floor, suppressFog: false, sky: sky, transition: atmosphereTransition);
+            _fx.Show(rules, session.Set!, runner, state.Area, AreaBuildKey.AreaIdentity(session.Set!, runner, state.Area), _art.TextureFor, dark, lighting, facts, _showingOverhead ? null : Floor, suppressFog: _showingOverhead, sky: sky, transition: atmosphereTransition);
             _tacticalFrom = (facts.Count, jointAttachments.Count);
             return;
         }
@@ -2657,6 +2722,29 @@ internal sealed class SceneView : IDisposable
                 EmitFpsBody(fpsLeaderFig, facts, jointAttachments);
             }
         }
+    }
+
+    /// <summary>Builds the live world &amp; camera frame for Ultima VI-style in-place combat (#13375).</summary>
+    private CombatInPlaceFrame ComputeCombatInPlaceFrame(
+        RustyTales.Core.Grids.ProjectedBattlefield projected,
+        WorldCameraSpec cameraSpec)
+    {
+        bool isOrtho = _showingOverhead && _lastPublishedOrthoHeight > 0;
+        Vector3 camPos = _lastPublishedCamera is CameraDescriptor publishedCam ? publishedCam.Pose.Position : _sceneEye.Position;
+        double camYaw = isOrtho ? cameraSpec.Yaw : (_lastPublishedCamera is CameraDescriptor camY ? camY.Pose.YawDegrees : cameraSpec.Yaw);
+        double camPitch = isOrtho ? cameraSpec.Pitch : (_lastPublishedCamera is CameraDescriptor camP ? camP.Pose.PitchDegrees : cameraSpec.Pitch);
+        return new CombatInPlaceFrame(
+            projected.WorldOriginX,
+            projected.WorldOriginY,
+            projected.CellSize,
+            GroundUnder,
+            IsOrthographic: isOrtho,
+            CameraTarget: _lastPublishedTarget,
+            CameraPosition: camPos,
+            CameraYawDegrees: camYaw,
+            CameraPitchDegrees: camPitch,
+            CameraFovDegrees: _activeFieldOfView,
+            OrthoHeight: _lastPublishedOrthoHeight);
     }
 
     /// <summary>Computes camera-anchored enemy lineup framing over the live first-person area scene with wall clearance clamping (#13300).</summary>
@@ -3271,11 +3359,11 @@ internal sealed class SceneView : IDisposable
         return (MathF.Cos(angle) * 0.27f, MathF.Sin(angle) * 0.27f, 0.52f);
     }
 
-    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, SceneFacts facts, bool dark, AreaLighting lighting, float focusX, float focusY)
+    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, SceneFacts facts, bool dark, AreaLighting lighting, float focusX, float focusY, IReadOnlySet<string>? excludedActorIds = null)
     {
         Definition area = state.Area;
         Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
-            .Where(actor => !actor.HasBody)
+            .Where(actor => !actor.HasBody && (excludedActorIds is null || !excludedActorIds.Contains(actor.Id)))
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         bool overheadArea = _isClassicOverhead;
         bool continuousArea = ContinuousAreaConfig.IsContinuous(area);
