@@ -38,7 +38,20 @@ public sealed class ApplySilentAndEffectiveStatTests
             [
               { "type": "attribute", "id": "str", "name": "Strength", "min": 0, "max": 100, "default": 0 },
               { "type": "track", "id": "hp", "name": "HP", "from_levels": true, "min": 0 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "condition", "id": "focused", "name": "Focused", "modifiers": [] },
+              { "type": "check", "id": "quiet_roll", "name": "Quiet Roll", "roll": "1d20", "target": "1", "succeeds": "at-least" },
+              {
+                "type": "item",
+                "id": "cursed_blade",
+                "name": "Cursed Blade",
+                "unknown_name": "Dark Blade",
+                "kind": "weapon",
+                "cost": 50,
+                "currency": "gold",
+                "weight": 2,
+                "cursed": true
+              },
               {
                 "type": "class",
                 "id": "fighter",
@@ -78,7 +91,9 @@ public sealed class ApplySilentAndEffectiveStatTests
                 silent: true,
                 operations: [
                   { op: "alter_stat", stat: "str", amount: "5" },
-                  { op: "apply_condition", condition: "silent-rules:focused" }
+                  { op: "check", check: "silent-rules:quiet_roll", by: "self", outcomes: { "success": [{ op: "apply_condition", condition: "silent-rules:focused" }] } },
+                  { op: "identify" },
+                  { op: "uncurse" }
                 ]
               });
               say("Allocated +5 STR.");
@@ -140,11 +155,13 @@ public sealed class ApplySilentAndEffectiveStatTests
         hero.Tracks["hp"] = new TrackValue { Current = 20m, Max = 20m };
 
         CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, camp, [hero], seed: 1));
+        runner.State.Inventory.Add(ItemCopy.Default(rules.Find(DefinitionTypes.Item, "cursed_blade", out _)!, identified: false));
         runner.Begin(DeterministicRandom.Shared);
 
-        // 1. apply.silent: true silences SceneStatAlteredFact & SceneConditionFact (TraceOnly = true)
+        // 1. apply.silent: true silences SceneStatAlteredFact, SceneConditionFact, SceneCheckFact, ItemIdentifiedFact, and ItemUncursedFact (TraceOnly = true)
         //    AND reports effective modified stat After = 30 (base 5 + fighter +25), NOT 5!
         List<PlayFact> silentFacts = runner.Execute("alloc-silent", DeterministicRandom.Shared);
+        Assert.True(silentFacts.OfType<SceneStatAlteredFact>().Any(), $"Facts were:\n{string.Join("\n", silentFacts.Select(f => $"{f.GetType().Name}: {f.Describe()}"))}");
         SceneStatAlteredFact silentStat = Assert.Single(silentFacts.OfType<SceneStatAlteredFact>());
         Assert.True(silentStat.Silent);
         Assert.True(silentStat.TraceOnly);
@@ -154,6 +171,18 @@ public sealed class ApplySilentAndEffectiveStatTests
         SceneConditionFact silentCond = Assert.Single(silentFacts.OfType<SceneConditionFact>());
         Assert.True(silentCond.Silent);
         Assert.True(silentCond.TraceOnly);
+
+        SceneCheckFact silentCheck = Assert.Single(silentFacts.OfType<SceneCheckFact>());
+        Assert.True(silentCheck.Silent);
+        Assert.True(silentCheck.TraceOnly);
+
+        ItemIdentifiedFact silentId = Assert.Single(silentFacts.OfType<ItemIdentifiedFact>());
+        Assert.True(silentId.Silent);
+        Assert.True(silentId.TraceOnly);
+
+        ItemUncursedFact silentUncurse = Assert.Single(silentFacts.OfType<ItemUncursedFact>());
+        Assert.True(silentUncurse.Silent);
+        Assert.True(silentUncurse.TraceOnly);
 
         // Player-facing facts contain ONLY the script's formatted say() line, not the raw mechanical lines!
         List<PlayFact> visible = silentFacts.Where(f => !f.TraceOnly).ToList();

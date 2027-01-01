@@ -127,9 +127,11 @@ public sealed record PerceptionFact(
 }
 
 /// <summary>A module-authored check resolved for one active party member.</summary>
-public sealed record SceneCheckFact(int Member, string Who, string Check, CheckResult Result) : PlayFact
+public sealed record SceneCheckFact(int Member, string Who, string Check, CheckResult Result, bool Silent = false) : PlayFact
 {
     public override string Kind => "check";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() =>
         $"{Who} rolls {Check} (member {Member}): {N(Result.Roll)} + {N(Result.Bonus)} + {N(Result.Modifier)} = {N(Result.Total)}, needs {N(Result.Target)}: {Result.Tier}.";
@@ -375,9 +377,11 @@ public sealed record ItemUseFact(int Member, string Who, Definition Item, string
 }
 
 /// <summary>An unidentified item copy was identified.</summary>
-public sealed record ItemIdentifiedFact(string Who, Definition Item, string? UnknownName, string? DisplayName = null) : PlayFact
+public sealed record ItemIdentifiedFact(string Who, Definition Item, string? UnknownName, string? DisplayName = null, bool Silent = false) : PlayFact
 {
     public override string Kind => "item_identified";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe()
     {
@@ -389,9 +393,11 @@ public sealed record ItemIdentifiedFact(string Who, Definition Item, string? Unk
 }
 
 /// <summary>A curse was lifted from a carried or equipped item copy.</summary>
-public sealed record ItemUncursedFact(string Who, Definition Item, string? DisplayName = null) : PlayFact
+public sealed record ItemUncursedFact(string Who, Definition Item, string? DisplayName = null, bool Silent = false) : PlayFact
 {
     public override string Kind => "item_uncursed";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => $"{Who}'s {DisplayName ?? Item.Name} is uncursed.";
 }
@@ -409,9 +415,11 @@ public sealed record ItemStateFact(string Who, string Item, string State, Value 
 }
 
 /// <summary>A charged or decaying item was spent or decayed into another item.</summary>
-public sealed record ItemDecayFact(string Who, Definition From, Definition? To) : PlayFact
+public sealed record ItemDecayFact(string Who, Definition From, Definition? To, bool Silent = false) : PlayFact
 {
     public override string Kind => "item_decay";
+
+    public override bool TraceOnly => Silent;
 
     public override string Describe() => To is null
         ? $"{Who}'s {From.Name} is spent."
