@@ -839,11 +839,12 @@ public sealed partial class CombatRunner
 
         _runningAiChooseHook = true;
         bool acted = false;
+        List<UseOption> excludedOnce = [];
         try
         {
             while (!actor.Defeated && !actor.Escaped && StandingSides() > 1 && _phase != CombatPhase.Ended)
             {
-                CombatDecision decision = BuildDecision(actor);
+                CombatDecision decision = BuildDecision(actor, excludedOnce.Count > 0 ? excludedOnce : null);
                 if (decision.Actions.Count == 0 && acted)
                 {
                     return true;
@@ -900,7 +901,7 @@ public sealed partial class CombatRunner
 
                 if (!choice.TryGetProperty("action", out JsonElement actEl) || actEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(actEl.GetString()))
                 {
-                    return false;
+                    return acted;
                 }
 
                 string actionId = actEl.GetString()!.Trim();
@@ -959,6 +960,11 @@ public sealed partial class CombatRunner
                         activePlan,
                         actor,
                         OrderOf(actor, use, targets, path, power, chosen: targetIds.Count > 0, targetCell: targetCell));
+                    if (IsOrderedOnce(actor, use))
+                    {
+                        excludedOnce.Add(use);
+                    }
+
                     acted = true;
                     continue;
                 }

@@ -1187,12 +1187,17 @@ public sealed partial class CombatRunner
 
     private CombatCommandResult Refused(string reason) => CombatCommandResult.Refused(reason, Observe());
 
-    private CombatDecision BuildDecision(Combatant actor)
+    private CombatDecision BuildDecision(Combatant actor, IReadOnlyList<UseOption>? excludedUses = null)
     {
         List<CombatActionChoice> actions = [];
         HashSet<int> includedUses = [];
         foreach ((UseOption use, List<Combatant> candidates, IReadOnlyDictionary<string, decimal>? spellCosts, int? portionCount) in EnumerateOptions(actor, preview: true, allCandidates: true))
         {
+            if (excludedUses is not null && excludedUses.Contains(use))
+            {
+                continue;
+            }
+
             int index = actor.Uses.IndexOf(use);
             if (index < 0)
             {
@@ -2552,12 +2557,20 @@ public sealed partial class CombatRunner
                         {
                             return;
                         }
+
+                        // Reserve/consume the item charge or scroll spell immediately so a 1-charge device cannot queue two delayed casts (#13370 R13370-9).
+                        PayItemUse(actor, use);
                     }
                     else
                     {
                         Spend(actor, use.Action);
-                        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: false);
+                        PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: true);
                     }
+                }
+                else
+                {
+                    // Targets decision already paid budget & spell costs with payItem: false; consume the device charge now.
+                    PayItemUse(actor, use);
                 }
 
                 if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets))
@@ -2601,7 +2614,8 @@ public sealed partial class CombatRunner
             committedPortions,
             committedSpellCosts,
             committedSpellPoolCosts,
-            path);
+            path,
+            itemAlreadyPaid: resolvingPendingCast);
     }
 
     private void FinishCurrentTurn()

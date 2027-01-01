@@ -1217,6 +1217,23 @@ public static class ItemProperties
         JsonElement primaryEl = primary.Json.GetProperty("ammo");
         Definition? fallback = null;
         JsonElement fallbackEl = default;
+        if (hasAction && hasItem)
+        {
+            // When the action only extends rate-of-fire / consumption (e.g. shots: 2, per_shot: 2)
+            // without naming its own ammo source, inherit the weapon's ammo requirement;
+            // when the action declares its own ammo source (e.g. a reserve-ammo reload), keep it distinct from the weapon chamber (#13370 R13370-10).
+            bool actionDeclaresSource =
+                (primaryEl.TryGetProperty("tag", out JsonElement aTag) && aTag.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aTag.GetString()))
+                || (primaryEl.TryGetProperty("kind", out JsonElement aKind) && aKind.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aKind.GetString()))
+                || (primaryEl.TryGetProperty("item", out JsonElement aItem) && aItem.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aItem.GetString()))
+                || (primaryEl.TryGetProperty("loaded_state", out JsonElement aLoad) && aLoad.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(aLoad.GetString()))
+                || (primaryEl.TryGetProperty("self_consume", out JsonElement aSelf) && aSelf.ValueKind == JsonValueKind.True);
+            if (!actionDeclaresSource)
+            {
+                fallback = item;
+                fallbackEl = item!.Json.GetProperty("ammo");
+            }
+        }
 
         string? ReadString(string prop)
         {

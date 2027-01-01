@@ -2091,6 +2091,322 @@ public sealed class GoldBoxParityPrimitivesTests
         Assert.Equal(18m, cSH.Creature.Track("hp").Current); // 20 - 2 = 18
     }
 
+    [Fact]
+    public void ReviewRound2Regressions_AllThreeFindingsCovered()
+    {
+        using TempModules scratch = new();
+        WriteBaseRuleset(scratch, "rev2-rules");
+
+        // R13370-9: 1-charge shared-charge device with delayed cast and 2 action points per turn.
+        scratch.Write("rev2-rules/delayed_device.json", """
+            [
+              {
+                "type": "action",
+                "id": "zap_action",
+                "name": "Slow Zap",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": 6,
+                "always": [
+                  { "op": "damage", "track": "hp", "amount": "5", "damage_type": "lightning", "to": "target" }
+                ]
+              },
+              {
+                "type": "spell",
+                "id": "slow_zap",
+                "name": "Slow Zap",
+                "lists": { "fighter": 1 },
+                "range": "60 ft",
+                "duration": "instant",
+                "area": "1 creature",
+                "casting_time": "1 action",
+                "casting_delay": 2,
+                "description": "Delayed zap.",
+                "effect": { "action": "zap_action" }
+              },
+              {
+                "type": "item",
+                "id": "one_shot_wand",
+                "name": "One-Shot Wand",
+                "kind": "wand",
+                "cost": 10,
+                "currency": "gold",
+                "weight": 1,
+                "charges": 1,
+                "device_spell": {
+                  "spells": ["slow_zap"],
+                  "consume_spell": false,
+                  "charges_per_cast": 1,
+                  "contexts": ["combat"]
+                }
+              },
+              {
+                "type": "combat",
+                "id": "two_ap_combat",
+                "name": "Two AP Combat",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 6,
+                "budget": [{ "id": "action", "per_turn": 2 }],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": { "width": 6, "height": 5, "metric": "chebyshev" },
+                "actions": [{ "action": "slash", "from_item": "weapon" }]
+              }
+            ]
+            """);
+
+        // R13370-10: Bow with ammo.tag = "arrow" + attack action setting ONLY ammo.shots = 2.
+        scratch.Write("rev2-rules/rapid_bow.json", """
+            [
+              {
+                "type": "item",
+                "id": "r10_arrow",
+                "name": "R10 Arrow",
+                "kind": "ammo",
+                "cost": 1,
+                "currency": "gold",
+                "weight": 0.1,
+                "tags": ["r10_arrow"],
+                "stackable": true,
+                "max_stack": 20,
+                "initial_count": 5
+              },
+              {
+                "type": "item",
+                "id": "r10_bow",
+                "name": "R10 Bow",
+                "kind": "weapon",
+                "cost": 25,
+                "currency": "gold",
+                "weight": 2,
+                "ammo": { "tag": "r10_arrow" }
+              },
+              {
+                "type": "action",
+                "id": "rapid_shot",
+                "name": "Rapid Shot",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": 6,
+                "ammo": { "shots": 2 },
+                "always": [
+                  { "op": "damage", "track": "hp", "amount": "3", "damage_type": "piercing", "to": "target" }
+                ]
+              },
+              {
+                "type": "combat",
+                "id": "bow_combat",
+                "name": "Bow Combat",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 6,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": { "width": 6, "height": 5, "metric": "chebyshev" },
+                "actions": [
+                  { "action": "rapid_shot", "from_item": "weapon" }
+                ]
+              }
+            ]
+            """);
+
+        // R13370-11: Simultaneous combat with a zero-cost budget grant (like Action Surge) + scripted AI hook preferring it.
+        scratch.Write("rev2-rules/simul_surge.json", """
+            [
+              {
+                "type": "action",
+                "id": "surge",
+                "name": "Battle Surge",
+                "cost": { "action": 0 },
+                "target": "self",
+                "available": "self.mp > 0",
+                "always": [
+                  { "op": "grant_budget", "budget": "action", "amount": "1", "track": "mp", "spend": "1", "to": "self" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "chop",
+                "name": "Chop",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": 6,
+                "always": [
+                  { "op": "damage", "track": "hp", "amount": "4", "damage_type": "slashing", "to": "target" }
+                ]
+              },
+              {
+                "type": "combat",
+                "id": "simul_surge_combat",
+                "name": "Simul Surge Combat",
+                "turns": "simultaneous",
+                "lands_at": "50",
+                "initiative": "self.dex",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "round",
+                "round_seconds": 6,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "dead": "self.hp <= -10",
+                "field": { "width": 6, "height": 5, "metric": "chebyshev" },
+                "actions": [{ "action": "surge" }, { "action": "chop" }]
+              }
+            ]
+            """);
+
+        string campDir = WriteMinimalCampaign(scratch, "rev2-camp", "rev2-rules");
+        scratch.Write("rev2-camp/scripts/surge_ai.ts", """
+            hook("combat.choose_action", {
+              when: () => true,
+              run: (q) => {
+                const surge = q.actions.find((a) => a.action_id === "rev2-rules:surge");
+                const selfTarget = surge?.targets[0];
+                if (surge && selfTarget) {
+                  return { action: surge.id, targets: [selfTarget.id] };
+                }
+                const chop = q.actions.find((a) => a.action_id === "rev2-rules:chop");
+                const foe = q.combatants.find((c) => c.side !== q.side && !c.defeated);
+                if (chop && foe) {
+                  return { action: chop.id, targets: [foe.id] };
+                }
+                return { end_turn: true };
+              },
+            });
+            """);
+        string manifestPath = Path.Combine(campDir, "module.json");
+        string manifestText = File.ReadAllText(manifestPath).Replace(
+            "\"provenance\": \"Test fixture.\"",
+            "\"provenance\": \"Test fixture.\", \"scripts\": { \"files\": [\"scripts/surge_ai.ts\"] }");
+        File.WriteAllText(manifestPath, manifestText);
+        (int valCode, string valOut) = CampaignTests.Run(scratch, "module", "validate", campDir, "--modules", scratch.Root);
+        Assert.True(valCode == 0, valOut);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        RuleSet rules = set.Rules!;
+
+        // --- Verify R13370-9: 1-charge wand with 2 AP can only power ONE delayed cast (including across reload) ---
+        Definition twoApCombat = rules.Find(DefinitionTypes.Combat, "rev2-rules:two_ap_combat", out _)!;
+        Definition wandDef = rules.Find(DefinitionTypes.Item, "rev2-rules:one_shot_wand", out _)!;
+        Character casterChar = MakePartyChar(rules, "Mage", "fighter", dex: 16, hp: 20, equipment: ["sword"]);
+        casterChar.Pack.Add(ItemCopy.Default(wandDef));
+        Character targetChar = MakePartyChar(rules, "Dummy", "fighter", dex: 8, hp: 30, equipment: ["sword"]);
+        Combatant cCaster = Combatant.FromCharacter(rules, casterChar);
+        cCaster.Controller = CombatControlMode.Manual;
+        Combatant cDummy = Combatant.FromCharacter(rules, targetChar);
+        cDummy.Controller = CombatControlMode.Automatic;
+
+        DiceRoller wandDice = new(DeterministicRandom.Shared, 91, "wand-delay-r9");
+        CombatRunner wandRunner = CombatRunner.Create(
+            rules,
+            twoApCombat,
+            [new CombatSide("Party", [cCaster]), new CombatSide("Foes", [cDummy])],
+            wandDice);
+        cCaster.Creature.Position = new Cell(1, 2);
+        cDummy.Creature.Position = new Cell(4, 2);
+        CombatObservation obs1 = wandRunner.Start(3);
+        CombatActionChoice wandUse = obs1.PendingDecision!.Actions.Single(a => a.SpellId == "rev2-rules:slow_zap");
+
+        // Queue first delayed cast using 1 of 2 AP -> wand's single charge is consumed immediately!
+        CombatCommandResult firstQueue = wandRunner.Submit(new CombatCommand.UseAction(cCaster.Id, wandUse.Id, [cDummy.Id]));
+        Assert.True(firstQueue.Accepted, firstQueue.Reason);
+        Assert.Equal(30m, cDummy.Creature.Track("hp").Current); // Delayed, not landed yet!
+        Assert.DoesNotContain(firstQueue.Observation.PendingDecision!.Actions, a => a.SpellId == "rev2-rules:slow_zap");
+
+        // Attempting to submit the same wand action a second time with the 2nd AP is refused!
+        CombatCommandResult secondAttempt = wandRunner.Submit(new CombatCommand.UseAction(cCaster.Id, wandUse.Id, [cDummy.Id]));
+        Assert.False(secondAttempt.Accepted);
+
+        // Save/restore continuation mid-round, end Mage's turn so the single delayed cast lands once (5 dmg -> 25 HP)!
+        CombatContinuationState snap = wandRunner.Capture();
+        CombatRunner reloadedWand = CombatRunner.Restore(
+            rules,
+            twoApCombat,
+            [new CombatSide("Party", [cCaster]), new CombatSide("Foes", [cDummy])],
+            new DiceRoller(DeterministicRandom.Shared, 91, "wand-delay-r9", snap.NextRandomKey),
+            snap);
+        CombatCommandResult endMage = reloadedWand.Submit(new CombatCommand.EndTurn(cCaster.Id));
+        Assert.True(endMage.Accepted, endMage.Reason);
+        Assert.Equal(25m, cDummy.Creature.Track("hp").Current); // Exactly ONE 5-damage Slow Zap landed!
+
+        // --- Verify R13370-10: Action setting ONLY ammo.shots inherits weapon's ammo.tag and decrements 2 arrows ---
+        Definition bowCombat = rules.Find(DefinitionTypes.Combat, "rev2-rules:bow_combat", out _)!;
+        Definition bowDef = rules.Find(DefinitionTypes.Item, "rev2-rules:r10_bow", out _)!;
+        Definition arrowDef = rules.Find(DefinitionTypes.Item, "rev2-rules:r10_arrow", out _)!;
+        Definition rapidShotDef = rules.Find(DefinitionTypes.Action, "rev2-rules:rapid_shot", out _)!;
+        ItemProperties.AmmoSpec? mergedSpec = ItemProperties.ResolveAmmoSpec(rules, bowDef, rapidShotDef);
+        Assert.NotNull(mergedSpec);
+        Assert.Equal("r10_arrow", mergedSpec!.Tag);
+        Assert.Equal(rapidShotDef, mergedSpec.ShotsOwner);
+
+        Character archerChar = MakePartyChar(rules, "Archer", "fighter", dex: 16, hp: 20, equipment: ["r10_bow"]);
+        archerChar.Pack.Add(ItemCopy.Default(arrowDef)); // 5 arrows
+        Character bowTarget = MakePartyChar(rules, "Target", "fighter", dex: 8, hp: 30, equipment: ["sword"]);
+        Combatant cArcher = Combatant.FromCharacter(rules, archerChar);
+        cArcher.Controller = CombatControlMode.Manual;
+        Combatant cBowTarget = Combatant.FromCharacter(rules, bowTarget);
+        cBowTarget.Controller = CombatControlMode.Automatic;
+        CombatRunner bowRunner = CombatRunner.Create(
+            rules,
+            bowCombat,
+            [new CombatSide("Party", [cArcher]), new CombatSide("Foes", [cBowTarget])],
+            new DiceRoller(DeterministicRandom.Shared, 92, "bow-r10"));
+        cArcher.Creature.Position = new Cell(1, 2);
+        cBowTarget.Creature.Position = new Cell(4, 2);
+        CombatObservation bowObs = bowRunner.Start(3);
+        CombatActionChoice rapidChoice = bowObs.PendingDecision!.Actions.Single(a => a.ActionId == "rev2-rules:rapid_shot");
+        Assert.Equal(5, rapidChoice.AmmoRemaining);
+        CombatCommandResult bowRes = bowRunner.Submit(new CombatCommand.UseAction(cArcher.Id, rapidChoice.Id, [cBowTarget.Id]));
+        Assert.True(bowRes.Accepted, bowRes.Reason);
+        Assert.Equal(24m, cBowTarget.Creature.Track("hp").Current); // 2 shots * 3 dmg = 6 dmg -> 24 HP!
+        Assert.Equal(3, archerChar.Pack.Copies.Single(c => c.Item.Id == "r10_arrow").Count); // 5 - 2 = 3 arrows left!
+
+        // --- Verify R13370-11: Scripted simultaneous AI cannot loop forever ordering zero-cost budget grant ---
+        Definition simulSurgeCombat = rules.Find(DefinitionTypes.Combat, "rev2-rules:simul_surge_combat", out _)!;
+        Definition campDef = rules.Find(DefinitionTypes.Campaign, "main", out _)!;
+        Character sh = MakePartyChar(rules, "Hero", "fighter", dex: 12, hp: 20, equipment: ["sword"]);
+        CampaignRunner camp = new(rules, CampaignRunner.NewState(rules, campDef, [sh], seed: 93));
+        camp.Begin(DeterministicRandom.Shared);
+        Character sf = MakePartyChar(rules, "SurgeFoe", "fighter", dex: 10, hp: 30, equipment: ["sword"]);
+        Combatant cSH = Combatant.FromCharacter(rules, sh);
+        cSH.Controller = CombatControlMode.Manual;
+        Combatant cSF = Combatant.FromCharacter(rules, sf);
+        cSF.Controller = CombatControlMode.Automatic;
+        CombatRunner surgeRunner = CombatRunner.Create(
+            rules,
+            simulSurgeCombat,
+            [new CombatSide("Party", [cSH]), new CombatSide("Foes", [cSF])],
+            new DiceRoller(DeterministicRandom.Shared, 93, "surge-r11"));
+        surgeRunner.HookContext = sink => new CampaignContext(camp, new DiceRoller(DeterministicRandom.Shared, 93, "surge-r11-ctx"), sink);
+        cSH.Creature.Position = new Cell(1, 2);
+        cSF.Creature.Position = new Cell(4, 2);
+
+        // Start() runs SurgeFoe's scripted simultaneous planning: must order surge ONCE, then chop, and yield to Hero without looping!
+        CombatObservation surgeObs = surgeRunner.Start(3);
+        Assert.Equal(CombatPhase.AwaitingAction, surgeObs.Phase);
+        CombatActionChoice heroChop = surgeObs.PendingDecision!.Actions.Single(a => a.ActionId == "rev2-rules:chop");
+        CombatCommandResult heroOrder = surgeRunner.Submit(new CombatCommand.UseAction(cSH.Id, heroChop.Id, [cSF.Id]));
+        Assert.True(heroOrder.Accepted, heroOrder.Reason);
+        CombatCommandResult surgeRound = heroOrder.Observation.Round == 1
+            ? surgeRunner.Submit(new CombatCommand.Ready())
+            : heroOrder;
+        Assert.True(surgeRound.Accepted, surgeRound.Reason);
+        Assert.Equal(2, surgeRound.Observation.Round); // Round 1 landed cleanly!
+        string roundFacts = string.Join(" | ", surgeRound.Observation.Facts.Select(f => f.Describe()));
+        Assert.True(cSH.Creature.Track("hp").Current == 16m, $"Expected Hero HP 16, got {cSH.Creature.Track("hp").Current}. Facts: {roundFacts}");
+        Assert.Equal(26m, cSF.Creature.Track("hp").Current); // Hero's chop landed (30 - 4 = 26)!
+        Assert.Equal(9m, cSF.Creature.Track("mp").Current); // SurgeFoe's surge ran ONCE (10 - 1 = 9)!
+    }
+
     private static Character MakePartyChar(RuleSet rules, string name, string classId, int dex, int hp, string[] equipment)
     {
         Definition cls = rules.Find(DefinitionTypes.Class, classId, out _)!;

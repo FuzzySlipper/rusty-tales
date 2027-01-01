@@ -1017,7 +1017,8 @@ public sealed partial class CombatRunner
         int? committedPortions = null,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
         IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
-        IReadOnlyList<Cell>? path = null)
+        IReadOnlyList<Cell>? path = null,
+        bool itemAlreadyPaid = false)
     {
         Definition action = use.Action;
         if (selectedTargets is not null)
@@ -1080,9 +1081,9 @@ public sealed partial class CombatRunner
 
         if (!alreadyPaid)
         {
-            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts);
+            PayUse(actor, use, committedSpellCosts, committedSpellPoolCosts, payItem: !itemAlreadyPaid);
         }
-        else
+        else if (!itemAlreadyPaid)
         {
             PayItemUse(actor, use);
         }
