@@ -85,7 +85,7 @@ public sealed partial class CombatRunner
                 continue;
             }
 
-            (CombatFact, CombatFactState) captured = (fact, new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds));
+            (CombatFact, CombatFactState) captured = (fact, new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds, fact.TraceOnly));
             if (index < _capturedFacts.Count)
             {
                 _capturedFacts[index] = captured;
@@ -243,7 +243,7 @@ public sealed partial class CombatRunner
         _facts.Clear();
         foreach (CombatFactState fact in state.Facts)
         {
-            RestoredCombatFact restored = new(fact.Kind, fact.Description)
+            RestoredCombatFact restored = new(fact.Kind, fact.Description, fact.TraceOnly)
             {
                 Rolls = fact.Rolls,
                 SubjectIds = fact.SubjectIds,

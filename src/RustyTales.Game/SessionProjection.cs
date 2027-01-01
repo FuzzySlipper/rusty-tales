@@ -1667,7 +1667,10 @@ internal static partial class SessionProjection
             ["members"] = members,
             ["decision"] = observation.PendingDecision is CombatDecision decision ? Decision(decision, rules, imageUrl) : null,
             ["events"] = CombatFeedbackEvents(observation, track),
-            ["log"] = Strings(observation.Facts.TakeLast(14).Select(fact => fact.Describe())),
+            ["log"] = Strings(observation.Facts
+                .Where(fact => session.VerboseJournal || !fact.TraceOnly)
+                .TakeLast(14)
+                .Select(fact => fact.Describe())),
         };
         return fight;
     }
@@ -1907,17 +1910,19 @@ internal static partial class SessionProjection
             ? session.Runner.State.Party[pi]
             : null;
         decimal? maxVital = hasMeta && info.Member?.Max is decimal maxNum ? maxNum : null;
+        bool trulyDefeated = member.Defeated && !member.Escaped;
+        string status = member.Escaped ? "fled" : trulyDefeated ? "defeated" : "standing";
         ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(
             rules,
             partyCharacter,
             partyCharacter?.Portrait,
-            defeated: member.Defeated,
+            defeated: trulyDefeated,
             vitalCurrent: value,
             vitalMax: maxVital,
             activeConditions: member.Conditions,
             acting: member.Id == highlightedActorId);
         Definition? portrait = resolvedPortrait?.Asset ?? partyCharacter?.Portrait;
-        string portraitState = resolvedPortrait?.State ?? (member.Defeated ? "dead" : "normal");
+        string portraitState = member.Escaped ? "fled" : (resolvedPortrait?.State ?? (trulyDefeated ? "dead" : "normal"));
         Definition? figureSheet = partyCharacter is not null
             ? CharacterFigure.SheetOf(rules, partyCharacter)
             : null;
@@ -1933,8 +1938,9 @@ internal static partial class SessionProjection
             ["summoned"] = member.Summoned,
             ["partyIndex"] = partyIndex,
             ["controller"] = member.Controller.ToString().ToLowerInvariant(),
-            ["defeated"] = member.Defeated,
+            ["defeated"] = trulyDefeated,
             ["escaped"] = member.Escaped,
+            ["status"] = status,
             ["acting"] = member.Id == highlightedActorId,
             ["turning"] = member.Id == observation.ActiveActorId,
             ["value"] = value is decimal valueNumber ? (double)valueNumber : null,
@@ -2031,7 +2037,9 @@ internal static partial class SessionProjection
             {
                 ["id"] = target.Id, ["name"] = target.Name, ["side"] = target.Side,
                 ["group"] = target.Group, ["row"] = target.Row, ["depth"] = target.Depth, ["identified"] = target.Identified,
-                ["defeated"] = target.Defeated, ["escaped"] = target.Escaped,
+                ["defeated"] = target.Defeated && !target.Escaped,
+                ["escaped"] = target.Escaped,
+                ["status"] = target.Escaped ? "fled" : target.Defeated ? "defeated" : "standing",
                 ["track"] = target.Track is decimal current ? (double)current : null,
                 ["max"] = target.MaximumTrack is decimal maximum ? (double)maximum : null,
                 ["position"] = target.Position is Cell position

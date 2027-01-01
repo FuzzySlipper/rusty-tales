@@ -213,6 +213,82 @@ public sealed class Spells(CampaignRunner runner)
         return true;
     }
 
+    internal static string FormatSpellHint(Definition spell) => $"{spell.Name} ({spell.Id})";
+
+    internal static Definition? TryFindSpellByNameOrId(
+        RuleSet rules,
+        CampaignState state,
+        Character? caster,
+        string query,
+        out string? ambiguityError)
+    {
+        ambiguityError = null;
+        string trimmed = query.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        if (rules.Find(DefinitionTypes.Spell, trimmed, out string? findProblem) is Definition exact)
+        {
+            return exact;
+        }
+
+        if (findProblem is not null && findProblem.Contains("more than one module", StringComparison.Ordinal))
+        {
+            ambiguityError = findProblem;
+            return null;
+        }
+
+        string normalized = NormalizeSpellName(trimmed);
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        if (caster is not null)
+        {
+            List<Definition> casterMatches = SpellAccess.EffectiveSpells(rules, state, caster)
+                .Where(s => string.Equals(NormalizeSpellName(s.Name), normalized, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s.Id, trimmed, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(s => s.QualifiedId, StringComparer.Ordinal)
+                .Select(g => g.First())
+                .ToList();
+            if (casterMatches.Count == 1)
+            {
+                return casterMatches[0];
+            }
+
+            if (casterMatches.Count > 1)
+            {
+                ambiguityError = $"'{trimmed}' matches multiple spells known by {caster.Name}: {string.Join(", ", casterMatches.Select(FormatSpellHint))}.";
+                return null;
+            }
+        }
+
+        List<Definition> allMatches = rules.OfType(DefinitionTypes.Spell)
+            .Where(s => string.Equals(NormalizeSpellName(s.Name), normalized, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s.Id, trimmed, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(s => s.QualifiedId, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .ToList();
+        if (allMatches.Count == 1)
+        {
+            return allMatches[0];
+        }
+
+        if (allMatches.Count > 1)
+        {
+            ambiguityError = $"'{trimmed}' matches multiple spells: {string.Join(", ", allMatches.Select(FormatSpellHint))}.";
+            return null;
+        }
+
+        return null;
+    }
+
+    private static string NormalizeSpellName(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     internal bool Cast(
         int member,
         string spellId,
@@ -239,9 +315,29 @@ public sealed class Spells(CampaignRunner runner)
             return false;
         }
 
-        if (Rules.Find(DefinitionTypes.Spell, spellId, out string? problem) is not Definition spell)
+        if (TryFindSpellByNameOrId(Rules, State, caster, spellId, out string? ambiguityError) is not Definition spell)
         {
-            facts.Add(new RefusedFact($"{problem ?? $"There is no spell '{spellId}'."} Use cast <member> <spell-id> [target]."));
+            if (ambiguityError is not null)
+            {
+                facts.Add(new RefusedFact(ambiguityError));
+                return false;
+            }
+
+            IReadOnlyList<Definition> available = SpellAccess.EffectiveSpells(Rules, State, caster);
+            string knownHint;
+            if (available.Count > 0)
+            {
+                knownHint = $"{caster.Name}'s spells: {string.Join(", ", available.Select(FormatSpellHint))}.";
+            }
+            else
+            {
+                List<Definition> defined = Rules.OfType(DefinitionTypes.Spell).ToList();
+                knownHint = defined.Count == 0
+                    ? "No spells are defined."
+                    : $"Known: {string.Join(", ", defined.Select(FormatSpellHint))}.";
+            }
+
+            facts.Add(new RefusedFact($"There is no spell '{spellId}'. {knownHint} Use cast <member> <spell> [target]."));
             return false;
         }
 
@@ -260,14 +356,14 @@ public sealed class Spells(CampaignRunner runner)
                 {
                     string carried = available.Count == 0
                         ? $"{caster.Name} carries no castable spells."
-                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(FormatSpellHint))}.";
                     facts.Add(new RefusedFact($"{caster.Name} does not have {spell.Name} in a spellbook. {carried}"));
                 }
                 else
                 {
                     string known = available.Count == 0
                         ? $"{caster.Name} knows no spells."
-                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(s => s.Id))}.";
+                        : $"{caster.Name}'s spells: {string.Join(", ", available.Select(FormatSpellHint))}.";
                     facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}. {known}"));
                 }
 

@@ -759,7 +759,83 @@ public sealed class InteractionDomain : ITalesDomain
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
         {
             payload = string.Join(" ", words);
-            return words.Skip(1).Any(word => aims.Contains(word, StringComparer.OrdinalIgnoreCase));
+            if (!words.Skip(1).Any(word => aims.Contains(word, StringComparer.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            // Yield `cast <member> <spell...> at|on <party-member>` to SpellsDomain.CastCommand unless
+            // the current area defines an explicit cast rule or the spell is a world-targeted field spell.
+            if (verb == "cast" && ShouldYieldCastToSpellsDomain(words, context))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool ShouldYieldCastToSpellsDomain(IReadOnlyList<string> words, DomainContext context)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            IReadOnlyList<Characters.Character> party = campaign.Campaign.Party;
+            if (words.Count < 4 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int casterMember))
+            {
+                return false;
+            }
+
+            List<string> clean = [words[0], words[1]];
+            for (int i = 2; i < words.Count; i++)
+            {
+                if ((words[i].Equals("--power", StringComparison.OrdinalIgnoreCase)
+                    || words[i].Equals("-p", StringComparison.OrdinalIgnoreCase)
+                    || words[i].Equals("--context", StringComparison.OrdinalIgnoreCase))
+                    && i + 1 < words.Count)
+                {
+                    i++;
+                    continue;
+                }
+
+                clean.Add(words[i]);
+            }
+
+            string cleanLine = string.Join(" ", clean);
+            if (campaign.Runner.AreaObjects.HasExplicitCastRule(cleanLine))
+            {
+                return false;
+            }
+
+            int prepIdx = -1;
+            for (int i = clean.Count - 2; i >= 3; i--)
+            {
+                if (clean[i].Equals("at", StringComparison.OrdinalIgnoreCase)
+                    || clean[i].Equals("on", StringComparison.OrdinalIgnoreCase))
+                {
+                    string afterCandidate = string.Join(" ", clean.Skip(i + 1));
+                    if (CampaignRunner.TryResolveMemberToken(party, afterCandidate, out _))
+                    {
+                        prepIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            if (prepIdx < 0)
+            {
+                return false;
+            }
+
+            string spellToken = string.Join(" ", clean.Skip(2).Take(prepIdx - 2));
+            Characters.Character? caster = casterMember >= 1 && casterMember <= party.Count ? party[casterMember - 1] : null;
+            Definition? spell = Spells.TryFindSpellByNameOrId(campaign.Rules, campaign.Campaign, caster, spellToken, out _);
+            if (spell is not null
+                && spell.Json.TryGetProperty("field", out System.Text.Json.JsonElement field)
+                && field.TryGetProperty("target", out System.Text.Json.JsonElement targetEl)
+                && WorldSpellOperations.IsWorldTargetKind(targetEl.GetString()!))
+            {
+                return false;
+            }
+
+            return true;
         }
 
         public override void Run(DomainContext context, string payload)

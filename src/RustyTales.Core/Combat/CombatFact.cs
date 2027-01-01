@@ -22,6 +22,9 @@ public abstract record CombatFact
     /// <summary>Stable combatant IDs represented as the fact's targets.</summary>
     public IReadOnlyList<string> TargetIds { get; init; } = [];
 
+    /// <summary>Internal script/diagnostic bookkeeping kept in traces and verbose logs, not player-facing narration.</summary>
+    public virtual bool TraceOnly => false;
+
     public abstract string Kind { get; }
 
     public abstract string Describe();
@@ -272,9 +275,11 @@ public sealed record CombatSpellOutcomeFact(string Who, string Spell, int Power,
 }
 
 /// <summary>A play fact emitted by a script hook during combat.</summary>
-public sealed record CombatHookFact(string HookKind, string Text) : CombatFact
+public sealed record CombatHookFact(string HookKind, string Text, bool IsTraceOnly = false) : CombatFact
 {
     public override string Kind => HookKind;
+
+    public override bool TraceOnly => IsTraceOnly;
 
     public override string Describe() => Text;
 }

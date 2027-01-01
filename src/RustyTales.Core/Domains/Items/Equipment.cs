@@ -99,15 +99,10 @@ public sealed class Equipment(CampaignRunner runner)
             copy = pack.CopyAt(foundCell)!;
             source = new CellPlace(pack, foundCell, PackLabel(character));
         }
-        else if (TryResolvePackSource(character, itemOrPlace, "equip", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
+        else if (TryResolvePackSourceOrCarriedItem(character, pack, itemOrPlace, "equip", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
         {
             source = resolvedSource!;
             copy = resolvedCopy!;
-        }
-        else if (facts.Count == 0 && TryMatchCarriedItem(character, pack, itemOrPlace, facts, out CellPlace? matchedSource, out ItemCopy? matchedCopy))
-        {
-            source = matchedSource!;
-            copy = matchedCopy!;
         }
         else
         {
@@ -208,15 +203,10 @@ public sealed class Equipment(CampaignRunner runner)
                 ? new WornPlace(member, character, null, Unslotted(character).IndexOf(index), character.Name)
                 : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
         }
-        else if (TryResolveWornSource(member, character, itemOrSlot, facts, out WornPlace? resolvedWorn, out ItemCopy? resolvedCopy))
+        else if (TryResolveWornSourceOrEquippedItem(member, character, itemOrSlot, facts, out WornPlace? resolvedWorn, out ItemCopy? resolvedCopy))
         {
             from = resolvedWorn!;
             copy = resolvedCopy!;
-        }
-        else if (facts.Count == 0 && TryMatchEquippedItem(member, character, itemOrSlot, facts, out WornPlace? matchedWorn, out ItemCopy? matchedCopy))
-        {
-            from = matchedWorn!;
-            copy = matchedCopy!;
         }
         else
         {
@@ -358,10 +348,49 @@ public sealed class Equipment(CampaignRunner runner)
         return true;
     }
 
-    internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)
+    internal bool TryResolvePackSourceOrCarriedItem(
+        Character character,
+        Pack pack,
+        string target,
+        string verb,
+        List<PlayFact> facts,
+        out CellPlace? source,
+        out ItemCopy? copy)
+    {
+        List<PlayFact> placeFacts = [];
+        if (TryResolvePackSource(character, target, verb, placeFacts, out source, out copy, out bool matchedPlaceSyntax))
+        {
+            return true;
+        }
+
+        if (!matchedPlaceSyntax && TryMatchCarriedItem(character, pack, target, facts, out source, out copy))
+        {
+            return true;
+        }
+
+        if (facts.Count == 0 && placeFacts.Count > 0)
+        {
+            facts.AddRange(placeFacts);
+        }
+
+        return false;
+    }
+
+    internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy) =>
+        TryResolvePackSource(character, target, verb, facts, out source, out copy, out _);
+
+    private bool TryResolvePackSource(
+        Character character,
+        string target,
+        string verb,
+        List<PlayFact> facts,
+        out CellPlace? source,
+        out ItemCopy? copy,
+        out bool matchedPlaceSyntax)
     {
         source = null;
         copy = null;
+        matchedPlaceSyntax = false;
         if (target.Contains('/', StringComparison.Ordinal))
         {
             if (ParsePlace(target, facts) is not ItemPlace parsed)
@@ -369,6 +398,7 @@ public sealed class Equipment(CampaignRunner runner)
                 return false;
             }
 
+            matchedPlaceSyntax = true;
             if (parsed is not CellPlace cellPlace || cellPlace.Cell is not int at)
             {
                 facts.Add(new RefusedFact($"'{target}' must name a pack cell (for example pack/3, pack/C5 or 1/C5) to {verb} from it."));
@@ -391,6 +421,7 @@ public sealed class Equipment(CampaignRunner runner)
             return false;
         }
 
+        matchedPlaceSyntax = true;
         if (!runner.Packs.TryParseCell(target, out int cellIndex, out string? cellError))
         {
             facts.Add(new RefusedFact(cellError ?? $"'{target}' isn't a pack cell."));
@@ -416,10 +447,45 @@ public sealed class Equipment(CampaignRunner runner)
         return true;
     }
 
-    private bool TryResolveWornSource(int member, Character character, string target, List<PlayFact> facts, out WornPlace? worn, out ItemCopy? copy)
+    private bool TryResolveWornSourceOrEquippedItem(
+        int member,
+        Character character,
+        string target,
+        List<PlayFact> facts,
+        out WornPlace? worn,
+        out ItemCopy? copy)
+    {
+        List<PlayFact> wornFacts = [];
+        if (TryResolveWornSource(member, character, target, wornFacts, out worn, out copy, out bool matchedWornSyntax))
+        {
+            return true;
+        }
+
+        if (!matchedWornSyntax && TryMatchEquippedItem(member, character, target, facts, out worn, out copy))
+        {
+            return true;
+        }
+
+        if (facts.Count == 0 && wornFacts.Count > 0)
+        {
+            facts.AddRange(wornFacts);
+        }
+
+        return false;
+    }
+
+    private bool TryResolveWornSource(
+        int member,
+        Character character,
+        string target,
+        List<PlayFact> facts,
+        out WornPlace? worn,
+        out ItemCopy? copy,
+        out bool matchedWornSyntax)
     {
         worn = null;
         copy = null;
+        matchedWornSyntax = false;
         string[] parts = target.Split('/');
         bool looksLikeSlotOrWorn = parts[0] == EquipmentSlots.WornWord
             || Rules.Slots.Any(slot => slot.Id == parts[0] || slot.QualifiedId == parts[0]);
@@ -441,6 +507,7 @@ public sealed class Equipment(CampaignRunner runner)
             return false;
         }
 
+        matchedWornSyntax = true;
         if (parsed.Slot is null && parsed.Position < 0)
         {
             facts.Add(new RefusedFact($"'{target}' doesn't say which worn item; name a slot (armour) or worn item (worn/1)."));
@@ -455,6 +522,56 @@ public sealed class Equipment(CampaignRunner runner)
 
         worn = parsed;
         copy = found;
+        return true;
+    }
+
+    internal bool TryMatchEquippedItemIndex(Character character, string query, List<PlayFact> facts, out int equipmentIndex, out ItemCopy? copy)
+    {
+        equipmentIndex = -1;
+        copy = null;
+        string norm = AreaObjects.NormalizeNoun(query);
+        if (norm.Length == 0 || character.Equipment.Count == 0)
+        {
+            return false;
+        }
+
+        List<(int Index, ItemCopy Copy)> entries = [];
+        for (int i = 0; i < character.Equipment.Count; i++)
+        {
+            entries.Add((i, character.Equipment.CopyAt(i)));
+        }
+
+        List<(int Index, ItemCopy Copy)> matches = entries
+            .Where(e => string.Equals(AreaObjects.NormalizeNoun(e.Copy.DisplayName), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Name), norm, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AreaObjects.NormalizeNoun(e.Copy.Item.Id), norm, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            matches = entries
+                .Where(e => AreaObjects.NormalizeNoun(e.Copy.DisplayName).Contains(norm, StringComparison.OrdinalIgnoreCase)
+                    || AreaObjects.NormalizeNoun(e.Copy.Item.Name).Contains(norm, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            return false;
+        }
+
+        List<string> distinctIds = matches.Select(m => m.Copy.Item.QualifiedId).Distinct(StringComparer.Ordinal).ToList();
+        if (distinctIds.Count > 1)
+        {
+            string choices = string.Join(", ", matches
+                .GroupBy(m => m.Copy.Item.QualifiedId, StringComparer.Ordinal)
+                .Select(g => $"{g.First().Copy.DisplayName} ({g.First().Copy.Item.Id})"));
+            facts.Add(new RefusedFact($"'{query}' matches multiple equipped items on {character.Name}: {choices}."));
+            return false;
+        }
+
+        equipmentIndex = matches[0].Index;
+        copy = matches[0].Copy;
         return true;
     }
 

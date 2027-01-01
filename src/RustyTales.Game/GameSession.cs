@@ -2432,6 +2432,11 @@ internal sealed class GameSession(ModuleLibrary library)
         List<CombatFact> fresh = facts.Skip(_shownCombatFacts).ToList();
         foreach (CombatFact fact in fresh)
         {
+            if (!VerboseJournal && fact.TraceOnly)
+            {
+                continue;
+            }
+
             Log.Add(fact.Describe());
         }
 

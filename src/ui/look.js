@@ -1410,6 +1410,7 @@ img.gb-picture { object-fit: contain; }
 .gb-card { display: flex; flex-direction: column; width: 100%; min-width: 0; border: 2px solid var(--gb-border); background: var(--gb-inset); padding: 0; text-align: center; box-shadow: none; }
 .gb-card.gb-acting { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 .gb-card.gb-down { filter: grayscale(1) brightness(.6); }
+.gb-card.gb-fled { opacity: .68; filter: saturate(.45); }
 .gb-card[data-portrait-state="hurt"] { border-color: #c24b3a; }
 .gb-card[data-portrait-state="critical"] { border-color: #ef3b2d; box-shadow: inset 0 0 10px rgba(239, 59, 45, 0.35); }
 .gb-card[data-portrait-state="guarding"], .gb-card[data-portrait-state="parrying"] { border-color: #62aef2; box-shadow: inset 0 0 8px rgba(98, 174, 242, 0.32); }
@@ -1424,6 +1425,7 @@ img.gb-picture { object-fit: contain; }
 .gb-card-state-badge.gb-state-hurt { background: rgba(112, 24, 18, 0.9); color: #ffcac2; border-color: rgba(224, 92, 74, 0.85); }
 .gb-card-state-badge.gb-state-critical { background: rgba(162, 18, 14, 0.94); color: #ffe0dc; border-color: #ff5b4d; }
 .gb-card-state-badge.gb-state-dead { background: rgba(22, 24, 32, 0.92); color: #b8c2d4; border-color: rgba(155, 168, 190, 0.65); }
+.gb-card-state-badge.gb-state-fled { background: rgba(64, 52, 22, 0.92); color: #f6e0a2; border-color: rgba(224, 186, 94, 0.8); }
 .gb-card-state-badge.gb-state-guarding, .gb-card-state-badge.gb-state-parrying { background: rgba(18, 52, 92, 0.92); color: #cbe6ff; border-color: rgba(112, 188, 255, 0.88); }
 .gb-card-state-badge.gb-state-poisoned { background: rgba(16, 68, 28, 0.92); color: #c4ffd0; border-color: rgba(94, 224, 120, 0.85); }
 .gb-card-state-badge.gb-state-speaking { background: rgba(82, 56, 12, 0.9); color: #ffe7a8; border-color: rgba(240, 190, 89, 0.85); }
@@ -1554,6 +1556,7 @@ img.gb-picture { object-fit: contain; }
 .gb-map-tip-hint { color: var(--gb-muted); }
 .gb-foes { list-style: none; margin: 0; padding: .35em .45em; overflow: auto; display: grid; gap: .3em; align-content: start; }
 .gb-foes li.gb-down { opacity: .45; text-decoration: line-through; }
+.gb-foes li.gb-fled { opacity: .62; font-style: italic; }
 .gb-foes li.gb-acting .gb-who { color: var(--gb-accent); }
 .gb-foe-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .15em .45em; align-items: center; width: 100%; text-align: left; padding: .22em .35em; border-radius: 2px; border: 1px solid transparent; background: transparent; box-shadow: none; }
 .gb-foes button.gb-foe-targetable { background: color-mix(in srgb, var(--gb-button) 65%, transparent); border-color: color-mix(in srgb, var(--gb-border) 60%, transparent); }
@@ -1783,6 +1786,7 @@ img.gb-picture { object-fit: contain; }
 .gb-combat-label { color: var(--gb-muted); font-size: .74em; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; margin-top: .2em; }
 .gb-commands .gb-selected { border-color: var(--gb-accent); color: var(--gb-accent); }
 .gb-commands .gb-down { opacity: .45; text-decoration: line-through; }
+.gb-commands .gb-fled { opacity: .62; font-style: italic; }
 .gb-commands .gb-action-unavailable { opacity: .62; font-style: italic; }
 .gb-commands .gb-move-action-btn { border-color: color-mix(in srgb, #3dc4ab 55%, var(--gb-border)); }
 

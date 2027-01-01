@@ -193,11 +193,13 @@ public sealed class Puzzles(CampaignRunner runner)
             return true;
         }
 
+        string normItem = AreaObjects.NormalizeNoun(itemOrPlace);
         for (int i = 0; i < pack.Cells.Count; i++)
         {
             if (pack.CopyAt(i) is ItemCopy candidate
                 && (string.Equals(candidate.Item.Id, itemOrPlace, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(candidate.DisplayName, itemOrPlace, StringComparison.OrdinalIgnoreCase)
+                    || (normItem.Length > 0 && string.Equals(AreaObjects.NormalizeNoun(candidate.DisplayName), normItem, StringComparison.OrdinalIgnoreCase))
                     || candidate.DisplayName.Contains(itemOrPlace, StringComparison.OrdinalIgnoreCase)))
             {
                 cellIndex = i;

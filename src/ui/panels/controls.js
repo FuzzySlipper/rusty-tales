@@ -272,7 +272,7 @@ export function createControls(send, ui) {
           },
           {
             'aria-pressed': String(selectedTargets.includes(target.id)),
-            class: `${target.defeated ? 'gb-down ' : ''}${selectedTargets.includes(target.id) ? 'gb-selected' : ''}`,
+            class: `${target.escaped ? 'gb-fled ' : target.defeated ? 'gb-down ' : ''}${selectedTargets.includes(target.id) ? 'gb-selected' : ''}`,
             'data-focus-key': `combat:target:${target.id}`,
             title: target.id,
           })),

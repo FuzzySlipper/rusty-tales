@@ -1510,7 +1510,7 @@ public sealed partial class CombatRunner
     {
         foreach (RustyTales.Kernel.Facts.PlayFact fact in hookFacts)
         {
-            Record(new CombatHookFact(fact.Kind, fact.Describe()));
+            Record(new CombatHookFact(fact.Kind, fact.Describe(), fact.TraceOnly));
         }
 
         // A hook can change a fighter's character by its ID.

@@ -1202,7 +1202,7 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
     hideTooltip();
 
     const others = (view.fight?.members ?? []).filter((member) => member.side !== 0);
-    const standing = others.filter((member) => !member.defeated).length;
+    const standing = others.filter((member) => !member.defeated && !member.escaped).length;
     const legalTargets = new Set(
       (view.fight?.decision?.actions ?? []).flatMap((action) => (action.targets ?? []).map((target) => target.id)),
     );
@@ -1212,20 +1212,20 @@ export function createMap(onPickTarget = null, onExpandMap = null) {
     );
     expandBtn.hidden = true;
     foes.replaceChildren(...others.map((member) => {
-      const clickable = Boolean(onPickTarget && !member.defeated && member.id && legalTargets.has(member.id));
+      const clickable = Boolean(onPickTarget && !member.defeated && !member.escaped && member.id && legalTargets.has(member.id));
       const row = element(clickable ? 'button' : 'div', {
         ...(clickable ? { type: 'button', title: `Target ${member.name}` } : {}),
         class: `gb-foe-row${clickable ? ' gb-foe-targetable' : ''}`,
       },
         element('span', {}, ...picture(member.iconPicture, '', 18)),
-        element('span', { class: 'gb-who' }, member.name),
+        element('span', { class: 'gb-who' }, member.name, ...(member.escaped ? [' (FLED)'] : [])),
         element('span', { class: 'gb-muted gb-num' }, `${member.value}${member.max === null ? '' : `/${member.max}`}`),
         bar(member.value, member.max));
       if (clickable) {
         row.addEventListener('click', () => onPickTarget(member.id));
       }
       return element('li', {
-        class: `${member.defeated ? 'gb-down' : ''}${member.acting ? ' gb-acting' : ''}`,
+        class: `${member.escaped ? 'gb-fled' : member.defeated ? 'gb-down' : ''}${member.acting ? ' gb-acting' : ''}`,
       }, row);
     }));
   };

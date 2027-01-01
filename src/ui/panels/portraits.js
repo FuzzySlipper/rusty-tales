@@ -87,7 +87,7 @@ export function createPortraits(send, ui) {
     const spAmount = flags.secondary && flags.secondary.current !== undefined && flags.secondary.current !== null
       ? `${flags.secondary.name} ${flags.secondary.current}/${flags.secondary.max}`
       : '';
-    const label = [name, amount, spAmount, flags.ready ? 'level ready' : ''].filter(Boolean).join(', ');
+    const label = [name, amount, spAmount, flags.fled ? 'fled' : flags.down ? 'defeated' : '', flags.ready ? 'level ready' : ''].filter(Boolean).join(', ');
     const controllerBadge = flags.controller === 'manual'
       ? 'Manual'
       : flags.controller === 'automatic' ? 'Auto' : '';
@@ -103,6 +103,7 @@ export function createPortraits(send, ui) {
       : null;
     const stateLabel = portraitState === 'critical' ? 'CRIT'
       : portraitState === 'hurt' ? 'HURT'
+      : portraitState === 'fled' ? 'FLED'
       : portraitState === 'dead' ? 'DOWN'
       : portraitState === 'guarding' || portraitState === 'parrying' ? 'GUARD'
       : portraitState === 'poisoned' ? 'POISON'
@@ -156,7 +157,7 @@ export function createPortraits(send, ui) {
         'data-drop-accepts': 'item,spell,panel_item',
       } : {}),
       ...(portraitState ? { 'data-portrait-state': portraitState } : {}),
-      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}`,
+      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.fled ? ' gb-fled' : ''}${flags.current ? ' gb-current' : ''}`,
       'data-roster-index': index,
       ...(id ? { 'data-combat-id': id } : {}),
       title: fullLabel,
@@ -222,8 +223,9 @@ export function createPortraits(send, ui) {
           {
             acting: member.acting,
             controller: member.controller,
-            down: member.defeated,
-            portraitState: member.portraitState,
+            down: Boolean(member.defeated && !member.escaped),
+            fled: Boolean(member.escaped),
+            portraitState: member.escaped ? 'fled' : member.portraitState,
             conditionIcons: member.conditionIcons,
             track: view.fight?.track,
             secondary: sp,

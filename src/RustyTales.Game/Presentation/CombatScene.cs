@@ -594,7 +594,7 @@ public sealed class CombatScene : IDisposable
             {
                 bool alive = !member.Defeated && !member.Escaped;
                 _lastCombatantState[key] = (member.Side, alive, member.Position);
-                if (!alive && member.Defeated)
+                if (!alive && member.Defeated && !member.Escaped)
                 {
                     if (_defeatedPlayed.Add(key))
                     {

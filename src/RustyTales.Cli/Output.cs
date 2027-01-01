@@ -1520,7 +1520,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 seed,
                 winner = result.Winner is int summarySide ? result.Sides[summarySide].Name : null,
                 rounds = result.Rounds,
-                facts = result.Facts.Select(fact => new { kind = fact.Kind, text = fact.Describe(), rolls = fact.Rolls.Select(RollJson) }),
+                facts = result.Facts.Where(fact => !fact.TraceOnly).Select(fact => new { kind = fact.Kind, text = fact.Describe(), rolls = fact.Rolls.Select(RollJson) }),
                 combatants = Combatants(rules, result, evaluator),
             };
             if (trace)
@@ -1547,6 +1547,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         writer.WriteLine($"seed {seed}");
         foreach (CombatFact fact in result.Facts)
         {
+            if (!trace && fact.TraceOnly)
+            {
+                continue;
+            }
+
             string indent = fact is RoundFact or EndFact or SurprisedFact ? "" : "  ";
             string rolls = fact.Rolls.Count == 0 ? "" : $"  [{string.Join("; ", fact.Rolls)}]";
             writer.WriteLine($"{indent}{fact.Describe()}{rolls}");
@@ -1740,6 +1745,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 {
                     foreach (CombatFact combatFact in fight.Facts)
                     {
+                        if (!includeScriptTraces && combatFact.TraceOnly)
+                        {
+                            continue;
+                        }
+
                         string rolls = combatFact.Rolls.Count == 0 ? "" : $"  [{string.Join("; ", combatFact.Rolls)}]";
                         writer.WriteLine($"    {combatFact.Describe()}{rolls}");
                     }
@@ -1756,7 +1766,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
             if (step.Combat is CampaignCombatCommandResult combat)
             {
-                WriteCombat(combat, step.Trace, step.BehaviorTrace);
+                WriteCombat(combat, step.Trace, step.BehaviorTrace, includeScriptTraces);
             }
         }
     }
@@ -1808,7 +1818,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         Dictionary<string, object?> result = new(StringComparer.Ordinal)
         {
             ["command"] = step.Command,
-            ["facts"] = (includeScriptTraces ? step.Facts : step.Facts.Where(f => !IsInternalScriptTrace(f))).Select(FactJson),
+            ["facts"] = (includeScriptTraces ? step.Facts : step.Facts.Where(f => !IsInternalScriptTrace(f))).Select(fact => FactJson(fact, includeScriptTraces)),
         };
         if (step.Error is string error)
         {
@@ -1817,7 +1827,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
         if (step.Combat is CampaignCombatCommandResult combat)
         {
-            result["combat"] = CombatJson(combat);
+            result["combat"] = CombatJson(combat, includeScriptTraces || step.Trace);
             if (step.Trace)
             {
                 result["trace"] = step.BehaviorTrace is CombatBehaviorTrace behavior
@@ -1831,14 +1841,18 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     }
 
     /// <summary>A fact as JSON: its kind, text and rolls, the RPG's own fields, and a registered domain fact's details under its key.</summary>
-    private static object FactJson(PlayFact fact)
+    private static object FactJson(PlayFact fact, bool includeScriptTraces = false)
     {
         object json = new
         {
             kind = fact.Kind,
             text = fact.Describe(),
             rolls = fact.Rolls.Select(RollJson),
-            combat = fact is FightFact fight ? fight.Facts.Select(combatFact => new { kind = combatFact.Kind, text = combatFact.Describe(), rolls = combatFact.Rolls.Select(RollJson) }) : null,
+            combat = fact is FightFact fight
+                ? fight.Facts
+                    .Where(combatFact => includeScriptTraces || !combatFact.TraceOnly)
+                    .Select(combatFact => new { kind = combatFact.Kind, text = combatFact.Describe(), rolls = combatFact.Rolls.Select(RollJson) })
+                : null,
             media = fact is MediaFact shown
                 ? (shown.ClearPicture
                     ? (object)new { picture = shown.Picture?.QualifiedId, clear_picture = true, sound = shown.Sound?.QualifiedId, music = shown.Music?.QualifiedId }
@@ -1969,7 +1983,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return withDetails;
     }
 
-    private static object CombatJson(CampaignCombatCommandResult result)
+    private static object CombatJson(CampaignCombatCommandResult result, bool includeScriptTraces = false)
     {
         CombatObservation observation = result.Observation;
         return new
@@ -2028,7 +2042,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             pendingDecision = observation.PendingDecision is CombatDecision decision ? DecisionJson(decision) : null,
             plan = observation.Plan is RoundPlanObservation plan ? PlanJson(plan) : null,
             combatants = observation.Combatants.Select(CombatantJson),
-            facts = observation.Facts.Select(fact => new { kind = fact.Kind, text = fact.Describe(), rolls = fact.Rolls.Select(RollJson) }),
+            facts = observation.Facts
+                .Where(fact => includeScriptTraces || !fact.TraceOnly)
+                .Select(fact => new { kind = fact.Kind, text = fact.Describe(), rolls = fact.Rolls.Select(RollJson) }),
         };
     }
 
@@ -2093,8 +2109,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     row = target.Row,
                     depth = target.Depth,
                     identified = target.Identified,
-                    defeated = target.Defeated,
+                    defeated = target.Defeated && !target.Escaped,
                     escaped = target.Escaped,
+                    status = target.Escaped ? "fled" : target.Defeated ? "defeated" : "standing",
                     position = CellJson(target.Position),
                     track = target.Track,
                     maximumTrack = target.MaximumTrack,
@@ -2154,8 +2171,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             identified = combatant.Identified,
             summoned = combatant.Summoned,
             controller = combatant.Controller.ToString(),
-            defeated = combatant.Defeated,
+            defeated = combatant.Defeated && !combatant.Escaped,
             escaped = combatant.Escaped,
+            status = combatant.Escaped ? "fled" : combatant.Defeated ? "defeated" : "standing",
             surprisedRounds = combatant.SurprisedRounds,
             position = CellJson(combatant.Position),
             footprint = new { width = combatant.FootprintWidth, height = combatant.FootprintHeight },
@@ -2175,7 +2193,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
     private CombatFact? _combatFirstFact;
 
-    private void WriteCombat(CampaignCombatCommandResult result, bool trace, CombatBehaviorTrace? behaviorTrace)
+    private void WriteCombat(CampaignCombatCommandResult result, bool trace, CombatBehaviorTrace? behaviorTrace, bool includeScriptTraces = false)
     {
         CombatObservation observation = result.Observation;
         if (observation.Facts.Count < _combatFactsShown || (observation.Facts.Count > 0 && !ReferenceEquals(observation.Facts[0], _combatFirstFact)))
@@ -2186,6 +2204,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
         foreach (CombatFact added in observation.Facts.Skip(_combatFactsShown))
         {
+            if (!includeScriptTraces && !trace && added.TraceOnly)
+            {
+                continue;
+            }
+
             writer.WriteLine($"  {added.Describe()}");
         }
 
@@ -2213,7 +2236,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             IEnumerable<string> places = side
                 .OrderBy(member => member.Board!.Value.Y)
                 .ThenBy(member => member.Board!.Value.X)
-                .Select(member => $"{member.Name} ({member.Id}) at {member.Board!.Value.X},{member.Board!.Value.Y} row {member.Row} depth {member.Depth}{(member.Defeated ? " down" : "")}");
+                .Select(member => $"{member.Name} ({member.Id}) at {member.Board!.Value.X},{member.Board!.Value.Y} row {member.Row} depth {member.Depth}{(member.Escaped ? " fled" : member.Defeated ? " down" : "")}");
             writer.WriteLine($"    board side {side.Key}: {string.Join("; ", places)}");
         }
 
@@ -2370,7 +2393,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             tracks = member.Creature.Tracks.ToDictionary(
                 entry => entry.Key,
                 entry => new { current = entry.Value.Current, max = evaluator.KnownTrackMax(member.Creature, rules.Tracks[entry.Key]) }),
-            defeated = member.Defeated,
+            defeated = member.Defeated && !member.Escaped,
+            escaped = member.Escaped,
+            status = member.Escaped ? "fled" : member.Defeated ? "defeated" : "standing",
         }));
     }
 

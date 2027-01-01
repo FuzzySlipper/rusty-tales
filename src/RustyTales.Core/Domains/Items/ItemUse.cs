@@ -81,20 +81,36 @@ public sealed class ItemUse(CampaignRunner runner)
                 return false;
             }
         }
-        else if (runner.Equipment.TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
-        {
-            pack = resolvedSource!.Pack;
-            inventoryIndex = resolvedSource.Cell!.Value;
-            item = resolvedCopy!.Item;
-        }
         else
         {
-            if (facts.Count == 0)
+            List<PlayFact> packFacts = [];
+            if (runner.Equipment.TryResolvePackSourceOrCarriedItem(character, pack, itemId, "use", packFacts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
             {
-                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
+                pack = resolvedSource!.Pack;
+                inventoryIndex = resolvedSource.Cell!.Value;
+                item = resolvedCopy!.Item;
             }
+            else if (runner.Equipment.TryMatchEquippedItemIndex(character, itemId, facts, out int matchedEquipIdx, out ItemCopy? matchedEquipCopy)
+                && matchedEquipCopy is not null
+                && (allowEquipped || ItemProperties.HasDeviceSpells(matchedEquipCopy.Item)))
+            {
+                equipmentIndex = matchedEquipIdx;
+                item = matchedEquipCopy.Item;
+            }
+            else
+            {
+                if (facts.Count == 0 && packFacts.Count > 0)
+                {
+                    facts.AddRange(packFacts);
+                }
 
-            return false;
+                if (facts.Count == 0)
+                {
+                    facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
+                }
+
+                return false;
+            }
         }
 
         bool fromEquipment = equipmentIndex >= 0;

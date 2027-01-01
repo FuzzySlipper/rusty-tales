@@ -550,12 +550,15 @@ public sealed record CombatFactState(
     string Description,
     IReadOnlyList<DiceRoll> Rolls,
     IReadOnlyList<string> SubjectIds,
-    IReadOnlyList<string> TargetIds);
+    IReadOnlyList<string> TargetIds,
+    bool TraceOnly = false);
 
 /// <summary>Opaque fact restored from a continuation when its concrete definition is not needed.</summary>
-internal sealed record RestoredCombatFact(string FactKind, string Text) : CombatFact
+internal sealed record RestoredCombatFact(string FactKind, string Text, bool IsTraceOnly = false) : CombatFact
 {
     public override string Kind => FactKind;
+
+    public override bool TraceOnly => IsTraceOnly;
 
     public override string Describe() => Text;
 }
@@ -584,7 +587,11 @@ public sealed record CombatantObservation(
     int? OriginalSide = null,
     string? FormId = null,
     int FootprintWidth = 1,
-    int FootprintHeight = 1);
+    int FootprintHeight = 1)
+{
+    /// <summary>Human-readable roster status distinguishing fled/escaped combatants from defeated ones.</summary>
+    public string Status => Escaped ? "fled" : Defeated ? "defeated" : "standing";
+}
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
