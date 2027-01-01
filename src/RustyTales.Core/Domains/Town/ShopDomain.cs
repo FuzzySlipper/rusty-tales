@@ -1258,7 +1258,7 @@ public sealed record ShopFact(
         string Offers(IReadOnlyList<ShopOffer> offers) => offers.Count == 0 ? "none" : string.Join("  ", offers.Select(offer =>
             $"[{offer.Number}] {offer.DisplayName ?? offer.Item.Name}{(offer.Count > 1 ? $" x{offer.Count}" : "")}{(offer.Holder is null ? "" : $" ({offer.Holder})")}{(offer.Remaining is decimal remaining ? $" ({N(remaining)} left)" : "")} {N(offer.Price)} {offer.Currency.Name.ToLowerInvariant()}{(offer.Sellable || offer.RefusalReason is null ? "" : $" (cannot sell: {offer.RefusalReason})")}"));
         string balances = Balances.Count == 0 ? "none" : string.Join(", ", Balances.Select(entry => $"{N(entry.Value)} {entry.Key.Name.ToLowerInvariant()}"));
-        List<string> commands = ["buy <n>", "sell <n>"];
+        List<string> commands = ["buy <n>", "sell <n>", "appraise [n]"];
         if (CanIdentify)
         {
             commands.Add("identify <n>");

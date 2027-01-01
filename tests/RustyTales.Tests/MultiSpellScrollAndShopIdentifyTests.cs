@@ -409,7 +409,9 @@ public sealed class MultiSpellScrollAndShopIdentifyTests
         Definition campDef = rules.OfType(DefinitionTypes.Campaign).Single();
         CampaignState state = CampaignRunner.NewState(rules, campDef, CampaignRunner.StartingParty(rules, campDef)!, seed: 53);
         CampaignRunner runner = new(rules, state);
-        runner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> openFacts = runner.Begin(DeterministicRandom.Shared);
+        ShopFact openShop = Assert.Single(openFacts.OfType<ShopFact>());
+        Assert.Contains("appraise [n]", openShop.Describe(), StringComparison.Ordinal);
 
         // 1. Unidentified item with 250 gp: charges 200 gp, reveals Broad Sword +1, leaves 50 gp.
         IReadOnlyList<PlayFact> firstId = runner.Execute("identify 1", DeterministicRandom.Shared);

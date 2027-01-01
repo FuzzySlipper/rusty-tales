@@ -1,24 +1,24 @@
 $ tales play --campaign tale --modules . --party a.json,b.json --seed 1 --script trade.script --save whole.json
 seed 1
   The party is in Hall at [0, 0], facing east.
-  Welcome to the store. Balances: 10 gold. Buy: [1] Tool 3.5 gold. Sell: none. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 10 gold. Buy: [1] Tool 3.5 gold. Sell: none. Commands: buy <n>, sell <n>, appraise [n], leave.
 > status
   A (hit points 6/6, 0 xp) | B (hit points 6/6, 0 xp) | gold 10 (5 + 5)
-  Welcome to the store. Balances: 10 gold. Buy: [1] Tool 3.5 gold. Sell: none. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 10 gold. Buy: [1] Tool 3.5 gold. Sell: none. Commands: buy <n>, sell <n>, appraise [n], leave.
 > forward
   Can't: leave the shop first, or trade with buy <n>, sell <n> or appraise [n].
 > buy 1
   The party buys Tool for 3.5 gold.
-  Welcome to the store. Balances: 6.5 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 6.5 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, appraise [n], leave.
 > buy 1
   The party buys Tool for 3.5 gold.
-  Welcome to the store. Balances: 3 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold  [2] Tool 0.875 gold. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 3 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold  [2] Tool 0.875 gold. Commands: buy <n>, sell <n>, appraise [n], leave.
 > sell 2
   The party sells Tool for 0.875 gold.
-  Welcome to the store. Balances: 3.875 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 3.875 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, appraise [n], leave.
 > status
   A (hit points 6/6, 0 xp) | B (hit points 6/6, 0 xp) | gold 3.875 (0.875 + 3) | carrying Tool
-  Welcome to the store. Balances: 3.875 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, leave.
+  Welcome to the store. Balances: 3.875 gold. Buy: [1] Tool 3.5 gold. Sell: [1] Tool 0.875 gold. Commands: buy <n>, sell <n>, appraise [n], leave.
 > leave
   The party leaves the shop.
   Safe travels.
