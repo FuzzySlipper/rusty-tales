@@ -779,11 +779,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
         DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
-        foreach (Conditions.ActiveCondition held in partyRoster.Concat(beside).Concat(opponents ?? []).SelectMany(character => character.ActiveConditions.Entries))
-        {
-            // The fight's turns run it from here.
-            held.NextTurnMs = null;
-        }
 
         Pack? sharedPack = runner.Packs.Shared ? State.Inventory : null;
         List<Combatant> party = partyRoster.Select(character => Combatant.FromCharacter(Rules, character, sharedPack)).ToList();
@@ -800,11 +795,6 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                     party[index].ExplicitRow = row + 1;
                 }
             }
-        }
-
-        foreach (Character other in beside.Concat(opponents ?? []))
-        {
-            runner.Actors.KeepPlace(other);
         }
 
         party.AddRange(beside.Select(character => Combatant.FromCharacter(Rules, character)));
@@ -824,6 +814,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         List<CombatSide> sides;
         DynamicCombatOptions? normalizedOptions = options is { IsEmpty: false } ? options : null;
         bool inPlace = AreaCombatProjector.UsesInPlaceLayout(State.Campaign, combat, encounter, normalizedOptions);
+        bool excludedOutOfWindow = false;
         CombatAreaOrigin? areaOrigin = null;
         ProjectedBattlefield? projected = null;
         Dictionary<string, Cell>? combatantStarts = null;
@@ -966,6 +957,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             // at invented cells or teleport on move/defeat (even when all `against` opponents are distant) (#13375 R13375-10 & R13375-11).
             if (outOfWindowOpponents.Count > 0)
             {
+                excludedOutOfWindow = true;
                 standing.RemoveAll(outOfWindowOpponents.Contains);
                 if (created is { Count: > 0 })
                 {
@@ -1041,7 +1033,9 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 }
             }
 
-            if (standing.Count + made.Count == 0)
+            // Only abort without starting a fight when out-of-window in-place exclusion emptied the opponent side;
+            // ordinary encounters whose conditional groups legitimately spawn zero members still resolve normally (#13375 R13375-15).
+            if (inPlace && excludedOutOfWindow && standing.Count + made.Count == 0)
             {
                 Remove(created);
                 characters.Ids.NextNumber = nextNumber;
@@ -1054,6 +1048,18 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             foreach (Combatant enemy in made)
             {
                 enemy.Character.Name = enemy.Name;
+            }
+
+            // Hold world positions and hand condition turn timers to combat ONLY for actual confirmed participants (#13375 R13375-14).
+            foreach (Character other in beside.Concat(standing.Select(member => member.Character)))
+            {
+                runner.Actors.KeepPlace(other);
+            }
+
+            foreach (Conditions.ActiveCondition held in sides.SelectMany(side => side.Members).SelectMany(member => member.Character.ActiveConditions.Entries))
+            {
+                // The fight's turns run it from here.
+                held.NextTurnMs = null;
             }
 
             _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);

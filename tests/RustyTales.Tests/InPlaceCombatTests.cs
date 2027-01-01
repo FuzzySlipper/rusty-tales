@@ -1192,6 +1192,26 @@ public sealed class InPlaceCombatTests
                 "against": ["in-place-window.plains.far_foe"]
               },
               {
+                "type": "encounter",
+                "id": "empty_conditional_encounter",
+                "name": "Empty Conditional Encounter",
+                "members": [{ "character": "foe_tpl", "count": 1, "when": "false" }]
+              },
+              {
+                "type": "event",
+                "id": "empty_win_text",
+                "kind": "text",
+                "text": "Empty conditional encounter routed to on_win."
+              },
+              {
+                "type": "event",
+                "id": "regular_empty_fight",
+                "kind": "combat",
+                "combat": "classic:standard",
+                "encounter": "empty_conditional_encounter",
+                "on_win": "empty_win_text"
+              },
+              {
                 "type": "area",
                 "id": "plains",
                 "name": "Wide Plains",
@@ -1225,7 +1245,14 @@ public sealed class InPlaceCombatTests
         Definition evt = rules.Find(DefinitionTypes.Event, "in-place-window:engage_scouts", out _)!;
         var rng = DeterministicRandom.Shared;
 
+        // R13375-14: Give Far Scout a scheduled outside-combat condition deadline and verify mixed-fight exclusion preserves it!
+        Definition anyCond = rules.OfType(DefinitionTypes.Condition).First();
+        Character farCharPre = runner.State.Characters.AllCharacters.Find("in-place-window.plains.far_foe")!;
+        farCharPre.ActiveConditions.Apply(anyCond);
+        farCharPre.ActiveConditions.Entries[0].NextTurnMs = 123_456L;
+
         runner.RunEvent(evt, rng);
+        Assert.Equal(123_456L, farCharPre.ActiveConditions.Entries[0].NextTurnMs); // Excluded scout's deadline untouched!
         PendingCombatState pending = runner.State.PendingCombat!;
         CombatAreaOrigin origin = pending.AreaOrigin!.Value;
 
@@ -1259,17 +1286,30 @@ public sealed class InPlaceCombatTests
         Assert.Equal(20, farAfter.CellY);
         Assert.False(DefeatedRule.Holds(rules, farChar));
 
-        // R13375-11: Even when ONLY far_foe is named in against (every opponent is out of window),
-        // it must NOT be deployed at an invented cell or teleported!
+        // R13375-11 & R13375-14: Even when ONLY far_foe is named in against (every opponent is out of window),
+        // it must NOT be deployed at an invented cell or teleported, AND Avatar's scheduled condition deadline survives intact!
+        Character heroChar = runner.State.Party[0];
+        heroChar.ActiveConditions.Apply(anyCond);
+        heroChar.ActiveConditions.Entries[0].NextTurnMs = 987_654L;
+
         IReadOnlyList<PlayFact> loneFarFacts = runner.RunEvent(
             rules.Find(DefinitionTypes.Event, "in-place-window:engage_only_far", out _)!,
             rng);
         Assert.Null(runner.State.PendingCombat);
         Assert.Contains(loneFarFacts.OfType<TextFact>(), t => t.Text.Contains("combat range", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(987_654L, heroChar.ActiveConditions.Entries[0].NextTurnMs); // Party deadline preserved!
+        Assert.Equal(123_456L, farCharPre.ActiveConditions.Entries[0].NextTurnMs); // Excluded scout deadline preserved!
         Whereabouts farAfterLone = Whereabouts.Of(ctx, farChar)!.Value;
         Assert.Equal(2, farAfterLone.CellX);
         Assert.Equal(20, farAfterLone.CellY);
         Assert.False(DefeatedRule.Holds(rules, farChar));
+
+        // R13375-15: Ordinary non-in-place encounter whose conditional enemy group spawns zero members still wins immediately and follows on_win!
+        IReadOnlyList<PlayFact> emptyRegularFacts = runner.RunEvent(
+            rules.Find(DefinitionTypes.Event, "in-place-window:regular_empty_fight", out _)!,
+            rng);
+        Assert.Null(runner.State.PendingCombat);
+        Assert.Contains(emptyRegularFacts.OfType<TextFact>(), t => t.Text == "Empty conditional encounter routed to on_win.");
     }
 
     /// <summary>R13375-5: Walkable raised <c>.cubeobject</c> floor slabs share one consistent height across projection, figures, and post-combat restore.</summary>
