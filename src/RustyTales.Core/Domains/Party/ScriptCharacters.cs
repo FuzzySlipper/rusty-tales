@@ -45,6 +45,17 @@ internal sealed class ScriptCharacters : ICharacterDirectory
             new("max", ExprType.Number, "Maximum value."),
         ]);
 
+    private static readonly ScriptRecord Condition = new(
+        "CharacterCondition",
+        "One active condition held by a character, with its effective numeric values and remaining combat rounds.",
+        [
+            new("id", ExprType.Text, "Qualified condition ID (module:id).", Of: "condition"),
+            new("local_id", ExprType.Text, "Condition ID without its module."),
+            new("name", ExprType.Text, "Condition display name."),
+            new("values", ExprType.Number, "Effective numeric values (applied values over declared condition defaults).", Map: true),
+            new("turns_left", ExprType.Number, "Remaining holder turns in combat when duration was given in rounds, or null.", Nullable: true),
+        ]);
+
     private static readonly ScriptRecord Skill = new(
         "CharacterSkill",
         "A ranked skill.",
@@ -136,8 +147,22 @@ internal sealed class ScriptCharacters : ICharacterDirectory
                 Map(character.Tracks, track => Reading(track.Current ?? 0m, track.Max ?? 0m))),
             Field(MapOf("pools", Gauge, "Resource pools by ID."), (_, character) =>
                 Map(character.Pools, pool => Reading(pool.Current, pool.Max))),
-            Field(new("conditions", ExprType.Text, "Qualified IDs of its active conditions.", List: true), (_, character) =>
-                ScriptArg.List(character.Conditions.Select(condition => condition.QualifiedId))),
+            Field(new("conditions", ExprType.Text, "Qualified IDs of its active conditions.", List: true), (campaign, character) =>
+                ScriptArg.List(ActiveConditionsOf(campaign, character).Definitions.Select(condition => condition.QualifiedId))),
+            Field(ScriptField.SchemaOf("condition_values", new ScriptMapType(new ScriptMapType(ScriptPrimitiveType.Number)), "Effective numeric values of its active conditions, keyed by qualified condition ID (module:id) -> value name -> number."), (campaign, character) =>
+                ScriptArg.Record(ActiveConditionsOf(campaign, character).Entries
+                    .OrderBy(entry => entry.Condition.QualifiedId, StringComparer.Ordinal)
+                    .Select(entry => (entry.Condition.QualifiedId, Map(EffectiveConditionValues(entry), ScriptArg.Of)))
+                    .ToArray())),
+            Field(ScriptField.RecordOf("active_conditions", Condition, "Active conditions with their IDs, display names, effective numeric values, and remaining combat turns.", list: true), (campaign, character) =>
+                ScriptArg.Records(ActiveConditionsOf(campaign, character).Entries.Select(entry => (IReadOnlyList<(string, ScriptArg)>)
+                [
+                    ("id", ScriptArg.Of(entry.Condition.QualifiedId)),
+                    ("local_id", ScriptArg.Of(entry.Condition.Id)),
+                    ("name", ScriptArg.Of(string.IsNullOrWhiteSpace(entry.Condition.Name) ? entry.Condition.QualifiedId : entry.Condition.Name)),
+                    ("values", Map(EffectiveConditionValues(entry), ScriptArg.Of)),
+                    ("turns_left", entry.TurnsLeft is decimal turnsLeft ? ScriptArg.Of(turnsLeft) : ScriptArg.Null),
+                ]))),
             Field(new("down", ExprType.Boolean, "Whether it is defeated and can't act."), (campaign, character) =>
                 ScriptArg.Of(Fighter(campaign, character)?.Defeated ?? RpgScriptReads.IsMemberDown(campaign, character))),
             Field(new("dead", ExprType.Boolean, "Whether it is dead: down, and past healing until a revive operation."), (_, character) => ScriptArg.Of(character.Durable.Dead)),
@@ -296,6 +321,31 @@ internal sealed class ScriptCharacters : ICharacterDirectory
     /// <summary>The character as a fighter in the current separate-screen fight, which knows who is defeated and what has been drained.</summary>
     private static Combatant? Fighter(CampaignContext campaign, Character character) =>
         campaign.Runner.Fights.ActiveCombatRunner?.CombatantById(character.Id);
+
+    private static ConditionSet ActiveConditionsOf(CampaignContext campaign, Character character) =>
+        Fighter(campaign, character)?.ActiveConditions ?? character.ActiveConditions;
+
+    private static Dictionary<string, decimal> EffectiveConditionValues(ActiveCondition entry)
+    {
+        Dictionary<string, decimal> values = new(StringComparer.Ordinal);
+        if (entry.Condition.Json.TryGetProperty("values", out JsonElement defaults) && defaults.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in defaults.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Number)
+                {
+                    values[prop.Name] = prop.Value.GetDecimal();
+                }
+            }
+        }
+
+        foreach ((string key, decimal val) in entry.Values)
+        {
+            values[key] = val;
+        }
+
+        return values;
+    }
 
     private static ScriptArg Derived(CampaignContext campaign, Character character)
     {

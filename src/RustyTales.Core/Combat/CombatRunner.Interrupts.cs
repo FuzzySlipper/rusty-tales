@@ -215,7 +215,8 @@ public sealed partial class CombatRunner
                 action.ResolvedTargets.ToList(),
                 action.DefeatedTargets.ToList(),
                 action.Interrupted,
-                action.AnyBlowCompleted);
+                action.AnyBlowCompleted,
+                action.SharedUseValues is not null ? new Dictionary<string, decimal>(action.SharedUseValues, StringComparer.Ordinal) : null);
     }
 
     private static CombatMovementState? CaptureMovement(MovementProgress? movement)
@@ -275,7 +276,8 @@ public sealed partial class CombatRunner
             frame.Scope.ConditionValues,
             frame.Scope.Spell?.QualifiedId,
             frame.Scope.SpellPower,
-            frame.Scope.SpellMaxPower)).ToList();
+            frame.Scope.SpellMaxPower,
+            frame.Scope.UseValues is not null ? new Dictionary<string, decimal>(frame.Scope.UseValues, StringComparer.Ordinal) : null)).ToList();
         state.ParentInterrupts = _interrupted.Select(CaptureFrame).ToList();
         state.Boundary = _boundary is BoundaryProgress boundary
             ? new CombatBoundaryState(boundary.Boundary, boundary.Actor?.Id, boundary.Downed, boundary.Steps.ToList())
@@ -367,7 +369,8 @@ public sealed partial class CombatRunner
                 Spell: SavedDefinition(DefinitionTypes.Spell, saved.SpellId),
                 SpellPower: saved.SpellPower,
                 SpellMaxPower: saved.SpellMaxPower,
-                Hit: saved.Hit),
+                Hit: saved.Hit,
+                UseValues: saved.UseValues is not null ? new Dictionary<string, decimal>(saved.UseValues, StringComparer.Ordinal) : null),
             Actor = actor,
             Target = target,
             Source = saved.SourceId is string sourceId ? Saved(sourceId) : null,
@@ -449,6 +452,7 @@ public sealed partial class CombatRunner
             TotalDamageDealt = saved.TotalDamageDealt,
             Interrupted = saved.Interrupted,
             AnyBlowCompleted = saved.AnyBlowCompleted,
+            SharedUseValues = saved.SharedUseValues is not null ? new Dictionary<string, decimal>(saved.SharedUseValues, StringComparer.Ordinal) : null,
         };
         if (saved.ResolvedTargets is not null)
         {

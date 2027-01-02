@@ -346,6 +346,41 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.target-budget", "$.target_order", "target_order requires \"target_budget\" on the same action.");
             }
 
+            List<string> declaredActionParams = UseParameters(action);
+            if (action.Json.TryGetProperty("shared_parameters", out JsonElement sharedParamsEl) && sharedParamsEl.ValueKind == JsonValueKind.Array)
+            {
+                HashSet<string> seenShared = new(StringComparer.Ordinal);
+                int idx = 0;
+                foreach (JsonElement item in sharedParamsEl.EnumerateArray())
+                {
+                    string name = item.GetString()!;
+                    if (!declaredActionParams.Contains(name, StringComparer.Ordinal))
+                    {
+                        string known = declaredActionParams.Count == 0
+                            ? "This action declares no parameters."
+                            : $"Declared parameters: {string.Join(", ", declaredActionParams)}.";
+                        Error(action, "action.shared-parameters", $"$.shared_parameters[{idx}]", $"'{name}' is not in this action's \"parameters\". {known}");
+                    }
+                    else if (!seenShared.Add(name))
+                    {
+                        Error(action, "action.shared-parameters", $"$.shared_parameters[{idx}]", $"'{name}' is listed more than once in \"shared_parameters\".");
+                    }
+
+                    idx++;
+                }
+            }
+
+            if (action.Json.TryGetProperty("shared", out JsonElement sharedValuesEl) && sharedValuesEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty prop in sharedValuesEl.EnumerateObject())
+                {
+                    if (declaredActionParams.Contains(prop.Name, StringComparer.Ordinal))
+                    {
+                        Error(action, "action.shared", $"$.shared.{prop.Name}", $"'{prop.Name}' is already declared in \"parameters\"; use \"shared_parameters\": [\"{prop.Name}\"] to snapshot a parameter once per action use.");
+                    }
+                }
+            }
+
             CheckActionLegalityExpression(action, "available", "availability");
             CheckActionLegalityExpression(action, "valid_target", "target legality");
             CheckActionLegalityExpression(action, "range", "range");

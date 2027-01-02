@@ -520,7 +520,7 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, RootsAt(definition, site), UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition, _rules) : null);
+        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, RootsAt(definition, site), UseParametersAt(definition, site), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition, _rules) : null);
         ExprType type;
         try
         {
@@ -883,6 +883,30 @@ public sealed partial class RuleSetBuilder
                     $"This use of {action.QualifiedId} doesn't give its parameter '{parameter}'. Add \"{parameter}\": an expression, or \"from_item\" to take it from an equipped item.");
             }
         }
+
+        HashSet<string> sharedInputNames = new(SharedParameters(action), StringComparer.Ordinal);
+        if (action.Json.TryGetProperty("shared", out JsonElement sharedMap) && sharedMap.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty prop in sharedMap.EnumerateObject())
+            {
+                if (_rules.Expressions.TryGetValue((action, $"$.shared.{prop.Name}"), out CompiledExpression? sharedExpr))
+                {
+                    CollectUseReads(sharedExpr.Root, sharedInputNames);
+                }
+            }
+        }
+
+        foreach (string sharedName in sharedInputNames)
+        {
+            if (parameters.Contains(sharedName)
+                && use.TryGetProperty(sharedName, out _)
+                && _rules.Expressions.TryGetValue((owner, $"{path}.{sharedName}"), out CompiledExpression? paramExpr)
+                && ReadsRoot(paramExpr.Root, "target"))
+            {
+                Error(owner, "use.parameter", $"{path}.{sharedName}",
+                    $"Parameter '{sharedName}' is evaluated once per action use for {action.QualifiedId} before per-target resolution, so it cannot read target.*.");
+            }
+        }
     }
 
     /// <summary>The element at a path this builder recorded, such as <c>$.actions[0]</c>.</summary>
@@ -940,6 +964,49 @@ public sealed partial class RuleSetBuilder
             : [];
     }
 
+    /// <summary>Whether an expression reads any field on <paramref name="root"/> (such as <c>target</c>).</summary>
+    private static bool ReadsRoot(Expr expr, string root)
+    {
+        return expr switch
+        {
+            PathExpr path => path.Root == root,
+            UnaryExpr unary => ReadsRoot(unary.Operand, root),
+            BinaryExpr binary => ReadsRoot(binary.Left, root) || ReadsRoot(binary.Right, root),
+            ConditionalExpr conditional => ReadsRoot(conditional.Condition, root) || ReadsRoot(conditional.Then, root) || ReadsRoot(conditional.Else, root),
+            CallExpr call => call.Arguments.Any(argument => ReadsRoot(argument, root)),
+            _ => false,
+        };
+    }
+
+    private static void CollectUseReads(Expr expr, HashSet<string> names)
+    {
+        switch (expr)
+        {
+            case PathExpr path when path.Root == "use":
+                names.Add(path.Name);
+                break;
+            case UnaryExpr unary:
+                CollectUseReads(unary.Operand, names);
+                break;
+            case BinaryExpr binary:
+                CollectUseReads(binary.Left, names);
+                CollectUseReads(binary.Right, names);
+                break;
+            case ConditionalExpr conditional:
+                CollectUseReads(conditional.Condition, names);
+                CollectUseReads(conditional.Then, names);
+                CollectUseReads(conditional.Else, names);
+                break;
+            case CallExpr call:
+                foreach (Expr argument in call.Arguments)
+                {
+                    CollectUseReads(argument, names);
+                }
+
+                break;
+        }
+    }
+
     /// <summary>The parameters an action's expressions may read as use.&lt;name&gt;.</summary>
     private static List<string> UseParameters(Definition definition)
     {
@@ -947,6 +1014,65 @@ public sealed partial class RuleSetBuilder
             ? parameters.EnumerateArray().Select(parameter => parameter.GetString()!).ToList()
             : [];
     }
+
+    private static List<string> SharedParameters(Definition definition)
+    {
+        return definition.Json.TryGetProperty("shared_parameters", out JsonElement parameters) && parameters.ValueKind == JsonValueKind.Array
+            ? parameters.EnumerateArray().Select(parameter => parameter.GetString()!).ToList()
+            : [];
+    }
+
+    /// <summary>The <c>use.&lt;name&gt;</c> names readable at <paramref name="site"/>: declared parameters plus per-use <c>shared</c> values in declaration/resolution order.</summary>
+    private static List<string> UseParametersAt(Definition definition, ExpressionSite site)
+    {
+        List<string> names = UseParameters(definition);
+        if (definition.Type != DefinitionTypes.Action
+            || !definition.Json.TryGetProperty("shared", out JsonElement sharedEl)
+            || sharedEl.ValueKind != JsonValueKind.Object)
+        {
+            return names;
+        }
+
+        const string SharedPrefix = "$.shared.";
+        if (site.JsonPath.StartsWith(SharedPrefix, StringComparison.Ordinal))
+        {
+            string currentKey = site.JsonPath[SharedPrefix.Length..];
+            foreach (JsonProperty prop in sharedEl.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, currentKey, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                if (!names.Contains(prop.Name, StringComparer.Ordinal))
+                {
+                    names.Add(prop.Name);
+                }
+            }
+
+            return names;
+        }
+
+        if (IsActionResolutionPath(site.JsonPath))
+        {
+            foreach (JsonProperty prop in sharedEl.EnumerateObject())
+            {
+                if (!names.Contains(prop.Name, StringComparer.Ordinal))
+                {
+                    names.Add(prop.Name);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    private static bool IsActionResolutionPath(string path) =>
+        path is "$.check_bonus" or "$.check_target_bonus"
+        || path.StartsWith("$.hit_location.", StringComparison.Ordinal)
+        || path.StartsWith("$.location_outcomes.", StringComparison.Ordinal)
+        || path.StartsWith("$.outcomes.", StringComparison.Ordinal)
+        || path.StartsWith("$.always", StringComparison.Ordinal);
 
     /// <summary>The named values an authored combat behavior may read as behavior.&lt;name&gt;.</summary>
     private static List<string> BehaviorParameters(Definition definition)

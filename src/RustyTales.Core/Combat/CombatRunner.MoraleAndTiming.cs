@@ -67,31 +67,45 @@ public sealed partial class CombatRunner
                 return ownDefeated;
             case "side_casualty_fraction":
                 return ownInitial > 0 ? decimal.Round((decimal)ownDefeated / ownInitial, 4) : 0m;
+            case "side_hp":
+                return ComputeTrackTotals(own).Current;
+            case "side_max_hp":
+                return ComputeTrackTotals(own).Max;
             case "side_hp_fraction":
-            {
-                decimal cur = 0m;
-                decimal max = 0m;
-                foreach (Combatant m in own)
-                {
-                    decimal mMax = Math.Max(0m, Located(_track, "$", () => _previewEvaluator.TrackMax(m.Creature, _track)));
-                    max += mMax;
-                    if (!m.Defeated && !m.Escaped)
-                    {
-                        cur += Math.Max(0m, m.Creature.Track(_track.Id).Current ?? 0m);
-                    }
-                }
-
-                return max > 0m ? decimal.Round(cur / max, 4) : 0m;
-            }
+                return ComputeTrackTotals(own).Fraction;
             case "foe_count":
                 return foeStanding;
             case "foe_initial":
                 return foeInitial;
             case "foe_defeated":
                 return foeDefeated;
+            case "foe_hp":
+                return ComputeTrackTotals(foes).Current;
+            case "foe_max_hp":
+                return ComputeTrackTotals(foes).Max;
+            case "foe_hp_fraction":
+                return ComputeTrackTotals(foes).Fraction;
             default:
                 return 0m;
         }
+    }
+
+    private (decimal Current, decimal Max, decimal Fraction) ComputeTrackTotals(IEnumerable<Combatant> members)
+    {
+        decimal cur = 0m;
+        decimal max = 0m;
+        foreach (Combatant m in members)
+        {
+            decimal mMax = Math.Max(0m, Located(_track, "$", () => _previewEvaluator.TrackMax(m.Creature, _track)));
+            max += mMax;
+            if (!m.Defeated && !m.Escaped)
+            {
+                cur += Math.Max(0m, m.Creature.Track(_track.Id).Current ?? 0m);
+            }
+        }
+
+        decimal fraction = max > 0m ? decimal.Round(cur / max, 4) : 0m;
+        return (cur, max, fraction);
     }
 
     private bool IsLeaderDown(Creature? self)
@@ -790,11 +804,36 @@ public sealed partial class CombatRunner
         int defeated = initial - standing;
         decimal frac = initial > 0 ? decimal.Round((decimal)defeated / initial, 4) : 0m;
         bool leaderDown = _sides[side].Members.Count > 0 && (_sides[side].Members[0].Defeated || _sides[side].Members[0].Escaped);
+        (decimal sideHp, decimal sideMaxHp, decimal sideHpFraction) = ComputeTrackTotals(_sides[side].Members);
+        List<Combatant> foes = _sides.Where((_, idx) => idx != side).SelectMany(s => s.Members).ToList();
+        int foeInitial = foes.Count;
+        int foeStanding = foes.Count(m => !m.Defeated && !m.Escaped);
+        int foeDefeated = foeInitial - foeStanding;
+        (decimal foeHp, decimal foeMaxHp, decimal foeHpFraction) = ComputeTrackTotals(foes);
         List<PlayFact> hookFacts = [];
         _rules.Domains.TryAsk(
             Sdk.RpgHooks.CombatMorale,
             _hookContext(hookFacts),
-            new Sdk.CombatMoraleQuery(_round, _combat.QualifiedId, side, actorId, standing, initial, defeated, frac, leaderDown, defaultOutcome),
+            new Sdk.CombatMoraleQuery(
+                _round,
+                _combat.QualifiedId,
+                side,
+                actorId,
+                standing,
+                initial,
+                defeated,
+                frac,
+                leaderDown,
+                defaultOutcome,
+                sideHp,
+                sideMaxHp,
+                sideHpFraction,
+                foeStanding,
+                foeInitial,
+                foeDefeated,
+                foeHp,
+                foeMaxHp,
+                foeHpFraction),
             out Sdk.CombatMoraleAnswer? answer);
         PublishHookFacts(hookFacts);
         if (!string.IsNullOrWhiteSpace(answer?.Outcome))

@@ -257,11 +257,13 @@ internal sealed class ExpressionChecker(
             return path.Name switch
             {
                 "round" or "tick" or "slot" or "distance" or "nearest" or "allies_near"
-                    or "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction" or "side_hp_fraction"
-                    or "foe_count" or "foe_initial" or "foe_defeated" => ExprType.Number,
+                    or "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction"
+                    or "side_hp" or "side_max_hp" or "side_hp_fraction"
+                    or "foe_count" or "foe_initial" or "foe_defeated"
+                    or "foe_hp" or "foe_max_hp" or "foe_hp_fraction" => ExprType.Number,
                 "surprise_round" or "sight" or "leader_down" => ExprType.Boolean,
                 "effect" => throw new ExpressionException("Read timed combat effect power as combat.effect.<tag>.", path.Column),
-                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.tick, combat.slot, combat.surprise_round, combat.effect.<tag>, combat.distance, combat.sight, combat.nearest, combat.allies_near, combat.side_count, combat.side_initial, combat.side_defeated, combat.side_casualty_fraction, combat.side_hp_fraction, combat.foe_count, combat.foe_initial, combat.foe_defeated or combat.leader_down.", path.Column),
+                _ => throw new ExpressionException($"'combat.{path.Name}' is not something a fight gives. Read combat.round, combat.tick, combat.slot, combat.surprise_round, combat.effect.<tag>, combat.distance, combat.sight, combat.nearest, combat.allies_near, combat.side_count, combat.side_initial, combat.side_defeated, combat.side_casualty_fraction, combat.side_hp, combat.side_max_hp, combat.side_hp_fraction, combat.foe_count, combat.foe_initial, combat.foe_defeated, combat.foe_hp, combat.foe_max_hp, combat.foe_hp_fraction or combat.leader_down.", path.Column),
             };
         }
 

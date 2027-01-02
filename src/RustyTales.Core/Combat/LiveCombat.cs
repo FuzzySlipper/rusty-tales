@@ -219,7 +219,8 @@ public sealed record CombatOperationState(
     IReadOnlyDictionary<string, decimal>? ConditionValues = null,
     string? SpellId = null,
     int SpellPower = 1,
-    int SpellMaxPower = 1);
+    int SpellMaxPower = 1,
+    IReadOnlyDictionary<string, decimal>? UseValues = null);
 
 /// <summary>
 /// How far an action had got when a fight stopped for a choice: the target,
@@ -254,7 +255,8 @@ public sealed record CombatActionState(
     IReadOnlyList<string>? ResolvedTargets = null,
     IReadOnlyList<string>? DefeatedTargets = null,
     bool Interrupted = false,
-    bool AnyBlowCompleted = false);
+    bool AnyBlowCompleted = false,
+    IReadOnlyDictionary<string, decimal>? SharedUseValues = null);
 
 /// <summary>What a reaction interrupts: the reaction itself, the damage it answers and the dice rolled for that, and the action and move under way.</summary>
 public sealed class CombatInterruptFrameState

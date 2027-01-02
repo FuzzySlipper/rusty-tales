@@ -107,7 +107,8 @@ public sealed record Scope(
     Func<string, string, string?, int>? KeyedBitFirst = null,
     int SpellPower = 1,
     int SpellMaxPower = 1,
-    Definition? Spell = null);
+    Definition? Spell = null,
+    IReadOnlyDictionary<string, decimal>? UseValues = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -889,13 +890,18 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "use")
             {
+                if (scope.UseValues is not null && scope.UseValues.TryGetValue(path.Name, out decimal snapshotted))
+                {
+                    return Value.Of(snapshotted);
+                }
+
                 if (scope.Use is null || !scope.Use.TryGetValue(path.Name, out CompiledExpression? parameter))
                 {
                     throw new ExpressionException($"use.{path.Name} has no value: the action wasn't used with that parameter.", path.Column);
                 }
 
                 // Parameters are evaluated where they're read, against the same creatures.
-                return evaluator.Evaluate(parameter, scope with { Use = null, Check = null });
+                return evaluator.Evaluate(parameter, scope with { Use = null, UseValues = null, Check = null });
             }
 
             if (path.Root == "campaign")
@@ -1075,8 +1081,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                         Creature looking = scope.Self ?? throw new ExpressionException("combat.sight needs a self creature.", path.Column);
                         Creature seen = scope.Target ?? throw new ExpressionException("combat.sight needs a target creature; it is read where an action looks at its target.", path.Column);
                         return Value.Of(fight.Sight(looking, seen));
-                    case "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction" or "side_hp_fraction"
-                        or "foe_count" or "foe_initial" or "foe_defeated":
+                    case "side_count" or "side_initial" or "side_defeated" or "side_casualty_fraction"
+                        or "side_hp" or "side_max_hp" or "side_hp_fraction"
+                        or "foe_count" or "foe_initial" or "foe_defeated"
+                        or "foe_hp" or "foe_max_hp" or "foe_hp_fraction":
                         return Value.Of(fight.SideMetric?.Invoke(scope.Self, path.Name) ?? 0m);
                     case "leader_down":
                         return Value.Of(fight.LeaderDown?.Invoke(scope.Self) ?? false);

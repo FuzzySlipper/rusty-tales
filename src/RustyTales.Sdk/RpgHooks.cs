@@ -1638,6 +1638,15 @@ public static class RpgHooks
             HookField<CombatMoraleQuery>.Number("initial", "Initial combatants on this side.", q => q.Initial),
             HookField<CombatMoraleQuery>.Number("defeated", "Defeated or escaped combatants on this side.", q => q.Defeated),
             HookField<CombatMoraleQuery>.Number("casualty_fraction", "Fraction of this side defeated/escaped (0..1).", q => q.CasualtyFraction),
+            HookField<CombatMoraleQuery>.Number("side_hp", "Total current HP (on the combat's track) of standing combatants on this side.", q => q.SideHp),
+            HookField<CombatMoraleQuery>.Number("side_max_hp", "Total maximum HP (on the combat's track) of initial combatants on this side.", q => q.SideMaxHp),
+            HookField<CombatMoraleQuery>.Number("side_hp_fraction", "Fraction of this side's maximum HP remaining across standing combatants (0..1).", q => q.SideHpFraction),
+            HookField<CombatMoraleQuery>.Number("foe_standing", "Standing combatants on opposing sides.", q => q.FoeStanding),
+            HookField<CombatMoraleQuery>.Number("foe_initial", "Initial combatants on opposing sides.", q => q.FoeInitial),
+            HookField<CombatMoraleQuery>.Number("foe_defeated", "Defeated or escaped combatants on opposing sides.", q => q.FoeDefeated),
+            HookField<CombatMoraleQuery>.Number("foe_hp", "Total current HP (on the combat's track) of standing combatants on opposing sides.", q => q.FoeHp),
+            HookField<CombatMoraleQuery>.Number("foe_max_hp", "Total maximum HP (on the combat's track) of initial combatants on opposing sides.", q => q.FoeMaxHp),
+            HookField<CombatMoraleQuery>.Number("foe_hp_fraction", "Fraction of opposing sides' maximum HP remaining across standing combatants (0..1).", q => q.FoeHpFraction),
             HookField<CombatMoraleQuery>.Boolean("leader_down", "True when the first member of this side is defeated or escaped.", q => q.LeaderDown),
             HookField<CombatMoraleQuery>.Text("default_outcome", "Outcome the ruleset morale check would apply if not overridden (\"hold\", \"flee\", \"rout\", or \"surrender\").", q => q.DefaultOutcome),
         ],
@@ -2659,7 +2668,16 @@ public sealed record CombatMoraleQuery(
     int Defeated,
     decimal CasualtyFraction,
     bool LeaderDown,
-    string DefaultOutcome);
+    string DefaultOutcome,
+    decimal SideHp = 0m,
+    decimal SideMaxHp = 0m,
+    decimal SideHpFraction = 0m,
+    int FoeStanding = 0,
+    int FoeInitial = 0,
+    int FoeDefeated = 0,
+    decimal FoeHp = 0m,
+    decimal FoeMaxHp = 0m,
+    decimal FoeHpFraction = 0m);
 
 /// <summary>Optional morale override ("hold", "flee", "rout", or "surrender") returned by <see cref="RpgHooks.CombatMorale"/>.</summary>
 public sealed record CombatMoraleAnswer(string? Outcome);

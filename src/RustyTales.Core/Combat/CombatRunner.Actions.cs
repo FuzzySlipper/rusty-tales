@@ -121,6 +121,9 @@ public sealed partial class CombatRunner
 
         public bool AnyBlowCompleted { get; set; }
 
+        /// <summary>Per-use snapshotted values from <c>shared_parameters</c> and <c>shared</c>, read as <c>use.&lt;name&gt;</c> across every target.</summary>
+        public IReadOnlyDictionary<string, decimal>? SharedUseValues { get; init; }
+
         public List<string> ResolvedTargets { get; } = [];
 
         public List<string> DefeatedTargets { get; } = [];
@@ -269,6 +272,10 @@ public sealed partial class CombatRunner
             }
         }
 
+        IReadOnlyDictionary<string, decimal>? sharedUseValues = count > 0
+            ? SnapshotSharedUseValues(actor, use, resolvedSpell)
+            : null;
+
         ResolveBlows(
             new ActionProgress
             {
@@ -287,8 +294,68 @@ public sealed partial class CombatRunner
                 ResolvedSpell = resolvedSpell,
                 IsItemUse = isItemUse,
                 IsReaction = isReaction,
+                SharedUseValues = sharedUseValues,
             },
             rollsBefore);
+    }
+
+    /// <summary>
+    /// Evaluates an action's <c>shared_parameters</c> and <c>shared</c> expressions once per committed use
+    /// before per-target resolution so every target reads the same rolled base values via <c>use.&lt;name&gt;</c>.
+    /// </summary>
+    private IReadOnlyDictionary<string, decimal>? SnapshotSharedUseValues(Combatant actor, UseOption use, Definition? resolvedSpell)
+    {
+        bool hasSharedParams = use.Action.Json.TryGetProperty("shared_parameters", out JsonElement sharedParamsEl)
+            && sharedParamsEl.ValueKind == JsonValueKind.Array
+            && sharedParamsEl.GetArrayLength() > 0;
+        bool hasSharedExprs = use.Action.Json.TryGetProperty("shared", out JsonElement sharedEl)
+            && sharedEl.ValueKind == JsonValueKind.Object
+            && sharedEl.EnumerateObject().Any();
+        if (!hasSharedParams && !hasSharedExprs)
+        {
+            return null;
+        }
+
+        Definition? spell = _activeSpell ?? resolvedSpell ?? use.Spell ?? use.DeviceSpell;
+        Dictionary<string, decimal> values = new(StringComparer.Ordinal);
+        if (hasSharedParams)
+        {
+            Scope paramScope = new(
+                actor.Creature,
+                null,
+                Use: null,
+                Item: use.ItemCopy,
+                Spell: spell,
+                SpellPower: _activeSpellPower,
+                SpellMaxPower: _activeSpellMaxPower);
+            foreach (JsonElement entry in sharedParamsEl.EnumerateArray())
+            {
+                string name = entry.GetString()!;
+                if (use.Parameters.TryGetValue(name, out CompiledExpression? expr))
+                {
+                    values[name] = Located(use.Action, "$.shared_parameters", () => _evaluator.Evaluate(expr, paramScope)).Number;
+                }
+            }
+        }
+
+        if (hasSharedExprs)
+        {
+            foreach (JsonProperty prop in sharedEl.EnumerateObject())
+            {
+                Scope sharedScope = new(
+                    actor.Creature,
+                    null,
+                    Use: use.Parameters,
+                    Item: use.ItemCopy,
+                    Spell: spell,
+                    SpellPower: _activeSpellPower,
+                    SpellMaxPower: _activeSpellMaxPower,
+                    UseValues: values);
+                values[prop.Name] = Number(use.Action, $"$.shared.{prop.Name}", sharedScope);
+            }
+        }
+
+        return values;
     }
 
     /// <summary>Carries on with an interrupted action: the operations it was in, the rest of its stages, then the rest of its targets, portions or swings.</summary>
@@ -552,7 +619,7 @@ public sealed partial class CombatRunner
             }
         }
 
-        Scope scope = new(actor.Creature, target.Creature, blow.Use.Parameters, Item: blow.Use.ItemCopy, Hit: blow.Hit);
+        Scope scope = new(actor.Creature, target.Creature, blow.Use.Parameters, Item: blow.Use.ItemCopy, Hit: blow.Hit, UseValues: blow.SharedUseValues);
         if (blow.Stage == CombatActionStage.Check)
         {
             if (blow.AgainstEnemy && actor.Defeated)
