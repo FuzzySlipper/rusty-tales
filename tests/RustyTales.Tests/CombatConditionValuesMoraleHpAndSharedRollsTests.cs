@@ -828,5 +828,50 @@ public sealed class CombatConditionValuesMoraleHpAndSharedRollsTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "action.shared" && d.JsonPath!.EndsWith(".shared.by_sight", StringComparison.Ordinal) && d.Message.Contains("combat.sight", StringComparison.Ordinal));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "use.parameter" && d.JsonPath!.EndsWith(".parameters.damage", StringComparison.Ordinal) && d.Message.Contains("combat.distance", StringComparison.Ordinal));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "use.parameter" && d.JsonPath!.EndsWith(".parameters.bonus", StringComparison.Ordinal) && d.Message.Contains("combat.sight", StringComparison.Ordinal));
+
+        // R13483-3: An unrelated item of the same kind that lacks a missing action parameter (so Combatant.ReadUse skips it
+        // for the shared action) MUST NOT be rejected when its own per-target parameter reads combat.distance.
+        using TempModules coexistScratch = new();
+        string coexistDir = coexistScratch.Module("shared-wand-coexist", "extension", requires: TempModules.Require("classic", "^0.1.0"));
+        coexistScratch.Write("shared-wand-coexist/all.json", """
+            [
+              {
+                "type": "item", "id": "single_target_wand", "name": "Single Target Wand", "kind": "blast_wand",
+                "cost": 10, "currency": "classic:gold", "weight": 1,
+                "parameters": {
+                  "damage": "1d6 + combat.distance"
+                }
+              },
+              {
+                "type": "item", "id": "area_wand", "name": "Area Wand", "kind": "blast_wand",
+                "cost": 20, "currency": "classic:gold", "weight": 1,
+                "parameters": {
+                  "damage": "2d6",
+                  "bonus": "3"
+                }
+              },
+              {
+                "type": "action", "id": "shared_wand_blast", "name": "Shared Wand Blast",
+                "cost": { "action": 1 }, "target": "all_enemies",
+                "parameters": ["damage", "bonus"],
+                "shared_parameters": ["damage", "bonus"],
+                "always": [{ "op": "damage", "amount": "use.damage + use.bonus" }]
+              },
+              {
+                "type": "character", "id": "wand_user", "name": "Wand User", "race": "classic:human",
+                "stats": { "str": 8, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }] },
+                "combat": {
+                  "actions": [
+                    { "action": "shared_wand_blast", "name": "Shared Wand Blast", "from_item": "blast_wand" }
+                  ]
+                }
+              }
+            ]
+            """);
+
+        ModuleSet coexistSet = ModuleLoader.Load(coexistDir, ModuleSearchPaths);
+        Assert.True(coexistSet.IsValid, string.Join(Environment.NewLine, coexistSet.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
     }
 }

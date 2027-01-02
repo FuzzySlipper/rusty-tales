@@ -908,7 +908,9 @@ public sealed partial class RuleSetBuilder
             }
         }
 
-        if (fromItem && sharedInputNames.Count > 0 && use.TryGetProperty("from_item", out JsonElement fromItemEl) && fromItemEl.ValueKind == JsonValueKind.String)
+        List<string> missingParameters = parameters.Where(p => !use.TryGetProperty(p, out _)).ToList();
+        if (fromItem && sharedInputNames.Count > 0 && missingParameters.Count > 0
+            && use.TryGetProperty("from_item", out JsonElement fromItemEl) && fromItemEl.ValueKind == JsonValueKind.String)
         {
             string itemKind = fromItemEl.GetString()!;
             foreach (Definition item in _rules.OfType(DefinitionTypes.Item))
@@ -916,16 +918,15 @@ public sealed partial class RuleSetBuilder
                 if (!item.Json.TryGetProperty("kind", out JsonElement kindEl)
                     || !string.Equals(kindEl.GetString(), itemKind, StringComparison.Ordinal)
                     || !item.Json.TryGetProperty("parameters", out JsonElement itemParams)
-                    || itemParams.ValueKind != JsonValueKind.Object)
+                    || itemParams.ValueKind != JsonValueKind.Object
+                    || !missingParameters.All(p => itemParams.TryGetProperty(p, out _)))
                 {
                     continue;
                 }
 
                 foreach (string sharedName in sharedInputNames)
                 {
-                    if (parameters.Contains(sharedName)
-                        && !use.TryGetProperty(sharedName, out _)
-                        && itemParams.TryGetProperty(sharedName, out _)
+                    if (missingParameters.Contains(sharedName)
                         && _rules.Expressions.TryGetValue((item, $"$.parameters.{sharedName}"), out CompiledExpression? itemParamExpr)
                         && FirstTargetDependentRead(itemParamExpr.Root) is string targetRead)
                     {
