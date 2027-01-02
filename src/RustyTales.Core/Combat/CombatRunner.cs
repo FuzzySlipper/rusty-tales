@@ -1205,7 +1205,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        ResolveAction(actor, use, targets, selectedTargets, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
+        ResolveAction(actor, use, targets, selectedTargets is not null ? targets : null, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
     }
 
     private void PayUse(
@@ -1371,10 +1371,10 @@ public sealed partial class CombatRunner
             int available = ammo.Charges ?? beforeCopy.Count;
             int take = Math.Min(remainingToSpend, Math.Max(1, available));
             bool shouldDrop = ShouldDropConsumedAmmo(actor, use, spec, beforeCopy, target);
-            ConsumeCombatItem(actor, ammo, take);
-            if (shouldDrop)
+            int removedUnits = ConsumeCombatItem(actor, ammo, take);
+            if (shouldDrop && removedUnits > 0)
             {
-                ItemCopy dropped = beforeCopy.Duplicate().WithCount(take);
+                ItemCopy dropped = beforeCopy.Duplicate().WithCount(removedUnits);
                 _droppedItems.Add(new CombatDroppedItem(dropped, spec.DropTo, actor.Creature.Position, actor.Id));
             }
 
@@ -1550,26 +1550,34 @@ public sealed partial class CombatRunner
         RefreshSheets();
     }
 
-    private void ConsumeCombatItem(Combatant actor, CombatItem item, int chargesToSpend)
+    private int ConsumeCombatItem(Combatant actor, CombatItem item, int chargesToSpend)
     {
+        ItemCopy beforeCopy = item.Copy;
         Definition original = item.Item;
         bool trackedUses = item.Charges is not null || ItemProperties.DecayChance(original) is not null;
         int before = _dice.Rolls.Count;
-        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, item.Copy, _dice, chargesToSpend);
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, beforeCopy, _dice, chargesToSpend);
+        int removedUnits;
         if (remaining is null)
         {
             RemoveItem(actor, item);
+            removedUnits = beforeCopy.Count;
         }
         else
         {
             item.Replace(remaining);
             ItemsChanged(actor, item.IsSharedPack);
+            removedUnits = decayedTo is null && remaining.Item == original && remaining.Count < beforeCopy.Count
+                ? beforeCopy.Count - remaining.Count
+                : 0;
         }
 
         if (decayedTo is not null || (remaining is null && trackedUses))
         {
             Record(new CombatItemDecayFact(actor.DisplayName, original.Name, decayedTo?.Name), before, actor);
         }
+
+        return removedUnits;
     }
 
     private CheckResult MakeCheck(

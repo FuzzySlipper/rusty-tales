@@ -590,15 +590,16 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
+        string? owner = shop.Json.TryGetProperty("owner", out _) || line.Row?.Kept?.Owner is not null ? "party" : null;
+        ItemCopy candidateCopy = CopyOf(first, line.Row, owner);
         decimal buyBaseUnit = line.Row?.Kept is ItemCopy keptCopy ? ItemCost(keptCopy) : ItemCost(first.Item);
-        decimal buyCandidateWeight = (line.Row?.Kept ?? ItemCopy.Default(first.Item).WithCount(Math.Max(1, first.Count))).TotalWeight;
         if (!AskTransaction(
                 shop, session, "buy", actingMember, requestedPayer,
                 first.Item, "", first.OfferKey ?? "", quantity, first.Count,
                 checked(buyBaseUnit * first.Count), first.Price, checked(first.Price * quantity),
                 first.Currency, first.Remaining, "", "the merchant refuses the purchase.", dice, facts,
                 out ShopTransactionDecision? decision,
-                itemWeight: buyCandidateWeight))
+                itemWeight: candidateCopy.TotalWeight))
         {
             return;
         }
@@ -608,7 +609,6 @@ public sealed partial class Shop(CampaignRunner runner)
         bool individualPayer = !string.Equals(effectivePayerSpec, "party", StringComparison.OrdinalIgnoreCase);
         Character? recipient = ResolveRecipient(decision?.Recipient ?? recipientOverride, actingMember ?? (payers.Count == 1 ? payers[0] : null), individualPayer);
         Definition? agreedCurrency = string.IsNullOrWhiteSpace(decision?.Currency) ? null : ResolveCurrency(decision.Currency!);
-        string? owner = shop.Json.TryGetProperty("owner", out _) || line.Row?.Kept?.Owner is not null ? "party" : null;
 
         int perSale = SellsAsOneOrder(decision) ? quantity : 1;
         int bought = 0;
@@ -1380,7 +1380,10 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
-        ItemCopy stealProbe = dynamicRow?.Kept ?? ItemCopy.Default(offer.Item).WithCount(Math.Max(1, offer.Count));
+        string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement stealOwnerEl) && stealOwnerEl.ValueKind == JsonValueKind.String
+            ? stealOwnerEl.GetString()
+            : null;
+        ItemCopy stealProbe = CopyOf(offer, dynamicRow, shopOwner);
         if (runner.Packs.WeightRefusalForCount(runner, stealProbe, 1, recipient: null) is string stealOverweight)
         {
             facts.Add(new RefusedFact(stealOverweight));
@@ -1480,9 +1483,6 @@ public sealed partial class Shop(CampaignRunner runner)
 
         if (succeeded)
         {
-            string? shopOwner = shop.Json.TryGetProperty("owner", out JsonElement ownerEl) && ownerEl.ValueKind == JsonValueKind.String
-                ? ownerEl.GetString()
-                : null;
             ItemCopy stolen = CopyOf(offer, dynamicRow, shopOwner);
             runner.Packs.Stow(runner, stolen, recipient);
             runner.ItemMoves.Note(stolen, "stolen", actor);

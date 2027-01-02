@@ -287,7 +287,7 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         State.ElapsedSteps++;
-        State.PendingLootTables.Clear();
+        State.ClearPendingLoot();
         runner.ClearPresentation();
         if (CellFlag(State.Area, x, y, "spinner"))
         {
@@ -2126,7 +2126,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
     internal static void PlaceAt(CampaignState state, Definition area, JsonElement entry)
     {
-        state.PendingLootTables.Clear();
+        state.ClearPendingLoot();
         state.Area = area;
         state.X = entry.GetProperty("at")[0].GetInt32();
         state.Y = entry.GetProperty("at")[1].GetInt32();
@@ -2138,7 +2138,7 @@ public sealed class GridExploration(CampaignRunner runner)
     /// <summary>Stands the party on a cell, or in the middle of it at ground level in a continuous area.</summary>
     internal static void PlaceAt(CampaignState state, Definition area, int x, int y, Facing facing)
     {
-        state.PendingLootTables.Clear();
+        state.ClearPendingLoot();
         state.Area = area;
         state.X = x;
         state.Y = y;

@@ -863,7 +863,7 @@ public sealed partial class CombatRunner
             committedPortions: choice.PortionCount,
             committedSpellCosts: committedSpellCosts,
             committedSpellPoolCosts: committedSpellPoolCosts,
-            explicitTargets: targets.Count > 0,
+            explicitTargets: targets.Count > 0 && !command.AutomaticTargets,
             targetCell: command.TargetCell);
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
@@ -2826,7 +2826,7 @@ public sealed partial class CombatRunner
                     PayItemUse(actor, use);
                 }
 
-                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets, queuedTargetBudget, capturedUse))
+                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets, queuedTargetBudget, capturedUse, explicitTargets))
                 {
                     return;
                 }
@@ -2870,7 +2870,7 @@ public sealed partial class CombatRunner
             path,
             itemAlreadyPaid: resolvingPendingCast,
             committedTargetBudget: committedTargetBudget,
-            preserveTargetOrder: explicitTargets && !fromArea);
+            preserveTargetOrder: explicitTargets && (!fromArea || committedTargetBudget is null));
     }
 
     private void FinishCurrentTurn()

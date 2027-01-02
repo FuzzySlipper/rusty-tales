@@ -331,6 +331,11 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.cast", "$.cast", "A blow cast through the boards aims at one enemy; give it target \"enemy\", or drop cast.");
             }
 
+            if (action.Json.TryGetProperty("target_budget", out _) && action.Json.TryGetProperty("portions", out _))
+            {
+                Error(action, "action.target-budget", "$.target_budget", "An action cannot declare both \"portions\" and \"target_budget\"; use \"target_budget\" to allocate effects across targets by cost or \"portions\" to split discrete hits.");
+            }
+
             if (action.Json.TryGetProperty("target_cost", out _) && !action.Json.TryGetProperty("target_budget", out _))
             {
                 Error(action, "action.target-budget", "$.target_cost", "target_cost requires \"target_budget\" on the same action.");

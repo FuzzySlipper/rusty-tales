@@ -208,7 +208,7 @@ public sealed class PartyStatus(CampaignRunner runner)
             return;
         }
 
-        State.PendingLootTables.Clear();
+        State.ClearPendingLoot();
         State.PendingEvents.Clear();
         State.CallStack.Clear();
         State.MemberLoops.Clear();

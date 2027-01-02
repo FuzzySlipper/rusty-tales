@@ -363,6 +363,13 @@ public sealed class CampaignState
     /// <summary>Recoverable item copies (for example dropped thrown weapons) deferred from a won combat until a downstream treasure event claims them.</summary>
     public List<ItemCopy> PendingLootItems => RustyTales.Core.Domains.LootDomain.Find(Domains)?.Items ?? _noLootItems;
 
+    /// <summary>Clears both deferred combat loot tables and deferred combat dropped items together.</summary>
+    public void ClearPendingLoot()
+    {
+        PendingLootTables.Clear();
+        PendingLootItems.Clear();
+    }
+
     // Without the loot domain there are no loot tables or deferred drops to owe, so these stay empty.
     private readonly List<Definition> _noLoot = [];
     private readonly List<ItemCopy> _noLootItems = [];

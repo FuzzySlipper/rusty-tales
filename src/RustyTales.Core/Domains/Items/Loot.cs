@@ -460,8 +460,7 @@ public sealed class Loot(CampaignRunner runner)
         {
             List<Definition> deferred = [.. State.PendingLootTables];
             List<ItemCopy> deferredItems = [.. State.PendingLootItems];
-            State.PendingLootTables.Clear();
-            State.PendingLootItems.Clear();
+            State.ClearPendingLoot();
             RollLootTables(deferred, dice, facts, extraItems: deferredItems);
         }
 

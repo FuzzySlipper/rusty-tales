@@ -1542,8 +1542,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
             || (outcome == FightOutcome.Surrendered && result.SurrenderedSide == 0);
         if (partyDefeat && next is null)
         {
-            State.PendingLootTables.Clear();
-            State.PendingLootItems.Clear();
+            State.ClearPendingLoot();
             if (nonLethal)
             {
                 return null;

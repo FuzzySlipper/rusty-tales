@@ -266,13 +266,12 @@ public sealed record PackRules(
             {
                 decimal availableWeight = Math.Max(0m, limit - CurrentWeight(runner.State, member));
                 int fitByWeight = (int)decimal.Floor(availableWeight / eachWeight);
-                if (fitByWeight <= 0)
+                int take = Math.Min(fitBySpace, fitByWeight);
+                remaining -= take;
+                if (take < fitBySpace && remaining > 0)
                 {
-                    firstRefusal ??= WeightRefusal(runner, member, eachWeight);
-                    continue;
+                    firstRefusal ??= WeightRefusal(runner, member, (take + 1) * eachWeight);
                 }
-
-                remaining -= Math.Min(fitBySpace, fitByWeight);
             }
 
             if (remaining <= 0)
@@ -281,7 +280,9 @@ public sealed record PackRules(
             }
         }
 
-        return firstRefusal ?? WeightRefusal(runner, runner.State.Party[0], eachWeight * remaining);
+        return firstRefusal
+            ?? WeightRefusal(runner, runner.State.Party[0], eachWeight * count)
+            ?? $"{runner.State.Party[0].Name} cannot carry that much weight.";
     }
 
     /// <summary>

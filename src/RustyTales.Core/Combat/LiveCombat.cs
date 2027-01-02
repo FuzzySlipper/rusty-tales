@@ -525,7 +525,8 @@ public sealed record PendingCastState(
     bool InterruptOnDamage = false,
     bool Disrupted = false,
     int? CommittedMaxTargets = null,
-    decimal? CommittedTargetBudget = null);
+    decimal? CommittedTargetBudget = null,
+    bool ExplicitTargets = false);
 
 /// <summary>Serializable snapshot of one active persistent combat field.</summary>
 public sealed record ActiveCellFieldState(
@@ -625,7 +626,8 @@ public abstract record CombatCommand
         IReadOnlyList<Cell>? Path = null,
         int? Power = null,
         UseAction? Otherwise = null,
-        Cell? TargetCell = null) : CombatCommand;
+        Cell? TargetCell = null,
+        bool AutomaticTargets = false) : CombatCommand;
 
     /// <summary>Voluntarily surrender the given side (default 0 = party), ending the fight.</summary>
     public sealed record Surrender(int Side = 0) : CombatCommand;

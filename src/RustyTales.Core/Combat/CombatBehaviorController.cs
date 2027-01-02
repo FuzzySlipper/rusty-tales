@@ -484,7 +484,12 @@ public sealed class CombatBehaviorController
                     rule,
                     ruleIndex,
                     stepIndex,
-                    new CombatCommand.UseAction(actor.Id, choice.Id, selectedTargets.Select(candidate => candidate.Id).ToArray(), path),
+                    new CombatCommand.UseAction(
+                        actor.Id,
+                        choice.Id,
+                        selectedTargets.Select(candidate => candidate.Id).ToArray(),
+                        path,
+                        AutomaticTargets: step.TargetScore is null),
                     false,
                     rank,
                     normalTraceIndex));
