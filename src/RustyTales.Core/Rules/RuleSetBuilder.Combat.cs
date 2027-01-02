@@ -378,6 +378,11 @@ public sealed partial class RuleSetBuilder
                     {
                         Error(action, "action.shared", $"$.shared.{prop.Name}", $"'{prop.Name}' is already declared in \"parameters\"; use \"shared_parameters\": [\"{prop.Name}\"] to snapshot a parameter once per action use.");
                     }
+                    else if (_rules.Expressions.TryGetValue((action, $"$.shared.{prop.Name}"), out CompiledExpression? sharedExpr)
+                        && FirstTargetDependentRead(sharedExpr.Root) is string targetRead)
+                    {
+                        Error(action, "action.shared", $"$.shared.{prop.Name}", $"'{prop.Name}' is evaluated once per action use before per-target resolution, so it cannot read {targetRead}.");
+                    }
                 }
             }
 

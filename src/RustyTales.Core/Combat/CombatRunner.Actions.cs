@@ -317,23 +317,28 @@ public sealed partial class CombatRunner
         }
 
         Definition? spell = _activeSpell ?? resolvedSpell ?? use.Spell ?? use.DeviceSpell;
+        Scope baseScope = TriggerScope(actor) with
+        {
+            Target = null,
+            Use = null,
+            UseValues = null,
+            Check = null,
+            Outer = null,
+            Hit = null,
+            Item = use.ItemCopy,
+            Spell = spell,
+            SpellPower = _activeSpellPower,
+            SpellMaxPower = _activeSpellMaxPower,
+        };
         Dictionary<string, decimal> values = new(StringComparer.Ordinal);
         if (hasSharedParams)
         {
-            Scope paramScope = new(
-                actor.Creature,
-                null,
-                Use: null,
-                Item: use.ItemCopy,
-                Spell: spell,
-                SpellPower: _activeSpellPower,
-                SpellMaxPower: _activeSpellMaxPower);
             foreach (JsonElement entry in sharedParamsEl.EnumerateArray())
             {
                 string name = entry.GetString()!;
                 if (use.Parameters.TryGetValue(name, out CompiledExpression? expr))
                 {
-                    values[name] = Located(use.Action, "$.shared_parameters", () => _evaluator.Evaluate(expr, paramScope)).Number;
+                    values[name] = Located(use.Action, "$.shared_parameters", () => _evaluator.Evaluate(expr, baseScope)).Number;
                 }
             }
         }
@@ -342,15 +347,11 @@ public sealed partial class CombatRunner
         {
             foreach (JsonProperty prop in sharedEl.EnumerateObject())
             {
-                Scope sharedScope = new(
-                    actor.Creature,
-                    null,
-                    Use: use.Parameters,
-                    Item: use.ItemCopy,
-                    Spell: spell,
-                    SpellPower: _activeSpellPower,
-                    SpellMaxPower: _activeSpellMaxPower,
-                    UseValues: values);
+                Scope sharedScope = baseScope with
+                {
+                    Use = use.Parameters,
+                    UseValues = values,
+                };
                 values[prop.Name] = Number(use.Action, $"$.shared.{prop.Name}", sharedScope);
             }
         }

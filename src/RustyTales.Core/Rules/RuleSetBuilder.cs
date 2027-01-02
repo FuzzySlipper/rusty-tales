@@ -901,10 +901,38 @@ public sealed partial class RuleSetBuilder
             if (parameters.Contains(sharedName)
                 && use.TryGetProperty(sharedName, out _)
                 && _rules.Expressions.TryGetValue((owner, $"{path}.{sharedName}"), out CompiledExpression? paramExpr)
-                && ReadsRoot(paramExpr.Root, "target"))
+                && FirstTargetDependentRead(paramExpr.Root) is string targetRead)
             {
                 Error(owner, "use.parameter", $"{path}.{sharedName}",
-                    $"Parameter '{sharedName}' is evaluated once per action use for {action.QualifiedId} before per-target resolution, so it cannot read target.*.");
+                    $"Parameter '{sharedName}' is evaluated once per action use for {action.QualifiedId} before per-target resolution, so it cannot read {targetRead}.");
+            }
+        }
+
+        if (fromItem && sharedInputNames.Count > 0 && use.TryGetProperty("from_item", out JsonElement fromItemEl) && fromItemEl.ValueKind == JsonValueKind.String)
+        {
+            string itemKind = fromItemEl.GetString()!;
+            foreach (Definition item in _rules.OfType(DefinitionTypes.Item))
+            {
+                if (!item.Json.TryGetProperty("kind", out JsonElement kindEl)
+                    || !string.Equals(kindEl.GetString(), itemKind, StringComparison.Ordinal)
+                    || !item.Json.TryGetProperty("parameters", out JsonElement itemParams)
+                    || itemParams.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (string sharedName in sharedInputNames)
+                {
+                    if (parameters.Contains(sharedName)
+                        && !use.TryGetProperty(sharedName, out _)
+                        && itemParams.TryGetProperty(sharedName, out _)
+                        && _rules.Expressions.TryGetValue((item, $"$.parameters.{sharedName}"), out CompiledExpression? itemParamExpr)
+                        && FirstTargetDependentRead(itemParamExpr.Root) is string targetRead)
+                    {
+                        Error(item, "use.parameter", $"$.parameters.{sharedName}",
+                            $"Item parameter '{sharedName}' is evaluated once per action use for {action.QualifiedId} before per-target resolution, so it cannot read {targetRead}.");
+                    }
+                }
             }
         }
     }
@@ -964,17 +992,18 @@ public sealed partial class RuleSetBuilder
             : [];
     }
 
-    /// <summary>Whether an expression reads any field on <paramref name="root"/> (such as <c>target</c>).</summary>
-    private static bool ReadsRoot(Expr expr, string root)
+    /// <summary>Returns the first target-dependent read (<c>target.*</c> or target-scoped <c>combat.distance</c>/<c>allies_near</c>/<c>sight</c>) in <paramref name="expr"/>, or null.</summary>
+    private static string? FirstTargetDependentRead(Expr expr)
     {
         return expr switch
         {
-            PathExpr path => path.Root == root,
-            UnaryExpr unary => ReadsRoot(unary.Operand, root),
-            BinaryExpr binary => ReadsRoot(binary.Left, root) || ReadsRoot(binary.Right, root),
-            ConditionalExpr conditional => ReadsRoot(conditional.Condition, root) || ReadsRoot(conditional.Then, root) || ReadsRoot(conditional.Else, root),
-            CallExpr call => call.Arguments.Any(argument => ReadsRoot(argument, root)),
-            _ => false,
+            PathExpr path when path.Root == "target" => $"target.{path.Name}",
+            PathExpr path when path.Root == "combat" && path.Name is "distance" or "allies_near" or "sight" => $"combat.{path.Name}",
+            UnaryExpr unary => FirstTargetDependentRead(unary.Operand),
+            BinaryExpr binary => FirstTargetDependentRead(binary.Left) ?? FirstTargetDependentRead(binary.Right),
+            ConditionalExpr conditional => FirstTargetDependentRead(conditional.Condition) ?? FirstTargetDependentRead(conditional.Then) ?? FirstTargetDependentRead(conditional.Else),
+            CallExpr call => call.Arguments.Select(FirstTargetDependentRead).FirstOrDefault(found => found is not null),
+            _ => null,
         };
     }
 

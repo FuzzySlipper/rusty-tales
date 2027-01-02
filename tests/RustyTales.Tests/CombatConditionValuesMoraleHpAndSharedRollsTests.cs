@@ -696,4 +696,137 @@ public sealed class CombatConditionValuesMoraleHpAndSharedRollsTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "expression.type" && d.JsonPath!.EndsWith(".range", StringComparison.Ordinal));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "use.parameter" && d.JsonPath!.EndsWith(".damage", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void ReviewRound2_SharedRolls_PreserveCampaignAreaScope_AndRejectTargetDependentCombatFields()
+    {
+        // R13483-1: Shared roll in a campaign fight reads campaign.steps, campaign.var.*, area.var.*, area.id, and combat.round,
+        // applying the exact same snapshotted roll across two enemies while per-target combat.distance still works in always.
+        using TempModules scratch = new();
+        string dir = scratch.Module("shared-camp-r2", "campaign", requires: ClassicAndTestArt);
+        scratch.Write("shared-camp-r2/all.json", """
+            [
+              { "type": "variable", "id": "bonus_power", "value_type": "number", "initial": 3 },
+              { "type": "variable", "id": "ambient_heat", "scope": "area", "value_type": "number", "initial": 2 },
+              {
+                "type": "combat", "id": "skirmish", "extends": "classic:standard", "name": "Skirmish",
+                "initiative": "self.dex"
+              },
+              {
+                "type": "action", "id": "campaign_blast", "name": "Campaign Blast",
+                "cost": { "action": 1 }, "target": "all_enemies",
+                "shared": {
+                  "base_damage": "campaign.steps + campaign.var.bonus_power + area.var.ambient_heat + (if area.id == 'hall' then 1 else 0) + combat.round + 1d4"
+                },
+                "always": [
+                  { "op": "damage", "amount": "use.base_damage + (if combat.distance >= 0 then 0 else 100)" }
+                ]
+              },
+              {
+                "type": "character", "id": "mage", "name": "Mage", "race": "classic:human",
+                "stats": { "str": 8, "dex": 18, "con": 10, "int": 16, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 40, "max": 40 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 40 }] },
+                "combat": { "control": "manual", "actions": [{ "action": "campaign_blast", "name": "Campaign Blast" }] }
+              },
+              {
+                "type": "character", "id": "foe", "name": "Foe", "race": "classic:human",
+                "stats": { "str": 8, "dex": 4, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 50, "max": 50 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 50 }] }
+              },
+              { "type": "encounter", "id": "two_foes", "name": "Two Foes", "members": [{ "character": "foe", "count": "2" }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "two_foes", "combat": "skirmish" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+--+", "|        |", "+--+--+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign", "id": "run", "name": "Shared Camp R2",
+                "party": { "min": 1, "max": 4 }, "starting_party": ["mage"],
+                "start": { "area": "hall", "entry": "start" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(dir, ModuleSearchPaths);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 51);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("forward", DeterministicRandom.Shared);
+        runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.X);
+
+        runner.RunEvent(rules.Find(DefinitionTypes.Event, "shared-camp-r2:fight", out _)!, DeterministicRandom.Shared);
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatActionChoice blast = obs.PendingDecision!.Actions.Single(a => a.Name == "Campaign Blast");
+        CampaignCombatCommandResult res = runner.Fights.SubmitCombat(
+            new CombatCommand.UseAction(obs.PendingDecision.ActorId, blast.Id, blast.Targets.Select(t => t.Id).ToList()),
+            DeterministicRandom.Shared);
+        Assert.True(res.Accepted, res.Reason);
+
+        // Expected base: steps(2) + bonus_power(3) + ambient_heat(2) + area.id=='hall'(1) + round(1) + 1d4(1..4) = 10..13
+        List<CombatantObservation> foes = res.Observation.Combatants.Where(c => c.Side == 1).ToList();
+        Assert.Equal(2, foes.Count);
+        decimal dmg0 = 50m - foes[0].Tracks["hit_points"]!.Value;
+        decimal dmg1 = 50m - foes[1].Tracks["hit_points"]!.Value;
+        Assert.InRange(dmg0, 10m, 13m);
+        Assert.Equal(dmg0, dmg1);
+
+        // R13483-2: Target-dependent combat fields (combat.distance, combat.allies_near, combat.sight) are rejected at load time
+        // in both action.shared and use parameters evaluated by shared_parameters / shared.
+        using TempModules badScratch = new();
+        string badDir = badScratch.Module("shared-combat-bad", "extension", requires: TempModules.Require("classic", "^0.1.0"));
+        badScratch.Write("shared-combat-bad/all.json", """
+            [
+              {
+                "type": "action", "id": "bad_shared_combat", "name": "Bad Shared Combat",
+                "cost": { "action": 1 }, "target": "all_enemies",
+                "shared": {
+                  "by_dist": "1d6 + combat.distance",
+                  "by_flank": "combat.allies_near",
+                  "by_sight": "if combat.sight then 4 else 1"
+                },
+                "always": [{ "op": "damage", "amount": "use.by_dist + use.by_flank + use.by_sight" }]
+              },
+              {
+                "type": "item", "id": "bad_wand", "name": "Bad Wand", "kind": "blast_wand",
+                "cost": 10, "currency": "classic:gold", "weight": 1,
+                "parameters": {
+                  "damage": "1d6 + combat.distance",
+                  "bonus": "if combat.sight then 5 else 2"
+                }
+              },
+              {
+                "type": "action", "id": "shared_param_act", "name": "Shared Param Act",
+                "cost": { "action": 1 }, "target": "all_enemies",
+                "parameters": ["damage", "bonus"],
+                "shared_parameters": ["damage", "bonus"],
+                "always": [{ "op": "damage", "amount": "use.damage + use.bonus" }]
+              },
+              {
+                "type": "character", "id": "bad_caster", "name": "Bad Caster", "race": "classic:human",
+                "stats": { "str": 8, "dex": 10, "con": 10, "int": 10, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }] },
+                "combat": {
+                  "actions": [
+                    { "action": "shared_param_act", "name": "Wand Blast", "from_item": "blast_wand" }
+                  ]
+                }
+              }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badDir, ModuleSearchPaths);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "action.shared" && d.JsonPath!.EndsWith(".shared.by_dist", StringComparison.Ordinal) && d.Message.Contains("combat.distance", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "action.shared" && d.JsonPath!.EndsWith(".shared.by_flank", StringComparison.Ordinal) && d.Message.Contains("combat.allies_near", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "action.shared" && d.JsonPath!.EndsWith(".shared.by_sight", StringComparison.Ordinal) && d.Message.Contains("combat.sight", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "use.parameter" && d.JsonPath!.EndsWith(".parameters.damage", StringComparison.Ordinal) && d.Message.Contains("combat.distance", StringComparison.Ordinal));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "use.parameter" && d.JsonPath!.EndsWith(".parameters.bonus", StringComparison.Ordinal) && d.Message.Contains("combat.sight", StringComparison.Ordinal));
+    }
 }
