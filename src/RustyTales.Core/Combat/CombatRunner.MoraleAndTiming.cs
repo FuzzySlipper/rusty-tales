@@ -551,6 +551,9 @@ public sealed partial class CombatRunner
 
             TryChooseUsePower(actor, use, pending.Power, out int power, out int maxPower, out _);
             using SpellInUse spellInUse = UseSpell(use.Spell ?? use.DeviceSpell, power, maxPower);
+            bool explicitTargets = pending.CommittedTargetBudget is not null
+                ? pending.ExplicitTargets
+                : pending.TargetIds.Count > 0;
             ResolveChosenAction(
                 actor,
                 use,
@@ -559,7 +562,7 @@ public sealed partial class CombatRunner
                 alreadyPaid: true,
                 committedMaxTargets: pending.CommittedMaxTargets,
                 committedTargetBudget: pending.CommittedTargetBudget,
-                explicitTargets: pending.ExplicitTargets,
+                explicitTargets: explicitTargets,
                 targetCell: pending.TargetCell,
                 resolvingPendingCast: true);
         }

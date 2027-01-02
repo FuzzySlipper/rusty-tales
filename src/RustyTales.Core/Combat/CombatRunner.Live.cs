@@ -863,7 +863,7 @@ public sealed partial class CombatRunner
             committedPortions: choice.PortionCount,
             committedSpellCosts: committedSpellCosts,
             committedSpellPoolCosts: committedSpellPoolCosts,
-            explicitTargets: targets.Count > 0 && !command.AutomaticTargets,
+            explicitTargets: targets.Count > 0 && (!command.AutomaticTargets || !HasTargetBudget(use.Action)),
             targetCell: command.TargetCell);
         _pendingDecision = null;
         return CombatCommandResult.AcceptedResult(AdvanceAfterAction());

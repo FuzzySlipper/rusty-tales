@@ -1053,4 +1053,151 @@ public sealed class CombatBudgetDropsConditionNamesAndShopWeightTests
         Assert.Empty(runner.State.Party[0].Pack.Copies);
         Assert.Equal(3m, runner.Shop.Snapshot()!.Stock[1].Remaining);
     }
+
+    [Fact]
+    public void ReviewRound3_TargetBudget_PreservesNonBudgetPortionsAndDelayedMaxTargetsOrder()
+    {
+        using TempModules scratch = new();
+        string dir = scratch.Module("budget-r3", "extension", requires: ClassicAndTestArt);
+        scratch.Write("budget-r3/all.json", """
+            [
+              {
+                "type": "combat", "id": "arena", "extends": "classic:standard", "name": "Arena",
+                "initiative": "self.dex"
+              },
+              { "type": "condition", "id": "marked", "name": "Marked" },
+              {
+                "type": "action", "id": "split_no_budget", "name": "Split No Budget",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "portions": "2",
+                "max_targets": "1",
+                "always": [{ "op": "damage", "amount": "2" }]
+              },
+              {
+                "type": "action", "id": "delayed_max_prefer", "name": "Delayed Max Prefer",
+                "cost": { "action": 1 },
+                "delay": "1",
+                "target": "all_enemies",
+                "max_targets": "1",
+                "prefer": "target.level",
+                "always": [{ "op": "apply_condition", "condition": "marked", "rounds": "3" }]
+              },
+              {
+                "type": "action", "id": "delayed_budget_cheapest", "name": "Delayed Budget Cheapest",
+                "cost": { "action": 1 },
+                "delay": "1",
+                "target": "all_enemies",
+                "target_budget": "1",
+                "target_cost": "max(1, target.level)",
+                "target_order": "cheapest",
+                "always": [{ "op": "apply_condition", "condition": "marked", "rounds": "3" }]
+              },
+              {
+                "type": "character", "id": "caster_split", "name": "Split Caster", "race": "classic:human",
+                "stats": { "str": 8, "dex": 18, "con": 10, "int": 16, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] },
+                "combat": { "actions": [{ "action": "split_no_budget", "name": "Split No Budget" }] }
+              },
+              {
+                "type": "character", "id": "caster_delayed_max", "name": "Delayed Max Caster", "race": "classic:human",
+                "stats": { "str": 8, "dex": 18, "con": 10, "int": 16, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] },
+                "combat": { "actions": [{ "action": "delayed_max_prefer", "name": "Delayed Max Prefer" }] }
+              },
+              {
+                "type": "character", "id": "caster_delayed_budget", "name": "Delayed Budget Caster", "race": "classic:human",
+                "stats": { "str": 8, "dex": 18, "con": 10, "int": 16, "wis": 10, "cha": 10 },
+                "vitals": { "tracks": { "hit_points": { "current": 20, "max": 20 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 20 }] },
+                "combat": { "actions": [{ "action": "delayed_budget_cheapest", "name": "Delayed Budget Cheapest" }] }
+              },
+              {
+                "type": "character", "id": "foe_l1", "name": "Goblin L1", "race": "classic:human",
+                "stats": { "str": 8, "dex": 4, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 10 }] }
+              },
+              {
+                "type": "character", "id": "foe_l4", "name": "Ogre L4", "race": "classic:human",
+                "stats": { "str": 8, "dex": 4, "con": 10, "int": 8, "wis": 8, "cha": 8 },
+                "vitals": { "tracks": { "hit_points": { "current": 10, "max": 10 } } },
+                "progression": { "levels": [{ "class": "classic:fighter", "gain": 3 }, { "class": "classic:fighter", "gain": 3 }, { "class": "classic:fighter", "gain": 2 }, { "class": "classic:fighter", "gain": 2 }] }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(dir, ModuleSearchPaths);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        RuleSet rules = set.Rules!;
+        Definition arena = rules.Find(DefinitionTypes.Combat, "budget-r3:arena", out _)!;
+        Evaluator eval = new(rules, null);
+        Combatant Make(string defId, string name, int side, CombatControlMode mode)
+        {
+            Combatant c = Combatant.FromDefinition(rules, rules.Find(DefinitionTypes.Character, defId, out _)!, name, eval);
+            c.Side = side;
+            c.Controller = mode;
+            return c;
+        }
+
+        DiceRoller MakeDice(ulong seed) => new(DeterministicRandom.Shared, DeterministicRandom.Shared.CreateScoped(seed, "budget-r3"));
+
+        // R13437-4: Enemy action with portions=2, max_targets=1, and NO target_budget: submitting explicit [A, B]
+        // preserves both explicit portion picks (both A and B take 2 damage, rather than hitting A twice).
+        {
+            Combatant caster = Make("budget-r3:caster_split", "Caster", 0, CombatControlMode.Manual);
+            Combatant foeA = Make("budget-r3:foe_l1", "FoeA", 1, CombatControlMode.Manual);
+            Combatant foeB = Make("budget-r3:foe_l1", "FoeB", 1, CombatControlMode.Manual);
+            CombatSetup setup = new([new Cell(0, 2), new Cell(2, 1), new Cell(2, 3)]);
+            CombatRunner combat = CombatRunner.Create(rules, arena, [new CombatSide("Party", [caster]), new CombatSide("Foes", [foeA, foeB])], MakeDice(1), setup: setup);
+            CombatObservation obs = combat.Start();
+            CombatActionChoice choice = obs.PendingDecision!.Actions.Single(a => a.Name == "Split No Budget");
+            CombatCommandResult res = combat.Submit(new CombatCommand.UseAction(caster.Id, choice.Id, [foeA.Id, foeB.Id]));
+            Assert.True(res.Accepted, res.Reason);
+            Assert.Equal(8m, foeA.Creature.Track("hit_points").Current);
+            Assert.Equal(8m, foeB.Creature.Track("hit_points").Current);
+        }
+
+        // R13437-5a: Delayed automatic action with delay=1, all_enemies, max_targets=1, prefer=target.level, NO target_budget,
+        // and foes [L1, L4] preserves prior behavior on landing (treats queued IDs as explicit, hitting L1, not L4).
+        {
+            Combatant caster = Make("budget-r3:caster_delayed_max", "DelayedMax", 0, CombatControlMode.Automatic);
+            Combatant foeL1 = Make("budget-r3:foe_l1", "GoblinL1", 1, CombatControlMode.Manual);
+            Combatant foeL4 = Make("budget-r3:foe_l4", "OgreL4", 1, CombatControlMode.Manual);
+            CombatSetup setup = new([new Cell(0, 2), new Cell(2, 1), new Cell(2, 3)]);
+            CombatRunner combat = CombatRunner.Create(rules, arena, [new CombatSide("Party", [caster]), new CombatSide("Foes", [foeL1, foeL4])], MakeDice(2), setup: setup);
+            CombatObservation obs = combat.Start();
+            int guard = 0;
+            while (!foeL1.Creature.Conditions.Any(c => c.Id == "marked") && !foeL4.Creature.Conditions.Any(c => c.Id == "marked") && guard++ < 6)
+            {
+                Assert.NotNull(obs.PendingDecision);
+                obs = combat.Submit(new CombatCommand.EndTurn(obs.PendingDecision.ActorId)).Observation;
+            }
+
+            Assert.Contains(foeL1.Creature.Conditions, c => c.Id == "marked");
+            Assert.DoesNotContain(foeL4.Creature.Conditions, c => c.Id == "marked");
+        }
+
+        // R13437-5b: Delayed automatic action WITH target_budget=1, target_order="cheapest", and foes [L4, L1]
+        // uses pending.ExplicitTargets (false) on landing, honoring target_order and hitting L1 instead of L4.
+        {
+            Combatant caster = Make("budget-r3:caster_delayed_budget", "DelayedBudget", 0, CombatControlMode.Automatic);
+            Combatant foeL4 = Make("budget-r3:foe_l4", "OgreL4", 1, CombatControlMode.Manual);
+            Combatant foeL1 = Make("budget-r3:foe_l1", "GoblinL1", 1, CombatControlMode.Manual);
+            CombatSetup setup = new([new Cell(0, 2), new Cell(2, 1), new Cell(2, 3)]);
+            CombatRunner combat = CombatRunner.Create(rules, arena, [new CombatSide("Party", [caster]), new CombatSide("Foes", [foeL4, foeL1])], MakeDice(3), setup: setup);
+            CombatObservation obs = combat.Start();
+            int guard = 0;
+            while (!foeL1.Creature.Conditions.Any(c => c.Id == "marked") && !foeL4.Creature.Conditions.Any(c => c.Id == "marked") && guard++ < 6)
+            {
+                Assert.NotNull(obs.PendingDecision);
+                obs = combat.Submit(new CombatCommand.EndTurn(obs.PendingDecision.ActorId)).Observation;
+            }
+
+            Assert.Contains(foeL1.Creature.Conditions, c => c.Id == "marked");
+            Assert.DoesNotContain(foeL4.Creature.Conditions, c => c.Id == "marked");
+        }
+    }
 }

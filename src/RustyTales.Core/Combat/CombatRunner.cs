@@ -1205,7 +1205,10 @@ public sealed partial class CombatRunner
             return;
         }
 
-        ResolveAction(actor, use, targets, selectedTargets is not null ? targets : null, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
+        IReadOnlyList<Combatant>? actionSelectedTargets = selectedTargets is not null && committedTargetBudget is not null
+            ? targets
+            : selectedTargets;
+        ResolveAction(actor, use, targets, actionSelectedTargets, committedPortions, path, itemDef, effectiveSpell, isItemUse, isReaction);
     }
 
     private void PayUse(
