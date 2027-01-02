@@ -191,6 +191,14 @@ A label, a poster or a dial is one picture laid over chosen cubes. The voxel mod
 - Pictures are drawn opaque, so fill what is transparent. Use `"sampling": "linear"` unless the image is pixel art.
 - Asset Studio's prop-set export writes the images and these definitions.
 
+### Slopes on `.cubeobject` props
+
+Cubes in a `.cubeobject` may be cut at 45 degrees (slopes, outer corners, inner corners) for roofs, lids, cushions, brackets, and bevels. Author `"slope"` on legend marks in the Voxel Lab model JSON and pack with `rusty asset cube-objects` — Tales passes the packed cell states straight through to the Engine renderer, so sloped `.cubeobject` props, pickups, figures, and terrain structures work automatically with no extra Tales configuration.
+
+- Slopes are visual only (collision, shots, fire, blasts, and walking remain whole cubes) and survive cutting, breakage, charring, and save/reload.
+- Plain material variants must stay in `0..2047` (`2048..4095` are reserved for sloped cubes; `4096..8191` for pictures). A cube cannot have both a slope and a picture, and transparent (`clear` / `alpha < 1`) surfaces draw whole.
+- Foundation skirts extruded beneath `.cubeobject` structures on sloped terrain automatically strip slope bits so foundation rows stay solid whole cubes.
+
 ### Naming props cleanly
 
 - Every `shapes` prop with `on_break` is keyed by explicit `id` (or by `(x, y)` + `#ceiling` when `anchor: "ceiling"`). Give an explicit `id` whenever you place multiple breakable props in the same cell.

@@ -227,7 +227,11 @@ public sealed class CubeObjectSurfaceCache(IEngineContext engine, SceneArt art) 
                 if (slot != 0)
                 {
                     columnSlots[(z * sx) + x] = overrideSkirtSlot ?? slot;
-                    columnStates[(z * sx) + x] = overrideSkirtSlot is not null ? 0u : state;
+                    columnStates[(z * sx) + x] = overrideSkirtSlot is not null
+                        ? 0u
+                        : VoxelCellState.HasSlope(state)
+                            ? VoxelCellState.Encode(VoxelCellState.QuarterTurns(state), VoxelCellState.Variant(state))
+                            : state;
                     anySolid = true;
                 }
             }
@@ -433,6 +437,8 @@ public sealed class CubeObjectFigure : IFigure, IDisposable
     public int BodyCount => _parts.Count;
 
     public int SkirtBodyCount { get; }
+
+    internal VoxelBodyReference[] BodiesForTests() => [.. _parts.Select(p => (VoxelBodyReference)p.Body)];
 
     public bool Visible => _visible;
 
