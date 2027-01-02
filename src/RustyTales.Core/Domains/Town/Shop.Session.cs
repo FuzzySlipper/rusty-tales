@@ -658,10 +658,23 @@ public sealed partial class Shop
         string refusal,
         DiceRoller? dice,
         List<PlayFact> facts,
-        out ShopTransactionDecision? decision)
+        out ShopTransactionDecision? decision,
+        decimal? itemWeight = null)
     {
         decision = null;
         (string speakerId, _, string speakerFaction, string partyId, int attitude) = ActiveSpeakerContext();
+
+        Characters.Character? capacityMember = runner.Packs.Shared
+            ? null
+            : actingMember ?? (State.Party.Count > 0 ? State.Party[0] : null);
+        int memberItemCount = runner.Packs.Shared
+            ? State.Inventory.Count
+            : capacityMember?.Pack.Count ?? 0;
+        int packCapacity = runner.Packs.Spaces;
+        decimal carriedWeight = runner.Packs.CurrentWeight(State, capacityMember);
+        decimal maxWeight = runner.Packs.MaxWeightFor(runner, capacityMember) ?? -1m;
+        decimal candidateWeight = itemWeight
+            ?? (item is not null ? ItemCopy.Default(item).WithCount(Math.Max(1, itemCount)).TotalWeight : 0m);
 
         ShopTransactionQuery query = new(
             shop.QualifiedId,
@@ -688,7 +701,12 @@ public sealed partial class Shop
             EffectiveSellRate(shop, session),
             target,
             SerializeSession(session),
-            session.CharacterId);
+            session.CharacterId,
+            memberItemCount,
+            packCapacity,
+            carriedWeight,
+            maxWeight,
+            candidateWeight);
 
         CampaignContext context = new(runner, dice, facts);
         bool claimed = Rules.Domains.TryAsk(RpgHooks.ShopTransaction, context, query, out ShopTransactionAnswer? answer);

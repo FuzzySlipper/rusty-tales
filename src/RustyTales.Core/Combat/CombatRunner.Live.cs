@@ -25,6 +25,7 @@ public sealed partial class CombatRunner
     private Combatant? _pendingTargetActor;
     private List<Combatant> _pendingTargetCandidates = [];
     private int? _pendingTargetCap;
+    private decimal? _pendingTargetBudget;
     private Definition? _pendingTargetSpell;
     private int _pendingTargetSpellPower = 1;
     private int _pendingTargetSpellMaxPower = 1;
@@ -211,7 +212,10 @@ public sealed partial class CombatRunner
                 member.OriginalSide >= 0 ? member.OriginalSide : member.Side,
                 member.ActiveTransform?.Form.QualifiedId,
                 member.FootprintWidth,
-                member.FootprintHeight)).ToList(),
+                member.FootprintHeight,
+                member.Creature.Conditions.Count == 0
+                    ? null
+                    : member.Creature.Conditions.Select(condition => string.IsNullOrWhiteSpace(condition.Name) ? condition.QualifiedId : condition.Name).ToList())).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
@@ -423,11 +427,13 @@ public sealed partial class CombatRunner
     {
         if (_pendingTargetUse is not UseOption use
             || _pendingTargetActor != actor
-            || _pendingTargetCap is not int cap)
+            || (_pendingTargetCap is null && _pendingTargetBudget is null))
         {
             return;
         }
 
+        int? cap = _pendingTargetCap;
+        decimal? budget = _pendingTargetBudget;
         List<Combatant> candidates = _pendingTargetCandidates.ToList();
         Definition? committedSpell = _pendingTargetSpell;
         int committedPower = _pendingTargetSpellPower;
@@ -446,6 +452,7 @@ public sealed partial class CombatRunner
                 path: null,
                 alreadyPaid: true,
                 committedMaxTargets: cap,
+                committedTargetBudget: budget,
                 rollsBefore: restoredRolls ? null : rollsBefore,
                 committedRolls: committedRolls,
                 explicitTargets: false);
@@ -683,7 +690,7 @@ public sealed partial class CombatRunner
         else
         {
             string targetKind = use.Action.Json.GetProperty("target").GetString()!;
-            bool hasMaximumTargets = HasMaximumTargets(use.Action);
+            bool hasMaximumTargets = HasTargetCap(use.Action);
             bool hasPortions = use.Action.Json.TryGetProperty("portions", out _);
             if (!hasMaximumTargets
                 && !hasPortions
@@ -720,7 +727,7 @@ public sealed partial class CombatRunner
                 targets.Add(target);
             }
 
-            if (targets.Count == 0 && !HasMaximumTargets(use.Action))
+            if (targets.Count == 0 && !HasTargetCap(use.Action))
             {
                 return $"Action '{use.Name}' needs at least one target.";
             }
@@ -838,7 +845,7 @@ public sealed partial class CombatRunner
             return Refused(PathRefusal);
         }
 
-        if (targets.Count == 0 && HasMaximumTargets(use.Action) && !HasAreaShape(use))
+        if (targets.Count == 0 && HasTargetCap(use.Action) && !HasAreaShape(use))
         {
             return CommitTargetSelection(actor, use, choice, candidates, power, maxPower);
         }
@@ -943,24 +950,38 @@ public sealed partial class CombatRunner
     }
 
     /// <summary>
-    /// Pays for a use, then rolls how many targets it takes: its "max_targets", up to those there are.
-    /// On none it ends there, though an item is still used up. <paramref name="budget"/> is what the
-    /// actor's budget pays for: the action, or the reaction it answers with.
+    /// Pays for a use, then rolls its target limits: <c>max_targets</c> (up to available candidates)
+    /// and/or <c>target_budget</c>. Returns false when no targets can be affected (zero cap or zero budget).
     /// </summary>
-    private int PayAndCountTargets(
+    private bool PayAndCommitTargets(
         Combatant actor,
         UseOption use,
         Definition budget,
         IReadOnlyDictionary<string, decimal>? spellCosts,
         IReadOnlyDictionary<string, decimal>? spellPoolCosts,
         int available,
+        out int? committedMaxTargets,
+        out decimal? committedTargetBudget,
         bool isReaction = false)
     {
         Spend(actor, budget);
         PayUse(actor, use, spellCosts, spellPoolCosts, payItem: false);
-        decimal maximum = Number(use.Action, "$.max_targets", new Scope(actor.Creature, null, use.Parameters, Item: use.ItemCopy));
-        int count = (int)Math.Clamp(decimal.Floor(maximum), 0, available);
-        if (count == 0)
+        committedMaxTargets = null;
+        committedTargetBudget = null;
+        Scope scope = new(actor.Creature, null, use.Parameters, Item: use.ItemCopy);
+        if (HasMaximumTargets(use.Action))
+        {
+            decimal maximum = Number(use.Action, "$.max_targets", scope);
+            committedMaxTargets = (int)Math.Clamp(decimal.Floor(maximum), 0, available);
+        }
+
+        if (HasTargetBudget(use.Action))
+        {
+            decimal totalBudget = Number(use.Action, "$.target_budget", scope);
+            committedTargetBudget = Math.Max(0m, totalBudget);
+        }
+
+        if (committedMaxTargets == 0 || (committedTargetBudget is decimal tb && tb <= 0m))
         {
             HandleZeroTargetItemUse(actor, use);
             Definition? itemDef = use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item;
@@ -981,9 +1002,10 @@ public sealed partial class CombatRunner
                 hits: 0,
                 misses: 0,
                 defeatedTargets: []);
+            return false;
         }
 
-        return count;
+        return true;
     }
 
     private CombatCommandResult CommitTargetSelection(Combatant actor, UseOption use, CombatActionChoice choice, IReadOnlyList<Combatant> candidates, int chosenPower, int chosenMaxPower)
@@ -994,9 +1016,33 @@ public sealed partial class CombatRunner
         }
 
         int rollsBefore = _dice.Rolls.Count;
-        int cap = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, candidates.Count);
-        if (cap == 0)
+        if (!PayAndCommitTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, candidates.Count, out int? cap, out decimal? targetBudget))
         {
+            _pendingDecision = null;
+            return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
+        }
+
+        if (targetBudget is decimal tb && !candidates.Any(candidate => TargetCost(actor, use, candidate) <= tb))
+        {
+            HandleZeroTargetItemUse(actor, use);
+            Definition? itemDef = use.Item ?? use.FromItemDef ?? use.ItemCopy?.Item;
+            Definition? spellDef = use.Spell ?? use.DeviceSpell;
+            Record(new ActionFact(actor.DisplayName, use.Name, "nobody", use.Action, use.Spell, itemDef), rollsBefore, actor, []);
+            RaiseCombatActionResolved(
+                actor,
+                use,
+                itemDef,
+                spellDef,
+                use.Item is not null,
+                isReaction: false,
+                [],
+                succeeded: false,
+                hit: false,
+                outcome: "no_target",
+                damageDealt: 0m,
+                hits: 0,
+                misses: 0,
+                defeatedTargets: []);
             _pendingDecision = null;
             return CombatCommandResult.AcceptedResult(AdvanceAfterAction());
         }
@@ -1005,6 +1051,7 @@ public sealed partial class CombatRunner
         _pendingTargetActor = actor;
         _pendingTargetCandidates = candidates.ToList();
         _pendingTargetCap = cap;
+        _pendingTargetBudget = targetBudget;
         _pendingTargetSpell = _activeSpell;
         _pendingTargetSpellPower = _activeSpellPower;
         _pendingTargetSpellMaxPower = _activeSpellMaxPower;
@@ -1020,14 +1067,15 @@ public sealed partial class CombatRunner
             [],
             false,
             ActionId: choice.Id,
-            MaximumTargets: cap);
+            MaximumTargets: cap,
+            TargetBudget: targetBudget);
         _phase = CombatPhase.AwaitingAction;
         return CombatCommandResult.AcceptedResult(Observe());
     }
 
     private CombatCommandResult SubmitCommittedTargets(CombatCommand.UseAction command)
     {
-        if (_pendingTargetActor is null || _pendingTargetUse is null || _pendingTargetCap is not int cap || _pendingDecision is null)
+        if (_pendingTargetActor is null || _pendingTargetUse is null || (_pendingTargetCap is null && _pendingTargetBudget is null) || _pendingDecision is null)
         {
             return Refused("There is no committed target choice to answer.");
         }
@@ -1037,7 +1085,14 @@ public sealed partial class CombatRunner
             return Refused("That target choice belongs to another action.");
         }
 
-        if (command.TargetIds.Count == 0 || command.TargetIds.Count > cap)
+        if (command.TargetIds.Count == 0)
+        {
+            return Refused(_pendingTargetCap is int onlyCap
+                ? $"Choose between one and {onlyCap} target{(onlyCap == 1 ? "" : "s")}."
+                : "Choose at least one target.");
+        }
+
+        if (_pendingTargetCap is int cap && command.TargetIds.Count > cap)
         {
             return Refused($"Choose between one and {cap} target{(cap == 1 ? "" : "s")}.");
         }
@@ -1054,6 +1109,15 @@ public sealed partial class CombatRunner
             targets.Add(target);
         }
 
+        if (_pendingTargetBudget is decimal committedBudget)
+        {
+            decimal totalCost = targets.Sum(target => TargetCost(_pendingTargetActor, _pendingTargetUse, target));
+            if (totalCost > committedBudget)
+            {
+                return Refused(FormattableString.Invariant($"Selected targets cost {totalCost:0.##}, exceeding committed budget {committedBudget:0.##}."));
+            }
+        }
+
         if (command.Path is not null && !ActionHasMove(_pendingTargetUse.Action))
         {
             return Refused($"Action '{_pendingTargetUse.Name}' does not move.");
@@ -1068,6 +1132,8 @@ public sealed partial class CombatRunner
 
         Combatant actor = _pendingTargetActor;
         UseOption use = _pendingTargetUse;
+        int? committedCap = _pendingTargetCap;
+        decimal? budget = _pendingTargetBudget;
         Definition? committedSpell = _pendingTargetSpell;
         int committedPower = _pendingTargetSpellPower;
         int committedMaxPower = _pendingTargetSpellMaxPower;
@@ -1077,7 +1143,7 @@ public sealed partial class CombatRunner
         ClearPendingTargetSelection();
         using (UseSpell(committedSpell, committedPower, committedMaxPower))
         {
-            ResolveChosenAction(actor, use, targets, command.Path, alreadyPaid: true, committedMaxTargets: cap, rollsBefore: restoredRolls ? null : rollsBefore, committedRolls: committedRolls, explicitTargets: true);
+            ResolveChosenAction(actor, use, targets, command.Path, alreadyPaid: true, committedMaxTargets: committedCap, committedTargetBudget: budget, rollsBefore: restoredRolls ? null : rollsBefore, committedRolls: committedRolls, explicitTargets: true);
         }
 
         _pendingDecision = null;
@@ -1090,6 +1156,7 @@ public sealed partial class CombatRunner
         _pendingTargetActor = null;
         _pendingTargetCandidates = [];
         _pendingTargetCap = null;
+        _pendingTargetBudget = null;
         _pendingTargetSpell = null;
         _pendingTargetSpellPower = 1;
         _pendingTargetSpellMaxPower = 1;
@@ -1126,7 +1193,7 @@ public sealed partial class CombatRunner
     {
         Definition action = use.Action;
         string kind = action.Json.GetProperty("target").GetString()!;
-        bool hasMaximum = HasMaximumTargets(action);
+        bool hasMaximum = HasTargetCap(action);
         bool hasPortions = action.Json.TryGetProperty("portions", out _);
 
         if (!hasPortions && targets.Select(target => target.Id).Distinct(StringComparer.Ordinal).Count() != targets.Count)
@@ -1596,11 +1663,100 @@ public sealed partial class CombatRunner
 
     private static bool HasMaximumTargets(Definition action) => action.Json.TryGetProperty("max_targets", out _);
 
+    private static bool HasTargetBudget(Definition action) => action.Json.TryGetProperty("target_budget", out _);
+
+    private static bool HasTargetCap(Definition action) => HasMaximumTargets(action) || HasTargetBudget(action);
+
+    private decimal TargetCost(Combatant actor, UseOption use, Combatant target) =>
+        use.Action.Json.TryGetProperty("target_cost", out _)
+            ? Math.Max(0m, Number(use.Action, "$.target_cost", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)))
+            : 1m;
+
+    private List<Combatant> SelectCommittedTargets(
+        Combatant actor,
+        UseOption use,
+        IReadOnlyList<Combatant> candidates,
+        int? committedMaxTargets,
+        decimal? committedTargetBudget,
+        bool preserveOrder)
+    {
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        Definition action = use.Action;
+        IEnumerable<Combatant> ordered = candidates;
+        if (!preserveOrder)
+        {
+            if (committedTargetBudget is not null)
+            {
+                string order = action.Json.TryGetProperty("target_order", out JsonElement ordEl) && ordEl.ValueKind == JsonValueKind.String
+                    ? ordEl.GetString()!
+                    : "default";
+                ordered = order switch
+                {
+                    "cheapest" => candidates.OrderBy(target => TargetCost(actor, use, target)),
+                    "costliest" => candidates.OrderByDescending(target => TargetCost(actor, use, target)),
+                    "prefer" when action.Json.TryGetProperty("prefer", out _) =>
+                        candidates.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy))),
+                    "default" when action.Json.TryGetProperty("prefer", out _) =>
+                        candidates.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy))),
+                    _ => candidates,
+                };
+            }
+            else if (action.Json.TryGetProperty("prefer", out _))
+            {
+                ordered = candidates.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)));
+            }
+        }
+
+        if (committedTargetBudget is not decimal budget)
+        {
+            return committedMaxTargets is int cap ? ordered.Take(cap).ToList() : ordered.ToList();
+        }
+
+        if (budget <= 0m)
+        {
+            return [];
+        }
+
+        decimal remaining = budget;
+        List<Combatant> selected = [];
+        foreach (Combatant candidate in ordered)
+        {
+            if (committedMaxTargets is int cap && selected.Count >= cap)
+            {
+                break;
+            }
+
+            decimal cost = TargetCost(actor, use, candidate);
+            if (cost > remaining)
+            {
+                continue;
+            }
+
+            selected.Add(candidate);
+            remaining -= cost;
+            if (remaining <= 0m)
+            {
+                break;
+            }
+        }
+
+        return selected;
+    }
+
     private static string? TargetKind(Definition action) =>
         action.Json.TryGetProperty("target", out JsonElement target) ? target.GetString() : null;
 
     private static string TargetMode(Definition action)
     {
+        if (HasTargetBudget(action))
+        {
+            return "budget";
+        }
+
         if (HasMaximumTargets(action))
         {
             return "maximum";
@@ -2600,6 +2756,7 @@ public sealed partial class CombatRunner
         IReadOnlyList<Cell>? path,
         bool alreadyPaid = false,
         int? committedMaxTargets = null,
+        decimal? committedTargetBudget = null,
         int? rollsBefore = null,
         IReadOnlyList<DiceRoll>? committedRolls = null,
         int? committedPortions = null,
@@ -2615,15 +2772,15 @@ public sealed partial class CombatRunner
             if (delay > 0m)
             {
                 int? queuedMaxTargets = committedMaxTargets;
+                decimal? queuedTargetBudget = committedTargetBudget;
                 if (!alreadyPaid)
                 {
-                    if (HasMaximumTargets(use.Action))
+                    if (HasTargetCap(use.Action))
                     {
                         int availableForMax = HasAreaShape(use) && _field is not null
                             ? Math.Max(1, Everyone.Count())
                             : targets.Count;
-                        queuedMaxTargets = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, availableForMax);
-                        if (queuedMaxTargets == 0)
+                        if (!PayAndCommitTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, availableForMax, out queuedMaxTargets, out queuedTargetBudget))
                         {
                             return;
                         }
@@ -2669,24 +2826,24 @@ public sealed partial class CombatRunner
                     PayItemUse(actor, use);
                 }
 
-                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets, capturedUse))
+                if (QueueDelayedCast(actor, use, targets, targetCell, delay, queuedMaxTargets, queuedTargetBudget, capturedUse))
                 {
                     return;
                 }
             }
         }
 
-        if (HasAreaShape(use) && _field is not null)
+        bool fromArea = HasAreaShape(use) && _field is not null;
+        if (fromArea)
         {
             targets = ResolveAreaTargets(actor, use, targetCell, targets.FirstOrDefault(), out _);
             explicitTargets = true;
         }
 
-        if (!alreadyPaid && HasMaximumTargets(use.Action))
+        if (!alreadyPaid && HasTargetCap(use.Action))
         {
             rollsBefore = _dice.Rolls.Count;
-            committedMaxTargets = PayAndCountTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, targets.Count);
-            if (committedMaxTargets == 0)
+            if (!PayAndCommitTargets(actor, use, use.Action, committedSpellCosts, committedSpellPoolCosts, targets.Count, out committedMaxTargets, out committedTargetBudget))
             {
                 return;
             }
@@ -2711,7 +2868,9 @@ public sealed partial class CombatRunner
             committedSpellCosts,
             committedSpellPoolCosts,
             path,
-            itemAlreadyPaid: resolvingPendingCast);
+            itemAlreadyPaid: resolvingPendingCast,
+            committedTargetBudget: committedTargetBudget,
+            preserveTargetOrder: explicitTargets && !fromArea);
     }
 
     private void FinishCurrentTurn()
@@ -2878,6 +3037,7 @@ public sealed partial class CombatRunner
             _track,
             _fledSide,
             CollectBehaviorTraces ? _behaviorTraces.ToArray() : null,
-            SurrenderedSide: _surrenderedSide);
+            SurrenderedSide: _surrenderedSide,
+            DroppedItems: _droppedItems.Count > 0 ? _droppedItems.ToArray() : null);
     }
 }

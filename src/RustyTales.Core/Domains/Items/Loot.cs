@@ -24,9 +24,9 @@ public sealed class Loot(CampaignRunner runner)
     /// currency and stowing dropped items (respecting <c>unidentified</c>) into
     /// the party's packs, and records the resulting <see cref="TreasureFact"/>s.
     /// </summary>
-    internal void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? felled = null)
+    internal void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts, IReadOnlyList<Character>? felled = null, IReadOnlyList<ItemCopy>? extraItems = null)
     {
-        if ((tables.Count == 0 && felled?.Any(FallenBody.Carries) != true) || State.Party.Count == 0)
+        if ((tables.Count == 0 && felled?.Any(FallenBody.Carries) != true && (extraItems is null || extraItems.Count == 0)) || State.Party.Count == 0)
         {
             return;
         }
@@ -34,6 +34,11 @@ public sealed class Loot(CampaignRunner runner)
         int before = dice.Rolls.Count;
         Dictionary<Definition, decimal> currencies = [];
         List<ItemCopy> copies = [];
+        if (extraItems is not null)
+        {
+            copies.AddRange(extraItems);
+        }
+
         foreach (Definition table in tables)
         {
             RollLootTableInto(table, dice, currencies, copies, depth: 0);
@@ -451,11 +456,13 @@ public sealed class Loot(CampaignRunner runner)
             RollLootTables([Rules.Reference(evt, "$.loot_table")], dice, facts);
         }
 
-        if (fromCombat && State.PendingLootTables.Count > 0)
+        if (fromCombat && (State.PendingLootTables.Count > 0 || State.PendingLootItems.Count > 0))
         {
             List<Definition> deferred = [.. State.PendingLootTables];
+            List<ItemCopy> deferredItems = [.. State.PendingLootItems];
             State.PendingLootTables.Clear();
-            RollLootTables(deferred, dice, facts);
+            State.PendingLootItems.Clear();
+            RollLootTables(deferred, dice, facts, extraItems: deferredItems);
         }
 
         return runner.Chain.Next(evt, "$.next");

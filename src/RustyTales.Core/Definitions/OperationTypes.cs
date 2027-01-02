@@ -604,8 +604,8 @@ public static class OperationTypes
         "Two-way item transfer between party pack, member packs (\"pack:<member>\"), map container objects (\"object:<id>\"), another character's pack (\"character:<id>\", or a targeted spell's creature), what a party carries in common (\"party:<id>\"), floor cells (\"floor:<x>,<y>\"), and the town vault (\"vault\"), preserving per-copy state and enforcing ownership/container rules. Pass opaque \"place\" to move one exact copy from any holder.",
         [
             new("place", new TextKind(), false, "Optional opaque EntityPlace key (returned by pack/party/items_in/shop_offers; re-read after moving) naming the exact item copy to move. Overrides \"from\" and \"item\"."),
-            new("from", new TextKind(), false, "Source container: \"pack\", \"object:<id>\" (\"object:<area>@<id>\" in another area), \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
-            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"vault\", or \"target\"."),
+            new("from", new TextKind(), false, "Source container: \"pack\", \"object:<id>\" (\"object:<area>@<id>\" in another area), \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"floor:here\", \"floor:self\", \"floor:target\", \"vault\", or \"target\" (default when targeted by a spell and \"place\" is omitted)."),
+            new("to", new TextKind(), false, "Destination container: \"pack\" (default), \"pack:<member>\", \"object:<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"floor:here\", \"floor:self\", \"floor:target\", \"vault\", or \"target\"."),
             new("item", new ReferenceKind("item"), false, "Optional specific item ID to transfer; without it (and without \"place\"), takes the first available item."),
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional number of copies to transfer (default 1; ignored when \"place\" targets a single copy)."),
             new("policy", new EnumKind(["default", "allow", "refuse", "ignore_owner"]), false, "Ownership check policy when taking from an owned source: \"default\" (source object's theft_policy), \"allow\", \"refuse\", or \"ignore_owner\"."),
@@ -691,9 +691,9 @@ public static class OperationTypes
             new("level", new IntegerKind(), false, "Optional shorthand for setting each created copy's built-in level state (when the item carries level)."),
             new("owner", new TextKind(), false, "Optional owner stamp for each created copy (for example \"party\")."),
             new("state", new MapKind(new TextKind(), new ExpressionKind(null, ActionRoots)), false, "Optional per-copy item_state overrides evaluated when creating each copy (identified, cursed, charges, or declared item_state IDs)."),
-            new("to", new TextKind(), false, "Optional recipient or destination holder: \"target\" (default), \"self\", \"pack\", \"pack:<member>\", \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", or \"vault\"."),
+            new("to", new TextKind(), false, "Optional recipient or destination holder: \"target\" (default), \"self\", \"pack\", \"pack:<member>\", \"object:<id>\", \"object:<area>@<id>\", \"character:<id>\", \"party:<id>\", \"floor:<x>,<y>\", \"floor:here\", \"floor:self\", \"floor:target\", or \"vault\"."),
             TargetMember,
-            new("place", new TextKind(), false, "Alias for destination holder: \"own\", \"character:<id>\", \"party:<id>\", \"object:<id>\", \"object:<area>@<id>\", \"floor:<x>,<y>\", or \"vault\"."),
+            new("place", new TextKind(), false, "Alias for destination holder: \"own\", \"character:<id>\", \"party:<id>\", \"object:<id>\", \"object:<area>@<id>\", \"floor:<x>,<y>\", \"floor:here\", \"floor:self\", \"floor:target\", or \"vault\"."),
             new("silent", new BooleanKind(), false, "When true, suppresses the player-facing \"Received ...\" text fact (default false; non-party destinations already emit no received line)."),
         ],
         """{ "op": "give_item", "item": "rules:short_sword", "count": "1", "name": "Fine Short Sword", "cost": 80, "props": { "plus": 1 } }""");

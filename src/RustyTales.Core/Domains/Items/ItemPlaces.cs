@@ -51,10 +51,26 @@ internal static class ItemPlaces
         return at > 0 && runner.Rules.Find(DefinitionTypes.Area, named[..at], out _) is Definition other ? (other, named[(at + 1)..]) : (area, named);
     }
 
-    private static bool TryReadCell(string place, out int x, out int y)
+    private static bool TryReadCell(CampaignRunner runner, WorldSpellTarget? target, string place, out int x, out int y)
     {
+        string tail = place["floor:".Length..].Trim();
+        if (string.Equals(tail, "here", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(tail, "self", StringComparison.OrdinalIgnoreCase))
+        {
+            x = runner.State.X;
+            y = runner.State.Y;
+            return true;
+        }
+
+        if (string.Equals(tail, "target", StringComparison.OrdinalIgnoreCase) && target is not null)
+        {
+            x = target.X;
+            y = target.Y;
+            return true;
+        }
+
         y = 0;
-        string[] parts = place["floor:".Length..].Split(',', StringSplitOptions.TrimEntries);
+        string[] parts = tail.Split(',', StringSplitOptions.TrimEntries);
         return int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
             && parts.Length == 2
             && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
@@ -167,9 +183,9 @@ internal static class ItemPlaces
 
         if (fromSpec.StartsWith("floor:", StringComparison.OrdinalIgnoreCase))
         {
-            if (!TryReadCell(fromSpec, out int fx, out int fy))
+            if (!TryReadCell(runner, target, fromSpec, out int fx, out int fy))
             {
-                facts.Add(new RefusedFact($"a place on the floor must be 'floor:<x>,<y>', not '{fromSpec}'."));
+                facts.Add(new RefusedFact($"a place on the floor must be 'floor:<x>,<y>', 'floor:here', 'floor:self', or 'floor:target', not '{fromSpec}'."));
                 return false;
             }
 
@@ -348,9 +364,9 @@ internal static class ItemPlaces
 
         if (toSpec.StartsWith("floor:", StringComparison.OrdinalIgnoreCase))
         {
-            if (!TryReadCell(toSpec, out int fx, out int fy))
+            if (!TryReadCell(runner, target, toSpec, out int fx, out int fy))
             {
-                facts.Add(new RefusedFact($"floor transfer destination must be 'floor:<x>,<y>', not '{toSpec}'."));
+                facts.Add(new RefusedFact($"floor transfer destination must be 'floor:<x>,<y>', 'floor:here', 'floor:self', or 'floor:target', not '{toSpec}'."));
                 return false;
             }
 

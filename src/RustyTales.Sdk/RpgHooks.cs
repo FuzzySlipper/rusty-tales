@@ -793,6 +793,11 @@ public static class RpgHooks
             HookField<ShopTransactionQuery>.Number("sell_rate", "Current effective merchant sell fraction.", q => q.SellRate),
             HookField<ShopTransactionQuery>.Text("target", "Optional target/argument text for negotiate or custom services.", q => q.Target),
             HookField<ShopTransactionQuery>.Schema("session", ShopSessionSchema, "Current transient per-interaction shop session.", q => q.Session),
+            HookField<ShopTransactionQuery>.Number("member_item_count", "Current number of item copies carried in the acting member's pack (or the shared party pack when packs are shared).", q => q.MemberItemCount),
+            HookField<ShopTransactionQuery>.Number("pack_capacity", "Configured pack space capacity from campaign.inventory.spaces.", q => q.PackCapacity),
+            HookField<ShopTransactionQuery>.Number("carried_weight", "Current carried weight counted against campaign.inventory.max_weight for the acting member (or shared party pack).", q => q.CarriedWeight),
+            HookField<ShopTransactionQuery>.Number("max_weight", "Configured carry weight capacity from campaign.inventory.max_weight, or -1 when unbounded.", q => q.MaxWeight),
+            HookField<ShopTransactionQuery>.Number("item_weight", "Total weight of one candidate trade copy (unit weight scaled by item_count), or 0 when no item is involved.", q => q.ItemWeight),
         ],
         ShopTransactionAnswerSchema,
         answer => new ShopTransactionAnswer(answer),
@@ -2041,7 +2046,12 @@ public sealed record ShopTransactionQuery(
     decimal SellRate,
     string Target,
     JsonElement Session,
-    string? SpeakerCharacterId = null);
+    string? SpeakerCharacterId = null,
+    int MemberItemCount = 0,
+    int PackCapacity = 0,
+    decimal CarriedWeight = 0m,
+    decimal MaxWeight = -1m,
+    decimal ItemWeight = 0m);
 
 /// <summary>Optional typed settlement decision returned by <see cref="RpgHooks.ShopTransaction"/>.</summary>
 public sealed record ShopTransactionAnswer(JsonElement? Decision);

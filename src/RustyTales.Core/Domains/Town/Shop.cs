@@ -591,12 +591,14 @@ public sealed partial class Shop(CampaignRunner runner)
         }
 
         decimal buyBaseUnit = line.Row?.Kept is ItemCopy keptCopy ? ItemCost(keptCopy) : ItemCost(first.Item);
+        decimal buyCandidateWeight = (line.Row?.Kept ?? ItemCopy.Default(first.Item).WithCount(Math.Max(1, first.Count))).TotalWeight;
         if (!AskTransaction(
                 shop, session, "buy", actingMember, requestedPayer,
                 first.Item, "", first.OfferKey ?? "", quantity, first.Count,
                 checked(buyBaseUnit * first.Count), first.Price, checked(first.Price * quantity),
                 first.Currency, first.Remaining, "", "the merchant refuses the purchase.", dice, facts,
-                out ShopTransactionDecision? decision))
+                out ShopTransactionDecision? decision,
+                itemWeight: buyCandidateWeight))
         {
             return;
         }
@@ -628,6 +630,13 @@ public sealed partial class Shop(CampaignRunner runner)
                 break;
             }
 
+            ItemCopy weightProbe = CopyOf(offer, line.Row, owner);
+            if (runner.Packs.WeightRefusalForCount(runner, weightProbe, perSale, recipient) is string overweight)
+            {
+                facts.Add(new RefusedFact(overweight));
+                break;
+            }
+
             if (!CanPayersAfford(shop, payers, payerLabel, itemName, currency, price, facts))
             {
                 break;
@@ -638,7 +647,7 @@ public sealed partial class Shop(CampaignRunner runner)
             for (int copy = 0; copy < perSale; copy++)
             {
                 ItemCopy sold = CopyOf(offer, line.Row, owner);
-                runner.Packs.Stow(State, sold, recipient);
+                runner.Packs.Stow(runner, sold, recipient);
                 runner.ItemMoves.Note(sold, "bought", recipient);
                 decimal shown = decision?.TotalPrice is null ? unitPrice : copy == 0 ? price : 0m;
                 facts.Add(new TradeFact(true, offer.DisplayName ?? itemName, currency, shown));
@@ -736,7 +745,8 @@ public sealed partial class Shop(CampaignRunner runner)
             held.Item, held.Place?.Key ?? "", "", 1, held.Copy.Count,
             baseItemPrice, offer.Price, offer.Price,
             offer.Currency, null, "", "this shop refuses to buy that item.", dice, facts,
-            out ShopTransactionDecision? decision))
+            out ShopTransactionDecision? decision,
+            itemWeight: held.Copy.TotalWeight))
         {
             return;
         }
@@ -1370,6 +1380,13 @@ public sealed partial class Shop(CampaignRunner runner)
             return;
         }
 
+        ItemCopy stealProbe = dynamicRow?.Kept ?? ItemCopy.Default(offer.Item).WithCount(Math.Max(1, offer.Count));
+        if (runner.Packs.WeightRefusalForCount(runner, stealProbe, 1, recipient: null) is string stealOverweight)
+        {
+            facts.Add(new RefusedFact(stealOverweight));
+            return;
+        }
+
         decimal stealUnitCost = dynamicRow?.Kept is ItemCopy keptSteal ? ItemCost(keptSteal) : ItemCost(offer.Item);
         decimal baseUnitPrice = checked(stealUnitCost * offer.Count);
         if (!AskTransaction(
@@ -1377,7 +1394,8 @@ public sealed partial class Shop(CampaignRunner runner)
             offer.Item, "", offer.OfferKey ?? "", 1, offer.Count,
             baseUnitPrice, offer.Price, offer.Price,
             offer.Currency, offer.Remaining, "", $"{actor.Name} cannot attempt to steal from this shop.", dice, facts,
-            out ShopTransactionDecision? txDecision))
+            out ShopTransactionDecision? txDecision,
+            itemWeight: stealProbe.TotalWeight))
         {
             return;
         }
@@ -1394,6 +1412,12 @@ public sealed partial class Shop(CampaignRunner runner)
         if (recipient is not null && !runner.Packs.HasRoomFor(State, offer.Item, recipient))
         {
             facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
+            return;
+        }
+
+        if (recipient is not null && runner.Packs.WeightRefusalForCount(runner, stealProbe, 1, recipient) is string recipientOverweight)
+        {
+            facts.Add(new RefusedFact(recipientOverweight));
             return;
         }
 
@@ -1460,7 +1484,7 @@ public sealed partial class Shop(CampaignRunner runner)
                 ? ownerEl.GetString()
                 : null;
             ItemCopy stolen = CopyOf(offer, dynamicRow, shopOwner);
-            runner.Packs.Stow(State, stolen, recipient);
+            runner.Packs.Stow(runner, stolen, recipient);
             runner.ItemMoves.Note(stolen, "stolen", actor);
             TakeStock(offer, dynamicRow, stockVariable, 1);
 

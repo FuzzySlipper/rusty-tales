@@ -1945,7 +1945,12 @@ internal static partial class SessionProjection
             ["turning"] = member.Id == observation.ActiveActorId,
             ["value"] = value is decimal valueNumber ? (double)valueNumber : null,
             ["max"] = maxVital is decimal maximum ? (double)maximum : null,
-            ["conditions"] = member.Conditions is not null ? Strings(member.Conditions) : new JsonArray(),
+            ["conditions"] = member.ConditionNames is not null
+                ? Strings(member.ConditionNames)
+                : member.Conditions is not null
+                    ? Strings(ConditionDisplayNames(rules, member.Conditions))
+                    : new JsonArray(),
+            ["conditionIds"] = member.Conditions is not null ? Strings(member.Conditions) : new JsonArray(),
             ["conditionIcons"] = ConditionIconsFor(rules, member.Conditions, imageUrl),
             ["budget"] = new JsonObject(member.Budget.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["position"] = member.Position is Cell position
@@ -1994,6 +1999,7 @@ internal static partial class SessionProjection
             ["operationPath"] = decision.OperationPath,
             ["actionId"] = decision.ActionId,
             ["maximumTargets"] = decision.MaximumTargets,
+            ["targetBudget"] = decision.TargetBudget is decimal tb ? (double)tb : null,
             ["options"] = decision.Options is null ? null : new JsonArray(decision.Options.Select(DecisionOption).ToArray()),
             ["check"] = decision.Check is CombatCheckState check ? new JsonObject
             {
@@ -2821,6 +2827,12 @@ internal static partial class SessionProjection
         return null;
     }
 
+    private static IReadOnlyList<string> ConditionDisplayNames(RuleSet rules, IReadOnlyList<string> conditionIds) =>
+        conditionIds.Select(id =>
+            rules.Find(DefinitionTypes.Condition, id, out _) is Definition cond && !string.IsNullOrWhiteSpace(cond.Name)
+                ? cond.Name
+                : id).ToList();
+
     private static JsonArray ConditionIconsFor(RuleSet rules, IReadOnlyList<string>? conditionNames, Func<Definition, string?> imageUrl)
     {
         if (conditionNames is null || conditionNames.Count == 0 || rules.ConditionIcons.Count == 0)
@@ -3150,7 +3162,8 @@ internal static partial class SessionProjection
             }).ToArray()),
             ["attributes"] = Strings(character.Attributes.Select(attribute => $"{attribute.Key} {Number(attribute.Value)}")),
             ["derived"] = SheetValues(rules, character),
-            ["conditions"] = Strings(character.Conditions.Select(condition => condition.Name)),
+            ["conditions"] = Strings(character.Conditions.Select(condition => string.IsNullOrWhiteSpace(condition.Name) ? condition.QualifiedId : condition.Name)),
+            ["conditionIds"] = Strings(character.Conditions.Select(condition => condition.QualifiedId)),
             ["tags"] = Strings(character.Tags.Order(StringComparer.Ordinal)),
             ["traits"] = new JsonObject(character.Traits.Select(kv => new KeyValuePair<string, JsonNode?>(kv.Key, kv.Value))),
             ["conditionIcons"] = ConditionIconsFor(rules, character.Conditions.Select(c => c.QualifiedId).ToList(), imageUrl),

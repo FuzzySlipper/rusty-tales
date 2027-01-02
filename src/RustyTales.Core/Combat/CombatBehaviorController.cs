@@ -689,7 +689,8 @@ public sealed class CombatBehaviorController
         // the resolver apply any committed cap.
         bool multiple = (use?.Action ?? step.Action).Json.TryGetProperty("target", out JsonElement targetKind)
             && targetKind.GetString() is "all_enemies" or "all_allies"
-            || (use?.Action ?? step.Action).Json.TryGetProperty("max_targets", out _);
+            || (use?.Action ?? step.Action).Json.TryGetProperty("max_targets", out _)
+            || (use?.Action ?? step.Action).Json.TryGetProperty("target_budget", out _);
 
         if (step.TargetScore is CompiledExpression score)
         {

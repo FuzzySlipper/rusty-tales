@@ -343,6 +343,7 @@ public sealed partial class CombatRunner
         Cell? targetCell,
         decimal delay,
         int? committedMaxTargets = null,
+        decimal? committedTargetBudget = null,
         CombatUseState? capturedUse = null)
     {
         if (delay <= 0m || _plan is not null)
@@ -372,7 +373,8 @@ public sealed partial class CombatRunner
                 power,
                 SlotTick: landingTick,
                 InterruptOnDamage: interruptOnDamage,
-                CommittedMaxTargets: committedMaxTargets));
+                CommittedMaxTargets: committedMaxTargets,
+                CommittedTargetBudget: committedTargetBudget));
             ScheduleSlot(
                 actor.Id,
                 landingTick,
@@ -397,7 +399,8 @@ public sealed partial class CombatRunner
                 targetCell,
                 power,
                 InterruptOnDamage: interruptOnDamage,
-                CommittedMaxTargets: committedMaxTargets));
+                CommittedMaxTargets: committedMaxTargets,
+                CommittedTargetBudget: committedTargetBudget));
         }
 
         Record(new CastStartedFact(actor.DisplayName, use.Name, delay), subject: actor, targets: targets);
@@ -552,6 +555,7 @@ public sealed partial class CombatRunner
                 path: null,
                 alreadyPaid: true,
                 committedMaxTargets: pending.CommittedMaxTargets,
+                committedTargetBudget: pending.CommittedTargetBudget,
                 explicitTargets: pending.TargetIds.Count > 0,
                 targetCell: pending.TargetCell,
                 resolvingPendingCast: true);

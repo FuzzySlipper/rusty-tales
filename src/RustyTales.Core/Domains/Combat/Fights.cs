@@ -1338,13 +1338,46 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
                 lootTables.Clear();
             }
 
+            List<ItemCopy> lootDrops = [];
+            if (result.DroppedItems is { Count: > 0 } droppedItems)
+            {
+                foreach (CombatDroppedItem drop in droppedItems)
+                {
+                    if (string.Equals(drop.Destination, "floor", StringComparison.OrdinalIgnoreCase))
+                    {
+                        (int dropX, int dropY) = isInPlaceInArea && pending.AreaOrigin is { InPlace: true } dropOrigin && drop.Cell is Cell dropCell
+                            ? (dropOrigin.WorldOriginX + dropCell.X, dropOrigin.WorldOriginY + dropCell.Y)
+                            : (State.X, State.Y);
+                        State.Features.FloorItems.Add(new FloorItem
+                        {
+                            Area = State.Area,
+                            X = dropX,
+                            Y = dropY,
+                            Copy = drop.Copy,
+                            Count = 1,
+                        });
+                    }
+                    else
+                    {
+                        lootDrops.Add(drop.Copy);
+                    }
+                }
+            }
+
             if (deferLoot)
             {
                 State.PendingLootTables.AddRange(lootTables);
+                State.PendingLootItems.AddRange(lootDrops);
                 lootTables.Clear();
+                lootDrops.Clear();
             }
 
-            runner.Loot.RollLootTables(lootTables, dice, facts, enemies.Where(enemy => enemy.Felled && !lying.Contains(enemy.Who)).Select(enemy => enemy.Who).ToList());
+            runner.Loot.RollLootTables(
+                lootTables,
+                dice,
+                facts,
+                enemies.Where(enemy => enemy.Felled && !lying.Contains(enemy.Who)).Select(enemy => enemy.Who).ToList(),
+                extraItems: lootDrops.Count > 0 ? lootDrops : null);
         }
 
         pending.Finalized = true;
@@ -1510,6 +1543,7 @@ public sealed class Fights(CampaignRunner runner) : IFightWorld
         if (partyDefeat && next is null)
         {
             State.PendingLootTables.Clear();
+            State.PendingLootItems.Clear();
             if (nonLethal)
             {
                 return null;

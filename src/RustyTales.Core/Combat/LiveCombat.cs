@@ -128,7 +128,8 @@ public sealed record CombatDecision(
     CombatCheckState? Check = null,
     string? ActionId = null,
     int? MaximumTargets = null,
-    IReadOnlyList<CombatUnavailableAction>? UnavailableActions = null);
+    IReadOnlyList<CombatUnavailableAction>? UnavailableActions = null,
+    decimal? TargetBudget = null);
 
 /// <summary>
 /// One legal choice for an interrupt or other non-action decision. The
@@ -523,7 +524,8 @@ public sealed record PendingCastState(
     int? SlotTick = null,
     bool InterruptOnDamage = false,
     bool Disrupted = false,
-    int? CommittedMaxTargets = null);
+    int? CommittedMaxTargets = null,
+    decimal? CommittedTargetBudget = null);
 
 /// <summary>Serializable snapshot of one active persistent combat field.</summary>
 public sealed record ActiveCellFieldState(
@@ -563,6 +565,20 @@ internal sealed record RestoredCombatFact(string FactKind, string Text, bool IsT
     public override string Describe() => Text;
 }
 
+/// <summary>An item copy consumed during combat and deferred for post-combat recovery.</summary>
+public sealed record CombatDroppedItem(
+    RustyTales.Core.Characters.ItemCopy Copy,
+    string Destination = "loot",
+    Cell? Cell = null,
+    string? ActorId = null);
+
+/// <summary>Serializable snapshot of a <see cref="CombatDroppedItem"/> inside <see cref="CombatContinuationState"/>.</summary>
+public sealed record CombatDroppedItemState(
+    string ItemJson,
+    string Destination = "loot",
+    Cell? Cell = null,
+    string? ActorId = null);
+
 /// <summary>Mutable combat state projected for observation and save coordination.</summary>
 public sealed record CombatantObservation(
     string Id,
@@ -587,7 +603,8 @@ public sealed record CombatantObservation(
     int? OriginalSide = null,
     string? FormId = null,
     int FootprintWidth = 1,
-    int FootprintHeight = 1)
+    int FootprintHeight = 1,
+    IReadOnlyList<string>? ConditionNames = null)
 {
     /// <summary>Human-readable roster status distinguishing fled/escaped combatants from defeated ones.</summary>
     public string Status => Escaped ? "fled" : Defeated ? "defeated" : "standing";
@@ -778,6 +795,8 @@ public sealed class CombatContinuationState
 
     public int? CommittedMaximumTargets { get; set; }
 
+    public decimal? CommittedTargetBudget { get; set; }
+
     public string? CommittedSpellId { get; set; }
 
     public int? CommittedSpellPower { get; set; }
@@ -809,6 +828,8 @@ public sealed class CombatContinuationState
 
     /// <summary>Qualified event IDs queued by encounter floor triggers to run after combat.</summary>
     public List<string> TriggerEventIds { get; set; } = [];
+
+    public List<CombatDroppedItemState> DroppedItems { get; set; } = [];
 
     /// <summary>Next deterministic sequence number for persistent combat field IDs.</summary>
     public int NextFieldSequence { get; set; }

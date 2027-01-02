@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -9,10 +10,12 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
-/// <summary>The loot tables a won fight still owes the party, rolled once its scene ends.</summary>
+/// <summary>The loot tables and recoverable combat drops a won fight still owes the party, claimed once its scene ends.</summary>
 public sealed class PendingLoot
 {
     public List<Definition> Tables { get; } = [];
+
+    public List<ItemCopy> Items { get; } = [];
 }
 
 /// <summary>
@@ -262,18 +265,27 @@ public sealed class LootSection : StateSection<PendingLoot>
 
     public override void Write(Utf8JsonWriter writer, PendingLoot state)
     {
-        if (state.Tables.Count == 0)
+        if (state.Tables.Count > 0)
         {
-            return;
+            writer.WriteStartArray("pending");
+            foreach (Definition table in state.Tables)
+            {
+                writer.WriteStringValue(table.QualifiedId);
+            }
+
+            writer.WriteEndArray();
         }
 
-        writer.WriteStartArray("pending");
-        foreach (Definition table in state.Tables)
+        if (state.Items.Count > 0)
         {
-            writer.WriteStringValue(table.QualifiedId);
-        }
+            writer.WriteStartArray("items");
+            foreach (ItemCopy copy in state.Items)
+            {
+                CharacterFile.WriteItemCopy(writer, copy);
+            }
 
-        writer.WriteEndArray();
+            writer.WriteEndArray();
+        }
     }
 
     public override PendingLoot Read(JsonElement json, StateReadContext context)
@@ -281,44 +293,71 @@ public sealed class LootSection : StateSection<PendingLoot>
         PendingLoot state = new();
         if (json.ValueKind != JsonValueKind.Object)
         {
-            context.Dropped("$", "The loot state must be an object { \"pending\"? }.");
+            context.Dropped("$", "The loot state must be an object { \"pending\"?, \"items\"? }.");
             return state;
         }
 
-        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name != "pending"))
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name is not ("pending" or "items")))
         {
-            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a loot field. Fields: pending.");
-        }
-
-        if (!json.TryGetProperty("pending", out JsonElement pending))
-        {
-            return state;
-        }
-
-        if (pending.ValueKind != JsonValueKind.Array)
-        {
-            context.Dropped("$.pending", "pending must be an array of loot-table IDs.");
-            return state;
+            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a loot field. Fields: pending, items.");
         }
 
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
-        int index = 0;
-        foreach (JsonElement entry in pending.EnumerateArray())
+        if (json.TryGetProperty("pending", out JsonElement pending))
         {
-            if (entry.ValueKind != JsonValueKind.String)
+            if (pending.ValueKind != JsonValueKind.Array)
             {
-                context.Dropped($"$.pending[{index}]", "Each pending entry must be a loot-table ID.");
-            }
-            else if (rules.Find(LootDomain.Type, entry.GetString()!, out string? problem) is not Definition table)
-            {
-                context.Dropped($"$.pending[{index}]", problem!);
+                context.Dropped("$.pending", "pending must be an array of loot-table IDs.");
             }
             else
             {
-                state.Tables.Add(table);
-            }
+                int index = 0;
+                foreach (JsonElement entry in pending.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.String)
+                    {
+                        context.Dropped($"$.pending[{index}]", "Each pending entry must be a loot-table ID.");
+                    }
+                    else if (rules.Find(LootDomain.Type, entry.GetString()!, out string? problem) is not Definition table)
+                    {
+                        context.Dropped($"$.pending[{index}]", problem!);
+                    }
+                    else
+                    {
+                        state.Tables.Add(table);
+                    }
 
-            index++;
+                    index++;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("items", out JsonElement items))
+        {
+            if (items.ValueKind != JsonValueKind.Array)
+            {
+                context.Dropped("$.items", "items must be an array of saved item copies.");
+            }
+            else
+            {
+                int index = 0;
+                foreach (JsonElement entry in items.EnumerateArray())
+                {
+                    bool dropped = false;
+                    void Drop(string path, string message)
+                    {
+                        dropped = true;
+                        context.Dropped(path, message);
+                    }
+
+                    if (CharacterFile.ReadItemCopy(entry, $"$.items[{index}]", rules, Drop, Drop) is ItemCopy copy && !dropped)
+                    {
+                        state.Items.Add(copy);
+                    }
+
+                    index++;
+                }
+            }
         }
 
         return state;

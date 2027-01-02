@@ -632,7 +632,7 @@ public sealed partial class CombatRunner
 
         if (targets.Count == 0 && order.TargetCell is null && !HasAreaShape(use))
         {
-            targets = HasMaximumTargets(use.Action) ? choice.Targets.Select(target => Find(target.Id)!).ToList() : [actor];
+            targets = HasTargetCap(use.Action) ? choice.Targets.Select(target => Find(target.Id)!).ToList() : [actor];
         }
 
         if (CommitPrice(actor, use, ref choice, power, maxPower, out IReadOnlyDictionary<string, decimal>? costs, out IReadOnlyDictionary<string, decimal>? poolCosts) is CombatCommandResult unpaid)

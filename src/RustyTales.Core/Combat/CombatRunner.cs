@@ -27,7 +27,8 @@ public sealed record CombatResult(
     IReadOnlyList<CombatBehaviorTrace>? BehaviorTraces = null,
     IReadOnlyList<CombatTriggerVariable>? TriggerVariableChanges = null,
     IReadOnlyList<string>? TriggerEventIds = null,
-    int? SurrenderedSide = null);
+    int? SurrenderedSide = null,
+    IReadOnlyList<CombatDroppedItem>? DroppedItems = null);
 
 /// <summary>Optional encounter-specific starting positions, surprise override, anti-magic zone flag, and campaign variable scope.</summary>
 public sealed record CombatSetup(
@@ -72,6 +73,7 @@ public sealed partial class CombatRunner
     private readonly List<Cell> _openedCells = [];
     private readonly List<CombatTriggerVariable> _triggerVariableChanges = [];
     private readonly List<string> _triggerEventIds = [];
+    private readonly List<CombatDroppedItem> _droppedItems = [];
     private Combatant? _turn;
     private bool _combatInitialized;
     private Definition? _activeSpell;
@@ -953,10 +955,11 @@ public sealed partial class CombatRunner
         }
 
         // A capped action still needs the complete legal candidate set before
-        // Act evaluates its committed cap. Reducing an ordinary enemy/ally
-        // action to one here would make automatic max_targets actions silently
-        // affect one target even when the authored cap is larger.
-        if (kind is "self" or "all_enemies" or "all_allies" || HasMaximumTargets(action) || candidates.Count == 0)
+        // Act evaluates its committed cap or target budget. Reducing an ordinary
+        // enemy/ally action to one here would make automatic max_targets or
+        // target_budget actions silently affect one target even when the
+        // authored cap or budget is larger.
+        if (kind is "self" or "all_enemies" or "all_allies" || HasTargetCap(action) || candidates.Count == 0)
         {
             return candidates;
         }
@@ -1028,7 +1031,9 @@ public sealed partial class CombatRunner
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null,
         IReadOnlyDictionary<string, decimal>? committedSpellPoolCosts = null,
         IReadOnlyList<Cell>? path = null,
-        bool itemAlreadyPaid = false)
+        bool itemAlreadyPaid = false,
+        decimal? committedTargetBudget = null,
+        bool preserveTargetOrder = true)
     {
         Definition action = use.Action;
         if (selectedTargets is not null)
@@ -1041,13 +1046,11 @@ public sealed partial class CombatRunner
             ?? (use.FromItem is string fromKind
                 ? actor.Creature.Equipment.FirstOrDefault(item => item.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() == fromKind)
                 : null);
-        if (committedMaxTargets is int most)
+        if (committedMaxTargets is not null || committedTargetBudget is not null)
         {
             int before = rollsBefore ?? _dice.Rolls.Count;
-            IEnumerable<Combatant> ranked = selectedTargets is null && action.Json.TryGetProperty("prefer", out _)
-                ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters, Item: use.ItemCopy)))
-                : targets;
-            targets = ranked.Take(most).ToList();
+            bool keepOrder = selectedTargets is not null && preserveTargetOrder;
+            targets = SelectCommittedTargets(actor, use, targets, committedMaxTargets, committedTargetBudget, keepOrder);
             string targetDesc = targets.Count > 0 ? string.Join(", ", targets.Select(target => target.DisplayName)) : "nobody";
             Record(new ActionFact(actor.DisplayName, use.Name, targetDesc, use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
         }
@@ -1320,6 +1323,13 @@ public sealed partial class CombatRunner
                 return;
             }
 
+            if (use.DeviceSpell is null
+                && ItemProperties.ResolveAmmoSpec(_rules, item.Item, use.Action) is { SelfConsume: true })
+            {
+                // Self-consuming ammo actions spend (and optionally drop) the item per shot in ConsumeAmmo.
+                return;
+            }
+
             int chargesToSpend = use.Item is not null && use.DeviceSpell is not null
                 ? ItemProperties.DeviceSpellChargesPerCast(use.Item)
                 : 1;
@@ -1327,8 +1337,8 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>Consumes <c>spec.PerShot</c> units of matching ammunition across equipped, personal, and shared stacks (or decrements <c>loaded_state</c> on the weapon).</summary>
-    private void ConsumeAmmo(Combatant actor, UseOption use, ItemProperties.AmmoSpec spec)
+    /// <summary>Consumes <c>spec.PerShot</c> units of matching ammunition across equipped, personal, and shared stacks (or decrements <c>loaded_state</c> on the weapon), optionally recording recoverable copies in <see cref="_droppedItems"/>.</summary>
+    private void ConsumeAmmo(Combatant actor, UseOption use, ItemProperties.AmmoSpec spec, Combatant? target = null)
     {
         if (spec.LoadedState is string loadedKey)
         {
@@ -1357,11 +1367,34 @@ public sealed partial class CombatRunner
                 break;
             }
 
-            int available = ammo.Charges ?? ammo.Copy.Count;
+            ItemCopy beforeCopy = ammo.Copy;
+            int available = ammo.Charges ?? beforeCopy.Count;
             int take = Math.Min(remainingToSpend, Math.Max(1, available));
+            bool shouldDrop = ShouldDropConsumedAmmo(actor, use, spec, beforeCopy, target);
             ConsumeCombatItem(actor, ammo, take);
+            if (shouldDrop)
+            {
+                ItemCopy dropped = beforeCopy.Duplicate().WithCount(take);
+                _droppedItems.Add(new CombatDroppedItem(dropped, spec.DropTo, actor.Creature.Position, actor.Id));
+            }
+
             remainingToSpend -= take;
         }
+    }
+
+    private bool ShouldDropConsumedAmmo(Combatant actor, UseOption use, ItemProperties.AmmoSpec spec, ItemCopy copy, Combatant? target)
+    {
+        if (!spec.CanDropConsumed)
+        {
+            return false;
+        }
+
+        if (spec.DropWhenOwner is Definition owner && spec.DropWhenPath is string path)
+        {
+            return Evaluate(owner, path, new Scope(actor.Creature, target?.Creature, use.Parameters, Item: copy)).Boolean;
+        }
+
+        return true;
     }
 
     private static Definition? PricedSpellOf(UseOption use) =>

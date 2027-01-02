@@ -1195,9 +1195,15 @@ public static class ItemProperties
         bool SelfConsume,
         Definition? ShotsOwner,
         string? ShotsPath,
-        string? LoadedState = null)
+        string? LoadedState = null,
+        bool DropConsumed = false,
+        Definition? DropWhenOwner = null,
+        string? DropWhenPath = null,
+        string DropTo = "loot")
     {
         public string Label => Tag ?? Item?.Name ?? Kind ?? LoadedState ?? (SelfConsume ? "thrown" : "ammunition");
+
+        public bool CanDropConsumed => DropConsumed || DropWhenOwner is not null;
     }
 
     /// <summary>Resolves an effective <see cref="AmmoSpec"/> from <paramref name="action"/> and/or <paramref name="item"/>, or null when neither declares <c>ammo</c>.</summary>
@@ -1299,7 +1305,44 @@ public static class ItemProperties
             shotsPath = "$.ammo.shots";
         }
 
-        return new AmmoSpec(ReadString("kind"), ReadString("tag"), reqItem, perShot, selfConsume, shotsOwner, shotsPath, ReadString("loaded_state"));
+        bool dropConsumed = false;
+        if (primaryEl.TryGetProperty("drop_consumed", out JsonElement dc) && dc.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            dropConsumed = dc.GetBoolean();
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("drop_consumed", out JsonElement fdc) && fdc.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            dropConsumed = fdc.GetBoolean();
+        }
+
+        Definition? dropWhenOwner = null;
+        string? dropWhenPath = null;
+        if (primaryEl.TryGetProperty("drop_when", out _))
+        {
+            dropWhenOwner = primary;
+            dropWhenPath = "$.ammo.drop_when";
+        }
+        else if (fallback is not null && fallbackEl.TryGetProperty("drop_when", out _))
+        {
+            dropWhenOwner = fallback;
+            dropWhenPath = "$.ammo.drop_when";
+        }
+
+        string dropTo = ReadString("drop_to") ?? "loot";
+
+        return new AmmoSpec(
+            ReadString("kind"),
+            ReadString("tag"),
+            reqItem,
+            perShot,
+            selfConsume,
+            shotsOwner,
+            shotsPath,
+            ReadString("loaded_state"),
+            dropConsumed,
+            dropWhenOwner,
+            dropWhenPath,
+            dropTo);
     }
 
     /// <summary>All device spells declared on <paramref name="item"/> (supporting <c>device_spells</c>, <c>device_spell.spells</c>, and <c>device_spell.spell</c>).</summary>

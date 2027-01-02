@@ -331,11 +331,22 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.cast", "$.cast", "A blow cast through the boards aims at one enemy; give it target \"enemy\", or drop cast.");
             }
 
+            if (action.Json.TryGetProperty("target_cost", out _) && !action.Json.TryGetProperty("target_budget", out _))
+            {
+                Error(action, "action.target-budget", "$.target_cost", "target_cost requires \"target_budget\" on the same action.");
+            }
+
+            if (action.Json.TryGetProperty("target_order", out _) && !action.Json.TryGetProperty("target_budget", out _))
+            {
+                Error(action, "action.target-budget", "$.target_order", "target_order requires \"target_budget\" on the same action.");
+            }
+
             CheckActionLegalityExpression(action, "available", "availability");
             CheckActionLegalityExpression(action, "valid_target", "target legality");
             CheckActionLegalityExpression(action, "range", "range");
             CheckActionLegalityExpression(action, "portions", "portion count");
             CheckActionLegalityExpression(action, "swings", "swing count");
+            CheckActionLegalityExpression(action, "target_cost", "target cost");
 
             WalkOperations(action, action.Json, "$");
         }
@@ -606,7 +617,7 @@ public sealed partial class RuleSetBuilder
         }
 
         Error(action, "action.random", path,
-            $"An action's {what} must be deterministic while legal choices are inspected; remove dice from this field. Randomness belongs in max_targets, checks or operations after the choice is committed.");
+            $"An action's {what} must be deterministic while legal choices are inspected; remove dice from this field. Randomness belongs in max_targets, target_budget, checks or operations after the choice is committed.");
     }
 
     internal static bool ContainsDice(Expr expression)

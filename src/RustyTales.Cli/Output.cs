@@ -2087,6 +2087,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             canEndTurn = decision.CanEndTurn,
             actionId = decision.ActionId,
             maximumTargets = decision.MaximumTargets,
+            targetBudget = decision.TargetBudget,
             operationOwner = decision.OperationOwner,
             operationPath = decision.OperationPath,
             actions = decision.Actions.Select(action => new
@@ -2179,6 +2180,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             footprint = new { width = combatant.FootprintWidth, height = combatant.FootprintHeight },
             budget = combatant.Budget,
             tracks = combatant.Tracks,
+            conditions = combatant.ConditionNames ?? combatant.Conditions,
+            conditionIds = combatant.Conditions,
         };
     }
 

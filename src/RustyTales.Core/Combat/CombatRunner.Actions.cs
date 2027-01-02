@@ -447,7 +447,7 @@ public sealed partial class CombatRunner
                 return false;
             }
 
-            ConsumeAmmo(action.Actor, action.Use, blowAmmo);
+            ConsumeAmmo(action.Actor, action.Use, blowAmmo, target);
         }
 
         if (Casts(action.Use.Action) && target.Side != action.Actor.Side && LandsOn(action.Actor, target) is Combatant struck && struck != target)
@@ -832,7 +832,7 @@ public sealed partial class CombatRunner
         {
             Record(new ReactionFact(frame.Reactor.DisplayName, reaction.Name, frame.Source.DisplayName), subject: frame.Reactor, targets: [frame.Source]);
             List<Combatant> targets = [TargetKind(use.Action) == "self" ? frame.Reactor : frame.Source];
-            if (!HasMaximumTargets(use.Action))
+            if (!HasTargetCap(use.Action))
             {
                 Spend(frame.Reactor, reaction);
                 Act(frame.Reactor, use, targets);
@@ -840,10 +840,9 @@ public sealed partial class CombatRunner
             }
 
             int rollsBefore = _dice.Rolls.Count;
-            int cap = PayAndCountTargets(frame.Reactor, use, reaction, null, null, targets.Count, isReaction: true);
-            if (cap > 0)
+            if (PayAndCommitTargets(frame.Reactor, use, reaction, null, null, targets.Count, out int? cap, out decimal? targetBudget, isReaction: true))
             {
-                Act(frame.Reactor, use, targets, committedMaxTargets: cap, rollsBefore: rollsBefore, alreadyPaid: true);
+                Act(frame.Reactor, use, targets, committedMaxTargets: cap, committedTargetBudget: targetBudget, rollsBefore: rollsBefore, alreadyPaid: true);
             }
         }
         finally

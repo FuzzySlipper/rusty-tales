@@ -228,6 +228,62 @@ public sealed record PackRules(
         return $"{owner} cannot carry that much weight ({current + addedWeight:0.##} > max {limit:0.##}).";
     }
 
+    /// <summary>Returns a refusal message when adding <paramref name="count"/> copies of <paramref name="sample"/> would exceed <c>campaign.inventory.max_weight</c>, or null if allowed.</summary>
+    public string? WeightRefusalForCount(CampaignRunner runner, ItemCopy sample, int count, Character? recipient = null)
+    {
+        if (count <= 0 || !HasMaxWeight || sample.TotalWeight <= 0m)
+        {
+            return null;
+        }
+
+        decimal eachWeight = sample.TotalWeight;
+        if (Shared || runner.State.Party.Count == 0)
+        {
+            return WeightRefusal(runner, null, eachWeight * count);
+        }
+
+        if (recipient is not null && runner.State.Party.Contains(recipient))
+        {
+            return WeightRefusal(runner, recipient, eachWeight * count);
+        }
+
+        (int w, int h) = ItemSize(sample.Item);
+        int remaining = count;
+        string? firstRefusal = null;
+        foreach (Character member in runner.State.Party)
+        {
+            int fitBySpace = CountFitRects(member.Pack, sample.Item, w, h, remaining, Columns, Spaces);
+            if (fitBySpace <= 0)
+            {
+                continue;
+            }
+
+            if (MaxWeightFor(runner, member) is not decimal limit)
+            {
+                remaining -= fitBySpace;
+            }
+            else
+            {
+                decimal availableWeight = Math.Max(0m, limit - CurrentWeight(runner.State, member));
+                int fitByWeight = (int)decimal.Floor(availableWeight / eachWeight);
+                if (fitByWeight <= 0)
+                {
+                    firstRefusal ??= WeightRefusal(runner, member, eachWeight);
+                    continue;
+                }
+
+                remaining -= Math.Min(fitBySpace, fitByWeight);
+            }
+
+            if (remaining <= 0)
+            {
+                return null;
+            }
+        }
+
+        return firstRefusal ?? WeightRefusal(runner, runner.State.Party[0], eachWeight * remaining);
+    }
+
     /// <summary>
     /// The rules for a running campaign: as <see cref="Of(Definition)"/>, but
     /// without the pack domain there is no shared pack, so each member carries
@@ -283,6 +339,29 @@ public sealed record PackRules(
 
         Character carrier = state.Party.FirstOrDefault(member => member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0) ?? state.Party[0];
         carrier.Pack.AddRect(copy, Columns, Spaces);
+    }
+
+    /// <summary>Stows one item copy, preferring <paramref name="recipient"/> or the first party member with both free space and carry-weight capacity.</summary>
+    public void Stow(CampaignRunner runner, ItemCopy copy, Character? recipient = null)
+    {
+        CampaignState state = runner.State;
+        if (Shared || state.Party.Count == 0 || !HasMaxWeight || (recipient is not null && state.Party.Contains(recipient)))
+        {
+            Stow(state, copy, recipient);
+            return;
+        }
+
+        (int w, int h) = ItemSize(copy.Item);
+        Character? carrier = state.Party.FirstOrDefault(member =>
+            member.Pack.FindFreeRect(w, h, Columns, Spaces) >= 0
+            && WeightRefusal(runner, member, copy.TotalWeight) is null);
+        if (carrier is not null)
+        {
+            carrier.Pack.AddRect(copy, Columns, Spaces);
+            return;
+        }
+
+        Stow(state, copy, recipient: null);
     }
 
     /// <summary>Whether the shared pack or <paramref name="recipient"/> (or any party member when null) has space for <paramref name="item"/>.</summary>

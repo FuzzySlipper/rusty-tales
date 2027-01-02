@@ -360,8 +360,12 @@ public sealed class CampaignState
     /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
     public List<Definition> PendingLootTables => RustyTales.Core.Domains.LootDomain.Find(Domains)?.Tables ?? _noLoot;
 
-    // Without the loot domain there are no loot tables to owe, so this stays empty.
+    /// <summary>Recoverable item copies (for example dropped thrown weapons) deferred from a won combat until a downstream treasure event claims them.</summary>
+    public List<ItemCopy> PendingLootItems => RustyTales.Core.Domains.LootDomain.Find(Domains)?.Items ?? _noLootItems;
+
+    // Without the loot domain there are no loot tables or deferred drops to owe, so these stay empty.
     private readonly List<Definition> _noLoot = [];
+    private readonly List<ItemCopy> _noLootItems = [];
 
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events, queued subroutine calls, and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<RustyTales.Core.Domains.PendingEvent> PendingEvents => Events.Pending;

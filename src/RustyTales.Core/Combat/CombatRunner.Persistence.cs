@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
@@ -42,6 +44,7 @@ public sealed partial class CombatRunner
             CommittedUse = _pendingTargetUse is UseOption committedUse && _pendingTargetActor is Combatant committedActor ? CaptureUse(committedActor, committedUse) : null,
             CommittedActorId = _pendingTargetActor?.Id,
             CommittedMaximumTargets = _pendingTargetCap,
+            CommittedTargetBudget = _pendingTargetBudget,
             CommittedSpellId = _pendingTargetSpell?.QualifiedId,
             CommittedSpellPower = _pendingTargetSpell is not null ? _pendingTargetSpellPower : null,
             CommittedSpellMaxPower = _pendingTargetSpell is not null ? _pendingTargetSpellMaxPower : null,
@@ -51,6 +54,7 @@ public sealed partial class CombatRunner
             OpenedCells = _openedCells.ToList(),
             TriggerVariables = _triggerVariableChanges.ToList(),
             TriggerEventIds = _triggerEventIds.ToList(),
+            DroppedItems = CaptureDroppedItems(),
             NextFieldSequence = _nextFieldSequence,
             ActiveFields = _activeFields.ToList(),
             TimeStop = _timeStop,
@@ -117,7 +121,8 @@ public sealed partial class CombatRunner
             CollectBehaviorTraces ? _behaviorTraces.ToArray() : null,
             _triggerVariableChanges.Count > 0 ? _triggerVariableChanges.ToArray() : null,
             _triggerEventIds.Count > 0 ? _triggerEventIds.ToArray() : null,
-            _surrenderedSide);
+            _surrenderedSide,
+            _droppedItems.Count > 0 ? _droppedItems.ToArray() : null);
     }
 
     /// <summary>The initialized sides, including their stable IDs and positions.</summary>
@@ -227,6 +232,7 @@ public sealed partial class CombatRunner
         _triggerVariableChanges.AddRange(state.TriggerVariables);
         _triggerEventIds.Clear();
         _triggerEventIds.AddRange(state.TriggerEventIds);
+        RestoreDroppedItems(state.DroppedItems);
         RestoreActiveFields(state);
         _timeStop = state.TimeStop;
         _combatLighting = state.Lighting;
@@ -263,6 +269,7 @@ public sealed partial class CombatRunner
             _pendingTargetUse = use;
             _pendingTargetCandidates = Targets(actor, use, preview: true);
             _pendingTargetCap = state.CommittedMaximumTargets;
+            _pendingTargetBudget = state.CommittedTargetBudget;
             _pendingTargetSpell = state.CommittedSpellId is string committedSpellId
                 ? _rules.Find(DefinitionTypes.Spell, committedSpellId, out _)
                 : null;
@@ -276,6 +283,59 @@ public sealed partial class CombatRunner
         RestoreBehaviorContinuation(state);
         _previewOwners.Clear();
         SetCombatMoment(_round);
+    }
+
+    private List<CombatDroppedItemState> CaptureDroppedItems()
+    {
+        if (_droppedItems.Count == 0)
+        {
+            return [];
+        }
+
+        List<CombatDroppedItemState> captured = new(_droppedItems.Count);
+        foreach (CombatDroppedItem entry in _droppedItems)
+        {
+            using MemoryStream ms = new();
+            using (Utf8JsonWriter writer = new(ms))
+            {
+                CharacterFile.WriteItemCopy(writer, entry.Copy);
+            }
+
+            captured.Add(new CombatDroppedItemState(Encoding.UTF8.GetString(ms.ToArray()), entry.Destination, entry.Cell, entry.ActorId));
+        }
+
+        return captured;
+    }
+
+    private void RestoreDroppedItems(IReadOnlyList<CombatDroppedItemState> saved)
+    {
+        _droppedItems.Clear();
+        if (saved is null || saved.Count == 0)
+        {
+            return;
+        }
+
+        for (int index = 0; index < saved.Count; index++)
+        {
+            CombatDroppedItemState entry = saved[index];
+            if (string.IsNullOrWhiteSpace(entry.ItemJson))
+            {
+                continue;
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(entry.ItemJson);
+            bool failed = false;
+            ItemCopy? copy = CharacterFile.ReadItemCopy(
+                doc.RootElement,
+                $"$.droppedItems[{index}]",
+                _rules,
+                (_, _) => failed = true,
+                (_, _) => failed = true);
+            if (!failed && copy is not null)
+            {
+                _droppedItems.Add(new CombatDroppedItem(copy, entry.Destination, entry.Cell, entry.ActorId));
+            }
+        }
     }
 
     private CombatUseState CaptureUse(Combatant actor, UseOption use) => new(

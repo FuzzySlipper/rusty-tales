@@ -1151,7 +1151,7 @@ public sealed partial class CombatRunner
         }
 
         string targetKind = chosen.Use.Action.Json.GetProperty("target").GetString()!;
-        bool hasMaxTargets = HasMaximumTargets(chosen.Use.Action);
+        bool hasMaxTargets = HasTargetCap(chosen.Use.Action);
         bool hasPortions = chosen.Use.Action.Json.TryGetProperty("portions", out _);
         List<Combatant> targets;
         if (ActiveSlot.TargetIds is { Count: > 0 } wantedTargets)
